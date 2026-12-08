@@ -21,3 +21,8 @@ export * from './text-cursor';
 export * from './master-detail';
 export * from './action-bar';
 export * from './studio-chrome';
+export * from './open-dialog';
+export * from './open-dialog-select';
+export * from './open-dialog-prompt';
+export * from './open-dialog-confirm';
+export * from './open-dialog-error';

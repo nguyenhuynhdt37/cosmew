@@ -433,7 +433,6 @@ test('ComposerFooter never overflows narrow terminal widths across all footer mo
         fastMode: true,
         showHelp: true,
         goalChip: {label: '◎ goal 2/12', active: true},
-        verificationChip: 'verify: strict',
         context: {usedTokens: 42000, modelLimitTokens: 500000},
         costUSD: 0.05,
       },

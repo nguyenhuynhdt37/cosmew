@@ -1,10 +1,17 @@
 import {parseArgs} from 'node:util';
-import {FutrynError, type InstalledPluginView, type PluginSnapshot} from '@cosmew/contracts';
+import {
+  FutrynError,
+  type InstalledPluginView,
+  type PluginCatalogItem,
+  type PluginDoctorReport,
+  type PluginSnapshot,
+} from '@cosmew/contracts';
 import {Redactor, registerConfigSecrets, terminalText} from '@cosmew/security';
 import {redactJsonValue} from './bootstrap/headless';
 import {defaultStateDirectory} from './bootstrap/paths';
 import {PluginManager} from './bootstrap/plugin-manager';
 import {PLUGIN_HELP} from './help-text';
+import {ask} from './input';
 
 export {PLUGIN_HELP};
 
@@ -52,6 +59,9 @@ function formatSourceBadge(plugin: InstalledPluginView, redact: TextRedact): str
   if (src.kind === 'git') {
     return ` · git:${redact(src.url)}${src.subpath ? `/${redact(src.subpath)}` : ''}${src.commitSha ? `#${redact(src.commitSha.slice(0, 7))}` : ''}`;
   }
+  if (src.kind === 'npm') {
+    return ` · npm:${redact(src.packageName)}@${redact(src.version)}`;
+  }
   return '';
 }
 
@@ -71,13 +81,15 @@ function formatPluginLine(plugin: InstalledPluginView, redact: TextRedact): stri
     plugin.counts.agents ? `${plugin.counts.agents} agents` : '',
     plugin.counts.hooks ? `${plugin.counts.hooks} hooks` : '',
     plugin.counts.mcpServers ? `${plugin.counts.mcpServers} mcp` : '',
+    plugin.counts.lspServers ? `${plugin.counts.lspServers} lsp` : '',
   ]
     .filter(Boolean)
     .join(', ');
   const hash = plugin.contentHash ? redact(plugin.contentHash.slice(0, 12)) : 'invalid';
   const fmt = plugin.format ? ` · ${redact(plugin.format)}` : '';
+  const rb = plugin.rollbackCount ? ` · ${plugin.rollbackCount} rollback` : '';
   const lines = [
-    `${redact(plugin.id)}@${redact(plugin.version)} [${state} · ${trust}${fmt}] (${assets || 'empty'}) sha256:${hash}${formatSourceBadge(plugin, redact)}`,
+    `${redact(plugin.id)}@${redact(plugin.version)} [${state} · ${trust}${fmt}${rb}] (${assets || 'empty'}) sha256:${hash}${formatSourceBadge(plugin, redact)}`,
   ];
   if (plugin.description) lines.push(`  ${redact(plugin.description)}`);
   for (const grant of plugin.grants) {
@@ -96,7 +108,9 @@ function printSnapshot(snapshot: PluginSnapshot, json: boolean, redact: TextReda
   }
   process.stdout.write(`Plugins directory: ${redact(snapshot.directory)}\n`);
   if (snapshot.plugins.length === 0) {
-    process.stdout.write('No plugins installed. Use `cosmew plugin install <path|owner/repo>` to install a plugin.\n');
+    process.stdout.write(
+      'No plugins installed. Run `cosmew plugin recommended` or `cosmew plugin search <query>` to discover plugins.\n',
+    );
   } else {
     for (const plugin of snapshot.plugins) {
       process.stdout.write(`${formatPluginLine(plugin, redact)}\n`);
@@ -120,6 +134,55 @@ function printSnapshot(snapshot: PluginSnapshot, json: boolean, redact: TextReda
   }
   for (const diag of snapshot.diagnostics) {
     process.stdout.write(`Warning: ${redact(diag)}\n`);
+  }
+}
+
+function printCatalogEntries(
+  entries: readonly PluginCatalogItem[],
+  message: string,
+  json: boolean,
+  redact: TextRedact,
+): void {
+  if (json) {
+    writeJson({entries, message}, redact);
+    return;
+  }
+  if (entries.length === 0) {
+    process.stdout.write(`${redact(message || 'No matching plugins found.')}\n`);
+    return;
+  }
+  for (const entry of entries) {
+    const badge = entry.installed ? ' [installed]' : '';
+    const cat = entry.category ? ` [${redact(entry.category)}]` : '';
+    const provides = entry.provides?.length ? ` (${entry.provides.map(redact).join(', ')})` : '';
+    process.stdout.write(
+      `${redact(entry.displayName || entry.name)} · ${redact(entry.installSpec)}${cat}${provides}${badge}\n`,
+    );
+    if (entry.description) process.stdout.write(`  ${redact(entry.description)}\n`);
+  }
+  process.stdout.write('\nInstall with: cosmew plugin install <installSpec>\n');
+}
+
+function printDoctorReports(reports: readonly PluginDoctorReport[], json: boolean, redact: TextRedact): void {
+  if (json) {
+    writeJson(reports, redact);
+    return;
+  }
+  if (reports.length === 0) {
+    process.stdout.write('No plugins installed to diagnose.\n');
+    return;
+  }
+  for (const report of reports) {
+    const badge = report.status === 'healthy' ? '✔' : report.status === 'warning' ? '⚠' : '✖';
+    process.stdout.write(`${badge} ${redact(report.pluginId)} [${report.status}]\n`);
+    for (const check of report.checks) {
+      const icon = check.status === 'ok' ? '✔' : check.status === 'warn' ? '⚠' : '✖';
+      const fix = check.quickFix
+        ? ` (fix: ${check.quickFix}${check.targetServer ? `:${redact(check.targetServer)}` : ''})`
+        : '';
+      process.stdout.write(`  ${icon} [${check.kind}] ${redact(check.summary)}${fix}\n`);
+      if (check.detail) process.stdout.write(`      ${redact(check.detail)}\n`);
+    }
   }
 }
 
@@ -162,6 +225,12 @@ export async function pluginCli(argv: string[], stateDirectory?: string): Promis
           branch: {type: 'string'},
           subpath: {type: 'string'},
           path: {type: 'string'},
+          category: {type: 'string'},
+          marketplace: {type: 'string'},
+          github: {type: 'boolean'},
+          from: {type: 'string'},
+          all: {type: 'boolean'},
+          yes: {type: 'boolean'},
         },
       });
     } catch {
@@ -174,7 +243,11 @@ export async function pluginCli(argv: string[], stateDirectory?: string): Promis
       return;
     }
 
-    const manager = new PluginManager({directory: stateDirectory ?? defaultStateDirectory(), redact});
+    const manager = new PluginManager({
+      directory: stateDirectory ?? defaultStateDirectory(),
+      workspace: process.cwd(),
+      redact,
+    });
     const asJson = Boolean(values.json);
     const ref = (values.ref ?? values.branch)?.trim() || undefined;
     const subpath = (values.subpath ?? values.path)?.trim() || undefined;
@@ -182,6 +255,85 @@ export async function pluginCli(argv: string[], stateDirectory?: string): Promis
     if (command === 'list' || command === 'status') {
       if (positionals.length > 1) invalid();
       printSnapshot(manager.snapshot(), asJson, redact);
+      return;
+    }
+    if (command === 'recommended' || command === 'popular') {
+      if (positionals.length > 1) invalid();
+      const res = await manager.manageAsync({type: 'recommended'});
+      printCatalogEntries(res.entries ?? [], res.message, asJson, redact);
+      return;
+    }
+    if (command === 'search' || command === 'browse') {
+      const query = positionals.slice(1).join(' ').trim();
+      const res = await manager.manageAsync({
+        type: 'search',
+        query,
+        ...(values.category?.trim() ? {category: values.category.trim()} : {}),
+        ...(values.marketplace?.trim() ? {marketplace: values.marketplace.trim()} : {}),
+        ...(values.github ? {includeGitHub: true} : {}),
+      });
+      printCatalogEntries(res.entries ?? [], res.message, asJson, redact);
+      return;
+    }
+    if (command === 'doctor') {
+      if (positionals.length > 2) invalid();
+      const targetId = positionals[1]?.trim() || undefined;
+      const res = await manager.manageAsync({type: 'doctor', ...(targetId ? {id: targetId} : {})});
+      printDoctorReports(res.doctor ?? [], asJson, redact);
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    if (command === 'import') {
+      if (positionals.length > 1) invalid();
+      const scan = await manager.manageAsync({type: 'import-scan'});
+      const sources = (scan.importSources ?? []).filter(src => !values.from || src.id === values.from);
+      const candidates = sources.flatMap(src => src.candidates.filter(c => (values.all ? true : !c.alreadyInstalled)));
+      if (candidates.length === 0) {
+        if (asJson) writeJson({ok: true, imported: 0, importSources: sources}, redact);
+        else process.stdout.write('No new plugins discovered in Claude Code, Codex, Cursor, or Gemini.\n');
+        return;
+      }
+      if (!values.yes) {
+        if (!process.stdin.isTTY || !process.stdout.isTTY) {
+          invalid('Importing plugins non-interactively requires --yes after reviewing sources.');
+        }
+        process.stdout.write(`Found ${candidates.length} plugin(s) to import:\n`);
+        for (const item of candidates) {
+          const execNote = item.hasExecutables ? ' [requires SHA-256 trust]' : '';
+          process.stdout.write(`  - [${redact(item.origin)}] ${redact(item.name)}${execNote}\n`);
+        }
+        const answer = await ask(`Import ${candidates.length} plugin(s)? [y/N]`);
+        if (answer.trim().toLowerCase() !== 'y') {
+          process.stdout.write('Cancelled.\n');
+          return;
+        }
+      }
+      const results: Array<{id: string; ok: boolean; message: string}> = [];
+      for (const item of candidates) {
+        try {
+          const res = await manager.manageAsync({
+            type: 'import',
+            sourcePath: item.sourcePath,
+            expectedId: item.id,
+            ...(item.marketplace ? {marketplace: item.marketplace} : {}),
+          });
+          results.push({id: item.id, ok: res.ok, message: res.message});
+        } catch (error) {
+          results.push({
+            id: item.id,
+            ok: false,
+            message: error instanceof Error ? error.message : 'Import failed.',
+          });
+        }
+      }
+      if (asJson) {
+        writeJson({ok: results.every(r => r.ok), results, snapshot: manager.snapshot()}, redact);
+      } else {
+        for (const item of results) {
+          process.stdout.write(`${item.ok ? '✔' : '✖'} ${redact(item.id)}: ${redact(item.message)}\n`);
+        }
+      }
+      if (results.some(r => !r.ok)) process.exitCode = 1;
       return;
     }
     if (command === 'reload') {
@@ -244,6 +396,30 @@ export async function pluginCli(argv: string[], stateDirectory?: string): Promis
     const target = positionals[1];
     if (!target || positionals.length !== 2) invalid();
 
+    if (command === 'info' || command === 'get') {
+      const plugin = manager.snapshot().plugins.find(p => p.id === target);
+      if (!plugin) {
+        const err = new FutrynError('NOT_FOUND');
+        err.message = `Plugin "${target}" is not installed.`;
+        throw err;
+      }
+      if (asJson) writeJson(plugin, redact);
+      else process.stdout.write(`${formatPluginLine(plugin, redact)}\n`);
+      return;
+    }
+    if (command === 'rollback') {
+      const res = await manager.manageAsync({type: 'rollback', id: target});
+      if (asJson) writeJson(res, redact);
+      else {
+        process.stdout.write(`${redact(res.message)}\n`);
+        if (res.plugin && (res.plugin.trustState === 'untrusted' || res.plugin.trustState === 'trust-changed')) {
+          process.stdout.write(
+            `Run \`cosmew plugin trust ${redact(res.plugin.id)} --hash ${redact(res.plugin.contentHash)}\` to approve.\n`,
+          );
+        }
+      }
+      return;
+    }
     if (command === 'install' || command === 'add') {
       const res = await manager.manageAsync({
         type: 'install',
@@ -298,27 +474,22 @@ export async function pluginCli(argv: string[], stateDirectory?: string): Promis
       if (asJson) writeJson(res, redact);
       else {
         process.stdout.write(`${redact(res.message)}\n`);
-        for (const grant of res.plugin?.grants ?? []) {
-          process.stdout.write(`  approved [${redact(grant.kind)}]: ${redact(grant.summary)}\n`);
+        if (res.plugin?.counts.mcpServers) {
+          process.stdout.write(
+            'Note: MCP servers declared by this plugin are now eligible for connection in the next session or after `/reload-plugins`.\n',
+          );
         }
       }
       return;
     }
-
     invalid(`Unknown plugin subcommand "${command}".`);
   } catch (error) {
-    if (error instanceof Error) {
-      const sanitized = redact(error.message);
-      if (sanitized !== error.message) {
-        try {
-          error.message = sanitized;
-        } catch {
-          const wrapped = new FutrynError(error instanceof FutrynError ? error.code : 'INVALID_INPUT');
-          wrapped.message = sanitized;
-          throw wrapped;
-        }
-      }
+    if (error instanceof FutrynError) {
+      error.message = redact(error.message);
+      throw error;
     }
-    throw error;
+    const err = new FutrynError('INVALID_INPUT');
+    err.message = redact(error instanceof Error ? error.message : 'Plugin command failed.');
+    throw err;
   }
 }

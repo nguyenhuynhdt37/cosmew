@@ -1,56 +1,102 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, onCleanup, Show} from 'solid-js';
-import {usePaste, type JSX} from '@opentui/solid';
+import {createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch} from 'solid-js';
+import type {JSX} from '@opentui/solid';
 import type {
   McpCatalogItem,
   McpCatalogRecipe,
   McpImportCandidate,
   McpManagedServer,
-  McpManagementAction,
   McpManagerSnapshot,
 } from '@cosmew/sdk';
 import {readClipboardText} from '../../../clipboard';
 import {describeMcpProblem} from '../../../core/features/mcp-manager/diagnose';
-import {useInputEnabled} from '../../contexts/input-scope';
-import {createKeybindings, useKeymap} from '../../contexts/keymap';
+import {useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
-import {useTheme} from '../../contexts/theme';
+import {useTerminalSize} from '../../contexts/terminal-size';
 import {
-  backspaceUnicode,
-  Box,
-  ClickableFooterBar,
-  Panel,
-  useDialogFullScreen,
-  useDialogRows,
-  useFilterableList,
-  type FooterActionItem,
+  createDialogStack,
+  OpenDialogConfirm,
+  OpenDialogSelect,
+  OpenDialogTabs,
+  type OpenDialogSelectKeybind,
+  type OpenDialogStatusNotice,
 } from '../../ui';
-import {sanitizePastedEntry, useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
+import {useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 import {AuthWizard} from './auth-wizard';
+import {
+  buildBrowseOptions,
+  McpCatalogInstallView,
+  McpCatalogRecipesView,
+  type BrowseOptionValue,
+} from './catalog-views';
+import {formatMcpOverviewSummary} from './components';
 import {useMcpImportSources} from './discovery';
 import {EnvEditor} from './env-editor';
-import {ImportSetup} from './import';
-import {buildMcpDialogChoices, McpManagerBody, useMcpManagerActions, type InstallPrompt} from './manager-views';
-import {MCP_STUDIO_TABS, type McpStudioTab} from './mcp-studio-tabs';
-import {PasteSetup} from './paste';
-import {CandidateReview} from './review';
+import {shortPath} from './import';
 import {
-  buildSelectedServerChoices,
-  fixMcpProblem,
-  McpConfirmationDialog,
-  type McpChoice,
-  type McpServerActionContext,
+  buildAddMethodOptions,
+  buildImportOptions,
+  buildInstalledOptions,
+  importNewCountFromSources,
+  useMcpManagerActions,
+  type AddMethodOptionValue,
+  type ImportOptionValue,
+  type InstalledOptionValue,
+} from './manager-views';
+import {buildMcpOpenTabs, type McpOpenTab, type McpStudioTab} from './mcp-studio-tabs';
+import {PasteSetup} from './paste';
+import {
+  catalogInstalledServer,
+  looksLikeMcpSnippet,
+  mcpServerSelectLabel,
+  mcpServerSpaceLabel,
+  serverStatus,
+  suggestedServerName,
+} from './presentation';
+import {CandidateReview, type ReviewGroup} from './review';
+import {
+  McpProblemsView,
+  McpServerActionsView,
+  McpServerErrorView,
+  McpServerToolsView,
+  type McpConfirmRequest,
 } from './server-detail';
 import {
-  appendMcpFormText,
+  buildEditServerForm,
   buildManualServerForm,
-  handleMcpFormKey,
+  OpenMcpFormDialog,
   submitMcpFormStep,
   type McpForm,
+  type McpFormCallbacks,
 } from './server-form';
 import {DiscardForm} from './setup-ui';
 
-const mcpPasteDecoder = new TextDecoder();
+type McpStep =
+  | {kind: 'root'}
+  | {kind: 'server-actions'; serverName: string}
+  | {kind: 'server-error'; serverName: string}
+  | {kind: 'server-tools'; serverName: string}
+  | {kind: 'server-env'; serverName: string; initialKey?: string}
+  | {kind: 'server-auth'; serverName: string; autoTriggered?: boolean}
+  | {kind: 'server-form'; form: McpForm}
+  | {kind: 'add-method'}
+  | {kind: 'paste'; initialSnippet?: string; autoParse?: boolean}
+  | {kind: 'review'; mode: 'paste' | 'import'; groups: ReviewGroup[]; problems?: string[]}
+  | {kind: 'catalog-recipes'; catalog: McpCatalogItem}
+  | {
+      kind: 'catalog-install';
+      catalog: McpCatalogItem;
+      recipe: Exclude<McpCatalogRecipe, {kind: 'manual'}>;
+      name: string;
+    }
+  | {kind: 'problems'}
+  | {kind: 'confirm'; request: McpConfirmRequest; returnForm?: McpForm};
+
+function initialRootTab(initialTab?: McpStudioTab): McpOpenTab {
+  if (initialTab === 'Browse') return 'Browse';
+  if (initialTab === 'Import') return 'Import';
+  return 'Installed';
+}
 
 /** Presentation only: all operations use the injected SDK manager, never a process launcher. */
 export function McpManagerDialog(
@@ -62,91 +108,103 @@ export function McpManagerDialog(
     onClose?: () => void;
     onSubflowChange?: (locked: boolean) => void;
     onFullscreenChange?: (fullscreen: boolean) => void;
+    readClipboard?: () => Promise<string | undefined>;
   },
 ) {
-  const theme = useTheme();
   const router = useOverlay();
+  const terminal = useTerminalSize();
   const task = useDialogTask();
   const size = useDialogSize(props);
-  const availableRows = useDialogRows();
-  const fullScreen = useDialogFullScreen();
 
   const [snapshot, setSnapshot] = createSignal<McpManagerSnapshot>();
   const [loadError, setLoadError] = createSignal(false);
-  const [tab, setTab] = createSignal<McpStudioTab>(props.initialTab ?? (props.initialAdd ? 'Add' : 'Installed'));
+  const [rootTab, setRootTab] = createSignal<McpOpenTab>(initialRootTab(props.initialTab));
+  const [installedQuery, setInstalledQuery] = createSignal('');
+  const [browseQuery, setBrowseQuery] = createSignal('');
+  const [importQuery, setImportQuery] = createSignal('');
   const [entries, setEntries] = createSignal<McpCatalogItem[]>([]);
   const [nextCursor, setNextCursor] = createSignal<string>();
   const [lastQuery, setLastQuery] = createSignal('');
-  const [browseQuery, setBrowseQuery] = createSignal('');
-  const [browseSearching, setBrowseSearching] = createSignal(false);
   const [recommendedLoaded, setRecommendedLoaded] = createSignal(false);
-
-  const [selected, setSelected] = createSignal<McpManagedServer>();
-  const [detailFocused, setDetailFocused] = createSignal(false);
-  const [actionCursor, setActionCursor] = createSignal(0);
-
-  const [catalog, setCatalog] = createSignal<McpCatalogItem>();
-  const [installPrompt, setInstallPrompt] = createSignal<InstallPrompt>();
-  const [toolsView, setToolsView] = createSignal(false);
-  const [adding, setAdding] = createSignal(false);
-  const [flow, setFlow] = createSignal<'paste' | 'import' | 'values' | 'auth' | undefined>();
-  const [pastePreset, setPastePreset] = createSignal<{snippet: string; autoParse: boolean}>({
-    snippet: '',
-    autoParse: false,
-  });
-  const [pasteDraftText, setPasteDraftText] = createSignal('');
-  const [pasteReviewState, setPasteReviewState] = createSignal<
-    {candidates: McpImportCandidate[]; problems: string[]} | undefined
-  >();
-  const [pasteDiscardOpen, setPasteDiscardOpen] = createSignal(false);
-  const pasteInReview = () => Boolean(pasteReviewState());
-  const pasteHasDraft = () => Boolean(pasteDraftText());
-  const [initialKey, setInitialKey] = createSignal<string>();
-  const [authServer, setAuthServer] = createSignal<McpManagedServer>();
-  const [authAutoTriggered, setAuthAutoTriggered] = createSignal(false);
   const [justAdded, setJustAdded] = createSignal<string[]>([]);
-  const {sources, rescan} = useMcpImportSources(() => snapshot()?.servers);
-  const [problemsView, setProblemsView] = createSignal(false);
-  const [form, setForm] = createSignal<McpForm>();
-  const [discardForm, setDiscardForm] = createSignal(false);
-  let formBeforeConfirm: McpForm | undefined;
-  const [confirmation, setConfirmation] = createSignal<{action: McpManagementAction; summary: string}>();
+  const [pasteDraftText, setPasteDraftText] = createSignal('');
+  const [discardFormOpen, setDiscardFormOpen] = createSignal(false);
+  const [returnServerName, setReturnServerName] = createSignal<string>();
   const [message, setMessage] = createSignal('');
   const [noticeTone, setNoticeTone] = createSignal<'info' | 'success' | 'error'>('info');
 
+  const stack = createDialogStack<McpStep>({kind: 'root'});
+  if (props.initialAdd || props.initialTab === 'Add') {
+    stack.push({kind: 'paste'});
+  }
+
+  const {sources, rescan} = useMcpImportSources(() => snapshot()?.servers);
+  const servers = () => snapshot()?.servers ?? [];
+  const serverByName = (name: string) => servers().find(item => item.name === name);
+  const existingNames = () => servers().map(server => server.name);
+  const importNewCount = createMemo(() => importNewCountFromSources(sources()));
+  const compactHeight = () => (terminal().rows ?? 24) <= 16;
+
+  const closeDialog = () => (props.onClose ?? router.close)();
+
   const acceptSnapshot = (latest: McpManagerSnapshot) => {
     setSnapshot(latest);
-    setSelected(current => latest.servers.find(server => server.name === current?.name));
-    setAuthServer(current => (current ? latest.servers.find(server => server.name === current.name) : undefined));
   };
 
-  const openValues = (key?: string) => {
-    setInitialKey(key);
-    setFlow('values');
+  const openPaste = (snippet = '', autoParse = false) => {
+    setMessage('');
+    setPasteDraftText(snippet);
+    stack.push({kind: 'paste', initialSnippet: snippet, autoParse});
   };
 
-  const openAuth = (server: McpManagedServer, autoTriggered = false) => {
-    setSelected(server);
-    setAuthServer(server);
-    setAuthAutoTriggered(autoTriggered);
-    setFlow('auth');
+  const openImportReview = (sourceFilterId?: string) => {
+    const visible = sources().filter(
+      src => (!sourceFilterId || src.id === sourceFilterId) && (src.candidates.length > 0 || src.problems.length > 0),
+    );
+    const targetSources = visible.length > 0 ? visible : sources();
+    stack.push({
+      kind: 'review',
+      mode: 'import',
+      groups: targetSources.map(source => ({
+        label: `${source.label} · ${shortPath(source.path)}`,
+        items: source.candidates.map(candidate => ({candidate, alreadyConfigured: candidate.alreadyConfigured})),
+        problems: source.problems,
+      })),
+    });
   };
 
-  const handlePostConnect = (server: McpManagedServer | undefined, fallbackMsg?: string) => {
-    setTab('Installed');
-    setAdding(false);
-    setCatalog(undefined);
-    setInstallPrompt(undefined);
-    setFlow(undefined);
-    if (!server) return;
-    setSelected(server);
-    setDetailFocused(splitColumns());
-    setActionCursor(0);
+  const openAuthFor = (serverName: string, autoTriggered = false, replace = false) => {
+    setMessage('');
+    setReturnServerName(serverName);
+    const nextStep: McpStep = {kind: 'server-auth', serverName, autoTriggered};
+    if (replace) stack.replace(nextStep);
+    else stack.push(nextStep);
+  };
 
+  const openEnvFor = (serverName: string, initialKey?: string) => {
+    setMessage('');
+    setReturnServerName(serverName);
+    stack.push({kind: 'server-env', serverName, initialKey});
+  };
+
+  const handlePostConnect = (
+    server: McpManagedServer | undefined,
+    opts?: {fromRoot?: boolean; fallbackMsg?: string},
+  ) => {
+    if (!server) {
+      stack.reset({kind: 'root'});
+      setRootTab('Installed');
+      return;
+    }
+    setReturnServerName(server.name);
     const problem = describeMcpProblem(server);
     if (problem?.fixAction === 'values') {
       const missingKey = /^Missing value for (.+)$/i.exec(server.diagnostic ?? '')?.[1];
-      openValues(missingKey);
+      if (!opts?.fromRoot) {
+        stack.reset({kind: 'root'});
+        setRootTab('Installed');
+      }
+      openEnvFor(server.name, missingKey);
       return;
     }
     if (
@@ -155,15 +213,24 @@ export function McpManagerDialog(
         ['needs-login', 'expired'].includes(server.auth.state) ||
         problem?.fixAction === 'sign-in')
     ) {
-      openAuth(server, true);
+      if (!opts?.fromRoot) {
+        stack.reset({kind: 'root'});
+        setRootTab('Installed');
+      }
+      openAuthFor(server.name, !opts?.fromRoot);
       return;
+    }
+
+    if (!opts?.fromRoot) {
+      stack.reset({kind: 'root'});
+      setRootTab('Installed');
     }
     if (server.connection === 'connected') {
       setNoticeTone('success');
       setMessage(`✔ ${server.name} is connected (${server.toolCount} tools ready).`);
-    } else if (fallbackMsg) {
+    } else if (opts?.fallbackMsg) {
       setNoticeTone('info');
-      setMessage(fallbackMsg);
+      setMessage(opts.fallbackMsg);
     }
   };
 
@@ -171,21 +238,17 @@ export function McpManagerDialog(
     taskRun: task.run,
     acceptSnapshot,
     setSnapshot,
-    setSelected,
     setLoadError,
     setEntries,
     setNextCursor,
-    setCatalog,
     setLastQuery,
-    setAdding,
-    setToolsView,
-    setQuery: value => list.setQuery(value),
-    setFiltering: value => list.setFiltering(value),
-    setCursor: index => list.setIndex(index),
     setMessage,
     setNoticeTone,
     onActionSettled: (action, latest, server) => {
       if (action.type === 'recommended') setRecommendedLoaded(true);
+
+      const currentStep = stack.current();
+
       if (action.type === 'add' || action.type === 'install') {
         const added = latest.servers.find(item => item.name === action.name);
         if (added) {
@@ -193,63 +256,89 @@ export function McpManagerDialog(
             setJustAdded(prev => (prev.includes(added.name) ? prev : [...prev, added.name]));
           }
           const connectAttempted = action.type === 'install' || action.config.enabled !== false;
-          if (connectAttempted) handlePostConnect(added);
-          else {
-            setTab('Installed');
-            setSelected(added);
-            setDetailFocused(splitColumns());
-            setInstallPrompt(undefined);
-            setCatalog(undefined);
+          if (connectAttempted) {
+            handlePostConnect(added);
+          } else {
+            stack.reset({kind: 'root'});
+            setRootTab('Installed');
+            setReturnServerName(added.name);
+            setNoticeTone('info');
+            setMessage(`Saved ${added.name}. Press Space to connect or Enter for actions.`);
           }
         } else {
-          setTab('Installed');
-          setInstallPrompt(undefined);
-          setCatalog(undefined);
+          stack.reset({kind: 'root'});
+          setRootTab('Installed');
         }
-      } else if ((action.type === 'enable' || action.type === 'reconnect') && server) {
+        return;
+      }
+
+      if (action.type === 'remove') {
+        stack.reset({kind: 'root'});
+        setRootTab('Installed');
+        return;
+      }
+
+      if (action.type === 'edit' || action.type === 'credentials') {
+        if (currentStep.kind === 'confirm') {
+          stack.pop();
+        }
+        return;
+      }
+
+      if ((action.type === 'enable' || action.type === 'reconnect') && server) {
         if (server.enabled) {
           setJustAdded(prev => prev.filter(name => name !== server.name));
         }
-        handlePostConnect(server);
+        if (currentStep.kind === 'server-error') {
+          const problem = describeMcpProblem(server);
+          if (server.connection === 'connected') {
+            stack.reset({kind: 'root'});
+            setRootTab('Installed');
+            setReturnServerName(server.name);
+            setNoticeTone('success');
+            setMessage(`✔ ${server.name} is connected (${server.toolCount} tools ready).`);
+          } else if (problem?.fixAction === 'values') {
+            const missingKey = /^Missing value for (.+)$/i.exec(server.diagnostic ?? '')?.[1];
+            openEnvFor(server.name, missingKey);
+          } else if (
+            server.transport === 'http' &&
+            (server.connection === 'needs-auth' ||
+              ['needs-login', 'expired'].includes(server.auth.state) ||
+              problem?.fixAction === 'sign-in')
+          ) {
+            openAuthFor(server.name, false, true);
+          }
+          return;
+        }
+        if (currentStep.kind === 'root') {
+          handlePostConnect(server, {fromRoot: true});
+          return;
+        }
+        if (currentStep.kind === 'server-actions') {
+          const problem = describeMcpProblem(server);
+          if (problem?.fixAction === 'values') {
+            const missingKey = /^Missing value for (.+)$/i.exec(server.diagnostic ?? '')?.[1];
+            openEnvFor(server.name, missingKey);
+          } else if (
+            server.transport === 'http' &&
+            (server.connection === 'needs-auth' ||
+              ['needs-login', 'expired'].includes(server.auth.state) ||
+              problem?.fixAction === 'sign-in')
+          ) {
+            openAuthFor(server.name, false);
+          } else if (server.connection === 'connected') {
+            setNoticeTone('success');
+            setMessage(`✔ ${server.name} is connected (${server.toolCount} tools ready).`);
+          }
+        }
       }
     },
   });
 
-  const existingNames = () => snapshot()?.servers.map(server => server.name) ?? [];
-  const matchesQuery = (q: string, ...values: (string | undefined)[]) =>
-    !q || values.some(value => value?.toLocaleLowerCase().includes(q));
-
-  const ask = (action: McpManagementAction, summary: string) => {
-    setConfirmation({action, summary});
-    list.setIndex(0);
-  };
-  const openForm = (
-    labels: string[],
-    finish: McpForm['finish'],
-    secret = false,
-    initial?: string[],
-    guidance?: Pick<McpForm, 'hints' | 'validate' | 'suggestName'>,
-  ) => {
+  const switchRootTab = (next: McpOpenTab) => {
+    if (task.busy()) return;
     setMessage('');
-    setNoticeTone('info');
-    setForm({labels, values: initial ?? labels.map(() => ''), initial, at: 0, finish, secret, ...guidance});
-    list.setIndex(0);
-  };
-
-  const switchTab = (next: McpStudioTab) => {
-    if (task.busy() || form() || confirmation() || installPrompt() || pasteInReview() || pasteHasDraft()) return;
-    setToolsView(false);
-    setProblemsView(false);
-    list.clearFilter();
-    setBrowseSearching(false);
-    setAdding(false);
-    setDetailFocused(false);
-    setSelected(undefined);
-    setCatalog(undefined);
-    setInstallPrompt(undefined);
-    setMessage('');
-    setTab(next);
-    list.setIndex(0);
+    setRootTab(next);
     if (next === 'Browse' && (!recommendedLoaded() || lastQuery())) {
       setBrowseQuery('');
       setRecommendedLoaded(true);
@@ -261,818 +350,347 @@ export function McpManagerDialog(
   };
 
   createEffect(() => {
-    if (tab() === 'Browse' && snapshot() && !recommendedLoaded() && !task.busy() && !lastQuery()) {
+    if (
+      stack.current().kind === 'root' &&
+      rootTab() === 'Browse' &&
+      snapshot() &&
+      !recommendedLoaded() &&
+      !task.busy() &&
+      !lastQuery()
+    ) {
       setRecommendedLoaded(true);
       actions.run({type: 'recommended'});
     }
   });
 
-  const formCallbacks = {openForm, ask, existingNames, setMessage, setNoticeTone};
-  const actionContext: McpServerActionContext = {
-    run: actions.run,
-    ask,
-    openForm,
-    openValues,
-    openAuth: server => openAuth(server, false),
-    existingNames,
-    setToolsView,
-    clearFilter: () => list.clearFilter(),
-    setCursor: index => list.setIndex(index),
-    setMessage,
-    setNoticeTone,
-    justAdded,
-  };
-
-  const splitColumns = () =>
-    tab() === 'Installed' &&
-    !toolsView() &&
-    !problemsView() &&
-    !form() &&
-    !confirmation() &&
-    !adding() &&
-    (snapshot()?.servers.length ?? 0) > 0 &&
-    size.width >= 84;
-
-  const canFilter = () =>
-    (tab() === 'Installed' || toolsView()) &&
-    !adding() &&
-    !problemsView() &&
-    !form() &&
-    !confirmation() &&
-    !installPrompt() &&
-    !detailFocused() &&
-    (!selected() || toolsView() || splitColumns());
-
-  const filterServers = (rawQuery: string) => {
-    const q = rawQuery.trim().toLocaleLowerCase();
-    return (snapshot()?.servers ?? []).filter(server =>
-      matchesQuery(q, server.name, server.endpoint, server.transport, server.source),
-    );
-  };
-  const filterTools = (rawQuery: string) => {
-    const q = rawQuery.trim().toLocaleLowerCase();
-    return (selected()?.tools ?? []).filter(tool => matchesQuery(q, tool.name, tool.description));
-  };
-
-  const serverForChoice = (choice: McpChoice | undefined) =>
-    selected() ?? snapshot()?.servers.find(server => choice?.id === `server:${server.name}`);
-
-  const roomForChoice = (choice: McpChoice | undefined) => {
-    const narrow = size.width < 64;
-    const rowsBudget = availableRows() ?? 24;
-    const short = rowsBudget <= 16;
-    const embeddedDelta = props.embedded ? 1 : 0;
-    const focusedProblem = (() => {
-      const server = serverForChoice(choice);
-      return !!server && !!describeMcpProblem(server);
-    })();
-    if (fullScreen() && !props.embedded && rowsBudget >= 20) {
-      const topLevel =
-        !toolsView() &&
-        !problemsView() &&
-        !form() &&
-        !confirmation() &&
-        !installPrompt() &&
-        !adding() &&
-        !catalog() &&
-        !pasteInReview() &&
-        (!selected() || splitColumns());
-      const headerAndFooter = 4;
-      const tabsRows = topLevel ? (size.width >= 56 ? 2 : 1) : 0;
-      const contentChrome =
-        tab() === 'Browse' && topLevel
-          ? 3
-          : tab() === 'Installed' && topLevel
-            ? 4 + ((snapshot()?.problems.length ?? 0) > 0 ? 1 : 0) + (!splitColumns() && focusedProblem ? 4 : 0)
-            : !splitColumns() && selected()
-              ? 6
-              : 2;
-      const statusRows = (message() || actions.progress() ? 1 : 0) + 1;
-      const chromeRows = headerAndFooter + tabsRows + contentChrome + statusRows;
-      const dynamicLimit = Math.max(8, Math.min(28, rowsBudget - chromeRows));
-      return Math.max(1, Math.min(size.visibleRows, dynamicLimit));
+  // Auto-pop server-scoped views if the server disappears from snapshot (e.g. removed externally).
+  createEffect(() => {
+    const step = stack.current();
+    if (
+      (step.kind === 'server-actions' ||
+        step.kind === 'server-error' ||
+        step.kind === 'server-tools' ||
+        step.kind === 'server-env' ||
+        step.kind === 'server-auth') &&
+      snapshot() &&
+      !serverByName(step.serverName)
+    ) {
+      stack.reset({kind: 'root'});
     }
-    if (rowsBudget >= 20) {
-      const chromeRows = narrow ? (selected() || focusedProblem ? 10 : 8) : 11;
-      const expanded = Math.max(8, rowsBudget - chromeRows - (props.embedded ? 2 : 0));
-      return Math.max(1, Math.min(size.visibleRows, expanded));
-    }
-    const limit = narrow
-      ? Math.max(1, (selected() || focusedProblem ? 3 : 6) - embeddedDelta)
-      : short
-        ? 4
-        : selected()
-          ? 7
-          : 10;
-    return Math.max(1, Math.min(size.visibleRows, limit));
-  };
-
-  const list = useFilterableList<McpChoice>({
-    items: rawQuery =>
-      buildMcpDialogChoices({
-        tab: tab(),
-        width: size.width,
-        splitColumns: splitColumns(),
-        rawQuery,
-        problemsView: problemsView(),
-        snapshot: snapshot(),
-        loadError: loadError(),
-        toolsView: toolsView(),
-        selected: selected(),
-        adding: adding(),
-        confirmation: confirmation(),
-        installPrompt: installPrompt(),
-        catalog: catalog(),
-        entries: entries(),
-        lastQuery: lastQuery(),
-        nextCursor: nextCursor(),
-        sources: sources(),
-        justAdded: justAdded(),
-        filterServers,
-        filterTools,
-        actionContext,
-        formCallbacks,
-        onCancelConfirmation: () => {
-          setConfirmation(undefined);
-          setForm(formBeforeConfirm);
-          formBeforeConfirm = undefined;
-          list.setIndex(0);
-        },
-        onConfirmAction: action => {
-          formBeforeConfirm = undefined;
-          setConfirmation(undefined);
-          list.setIndex(0);
-          actions.run(action);
-        },
-        onCancelInstallPrompt: () => {
-          setInstallPrompt(undefined);
-          list.setIndex(0);
-        },
-        onUpdateInstallPromptName: name => {
-          setInstallPrompt(current => (current ? {...current, name} : undefined));
-          list.setIndex(0);
-        },
-        onRunCatalogAction: action => {
-          setInstallPrompt(undefined);
-          actions.run(action);
-        },
-        onChooseRecipe: (item: McpCatalogItem, recipe: McpCatalogRecipe, name: string) => {
-          setInstallPrompt({catalog: item, recipe, name});
-          list.setIndex(0);
-        },
-        onOpenInstalled: server => {
-          setTab('Installed');
-          setSelected(server);
-          setDetailFocused(splitColumns());
-          setActionCursor(0);
-          const idx = snapshot()?.servers.findIndex(s => s.name === server.name) ?? 0;
-          if (idx >= 0) list.setIndex(idx + (snapshot()?.problems.length ? 1 : 0));
-        },
-        onOpenSnippet: snippet => {
-          setPastePreset({snippet, autoParse: Boolean(snippet)});
-          setFlow('paste');
-        },
-        onResetPopular: () => {
-          setBrowseQuery('');
-          setBrowseSearching(false);
-          actions.run({type: 'recommended'});
-        },
-        onSetNoticeTone: setNoticeTone,
-        onSetMessage: setMessage,
-        onSetFlow: nextFlow => {
-          if (nextFlow === 'paste') setPastePreset({snippet: '', autoParse: false});
-          setFlow(nextFlow);
-        },
-        onRescanImport: rescan,
-        onSelectServer: server => {
-          setSelected(server);
-          setActionCursor(0);
-          if (splitColumns()) {
-            setDetailFocused(true);
-          } else {
-            list.clearFilter();
-            setMessage('');
-          }
-        },
-        onStartAdding: () => {
-          setAdding(true);
-          list.setIndex(0);
-          setMessage('');
-        },
-        onSwitchTab: switchTab,
-        onRefresh: actions.refresh,
-        onOpenProblems: () => {
-          setProblemsView(true);
-          list.clearFilter();
-          setMessage('');
-        },
-        onSetCatalog: setCatalog,
-        onSetCursor: index => list.setIndex(index),
-      }),
-    pageSize: roomForChoice,
   });
 
-  const filteredServers = createMemo(() => filterServers(list.query()));
-  const filteredTools = createMemo(() => filterTools(list.query()));
-  const focusedServer = () => serverForChoice(list.selected());
+  const activeQuery = () =>
+    rootTab() === 'Installed' ? installedQuery() : rootTab() === 'Browse' ? browseQuery() : importQuery();
+
+  createEffect(() => {
+    const inSubstep = stack.depth() > 1 || discardFormOpen();
+    const locked = inSubstep || rootTab() !== 'Installed' || activeQuery().length > 0;
+    props.onSubflowChange?.(locked);
+    props.onFullscreenChange?.(inSubstep);
+  });
+
+  const isSelfManagedTaskStep = () => {
+    const kind = stack.current().kind;
+    return kind === 'server-env' || kind === 'server-auth' || kind === 'paste' || kind === 'review';
+  };
+
   const isFallback = () => Boolean(snapshot() && !snapshot()!.supported && props.fallback);
-  const activeDetailServer = () => (splitColumns() ? (selected() ?? focusedServer()) : selected());
-  const detailChoices = createMemo(() =>
-    activeDetailServer() ? buildSelectedServerChoices(activeDetailServer()!, actionContext) : [],
-  );
-
-  const invokeDetailAction = (server: McpManagedServer, index: number, choice: McpChoice) => {
-    setSelected(server);
-    setActionCursor(index);
-    setDetailFocused(true);
-    choice.choose();
-  };
-
-  const importNewCount = createMemo(() =>
-    sources().reduce((sum, src) => sum + src.candidates.filter(c => !c.alreadyConfigured).length, 0),
-  );
-
-  const close = () => {
-    if (actions.cancelInFlight()) return;
-    if (browseSearching()) {
-      setBrowseSearching(false);
-      if (browseQuery()) {
-        setBrowseQuery('');
-        if (lastQuery()) actions.run({type: 'recommended'});
-      }
-      return;
-    }
-    if (list.filtering() || list.query()) {
-      list.clearFilter();
-      return;
-    }
-    if (problemsView()) {
-      setProblemsView(false);
-      list.setIndex(0);
-      setMessage('');
-      return;
-    }
-    const currentForm = form();
-    if (currentForm) {
-      if (currentForm.at > 0) setForm({...currentForm, at: currentForm.at - 1});
-      else if (currentForm.values.some((value, at) => value !== (currentForm.initial?.[at] ?? ''))) {
-        setDiscardForm(true);
-        list.setIndex(0);
-      } else setForm(undefined);
-      return;
-    }
-    if (confirmation()) {
-      setConfirmation(undefined);
-      setForm(formBeforeConfirm);
-      formBeforeConfirm = undefined;
-      list.setIndex(0);
-      return;
-    }
-    if (installPrompt()) {
-      setInstallPrompt(undefined);
-      list.setIndex(0);
-      return;
-    }
-    if (toolsView()) {
-      setToolsView(false);
-      list.setIndex(0);
-      setMessage('');
-      return;
-    }
-    if (detailFocused()) {
-      setDetailFocused(false);
-      setSelected(undefined);
-      return;
-    }
-    if (adding()) {
-      setAdding(false);
-      list.setIndex(0);
-      setMessage('');
-      return;
-    }
-    if (selected() || catalog()) {
-      setSelected(undefined);
-      setCatalog(undefined);
-      list.setIndex(0);
-      return;
-    }
-    if (tab() === 'Browse' && lastQuery()) {
-      setBrowseQuery('');
-      actions.run({type: 'recommended'});
-      return;
-    }
-    if (tab() !== 'Installed') {
-      switchTab('Installed');
-      return;
-    }
-    (props.onClose ?? router.close)();
-  };
-
-  const detailActionsActive = () => splitColumns() && detailFocused() && !installPrompt();
-
-  const dialogActive = () => !isFallback() && !flow() && !discardForm() && !pasteReviewState() && !pasteDiscardOpen();
 
   useKeymap(
     {
-      previous: () => {
-        if (task.busy() || form() || browseSearching() || (tab() === 'Add' && isTopLevel())) return;
-        if (detailActionsActive()) {
-          setActionCursor(idx => Math.max(0, idx - 1));
-          return;
-        }
-        list.move(-1);
-      },
-      next: () => {
-        if (task.busy() || form() || browseSearching() || (tab() === 'Add' && isTopLevel())) return;
-        if (detailActionsActive()) {
-          setActionCursor(idx => Math.min(Math.max(0, detailChoices().length - 1), idx + 1));
-          return;
-        }
-        list.move(1);
-      },
-      close,
-      submit: () => {
-        if (task.busy()) return;
-        if (browseSearching()) {
-          setBrowseSearching(false);
-          const q = browseQuery().trim();
-          if (q) actions.run({type: 'search', query: q});
-          else actions.run({type: 'recommended'});
-          return;
-        }
-        if (list.filtering()) {
-          list.setFiltering(false);
-          return;
-        }
-        const currentForm = form();
-        if (currentForm) {
-          submitMcpFormStep(currentForm, {
-            existingNames,
-            setForm,
-            setNoticeTone,
-            setMessage,
-            hasConfirmation: () => Boolean(confirmation()),
-            onConfirmedForm: submitted => {
-              formBeforeConfirm = submitted;
-            },
-          });
-          return;
-        }
-        if (detailActionsActive()) {
-          detailChoices()[actionCursor()]?.choose();
-          return;
-        }
-        if (tab() === 'Add' && isTopLevel()) return;
-        list.selected()?.choose();
+      close: () => {
+        actions.cancelInFlight();
       },
     },
-    {isActive: () => dialogActive() && !(tab() === 'Add' && isTopLevel())},
+    {isActive: () => !isFallback() && task.busy() && !isSelfManagedTaskStep()},
   );
 
   let mounted = true;
+  let readingQuickClipboard = false;
   onCleanup(() => {
     mounted = false;
   });
-  const pasteEnabled = useInputEnabled(() => dialogActive() && !task.busy());
-  usePaste(event => {
-    if (!pasteEnabled() || form() || (!list.filtering() && !browseSearching())) return;
-    if (event.defaultPrevented || event.propagationStopped) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const clean = sanitizePastedEntry(mcpPasteDecoder.decode(event.bytes), false);
-    if (!clean) return;
-    if (browseSearching()) setBrowseQuery(prev => (prev + clean).slice(0, 128));
-    else if (canFilter() && list.filtering()) list.appendQuery(clean);
+
+  const triggerQuickPaste = () => {
+    if (readingQuickClipboard || task.busy()) return;
+    readingQuickClipboard = true;
+    const reader = props.readClipboard ?? readClipboardText;
+    void Promise.resolve()
+      .then(() => reader())
+      .then(clip => {
+        if (!mounted) return;
+        const trimmed = clip?.trim() ?? '';
+        if (trimmed) openPaste(clip!.replace(/\r\n?/g, '\n'), true);
+        else openPaste('', false);
+      })
+      .catch(() => {
+        if (mounted) openPaste('', false);
+      })
+      .finally(() => {
+        readingQuickClipboard = false;
+      });
+  };
+
+  const openConfirm = (request: McpConfirmRequest, returnForm?: McpForm) => {
+    setMessage('');
+    stack.push({kind: 'confirm', request, returnForm});
+  };
+
+  const formCallbacks: McpFormCallbacks = {
+    openForm: (labels, finish, secret = false, initial, guidance) => {
+      setMessage('');
+      setNoticeTone('info');
+      const form: McpForm = {
+        labels,
+        values: initial ?? labels.map(() => ''),
+        initial,
+        at: 0,
+        finish,
+        secret,
+        ...guidance,
+      };
+      stack.push({kind: 'server-form', form});
+    },
+    ask: (action, summary, opts) => {
+      openConfirm({
+        title: opts?.title ?? 'Confirm change',
+        message: summary,
+        confirmLabel: opts?.confirmLabel ?? 'Confirm',
+        confirmTone: 'accent',
+        defaultFocus: 'confirm',
+        action,
+      });
+    },
+    existingNames,
+    setMessage,
+    setNoticeTone,
+  };
+
+  const chooseCatalogEntry = (entry: McpCatalogItem) => {
+    const existing = catalogInstalledServer(entry, servers());
+    if (existing) {
+      setRootTab('Installed');
+      setReturnServerName(existing.name);
+      stack.reset({kind: 'root'});
+      stack.push({kind: 'server-actions', serverName: existing.name});
+      return;
+    }
+    if (entry.recipes.length === 1) {
+      chooseCatalogRecipe(entry, entry.recipes[0]!);
+      return;
+    }
+    stack.push({kind: 'catalog-recipes', catalog: entry});
+  };
+
+  const chooseCatalogRecipe = (catalog: McpCatalogItem, recipe: McpCatalogRecipe) => {
+    if (recipe.kind === 'manual') {
+      openPaste(recipe.suggestedSnippet ?? '', Boolean(recipe.suggestedSnippet));
+      return;
+    }
+    const defaultName = suggestedServerName(catalog.id, existingNames());
+    stack.push({kind: 'catalog-install', catalog, recipe, name: defaultName});
+  };
+
+  const handleSpaceToggleServer = (serverName: string) => {
+    if (task.busy() || actions.pendingServers().has(serverName)) return;
+    const server = serverByName(serverName);
+    if (!server) return;
+    const kind = serverStatus(server).kind;
+    if (kind === 'connecting') return;
+    if (kind === 'auth') {
+      openAuthFor(server.name, false);
+      return;
+    }
+    if (kind === 'connected') {
+      actions.run({type: 'disable', name: server.name});
+      return;
+    }
+    if (kind === 'failed') {
+      actions.run({type: 'reconnect', name: server.name});
+      return;
+    }
+    // disabled or stopped
+    actions.run({type: server.enabled ? 'reconnect' : 'enable', name: server.name});
+  };
+
+  const handleEnterServer = (serverName: string) => {
+    const server = serverByName(serverName);
+    if (!server) return;
+    setMessage('');
+    setReturnServerName(server.name);
+    const kind = serverStatus(server).kind;
+    if (kind === 'auth') {
+      openAuthFor(server.name, false);
+      return;
+    }
+    if (kind === 'failed') {
+      stack.push({kind: 'server-error', serverName: server.name});
+      return;
+    }
+    stack.push({kind: 'server-actions', serverName: server.name});
+  };
+
+  const handleRawPasteOnRoot = (raw: string): boolean => {
+    if (!looksLikeMcpSnippet(raw)) return false;
+    openPaste(raw.replace(/\r\n?/g, '\n'), true);
+    return true;
+  };
+
+  const rootNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
+    const prog = actions.progress();
+    if (prog) return {text: prog, tone: 'info', busy: true};
+    if (message()) return {text: message(), tone: noticeTone()};
+    return undefined;
   });
 
-  const isTopLevel = () =>
-    !toolsView() &&
-    !problemsView() &&
-    !form() &&
-    !confirmation() &&
-    !installPrompt() &&
-    !adding() &&
-    !catalog() &&
-    !detailFocused() &&
-    (!selected() || splitColumns());
-
-  createKeybindings(
-    {},
-    {
-      isActive: dialogActive,
-      onKey: (text, key) => {
-        if (task.busy() || key.eventType === 'release' || key.escape || key.return) return;
-        if (form()) {
-          return handleMcpFormKey(text, key, setForm, setMessage, {
-            isActive: () => dialogActive() && !task.busy() && Boolean(form()),
-            isMounted: () => mounted,
-          });
-        }
-        if (browseSearching()) {
-          if (key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return;
-          if ((key.ctrl || key.super || key.meta) && text.toLowerCase() === 'v') {
-            void readClipboardText()
-              .then(clip => {
-                if (mounted && browseSearching() && clip) {
-                  setBrowseQuery(prev => (prev + sanitizePastedEntry(clip, false)).slice(0, 128));
-                }
-              })
-              .catch(() => undefined);
-            return true;
-          }
-          if (key.ctrl && text.toLowerCase() === 'u') {
-            setBrowseQuery('');
-            return true;
-          }
-          if (key.ctrl || key.meta || key.super) return;
-          if (key.backspace || key.delete) {
-            setBrowseQuery(prev => backspaceUnicode(prev));
-            return true;
-          }
-          if (text) {
-            setBrowseQuery(prev => (prev + safeTextFallback(text)).slice(0, 128));
-            return true;
-          }
-          return;
-        }
-        if ((key.ctrl || key.super || key.meta) && text.toLowerCase() === 'v' && list.filtering() && canFilter()) {
-          void readClipboardText()
-            .then(clipboard => {
-              if (
-                !mounted ||
-                !dialogActive() ||
-                task.busy() ||
-                form() ||
-                !list.filtering() ||
-                !canFilter() ||
-                !clipboard
-              )
-                return;
-              const clean = sanitizePastedEntry(clipboard, false);
-              if (clean) list.appendQuery(clean);
-            })
-            .catch(() => undefined);
-          return true;
-        }
-        if (key.ctrl || key.meta || key.super) return;
-        if (!confirmation() && !installPrompt()) {
-          if (list.filtering() && canFilter()) {
-            if (key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return;
-            return list.handleFilterKey(text, key);
-          }
-          if (tab() === 'Add' && isTopLevel()) {
-            return;
-          }
-          if (splitColumns() && !detailFocused() && key.rightArrow && focusedServer()) {
-            setSelected(focusedServer());
-            setActionCursor(0);
-            setDetailFocused(true);
-            return true;
-          }
-          if (splitColumns() && detailFocused() && !installPrompt() && key.leftArrow) {
-            setDetailFocused(false);
-            setSelected(undefined);
-            return true;
-          }
-          if (text === '/' && canFilter()) {
-            list.setFiltering(true);
-            list.setIndex(0);
-            return true;
-          }
-          if (text === '/' && tab() === 'Browse' && isTopLevel()) {
-            setBrowseSearching(true);
-            return true;
-          }
-          if (text === 'f' && !detailFocused()) {
-            if (tab() === 'Import') rescan();
-            else if (tab() === 'Browse')
-              actions.run(lastQuery() ? {type: 'search', query: lastQuery()} : {type: 'recommended'});
-            else actions.refresh();
-            return true;
-          }
-          if (text === 'a' && tab() === 'Installed' && isTopLevel() && !detailFocused()) {
-            switchTab('Add');
-            return true;
-          }
-          const server = focusedServer();
-          const problem = server && !toolsView() && !adding() ? describeMcpProblem(server) : undefined;
-          const fix = problem?.fixAction;
-          if (
-            server &&
-            ((text === 'r' && fix === 'retry') ||
-              (text === 's' && fix === 'sign-in') ||
-              (text === 'e' && (fix === 'values' || fix === 'endpoint')))
-          ) {
-            setSelected(server);
-            list.setIndex(0);
-            fixMcpProblem(server, actionContext);
-            return true;
-          }
-          if (isTopLevel() && !list.filtering() && !list.query()) {
-            if (text === '1') return (void switchTab('Installed'), true);
-            if (text === '2') return (void switchTab('Browse'), true);
-            if (text === '3') return (void switchTab('Add'), true);
-            if (text === '4') return (void switchTab('Import'), true);
-          }
-        }
-      },
-    },
+  const openTabs = createMemo(() =>
+    buildMcpOpenTabs({
+      serverCount: servers().length,
+      importCount: importNewCount(),
+      browseCount: entries().length > 0 ? entries().length : undefined,
+    }),
   );
 
-  const canSwitchTabsByKey = () =>
-    dialogActive() &&
-    !task.busy() &&
-    !props.embedded &&
-    isTopLevel() &&
-    !list.filtering() &&
-    !list.query() &&
-    !browseSearching() &&
-    !pasteInReview() &&
-    !pasteHasDraft();
+  // When embedded at root Installed, render inner tabs via subheader so Tab yields to parent ExtensionsDialog (or stays locked while filtering).
+  const yieldTabToParent = () => Boolean(props.embedded && stack.depth() === 1 && rootTab() === 'Installed');
 
-  const rotateTab = (delta: 1 | -1) => {
-    const idx = MCP_STUDIO_TABS.indexOf(tab());
-    switchTab(MCP_STUDIO_TABS[(idx + delta + MCP_STUDIO_TABS.length) % MCP_STUDIO_TABS.length]!);
-  };
-
-  createKeybindings(
-    {
-      Tabs: {
-        'tabs:next': stroke => (stroke.key === 'right' ? false : void rotateTab(1)),
-        'tabs:previous': stroke => (stroke.key === 'left' ? false : void rotateTab(-1)),
-      },
-    },
-    {isActive: canSwitchTabsByKey},
+  const installedOptions = createMemo(() =>
+    buildInstalledOptions({
+      snapshot: snapshot(),
+      loadError: loadError(),
+      pendingServers: actions.pendingServers(),
+      justAdded: justAdded(),
+      recommendedEntries: entries(),
+      importSources: sources(),
+      compactHeight: compactHeight(),
+    }),
   );
 
-  function safeTextFallback(value: string): string {
-    return sanitizePastedEntry(value, false);
-  }
-
-  createEffect(() => {
-    props.onSubflowChange?.(
-      Boolean(
-        (selected() && !splitColumns()) ||
-        detailFocused() ||
-        catalog() ||
-        installPrompt() ||
-        adding() ||
-        problemsView() ||
-        form() ||
-        confirmation() ||
-        flow() ||
-        discardForm() ||
-        pasteInReview() ||
-        pasteHasDraft() ||
-        list.filtering() ||
-        list.query() ||
-        browseSearching() ||
-        tab() !== 'Installed',
-      ),
-    );
-    props.onFullscreenChange?.(Boolean(flow() || pasteInReview() || confirmation() || discardForm()));
-  });
-
-  const title = () =>
-    problemsView()
-      ? 'MCP configuration diagnostics'
-      : form()
-        ? adding()
-          ? 'Add MCP tool'
-          : 'MCP settings'
-        : confirmation()
-          ? 'Confirm change'
-          : installPrompt()
-            ? `Add ${installPrompt()!.catalog.name}`
-            : selected() && !splitColumns()
-              ? toolsView()
-                ? `${selected()!.name} · Tools`
-                : selected()!.name
-              : toolsView() && selected()
-                ? `${selected()!.name} · Tools`
-                : adding()
-                  ? 'Add MCP tool'
-                  : catalog()
-                    ? catalog()!.name
-                    : 'MCP Studio';
-
-  const enterAction = () => {
-    const id = list.selected()?.id;
-    if (id?.startsWith('server:')) return splitColumns() ? 'actions' : 'manage';
-    if (id === 'refresh') return 'retry';
-    return 'select';
-  };
-
-  const compactFooter = () => size.width < 64 || (availableRows() ?? 24) <= 16;
-
-  const isTopLevelTabView = () =>
-    !toolsView() &&
-    !problemsView() &&
-    !form() &&
-    !confirmation() &&
-    !installPrompt() &&
-    !adding() &&
-    !catalog() &&
-    !pasteInReview() &&
-    (!selected() || splitColumns());
-
-  const refreshCurrentTab = () => {
-    if (task.busy()) return;
-    if (tab() === 'Import') rescan();
-    else if (tab() === 'Browse')
-      actions.run(lastQuery() ? {type: 'search', query: lastQuery()} : {type: 'recommended'});
-    else actions.refresh();
-  };
-
-  const focusDetailActions = () => {
-    if (task.busy() || !splitColumns() || detailFocused() || !focusedServer()) return;
-    setSelected(focusedServer());
-    setActionCursor(0);
-    setDetailFocused(true);
-  };
-
-  const submitBrowseSearch = () => {
-    if (task.busy() || !browseSearching()) return;
-    setBrowseSearching(false);
-    const q = browseQuery().trim();
-    if (q) actions.run({type: 'search', query: q});
-    else actions.run({type: 'recommended'});
-  };
-
-  const submitActiveForm = () => {
-    const currentForm = form();
-    if (task.busy() || !currentForm) return;
-    submitMcpFormStep(currentForm, {
-      existingNames,
-      setForm,
-      setNoticeTone,
-      setMessage,
-      hasConfirmation: () => Boolean(confirmation()),
-      onConfirmedForm: submitted => {
-        formBeforeConfirm = submitted;
+  const installedKeybinds = createMemo<readonly OpenDialogSelectKeybind<InstalledOptionValue>[]>(() => [
+    {
+      id: 'browse',
+      chord: 'ctrl+b',
+      title: 'browse',
+      onTrigger: () => switchRootTab('Browse'),
+    },
+    {
+      id: 'add',
+      chord: 'ctrl+a',
+      title: 'add',
+      onTrigger: () => {
+        setMessage('');
+        stack.push({kind: 'add-method'});
       },
-    });
-  };
+    },
+    {
+      id: 'import',
+      chord: 'ctrl+i',
+      title: 'import',
+      onTrigger: () => switchRootTab('Import'),
+    },
+    {
+      id: 'paste',
+      chord: 'ctrl+v',
+      title: 'paste',
+      onTrigger: triggerQuickPaste,
+    },
+    {
+      id: 'refresh',
+      chord: 'ctrl+r',
+      title: 'refresh',
+      onTrigger: () => actions.refresh(),
+    },
+  ]);
 
-  const footerItems = createMemo<FooterActionItem[]>(() => {
-    const busy = task.busy();
-    const compact = compactFooter();
-    const topLevel = isTopLevelTabView();
-    const currentForm = form();
+  const browseOptions = createMemo(() =>
+    buildBrowseOptions({
+      entries: entries(),
+      servers: servers(),
+      query: browseQuery(),
+      lastQuery: lastQuery(),
+      nextCursor: nextCursor(),
+      existingNames: existingNames(),
+    }),
+  );
 
-    if (tab() === 'Add' && topLevel) {
-      if (compact) {
-        return [
-          {id: 'preview', keys: 'Enter', label: 'preview'},
-          {id: 'close', keys: 'Esc', label: 'close', onTrigger: close},
-        ];
-      }
-      return [
-        {id: 'preview', keys: 'Enter', label: 'preview'},
-        {id: 'actions', keys: '↓', label: 'actions'},
-        {
-          id: 'switch',
-          keys: 'Tab',
-          label: 'switch',
-          disabled: !canSwitchTabsByKey(),
-          onTrigger: () => {
-            if (canSwitchTabsByKey()) rotateTab(1);
-          },
-        },
-        {id: 'close', keys: 'Esc', label: 'close', onTrigger: close},
-      ];
-    }
-
-    if (list.filtering()) {
-      return [
-        {id: 'type', label: 'Type to filter'},
-        {
-          id: 'finish',
-          keys: 'Enter',
-          label: 'finish',
-          onTrigger: () => {
-            list.setFiltering(false);
-          },
-        },
-        {id: 'clear', keys: 'Esc', label: 'clear', onTrigger: close},
-      ];
-    }
-
-    if (browseSearching()) {
-      return [
-        {id: 'type', label: 'Type to search registry'},
-        {id: 'search', keys: 'Enter', label: 'search', disabled: busy, onTrigger: submitBrowseSearch},
-        {id: 'clear', keys: 'Esc', label: 'clear', onTrigger: close},
-      ];
-    }
-
-    if (currentForm) {
-      return [
-        {
-          id: 'submit',
-          keys: 'Enter',
-          label: currentForm.at + 1 === currentForm.labels.length ? 'confirm' : 'next',
-          disabled: busy,
-          onTrigger: submitActiveForm,
-        },
-        {id: 'switch-fields', keys: 'Tab', label: 'switch fields'},
-        {id: 'back', keys: 'Esc', label: 'back', onTrigger: close},
-      ];
-    }
-
-    if (splitColumns() && detailFocused()) {
-      return [
-        {id: 'move', keys: '↑/↓', label: 'action'},
-        {
-          id: 'run',
-          keys: 'Enter',
-          label: 'run',
-          disabled: busy || detailChoices().length === 0,
-          onTrigger: () => {
-            if (!task.busy()) detailChoices()[actionCursor()]?.choose();
-          },
-        },
-        {id: 'back', keys: '←/Esc', label: 'back to list', onTrigger: close},
-      ];
-    }
-
-    if (splitColumns()) {
-      return [
-        ...(compact ? [] : [{id: 'move', keys: '↑/↓', label: 'select'}]),
-        {
-          id: 'actions',
-          keys: '→',
-          label: 'actions',
-          disabled: busy || !focusedServer(),
-          onTrigger: focusDetailActions,
-        },
-        {
-          id: 'filter',
-          keys: '/',
-          label: 'filter',
-          disabled: busy || !canFilter(),
-          onTrigger: () => {
-            if (canFilter() && !task.busy()) {
-              list.setFiltering(true);
-              list.setIndex(0);
-            }
-          },
-        },
-        {id: 'refresh', keys: 'f', label: 'refresh', disabled: busy, onTrigger: refreshCurrentTab},
-        {id: 'close', keys: 'Esc', label: busy ? 'cancel' : 'close', onTrigger: close},
-      ];
-    }
-
-    if (compact) {
-      return [
-        {
-          id: 'enter',
-          keys: 'Enter',
-          label: enterAction(),
-          disabled: busy,
-          onTrigger: () => {
-            if (!task.busy()) list.selected()?.choose();
-          },
-        },
-        {id: 'close', keys: 'Esc', label: busy ? 'cancel' : topLevel ? 'close' : 'back', onTrigger: close},
-      ];
-    }
-
-    return [
-      {id: 'move', keys: '↑/↓', label: 'move'},
-      {
-        id: 'enter',
-        keys: 'Enter',
-        label: enterAction(),
-        disabled: busy,
-        onTrigger: () => {
-          if (!task.busy()) list.selected()?.choose();
-        },
+  const browseKeybinds = createMemo<readonly OpenDialogSelectKeybind<BrowseOptionValue>[]>(() => [
+    {
+      id: 'search-registry',
+      chord: 'ctrl+s',
+      title: 'search',
+      hidden: () => !browseQuery().trim() || browseQuery().trim() === lastQuery(),
+      onTrigger: () => {
+        const q = browseQuery().trim();
+        if (q) actions.run({type: 'search', query: q});
       },
-      ...(tab() === 'Browse' && topLevel
-        ? [
-            {
-              id: 'search',
-              keys: '/',
-              label: 'search',
-              disabled: busy,
-              onTrigger: () => {
-                if (!task.busy()) setBrowseSearching(true);
-              },
-            },
-          ]
-        : []),
-      {id: 'refresh', keys: 'f', label: 'refresh', disabled: busy, onTrigger: refreshCurrentTab},
-      {id: 'close', keys: 'Esc', label: busy ? 'cancel' : topLevel ? 'close' : 'back', onTrigger: close},
-    ];
-  });
+    },
+    {
+      id: 'import',
+      chord: 'ctrl+i',
+      title: 'import',
+      onTrigger: () => switchRootTab('Import'),
+    },
+    {
+      id: 'add',
+      chord: 'ctrl+a',
+      title: 'add',
+      onTrigger: () => stack.push({kind: 'add-method'}),
+    },
+    {
+      id: 'paste',
+      chord: 'ctrl+v',
+      title: 'paste',
+      onTrigger: triggerQuickPaste,
+    },
+    {
+      id: 'refresh',
+      chord: 'ctrl+r',
+      title: 'refresh',
+      onTrigger: () => actions.run(lastQuery() ? {type: 'search', query: lastQuery()} : {type: 'recommended'}),
+    },
+  ]);
 
-  const setup = {
+  const importOptions = createMemo(() => buildImportOptions(sources()));
+
+  const importKeybinds = createMemo<readonly OpenDialogSelectKeybind<ImportOptionValue>[]>(() => [
+    {
+      id: 'browse',
+      chord: 'ctrl+b',
+      title: 'browse',
+      onTrigger: () => switchRootTab('Browse'),
+    },
+    {
+      id: 'rescan',
+      chord: 'ctrl+r',
+      title: 'rescan',
+      onTrigger: rescan,
+    },
+    {
+      id: 'add',
+      chord: 'ctrl+a',
+      title: 'add',
+      onTrigger: () => stack.push({kind: 'add-method'}),
+    },
+    {
+      id: 'paste',
+      chord: 'ctrl+v',
+      title: 'paste',
+      onTrigger: triggerQuickPaste,
+    },
+  ]);
+
+  const setupCallbacks = {
     get width() {
       return size.width;
     },
+    get embedded() {
+      return props.embedded;
+    },
     get snapshot() {
       return snapshot();
+    },
+    get readClipboard() {
+      return props.readClipboard;
     },
     onSnapshot: (latest: McpManagerSnapshot) => {
       const names = new Set(snapshot()?.servers.map(server => server.name));
@@ -1083,238 +701,602 @@ export function McpManagerDialog(
       acceptSnapshot(latest);
     },
     onAdded: (server: McpManagedServer, opts?: {connectAttempted?: boolean}) => {
-      setPasteReviewState(undefined);
       setPasteDraftText('');
-      setFlow(undefined);
-      list.setIndex(0);
       if (opts?.connectAttempted) {
         handlePostConnect(server);
       } else {
-        setTab('Installed');
-        setSelected(server);
-        setDetailFocused(splitColumns());
-        setMessage(`Saved ${server.name}. Choose Connect now whenever you're ready.`);
+        stack.reset({kind: 'root'});
+        setRootTab('Installed');
+        setReturnServerName(server.name);
         setNoticeTone('info');
+        setMessage(`Saved ${server.name}. Press Space to connect or Enter for actions.`);
       }
-    },
-    onBack: () => {
-      setPasteReviewState(undefined);
-      setFlow(undefined);
     },
   };
 
-  const body = () => (
-    <McpManagerBody
-      embedded={props.embedded}
-      title={title()}
-      width={size.width}
-      availableRows={availableRows()}
-      tab={tab()}
-      onSelectTab={switchTab}
-      importCount={importNewCount()}
-      footerItems={footerItems()}
-      footerActive={dialogActive()}
-      showFooter={Boolean(props.embedded)}
-      snapshot={snapshot()}
-      loadError={loadError()}
-      selected={selected()}
-      detailFocused={detailFocused()}
-      actionCursor={actionCursor()}
-      onActionCursorChange={setActionCursor}
-      onInvokeDetailAction={invokeDetailAction}
-      actionContext={actionContext}
-      adding={adding()}
-      problemsView={problemsView()}
-      form={form()}
-      confirmation={confirmation()}
-      installPrompt={installPrompt()}
-      catalog={catalog()}
-      entries={entries()}
-      lastQuery={lastQuery()}
-      browseQuery={browseQuery()}
-      browseSearching={browseSearching()}
-      onFocusBrowseSearch={() => setBrowseSearching(true)}
-      justAdded={justAdded()}
-      focusedServer={focusedServer()}
-      filteredServersCount={filteredServers().length}
-      filteredToolsCount={filteredTools().length}
-      toolsView={toolsView()}
-      canFilter={canFilter()}
-      filtering={list.filtering()}
-      query={list.query()}
-      windowed={list.windowed()}
-      cursor={list.index()}
-      onCursorChange={index => list.setIndex(index)}
-      busy={task.busy()}
-      message={message()}
-      noticeTone={noticeTone()}
-      progress={actions.progress}
-      onPasteForm={raw => {
-        setMessage('');
-        appendMcpFormText(raw, setForm, true);
-      }}
-      pasteProps={{
-        draftText: pasteDraftText,
-        onDraftTextChange: setPasteDraftText,
-        onSnapshot: setup.onSnapshot,
-        onAdded: setup.onAdded,
-        onBack: () => switchTab('Installed'),
-        onOpenManual: transport => buildManualServerForm(transport, formCallbacks),
-        onOpenReview: (candidates, problems) => setPasteReviewState({candidates, problems}),
-        onOpenDiscard: () => setPasteDiscardOpen(true),
-        onReviewChange: () => {},
-        onDraftChange: () => {},
-        pasteInReview: pasteInReview(),
-        pasteHasDraft: pasteHasDraft(),
-      }}
-    />
-  );
+  const updateCurrentForm = (updater: (current: McpForm | undefined) => McpForm | undefined) => {
+    const step = stack.current();
+    if (step.kind !== 'server-form') return;
+    const next = updater(step.form);
+    if (!next) {
+      stack.pop();
+    } else {
+      stack.replace({kind: 'server-form', form: next});
+    }
+  };
 
-  const main = () => (
-    <Show
-      when={!confirmation()}
-      fallback={
-        <McpConfirmationDialog
-          width={size.width}
-          title={title()}
-          summary={confirmation()?.summary ?? ''}
-          choices={list.filtered()}
-          cursor={list.index()}
-          onCursorChange={index => list.setIndex(index)}
-          onClose={close}
-        />
-      }
-    >
-      <Show
-        when={!props.embedded}
-        fallback={
-          <Box flexDirection="column" width="100%" minWidth={0}>
-            {body()}
-          </Box>
+  const submitCurrentForm = () => {
+    const step = stack.current();
+    if (step.kind !== 'server-form' || task.busy()) return;
+    const submittedForm = step.form;
+    submitMcpFormStep(submittedForm, {
+      existingNames,
+      setForm: next => {
+        if (next) stack.replace({kind: 'server-form', form: next});
+        else stack.pop();
+      },
+      setNoticeTone,
+      setMessage,
+      hasConfirmation: () => stack.current().kind === 'confirm',
+      onConfirmedForm: saved => {
+        const cur = stack.current();
+        if (cur.kind === 'confirm') {
+          stack.replace({...cur, returnForm: saved});
         }
-      >
-        <Panel
+      },
+    });
+  };
+
+  const cancelCurrentForm = () => {
+    const step = stack.current();
+    if (step.kind !== 'server-form') return;
+    const currentForm = step.form;
+    if (currentForm.at > 0) {
+      setMessage('');
+      stack.replace({kind: 'server-form', form: {...currentForm, at: currentForm.at - 1}});
+      return;
+    }
+    const dirty = currentForm.values.some((value, at) => value !== (currentForm.initial?.[at] ?? ''));
+    if (dirty) {
+      setDiscardFormOpen(true);
+    } else {
+      setMessage('');
+      stack.pop();
+    }
+  };
+
+  const embeddedTabStrip = () =>
+    yieldTabToParent() ? (
+      <OpenDialogTabs
+        tabs={openTabs()}
+        selected={rootTab()}
+        onSelect={switchRootTab}
+        width={size.width}
+        isActive={!task.busy()}
+      />
+    ) : undefined;
+
+  // Focus the returning server automatically when it is connected (keeps ● marker semantically true).
+  const rootCurrentConnected = createMemo<InstalledOptionValue | undefined>(() => {
+    const name = returnServerName();
+    if (!name) return undefined;
+    const srv = serverByName(name);
+    if (!srv || serverStatus(srv).kind !== 'connected') return undefined;
+    return installedOptions().find(opt => opt.value.kind === 'server' && opt.value.name === name)?.value;
+  });
+
+  const renderRoot = () => (
+    <Switch>
+      <Match when={rootTab() === 'Installed'}>
+        <OpenDialogSelect<InstalledOptionValue, McpOpenTab>
           width={size.width}
-          title={title()}
-          accent={theme.color('accent')}
-          onClose={props.onClose}
-          footer={<ClickableFooterBar items={footerItems()} isActive={dialogActive()} />}
-        >
-          {body()}
-        </Panel>
-      </Show>
-    </Show>
+          embedded={props.embedded}
+          isActive={!task.busy()}
+          title="MCP servers"
+          subtitle={formatMcpOverviewSummary(servers(), justAdded())}
+          searchInTitle
+          placeholder="Search MCP servers…"
+          tabs={yieldTabToParent() ? undefined : openTabs()}
+          selectedTab={yieldTabToParent() ? undefined : rootTab()}
+          onSelectTab={yieldTabToParent() ? undefined : switchRootTab}
+          subheader={embeddedTabStrip()}
+          options={installedOptions()}
+          current={rootCurrentConnected()}
+          query={installedQuery()}
+          onQueryChange={setInstalledQuery}
+          loading={!snapshot() && !loadError()}
+          loadingText="Loading MCP servers…"
+          emptyText="No MCP servers configured."
+          notice={rootNotice()}
+          spaceMode="always"
+          spaceLabel={active => {
+            if (!active || active.value.kind !== 'server') return undefined;
+            const srv = serverByName(active.value.name);
+            return mcpServerSpaceLabel(srv, actions.pendingServers().has(active.value.name));
+          }}
+          onSpace={opt => {
+            if (opt.value.kind === 'server') handleSpaceToggleServer(opt.value.name);
+          }}
+          selectLabel={active => {
+            if (!active) return 'select';
+            if (active.value.kind === 'server') return mcpServerSelectLabel(serverByName(active.value.name));
+            if (active.value.kind === 'problems') return 'inspect';
+            if (active.value.kind === 'refresh') return 'retry';
+            return 'open';
+          }}
+          onHighlight={opt => {
+            if (opt?.value.kind === 'server') setReturnServerName(opt.value.name);
+          }}
+          onSelect={opt => {
+            const val = opt.value;
+            if (val.kind === 'server') return handleEnterServer(val.name);
+            if (val.kind === 'problems') return stack.push({kind: 'problems'});
+            if (val.kind === 'browse') return switchRootTab('Browse');
+            if (val.kind === 'paste') return openPaste('', false);
+            if (val.kind === 'add-manual') return stack.push({kind: 'add-method'});
+            if (val.kind === 'import') {
+              if (importNewCount() > 0) openImportReview();
+              else switchRootTab('Import');
+              return;
+            }
+            if (val.kind === 'recommended-entry') return chooseCatalogEntry(val.entry);
+            if (val.kind === 'refresh') return actions.refresh();
+          }}
+          onRawPaste={handleRawPasteOnRoot}
+          keybinds={installedKeybinds()}
+          readClipboard={props.readClipboard}
+          onClose={closeDialog}
+        />
+      </Match>
+
+      <Match when={rootTab() === 'Browse'}>
+        <OpenDialogSelect<BrowseOptionValue, McpOpenTab>
+          width={size.width}
+          embedded={props.embedded}
+          isActive={!task.busy()}
+          title="Browse MCP registry"
+          searchInTitle
+          skipFilter
+          placeholder="Search MCP registry…"
+          tabs={openTabs()}
+          selectedTab={rootTab()}
+          onSelectTab={switchRootTab}
+          options={browseOptions()}
+          query={browseQuery()}
+          onQueryChange={setBrowseQuery}
+          loading={entries().length === 0 && task.busy()}
+          loadingText="Loading MCP directory…"
+          emptyText={lastQuery() ? `No MCP servers matched "${lastQuery()}".` : 'No popular MCP servers available.'}
+          notice={rootNotice()}
+          spaceMode="off"
+          selectLabel={active => {
+            if (!active) return 'select';
+            if (active.value.kind === 'search') return 'search';
+            if (active.value.kind === 'next-page') return 'load more';
+            if (active.value.kind === 'reset-popular') return 'reset';
+            const installed = catalogInstalledServer(active.value.entry, servers());
+            return installed ? 'manage' : 'install';
+          }}
+          onSelect={opt => {
+            const val = opt.value;
+            if (val.kind === 'entry') return chooseCatalogEntry(val.entry);
+            if (val.kind === 'search') return actions.run({type: 'search', query: val.query});
+            if (val.kind === 'next-page')
+              return actions.run({type: 'search', query: lastQuery(), cursor: nextCursor()});
+            if (val.kind === 'reset-popular') {
+              setBrowseQuery('');
+              actions.run({type: 'recommended'});
+            }
+          }}
+          onRawPaste={handleRawPasteOnRoot}
+          keybinds={browseKeybinds()}
+          readClipboard={props.readClipboard}
+          closeLabel={browseQuery() ? 'esc clear' : lastQuery() ? 'esc popular' : 'esc back'}
+          onClose={() => {
+            if (lastQuery()) {
+              setBrowseQuery('');
+              actions.run({type: 'recommended'});
+              return;
+            }
+            switchRootTab('Installed');
+          }}
+        />
+      </Match>
+
+      <Match when={rootTab() === 'Import'}>
+        <OpenDialogSelect<ImportOptionValue, McpOpenTab>
+          width={size.width}
+          embedded={props.embedded}
+          isActive={!task.busy()}
+          title="Import MCP servers"
+          searchInTitle
+          placeholder="Filter detected apps…"
+          tabs={openTabs()}
+          selectedTab={rootTab()}
+          onSelectTab={switchRootTab}
+          options={importOptions()}
+          query={importQuery()}
+          onQueryChange={setImportQuery}
+          notice={rootNotice()}
+          spaceMode="off"
+          selectLabel={active => {
+            if (!active) return 'select';
+            if (active.value.kind === 'rescan') return 'scan';
+            if (active.value.kind === 'review-all' || active.value.kind === 'source') return 'review';
+            return 'open';
+          }}
+          onSelect={opt => {
+            const val = opt.value;
+            if (val.kind === 'review-all') return openImportReview();
+            if (val.kind === 'source') return openImportReview(val.sourceId);
+            if (val.kind === 'rescan') return rescan();
+            if (val.kind === 'browse') return switchRootTab('Browse');
+            if (val.kind === 'paste') return openPaste('', false);
+            if (val.kind === 'add-manual') return stack.push({kind: 'add-method'});
+          }}
+          onRawPaste={handleRawPasteOnRoot}
+          keybinds={importKeybinds()}
+          readClipboard={props.readClipboard}
+          closeLabel={importQuery() ? 'esc clear' : 'esc back'}
+          onClose={() => switchRootTab('Installed')}
+        />
+      </Match>
+    </Switch>
   );
 
   return (
     <Show when={!isFallback()} fallback={props.fallback}>
-      <Show when={flow() || discardForm() || pasteReviewState() || pasteDiscardOpen()} fallback={main()}>
-        <Show when={pasteDiscardOpen()}>
+      <Show
+        when={!discardFormOpen()}
+        fallback={
           <DiscardForm
             width={size.width}
-            title="Discard pasted setup?"
-            keep={() => {
-              setPasteDiscardOpen(false);
-            }}
+            embedded={props.embedded}
+            title="Discard this draft?"
+            keep={() => setDiscardFormOpen(false)}
             discard={() => {
-              setPasteDiscardOpen(false);
-              setPasteDraftText('');
-              switchTab('Installed');
+              setDiscardFormOpen(false);
+              setMessage('');
+              if (stack.current().kind === 'server-form') stack.pop();
             }}
           />
-        </Show>
-        <Show when={pasteReviewState()}>
-          {state => (
-            <CandidateReview
-              {...setup}
-              mode="paste"
-              groups={[
-                {
-                  items: state().candidates.map(candidate => ({
-                    candidate,
-                    alreadyConfigured:
-                      snapshot()?.servers.some(
-                        server =>
-                          server.name === candidate.name ||
-                          (candidate.config.transport === 'http' && server.endpoint === candidate.config.url),
-                      ) ?? false,
-                  })),
-                },
-              ]}
-              problems={state().problems}
-              onAdded={(server, opts) => {
-                setPasteReviewState(undefined);
-                setPasteDraftText('');
-                setup.onAdded(server, opts);
-              }}
-              onBack={() => setPasteReviewState(undefined)}
-            />
-          )}
-        </Show>
-        <Show when={flow() === 'paste'}>
-          <PasteSetup {...setup} initialSnippet={pastePreset().snippet} autoParse={pastePreset().autoParse} />
-        </Show>
-        <Show when={flow() === 'import'}>
-          <ImportSetup {...setup} sources={sources()} />
-        </Show>
-        <Show when={flow() === 'values' ? activeDetailServer() : undefined}>
-          {server => (
-            <EnvEditor
+        }
+      >
+        <Switch fallback={renderRoot()}>
+          <Match when={stack.current().kind === 'root'}>{renderRoot()}</Match>
+
+          <Match when={stack.current().kind === 'server-actions' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'server-actions'}>;
+              const srv = () => serverByName(stepData().serverName);
+              return (
+                <Show when={srv()}>
+                  {server => (
+                    <McpServerActionsView
+                      server={server()}
+                      configPath={snapshot()?.configPath ?? ''}
+                      staged={justAdded().includes(server().name) && !server().enabled}
+                      pending={actions.pendingServers().has(server().name)}
+                      width={size.width}
+                      embedded={props.embedded}
+                      busy={task.busy()}
+                      notice={rootNotice()}
+                      onRun={action => actions.run(action)}
+                      onConfirm={request => openConfirm(request)}
+                      onOpenTools={() => stack.push({kind: 'server-tools', serverName: server().name})}
+                      onOpenEnv={initialKey => openEnvFor(server().name, initialKey)}
+                      onOpenAuth={() => openAuthFor(server().name, false)}
+                      onEdit={() => buildEditServerForm(server(), formCallbacks)}
+                      onClose={() => {
+                        setMessage('');
+                        stack.pop();
+                      }}
+                    />
+                  )}
+                </Show>
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'server-error' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'server-error'}>;
+              const srv = () => serverByName(stepData().serverName);
+              return (
+                <Show when={srv()}>
+                  {server => (
+                    <McpServerErrorView
+                      server={server()}
+                      configPath={snapshot()?.configPath ?? ''}
+                      width={size.width}
+                      embedded={props.embedded}
+                      busy={task.busy()}
+                      progress={actions.progress() || undefined}
+                      notice={message() || undefined}
+                      noticeTone={noticeTone()}
+                      onRetry={() => actions.run({type: 'reconnect', name: server().name})}
+                      onOpenEnv={initialKey => openEnvFor(server().name, initialKey)}
+                      onOpenAuth={() => openAuthFor(server().name, false)}
+                      onOpenActions={() => stack.push({kind: 'server-actions', serverName: server().name})}
+                      onClose={() => {
+                        setMessage('');
+                        stack.pop();
+                      }}
+                    />
+                  )}
+                </Show>
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'server-tools' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'server-tools'}>;
+              const srv = () => serverByName(stepData().serverName);
+              return (
+                <Show when={srv()}>
+                  {server => (
+                    <McpServerToolsView
+                      server={server()}
+                      width={size.width}
+                      embedded={props.embedded}
+                      readClipboard={props.readClipboard}
+                      onClose={() => stack.pop()}
+                    />
+                  )}
+                </Show>
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'server-env' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'server-env'}>;
+              const srv = () => serverByName(stepData().serverName);
+              return (
+                <Show when={srv()}>
+                  {server => (
+                    <EnvEditor
+                      width={size.width}
+                      embedded={props.embedded}
+                      server={server()}
+                      initialKey={stepData().initialKey}
+                      readClipboard={props.readClipboard}
+                      onSnapshot={acceptSnapshot}
+                      onBack={() => {
+                        const name = server().name;
+                        stack.pop();
+                        const latest = serverByName(name);
+                        if (
+                          latest &&
+                          latest.transport === 'http' &&
+                          (latest.connection === 'needs-auth' || ['needs-login', 'expired'].includes(latest.auth.state))
+                        ) {
+                          openAuthFor(latest.name, false);
+                        }
+                      }}
+                    />
+                  )}
+                </Show>
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'server-auth' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'server-auth'}>;
+              const srv = () => serverByName(stepData().serverName);
+              return (
+                <Show when={srv()}>
+                  {server => (
+                    <AuthWizard
+                      width={size.width}
+                      embedded={props.embedded}
+                      server={server()}
+                      autoTriggered={stepData().autoTriggered}
+                      readClipboard={props.readClipboard}
+                      onSnapshot={acceptSnapshot}
+                      onDone={msg => {
+                        setReturnServerName(server().name);
+                        stack.pop();
+                        if (msg) {
+                          setNoticeTone('success');
+                          setMessage(msg);
+                        }
+                      }}
+                      onBack={() => {
+                        setReturnServerName(server().name);
+                        stack.pop();
+                      }}
+                    />
+                  )}
+                </Show>
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'server-form' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'server-form'}>;
+              return (
+                <OpenMcpFormDialog
+                  form={stepData().form}
+                  width={size.width}
+                  embedded={props.embedded}
+                  error={message() || undefined}
+                  noticeTone={noticeTone()}
+                  busy={task.busy()}
+                  readClipboard={props.readClipboard}
+                  setForm={updateCurrentForm}
+                  setMessage={setMessage}
+                  onSubmit={submitCurrentForm}
+                  onCancel={cancelCurrentForm}
+                />
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'add-method'}>
+            <OpenDialogSelect<AddMethodOptionValue>
               width={size.width}
-              server={server()}
-              initialKey={initialKey()}
-              onSnapshot={acceptSnapshot}
-              onBack={() => {
-                setFlow(undefined);
-                const latest = snapshot()?.servers.find(item => item.name === server().name);
-                if (
-                  latest &&
-                  latest.transport === 'http' &&
-                  (latest.connection === 'needs-auth' || ['needs-login', 'expired'].includes(latest.auth.state))
-                ) {
-                  openAuth(latest, false);
+              embedded={props.embedded}
+              filterable={false}
+              title="Add MCP server"
+              subtitle="Choose setup method"
+              closeLabel="esc back"
+              options={buildAddMethodOptions(importNewCount())}
+              onSelect={opt => {
+                if (opt.value === 'paste') return openPaste('', false);
+                if (opt.value === 'http') return buildManualServerForm('http', formCallbacks);
+                if (opt.value === 'stdio') return buildManualServerForm('stdio', formCallbacks);
+                if (opt.value === 'browse') {
+                  stack.reset({kind: 'root'});
+                  switchRootTab('Browse');
+                  return;
+                }
+                if (opt.value === 'import') {
+                  stack.reset({kind: 'root'});
+                  switchRootTab('Import');
                 }
               }}
+              onClose={() => stack.pop()}
             />
-          )}
-        </Show>
-        <Show when={flow() === 'auth' ? (authServer() ?? activeDetailServer()) : undefined}>
-          {server => (
-            <AuthWizard
+          </Match>
+
+          <Match when={stack.current().kind === 'paste' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'paste'}>;
+              return (
+                <PasteSetup
+                  {...setupCallbacks}
+                  initialSnippet={stepData().initialSnippet}
+                  autoParse={stepData().autoParse}
+                  draftText={pasteDraftText}
+                  onDraftTextChange={setPasteDraftText}
+                  onOpenManual={transport => buildManualServerForm(transport, formCallbacks)}
+                  onOpenReview={(candidates: McpImportCandidate[], problems: string[]) => {
+                    stack.replace({...stepData(), autoParse: false});
+                    stack.push({
+                      kind: 'review',
+                      mode: 'paste',
+                      groups: [
+                        {
+                          items: candidates.map(candidate => ({
+                            candidate,
+                            alreadyConfigured:
+                              snapshot()?.servers.some(
+                                server =>
+                                  server.name === candidate.name ||
+                                  (candidate.config.transport === 'http' && server.endpoint === candidate.config.url),
+                              ) ?? false,
+                          })),
+                        },
+                      ],
+                      problems,
+                    });
+                  }}
+                  onBack={() => {
+                    setPasteDraftText('');
+                    stack.pop();
+                  }}
+                />
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'review' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'review'}>;
+              return (
+                <CandidateReview
+                  {...setupCallbacks}
+                  mode={stepData().mode}
+                  groups={stepData().groups}
+                  problems={stepData().problems}
+                  onBack={() => stack.pop()}
+                />
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'catalog-recipes' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'catalog-recipes'}>;
+              return (
+                <McpCatalogRecipesView
+                  catalog={stepData().catalog}
+                  installedServer={catalogInstalledServer(stepData().catalog, servers())}
+                  existingNames={existingNames}
+                  width={size.width}
+                  embedded={props.embedded}
+                  onChooseRecipe={recipe => chooseCatalogRecipe(stepData().catalog, recipe)}
+                  onClose={() => stack.pop()}
+                />
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'catalog-install' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'catalog-install'}>;
+              return (
+                <McpCatalogInstallView
+                  catalog={stepData().catalog}
+                  recipe={stepData().recipe}
+                  name={stepData().name}
+                  existingNames={existingNames}
+                  width={size.width}
+                  embedded={props.embedded}
+                  busy={task.busy()}
+                  notice={rootNotice()}
+                  readClipboard={props.readClipboard}
+                  onUpdateName={name => stack.replace({...stepData(), name})}
+                  onRun={action => actions.run(action)}
+                  onClose={() => stack.pop()}
+                />
+              );
+            }}
+          </Match>
+
+          <Match when={stack.current().kind === 'problems'}>
+            <McpProblemsView
+              problems={snapshot()?.problems ?? []}
+              configPath={snapshot()?.configPath ?? ''}
               width={size.width}
-              server={server()}
-              autoTriggered={authAutoTriggered()}
-              onSnapshot={acceptSnapshot}
-              onDone={msg => {
-                setFlow(undefined);
-                setAuthAutoTriggered(false);
-                setTab('Installed');
-                const latest = snapshot()?.servers.find(item => item.name === server().name);
-                if (latest) setSelected(latest);
-                if (msg) {
-                  setNoticeTone('success');
-                  setMessage(msg);
-                }
-              }}
-              onBack={() => {
-                setFlow(undefined);
-                setAuthAutoTriggered(false);
-              }}
+              embedded={props.embedded}
+              busy={task.busy()}
+              onRefresh={() => actions.refresh()}
+              onClose={() => stack.pop()}
             />
-          )}
-        </Show>
-        <Show when={discardForm()}>
-          <DiscardForm
-            width={size.width}
-            keep={() => {
-              setDiscardForm(false);
+          </Match>
+
+          <Match when={stack.current().kind === 'confirm' ? stack.current() : undefined}>
+            {step => {
+              const stepData = () => step() as Extract<McpStep, {kind: 'confirm'}>;
+              return (
+                <OpenDialogConfirm
+                  width={size.width}
+                  embedded={props.embedded}
+                  title={stepData().request.title}
+                  message={stepData().request.message}
+                  details={stepData().request.details}
+                  confirmLabel={stepData().request.confirmLabel}
+                  cancelLabel="Cancel"
+                  confirmTone={stepData().request.confirmTone ?? 'accent'}
+                  defaultFocus={stepData().request.defaultFocus ?? 'confirm'}
+                  busy={task.busy()}
+                  busyText={actions.progress() || 'Working…'}
+                  onConfirm={() => actions.run(stepData().request.action)}
+                  onCancel={() => {
+                    const restore = stepData().returnForm;
+                    stack.pop();
+                    if (restore) stack.push({kind: 'server-form', form: restore});
+                  }}
+                />
+              );
             }}
-            discard={() => {
-              setDiscardForm(false);
-              setForm(undefined);
-            }}
-          />
-        </Show>
+          </Match>
+        </Switch>
       </Show>
     </Show>
   );

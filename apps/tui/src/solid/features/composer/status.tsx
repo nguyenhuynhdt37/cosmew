@@ -46,7 +46,6 @@ export type ComposerFooterAction =
   | 'fast'
   | 'usage'
   | 'compact'
-  | 'verification'
   | 'tasks'
   | 'goal'
   | 'transcript'
@@ -71,7 +70,6 @@ export interface ComposerFooterProps {
   remaining?: number | null;
   context?: {usedTokens: number; modelLimitTokens: number | null; remainingUntilAutoCompact?: number | null};
   transcriptHint?: string;
-  verificationChip?: string;
   goalChip?: {label: string; active: boolean};
   displayMode?: DisplayMode;
   shortcuts?: readonly (readonly string[])[];
@@ -94,7 +92,6 @@ const statusOrder = [
   'help',
   'tasks',
   'transcript',
-  'verification',
   'cycleMode',
   'displayMode',
 ] as const;
@@ -242,7 +239,6 @@ export function ComposerFooter(props: ComposerFooterProps) {
       if (hasContext() && compact != null && compact <= 20) {
         add('compact', [`compact in ${compact}%`, `${compact}% left`], theme.color('warning'));
       }
-      if (props.verificationChip) add('verification', [text(props.verificationChip)], ui.color('dim'));
       const modelId = model();
       if (modelId && room >= 7) {
         const width = Math.max(10, Math.floor(contentWidth() / 2));
@@ -504,6 +500,184 @@ export function SandboxBanner(props: {enabled: boolean; count: number; isActive?
             : undefined
         }
       >{`⧈ Sandbox blocked ${props.count} ${props.count === 1 ? 'operation' : 'operations'}`}</TextLine>
+    </Show>
+  );
+}
+
+export type UpdateBannerState =
+  | {
+      kind: 'available';
+      currentVersion: string;
+      latestVersion: string;
+    }
+  | {
+      kind: 'updated';
+      version: string;
+    };
+
+export interface UpdateBannerProps {
+  banner?: UpdateBannerState | null;
+  width: number;
+  inset?: number;
+  isActive?: boolean;
+  onUpdate?: () => void;
+  onDismiss?: () => void;
+}
+
+interface UpdateBannerLayout {
+  pad: number;
+  kind: UpdateBannerState['kind'];
+  prefix: string;
+  command: string;
+  tail: string;
+  dismiss: string;
+  totalWidth: number;
+  dismissStart?: number;
+  dismissEnd?: number;
+}
+
+export function formatUpdateBannerLayout(
+  banner: UpdateBannerState | null | undefined,
+  width: number,
+  canDismiss: boolean,
+  inset?: number,
+): UpdateBannerLayout | undefined {
+  if (!banner || width < 1) return undefined;
+  const pad = inset !== undefined ? Math.max(0, Math.min(inset, Math.max(0, width - 1))) : width >= 4 ? 2 : 0;
+  const innerWidth = Math.max(1, width - pad);
+  const dismissSuffix = canDismiss ? ' · ×' : '';
+
+  const pick = (candidates: readonly {prefix: string; command: string; tail: string; dismiss: string}[]) => {
+    for (const candidate of candidates) {
+      const prefixWidth = textWidth(candidate.prefix);
+      const commandWidth = textWidth(candidate.command);
+      const tailWidth = textWidth(candidate.tail);
+      const dismissWidth = textWidth(candidate.dismiss);
+      const totalWidth = prefixWidth + commandWidth + tailWidth + dismissWidth;
+      if (totalWidth <= innerWidth) {
+        return {
+          pad,
+          kind: banner.kind,
+          ...candidate,
+          totalWidth,
+          ...(dismissWidth > 0
+            ? {
+                dismissStart: prefixWidth + commandWidth + tailWidth,
+                dismissEnd: totalWidth,
+              }
+            : {}),
+        };
+      }
+    }
+    return undefined;
+  };
+
+  if (banner.kind === 'available') {
+    const current = safeText(banner.currentVersion).replace(/^v/i, '').replace(/\s+/g, ' ').trim();
+    const latest = safeText(banner.latestVersion).replace(/^v/i, '').replace(/\s+/g, ' ').trim();
+    if (!latest) return undefined;
+    const versionPair = current ? `v${current} → v${latest}` : `v${latest}`;
+    const chosen = pick([
+      {
+        prefix: `↑ Update available: ${versionPair} · `,
+        command: '/update',
+        tail: ' to upgrade',
+        dismiss: dismissSuffix,
+      },
+      {prefix: `↑ Update ${versionPair} · `, command: '/update', tail: '', dismiss: dismissSuffix},
+      {prefix: `↑ v${latest} · `, command: '/update', tail: '', dismiss: dismissSuffix},
+      {prefix: `↑ v${latest} · `, command: '/update', tail: '', dismiss: ''},
+    ]);
+    if (chosen) return chosen;
+    const fallback = truncateText(`↑ v${latest} · /update`, innerWidth);
+    return {
+      pad,
+      kind: 'available',
+      prefix: fallback,
+      command: '',
+      tail: '',
+      dismiss: '',
+      totalWidth: textWidth(fallback),
+    };
+  }
+
+  const version = safeText(banner.version).replace(/^v/i, '').replace(/\s+/g, ' ').trim();
+  if (!version) return undefined;
+  const chosen = pick([
+    {prefix: `✓ Updated to v${version} · restart Cosmew to apply`, command: '', tail: '', dismiss: dismissSuffix},
+    {prefix: `✓ Updated to v${version} · restart`, command: '', tail: '', dismiss: dismissSuffix},
+    {prefix: `✓ v${version} · restart`, command: '', tail: '', dismiss: dismissSuffix},
+    {prefix: `✓ v${version} · restart`, command: '', tail: '', dismiss: ''},
+  ]);
+  if (chosen) return chosen;
+  const fallback = truncateText(`✓ v${version} · restart`, innerWidth);
+  return {
+    pad,
+    kind: 'updated',
+    prefix: fallback,
+    command: '',
+    tail: '',
+    dismiss: '',
+    totalWidth: textWidth(fallback),
+  };
+}
+
+/** Persistent single-row update notice above the footer in both Fullscreen and Inline modes. */
+export function UpdateBanner(props: UpdateBannerProps) {
+  const ui = useUiTheme();
+  const enabled = useInputEnabled(() => props.isActive !== false);
+  const layout = createMemo(() =>
+    formatUpdateBannerLayout(props.banner, props.width, Boolean(props.onDismiss), props.inset),
+  );
+
+  const handleClick = (event: MouseEvent) => {
+    const current = layout();
+    if (!current || !enabled() || !isPrimaryClick(event)) return;
+    const target = event.currentTarget ?? event.target;
+    const col = event.x - (target?.x ?? current.pad);
+    if (col < 0 || col >= current.totalWidth) return;
+    event.stopPropagation();
+    if (
+      current.dismissStart !== undefined &&
+      current.dismissEnd !== undefined &&
+      col >= current.dismissStart &&
+      col < current.dismissEnd &&
+      props.onDismiss
+    ) {
+      props.onDismiss();
+      return;
+    }
+    if (current.kind === 'available') {
+      props.onUpdate?.();
+    } else {
+      props.onDismiss?.();
+    }
+  };
+
+  return (
+    <Show when={layout()}>
+      {current => (
+        <Box width={props.width} height={1} paddingLeft={current().pad} flexShrink={0} minWidth={0}>
+          <Text
+            wrap="truncate-end"
+            minWidth={0}
+            onMouseDown={props.onUpdate || props.onDismiss ? handleClick : undefined}
+          >
+            <Text color={ui.color(current().kind === 'available' ? 'accent' : 'success')}>{current().prefix}</Text>
+            <Show when={current().command}>
+              <Text color={ui.color('command')} bold>
+                {current().command}
+              </Text>
+            </Show>
+            <Show when={current().tail}>
+              <Text color={ui.color('dim')}>{current().tail}</Text>
+            </Show>
+            <Show when={current().dismiss}>
+              <Text color={ui.color('dim')}>{current().dismiss}</Text>
+            </Show>
+          </Text>
+        </Box>
+      )}
     </Show>
   );
 }

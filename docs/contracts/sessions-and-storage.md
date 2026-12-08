@@ -72,10 +72,6 @@ snapshot ineligible for replay. The existing checkpoint file and session size
 bounds apply to redo at workspace scope. [ADR 0141](../adr/0141-one-step-undo-redo.md)
 
 
-## Host verification records (introduced in 1.86)
+## Host verification records (introduced in 1.86; removed in 1.112)
 
-Enabled turns store `verification.started`, `verification.updated` and `verification.completed` in the
-existing execution journal. Their typed verdicts are independent of compaction checkpoints and model prose.
-Resume reads the latest record. An incomplete verification record recovered from an interrupted turn is
-reported as interrupted. Off creates no records. The SQLite schema number is unchanged.
-[ADR 0147](../adr/0147-host-verification.md)
+Removed in contract `1.112` ([ADR 0186](../adr/0186-remove-verification-feature.md)). Cosmew no longer writes verification records, `ToolResult.verification`, or `sessionVerificationModes`. For backward compatibility on `--resume` and startup, historical SQLite journals containing `verification.started`, `verification.updated`, `verification.workspace`, `verification.qaProbe`, `verification.completed`, or `result.verification` fields remain passively decoded and ignored on replay, and legacy `sessionVerificationModes` entries in the SQLite `settings` table are stripped cleanly on load. The SQLite schema version is unchanged. Historical design: [ADR 0147](../adr/0147-host-verification.md).

@@ -138,12 +138,11 @@ test('resolvePromptFamily classifies model IDs and explorationGuidance stays cac
   const fullOutputs = new Set<string>();
 
   for (const modelId of sampleModels) {
-    const first = explorationGuidance(all23Tools, {}, undefined, modelId);
-    const repeated = explorationGuidance(all23Tools, {}, undefined, modelId);
+    const first = explorationGuidance(all23Tools, {}, modelId);
+    const repeated = explorationGuidance(all23Tools, {}, modelId);
     const withDynamicMcp = explorationGuidance(
       [...all23Tools, 'mcp__github__list_issues', 'mcp__slack__post_message'],
       {},
-      undefined,
       modelId,
     );
     expect(repeated).toBe(first);
@@ -161,8 +160,8 @@ test('resolvePromptFamily classifies model IDs and explorationGuidance stays cac
     expect(first).not.toContain('Nonzero exit is evidence, not retry cue.');
 
     // Read-only guidance must never include write or exec instructions.
-    const readOnly = explorationGuidance(['read', 'grep'], {}, undefined, modelId);
-    expect(readOnly).toBe(explorationGuidance(['read', 'grep', 'mcp__docs__search'], {}, undefined, modelId));
+    const readOnly = explorationGuidance(['read', 'grep'], {}, modelId);
+    expect(readOnly).toBe(explorationGuidance(['read', 'grep', 'mcp__docs__search'], {}, modelId));
     expect(readOnly).toContain('No write tools.');
     expect(readOnly).toContain('No command tool.');
     for (const forbidden of [

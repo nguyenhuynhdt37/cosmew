@@ -398,7 +398,6 @@ export interface RemoteStateSnapshot {
   appearanceNotices: readonly string[];
   editorMode: EditorMode;
   userPreferences: UserPreferences;
-  verification: ReturnType<FutrynClient['verification']>;
   onboardingState: ReturnType<FutrynClient['onboardingState']>;
   mode: AgentMode;
   permissionMode: PermissionMode;

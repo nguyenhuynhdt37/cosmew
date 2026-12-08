@@ -18,7 +18,6 @@ import {
   type PromptHistoryEntry,
   type PromptHistoryScope,
   type QueuedInputEntry,
-  type RecoveredConversation,
   type RequestContext,
   type RetractQueuedOptions,
   type RewindOutcome,
@@ -35,7 +34,6 @@ import {
   type UndoPreview,
   type UndoRedoOutcome,
   type Usage,
-  type VerificationVerdict,
 } from '@cosmew/contracts';
 import {summarizeUsage} from '../telemetry';
 import {
@@ -78,15 +76,6 @@ export interface SessionTurnsHost {
   deleteSessionQuestions(sessionId: string): void;
   deleteSessionPermissions(sessionId: string): void;
   pauseActiveGoal(reason: string): void;
-  isVerificationRechecking(): boolean;
-  hasVerificationRecord(sessionId: string): boolean;
-  invalidateVerificationFreshness(sessionId: string): void;
-  carryVerificationMode(sessionId: string): void;
-  carryVerificationOnFork(fromId: string, toId: string): void;
-  deleteVerificationState(sessionId: string): void;
-  recordVerification(sessionId: string, verdict: VerificationVerdict): void;
-  restoreVerification(sessionId: string, recovery?: RecoveredConversation, resumed?: boolean): void;
-  settleInterruptedVerification(sessionId: string, getRecovery: () => RecoveredConversation | undefined): boolean;
   hasRunningBackgroundTasks(): boolean;
   backgroundCurrentTask(): BackgroundTask | undefined;
   handleSubagentEvent(parentSessionId: string, event: SubagentEvent): void;
@@ -282,7 +271,6 @@ export class SessionTurnsController {
       const session = this.host.ports.startSession();
       this.rememberSessionMode(session.id, this.currentModeValue);
       this.host.adoptPendingFastMode(session);
-      this.host.carryVerificationMode(session.id);
       this.currentSessionState = session;
     }
     const session = this.currentSessionState;
@@ -325,7 +313,7 @@ export class SessionTurnsController {
   }
 
   createSession(projectScoped = false): {id: string; selection: Selection; messages: Message[]} {
-    if (this.sending || this.host.isVerificationRechecking()) throw new CosmewError('POLICY');
+    if (this.sending) throw new CosmewError('POLICY');
     if (this.currentSessionState) {
       this.host.pauseActiveGoal('Session changed.');
       this.host.ports.stopScheduledJob?.('all', this.currentSessionState.id, 'Session changed');
@@ -340,7 +328,6 @@ export class SessionTurnsController {
       this.host.adoptPendingEffort(session);
       this.host.adoptPendingFastMode(session);
     }
-    this.host.carryVerificationMode(session.id);
     this.currentSessionState = session;
     this.sessionSelectionState = null;
     this.lastUsageValue = null;
@@ -353,7 +340,7 @@ export class SessionTurnsController {
   }
 
   resumeSession(id: string): {id: string; selection: Selection; messages: Message[]} {
-    if (this.sending || this.host.isVerificationRechecking()) throw new CosmewError('POLICY');
+    if (this.sending) throw new CosmewError('POLICY');
     if (this.currentSessionState && this.currentSessionState.id !== id) {
       this.host.pauseActiveGoal('Session switched.');
       this.host.ports.stopScheduledJob?.('all', this.currentSessionState.id, 'Session switched');
@@ -365,7 +352,6 @@ export class SessionTurnsController {
     this.host.clearSessionAuthorization();
     this.host.clearPendingFastMode();
     this.currentSessionState = {...session, title: stored?.title};
-    this.host.restoreVerification(id, stored?.recovery, true);
     this.sessionSelectionState = null;
     this.currentModeValue = mode;
     this.lastUsageValue = stored?.turns?.at(-1)?.usage ?? null;
@@ -379,7 +365,7 @@ export class SessionTurnsController {
 
   /** Copy committed conversation history; the persistence port never replays tools or grants. */
   forkSession(id = this.currentSessionState?.id): {id: string; selection: Selection; messages: Message[]} {
-    if (this.sending || this.host.isVerificationRechecking()) throw new CosmewError('POLICY');
+    if (this.sending) throw new CosmewError('POLICY');
     if (!this.host.ports.forkSession) throw new CosmewError('UNSUPPORTED');
     if (!id) throw new CosmewError('NOT_FOUND');
     const source = this.host.ports.getSession(id);
@@ -391,12 +377,10 @@ export class SessionTurnsController {
         : (this.transientSessionModes.get(id) ?? this.host.ports.settings.read().sessionModes?.[id] ?? 'chat');
     const fork = this.host.ports.forkSession(id, source.selection);
     this.rememberSessionMode(fork.id, mode);
-    this.host.carryVerificationOnFork(id, fork.id);
     this.host.pauseActiveGoal('Session changed.');
     this.host.clearSessionAuthorization();
     this.host.clearPendingFastMode();
     this.currentSessionState = fork;
-    this.host.restoreVerification(fork.id, this.host.ports.getSession(fork.id)?.recovery, true);
     this.currentModeValue = mode;
     this.lastUsageValue = null;
     this.host.notifyStateChange();
@@ -404,8 +388,7 @@ export class SessionTurnsController {
   }
 
   deleteSession(id: string): boolean {
-    if (this.currentSessionState?.id === id && (this.sending || this.host.isVerificationRechecking()))
-      throw new CosmewError('POLICY');
+    if (this.currentSessionState?.id === id && this.sending) throw new CosmewError('POLICY');
     if (this.currentSessionState?.id === id) this.host.pauseActiveGoal('Session deleted.');
     const deleted = this.host.ports.deleteSession(id);
     if (!deleted) return false;
@@ -415,7 +398,6 @@ export class SessionTurnsController {
     this.host.deleteSessionPermissions(id);
     this.host.deleteSessionFastMode(id);
     this.transientSessionModes.delete(id);
-    this.host.deleteVerificationState(id);
     if (this.currentSessionState?.id === id) {
       this.host.clearSessionAuthorization();
       this.currentSessionState = null;
@@ -432,7 +414,7 @@ export class SessionTurnsController {
   }
 
   clearSessionView(): void {
-    if (this.sending || this.host.isVerificationRechecking()) throw new CosmewError('POLICY');
+    if (this.sending) throw new CosmewError('POLICY');
     this.host.pauseActiveGoal('Session cleared.');
     if (this.currentSessionState) this.claimedNextTurn.delete(this.currentSessionState.id);
     this.host.clearSessionAuthorization();
@@ -557,8 +539,7 @@ export class SessionTurnsController {
     change: (sessionId: string) => Promise<T>,
     keepPermissionMode = false,
   ): Promise<T> {
-    if (this.sending || this.host.isVerificationRechecking() || this.host.hasRunningBackgroundTasks())
-      throw new CosmewError('POLICY');
+    if (this.sending || this.host.hasRunningBackgroundTasks()) throw new CosmewError('POLICY');
     const session = this.currentSessionState;
     if (!session) throw new CosmewError('NOT_FOUND');
     this.sending = true;
@@ -574,10 +555,6 @@ export class SessionTurnsController {
         this.lastUsageValue = null;
         this.rememberSessionMode(next.id, this.currentModeValue);
       }
-      if (outcome.restored && this.host.hasVerificationRecord(session.id)) {
-        const current = this.currentSessionState?.id;
-        if (current) this.host.restoreVerification(current, this.host.ports.getSession(current)?.recovery);
-      }
       this.host.notifyStateChange();
       return outcome;
     } finally {
@@ -591,7 +568,7 @@ export class SessionTurnsController {
   ): AsyncIterable<ModelEvent> {
     const trimmed = [content.trim(), ...this.host.pendingImages().map(i => i.view.label)].filter(Boolean).join('\n');
     if (!trimmed) throw new CosmewError('INVALID_INPUT');
-    if (this.sending || this.host.isVerificationRechecking()) throw new CosmewError('POLICY');
+    if (this.sending) throw new CosmewError('POLICY');
     if (!this.currentSessionState) {
       const session = this.host.ports.startSession(
         options?.projectScoped ? this.host.ports.workspace : undefined,
@@ -599,7 +576,6 @@ export class SessionTurnsController {
       );
       this.rememberSessionMode(session.id, this.currentModeValue);
       this.host.adoptPendingFastMode(session);
-      this.host.carryVerificationMode(session.id);
       this.currentSessionState = session;
       this.sessionSelectionState = null;
       this.host.adoptPendingEffort(session);
@@ -610,7 +586,6 @@ export class SessionTurnsController {
     const claimed = this.claimedNextTurn.get(session.id);
     const queuedInputId = claimed?.content === trimmed ? claimed.id : undefined;
     this.host.resetSandboxStats();
-    this.host.invalidateVerificationFreshness(session.id);
     this.sending = true;
     const sendAbort = new AbortController();
     this.sendAbort = sendAbort;
@@ -709,12 +684,6 @@ export class SessionTurnsController {
           case 'hook.ran':
             this.host.emitHookRan(event);
             break;
-          case 'verification.started':
-          case 'verification.updated':
-          case 'verification.completed':
-            this.host.recordVerification(session.id, event.verdict);
-            this.host.notifyStateChange();
-            break;
           case 'lesson.learned':
             this.host.notify('lesson.learned', event.message);
             break;
@@ -765,7 +734,6 @@ export class SessionTurnsController {
         const stored = this.host.ports.getSession(session.id);
         if (stored?.recovery) {
           session.messages = stored.recovery.messages;
-          if (this.host.hasVerificationRecord(session.id)) this.host.restoreVerification(session.id, stored.recovery);
         }
       } catch {
         /* Preserve the original turn error if session storage is unavailable during teardown. */
@@ -783,10 +751,6 @@ export class SessionTurnsController {
       throw err;
     } finally {
       flushUsage();
-      const unsettled = this.host.settleInterruptedVerification(
-        session.id,
-        () => this.host.ports.getSession(session.id)?.recovery,
-      );
       // Reservations are transient; the inbox row is acknowledged atomically by the backend.
       this.claimedNextTurn.delete(session.id);
       this.sending = false;
@@ -795,7 +759,6 @@ export class SessionTurnsController {
       this.streamingText = '';
       this.streamingSteps = [];
       this.host.ports.notifyScheduledIdle?.(session.id);
-      if (unsettled) this.host.notifyStateChange();
     }
   }
 

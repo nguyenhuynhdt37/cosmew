@@ -16,6 +16,11 @@ export interface DetectInstallOptions {
   modulePath?: string;
   platform?: NodeJS.Platform;
   realpath?: (path: string) => string;
+  env?: Record<string, string | undefined>;
+}
+
+export interface ProductionRuntimeOptions extends DetectInstallOptions {
+  detected?: DetectedInstall;
 }
 
 export interface DetectedInstall {
@@ -136,10 +141,11 @@ function isCompiledBunfsPath(modulePath: string): boolean {
 
 /** Detect how the current Cosmew binary/process was installed so self-update uses the matching channel. */
 export function detectInstallMethod(options: DetectInstallOptions = {}): DetectedInstall {
+  const env = options.env ?? process.env;
   const resolver = options.realpath ?? realpathSync;
   const rawExec = options.execPath ?? process.execPath;
   const execPath = safeRealpath(rawExec, resolver);
-  const rawWrapper = options.wrapperPath ?? process.env.COSMEW_WRAPPER_PATH;
+  const rawWrapper = options.wrapperPath !== undefined ? options.wrapperPath : env.COSMEW_WRAPPER_PATH;
   const wrapperPath = rawWrapper ? safeRealpath(rawWrapper, resolver) : undefined;
   const modulePath = options.modulePath ?? import.meta.path;
   const isCompiledBinary = isCompiledBunfsPath(modulePath);
@@ -161,6 +167,33 @@ export function detectInstallMethod(options: DetectInstallOptions = {}): Detecte
   }
 
   return {method: 'standalone', execPath, wrapperPath, isCompiledBinary};
+}
+
+/**
+ * Return true when Cosmew is running as a shipped production build
+ * (compiled binary or npm wrapper), excluding source checkouts and test/dev runs.
+ */
+export function isProductionRuntime(options: ProductionRuntimeOptions = {}): boolean {
+  const env = options.env ?? process.env;
+  const nodeEnv = env.NODE_ENV?.trim().toLowerCase();
+  const bunEnv = env.BUN_ENV?.trim().toLowerCase();
+  if (nodeEnv === 'test' || nodeEnv === 'development' || bunEnv === 'test') {
+    return false;
+  }
+  if (env.COSMEW_FORCE_UPDATE_CHECK === '1' || env.COSMEW_FORCE_UPDATE_CHECK === 'true') {
+    return true;
+  }
+  const detected =
+    options.detected ??
+    detectInstallMethod({
+      execPath: options.execPath,
+      wrapperPath: options.wrapperPath,
+      modulePath: options.modulePath,
+      platform: options.platform,
+      realpath: options.realpath,
+      env,
+    });
+  return detected.isCompiledBinary || Boolean(detected.wrapperPath);
 }
 
 export function hostReleaseAssetName(

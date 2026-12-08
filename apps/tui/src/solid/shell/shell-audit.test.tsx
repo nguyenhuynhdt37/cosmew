@@ -34,7 +34,7 @@ import {useTranscript} from '../features/transcript';
 import {SolidShell} from '../shell';
 import {redactBackendDraft, runSolidTui} from '../runtime';
 import {renderSolid} from '../testing/render-solid';
-import {DOWN, ENTER, ESC, openSolid} from '../testing/solid-session';
+import {ENTER, ESC, openSolid} from '../testing/solid-session';
 import {settle, waitForFrame} from '../testing/wait';
 import {closedResult} from '../features/panels';
 import {Text, useDialogRows} from '../ui';
@@ -117,7 +117,7 @@ describe('1. Overlay dismissals preserve multi-step wizard navigation', () => {
       // Step back from secret input -> never collapses whole dialog
       await ui.press(ESC);
       expect(ui.frame()).toContain('Sample API');
-      expect(ui.frame()).not.toContain('shift+tab permissions');
+      expect(ui.frame()).not.toMatch(/shift\+tab (permissions|mode)/i);
 
       // Step back to provider list or close on root
       if (ui.frame().includes('API key')) {
@@ -127,7 +127,7 @@ describe('1. Overlay dismissals preserve multi-step wizard navigation', () => {
 
       // Root Escape closes the overlay back to prompt
       await ui.press(ESC);
-      expect(ui.frame()).toContain('shift+tab permissions');
+      expect(ui.frame()).toMatch(/shift\+tab (permissions|mode)/i);
     } finally {
       await ui.close();
     }
@@ -166,31 +166,31 @@ describe('1. Overlay dismissals preserve multi-step wizard navigation', () => {
     const ui = await openSolid(client, {width: 100, rows: 34});
     try {
       await ui.executeSlashCommand('/mcp add');
-      await ui.waitFor('Paste any MCP link');
+      await ui.waitFor('Paste MCP setup');
       await ui.type('npx -y @example/peekaboo');
       await ui.press(ENTER);
-      await ui.waitFor('Runs on your computer: npx -y @example/peekaboo');
+      await ui.waitFor('npx -y @example/peekaboo');
 
       // Step back to Paste setup without closing /mcp
       ui.discardCapturedFrames();
       await ui.press(ESC);
-      await ui.waitFor('Paste any MCP link');
+      await ui.waitFor('Paste MCP setup');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
-      // Escape with non-empty pasted setup prompts to confirm discard, and Keep editing returns to Paste setup
+      // Escape with non-empty pasted setup prompts to confirm discard, and Cancel returns to Paste setup
       ui.discardCapturedFrames();
       await ui.press(ESC);
       await ui.waitFor('Discard pasted setup?');
       expect(ui.frame()).not.toContain('shift+tab permissions');
       ui.discardCapturedFrames();
       await ui.press(ESC);
-      await ui.waitFor('Paste any MCP link');
+      await ui.waitFor('Paste MCP setup');
 
       // Discard pasted setup returns to Installed server list cleanly, then Escape closes MCP Studio
       ui.discardCapturedFrames();
       await ui.press(ESC);
       await ui.waitFor('Discard pasted setup?');
-      await ui.press(DOWN);
+      await ui.press('\x1b[C'); // move focus to Discard
       ui.discardCapturedFrames();
       await ui.press(ENTER);
       await ui.waitFor('remote');
@@ -198,18 +198,18 @@ describe('1. Overlay dismissals preserve multi-step wizard navigation', () => {
       await ui.press(ESC);
       await ui.waitFor('shift+tab permissions');
 
-      // Re-open /mcp server list -> focus server actions in right pane -> Esc steps back to list -> second Esc closes
+      // Re-open /mcp server list -> Enter on needs-login routes directly to Auth -> Esc steps back to list -> second Esc closes
       ui.discardCapturedFrames();
       await ui.executeSlashCommand('/mcp');
       await ui.waitFor('remote');
       ui.discardCapturedFrames();
       await ui.press(ENTER);
-      await ui.waitFor('←/Esc back to list');
+      await ui.waitFor('esc back');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
       ui.discardCapturedFrames();
       await ui.press(ESC);
-      await ui.waitFor('↑/↓ select');
+      await ui.waitFor('Search MCP servers…');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
       ui.discardCapturedFrames();
@@ -240,15 +240,15 @@ describe('1. Overlay dismissals preserve multi-step wizard navigation', () => {
     const ui = await openSolid(client, {width: 100, rows: 34});
     try {
       await ui.executeSlashCommand('/hooks');
-      await ui.waitFor('1 active hook');
-      await ui.press('v'); // switch to Events view
-      await ui.waitFor('v active hooks');
+      await ui.waitFor('Hooks (1)');
+      await ui.press('\t'); // switch to Events tab
+      await ui.waitFor('Events (20)');
       await ui.press(ENTER); // inspect highlighted event
-      await ui.waitFor('Esc back');
+      await ui.waitFor('esc back');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
       await ui.press(ESC);
-      await ui.waitFor('v active hooks');
+      await ui.waitFor('Events (20)');
       expect(ui.frame()).not.toContain('shift+tab permissions');
 
       await ui.press(ESC);
@@ -717,7 +717,6 @@ describe('4. Shell commands, routing isolation, and /keybindings watch/save beha
           editPlan: async () => undefined,
           externalEditor: async () => undefined,
           runSuspended: async () => true,
-          markResumeDriftNotice: () => {},
           openDialog: () => false,
           closeDialog: () => {},
         });
@@ -781,7 +780,6 @@ describe('4. Shell commands, routing isolation, and /keybindings watch/save beha
           editPlan: async () => undefined,
           externalEditor: async () => undefined,
           runSuspended: async () => true,
-          markResumeDriftNotice: () => {},
           openDialog: route => {
             if (route === 'diff') return false;
             overlay.open(route, () => <Text>{route}</Text>);
@@ -1185,7 +1183,6 @@ describe('6. Wave 2A shell UX, detailed modal review, notices pinning, and draft
           editPlan: async () => undefined,
           externalEditor: async () => undefined,
           runSuspended: async () => true,
-          markResumeDriftNotice: () => {},
           openDialog: route => {
             if (!handleDiff) return false;
             opened.push(route);

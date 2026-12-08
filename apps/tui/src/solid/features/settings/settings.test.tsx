@@ -661,19 +661,6 @@ test('Editor mode toggles directly through the SDK with Enter and ←/→', asyn
   expect(fixture.client.editorMode()).toBe('normal');
 });
 
-test('the verification setting cycles through the user modes', async () => {
-  const fixture = dialogFixture();
-  const view = await routed(() => <SettingsDialog />, fixture, {width: 120});
-  await key(view, '/');
-  await key(view, 'Verify before finishing');
-  expect(view.frame()).toMatch(/Verify before finishing +Off · Finish without an extra verification step/);
-  await key(view, right);
-  expect(view.frame()).toMatch(/Verify before finishing +Strict · Look for up-to-date evidence/);
-  expect(fixture.client.verification()).toMatchObject({mode: 'strict', settingsMode: 'strict'});
-  await key(view, right);
-  expect(fixture.client.verification()).toMatchObject({mode: 'off', settingsMode: 'off'});
-});
-
 test('Config shows section groups, one-line context descriptions and save scope when rows >= 20, and omits detail line at 40x15', async () => {
   const fixture = dialogFixture();
   const tall = await render(() => <SettingsDialog />, fixture, {width: 80, rows: 24});

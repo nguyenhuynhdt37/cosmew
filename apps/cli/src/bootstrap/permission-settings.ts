@@ -1,11 +1,29 @@
 import {randomUUID} from 'node:crypto';
-import {lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
 import {
+  DOMAIN_PATTERN,
   FutrynError,
+  HOOK_EVENTS,
+  PERMISSION_SETTINGS_SCOPES,
+  normalizeHookEventName,
+  normalizeHookMatcherEntry,
+  parseHookHandlerDefinition,
   permissionRuleSchema,
+  type ErrorCode,
   type HookConfigChangeSource,
+  type HookEventName,
+  type HookHandlerDefinition,
   type PendingSettingsTrust,
   type PermissionMode,
   type PermissionRuleEffect,
@@ -14,9 +32,9 @@ import {
   type PermissionSettingsPort,
   type PermissionSettingsScope,
   type PermissionSettingsSnapshot,
-  type SettingsStore,
   type SandboxSettingsPatch,
-  DOMAIN_PATTERN,
+  type SettingsStore,
+  type StoredSettingsHookEntry,
 } from '@cosmew/contracts';
 import type {SandboxConfig} from '@cosmew/tools';
 import {
@@ -44,6 +62,292 @@ import {adoptLegacyStateDirectory} from './paths';
 
 const MAX_BYTES = 64 * 1024;
 const MAX_TRUSTED_HASHES = 50;
+const MAX_HOOKS_PER_FILE = 50;
+const MAX_HOOK_MATCHER_CHARS = 128;
+
+type HookSourceKind = 'settings' | 'hooks';
+
+interface ParsedHookLocatorId {
+  scope: PermissionSettingsScope;
+  sourceKind: HookSourceKind;
+  event: HookEventName;
+  matcherIndex: number;
+  handlerIndex: number;
+}
+
+function createCosmewError(code: ErrorCode, message: string): FutrynError {
+  const error = new FutrynError(code);
+  error.message = message;
+  return error;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFileIgnoredDiagnostic(line: string): boolean {
+  return /; (?:the file is )?ignored$/.test(line);
+}
+
+function formatHookLocatorId(
+  scope: PermissionSettingsScope,
+  sourceKind: HookSourceKind,
+  event: HookEventName,
+  matcherIndex: number,
+  handlerIndex: number,
+): string {
+  return `${scope}:${sourceKind}:${event}:${matcherIndex}:${handlerIndex}`;
+}
+
+function parseHookLocatorId(id: string): ParsedHookLocatorId | undefined {
+  if (typeof id !== 'string') return undefined;
+  const parts = id.split(':');
+  if (parts.length !== 5) return undefined;
+  const [scopeRaw, sourceKindRaw, eventRaw, matcherIdxRaw, handlerIdxRaw] = parts as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  if (!(PERMISSION_SETTINGS_SCOPES as readonly string[]).includes(scopeRaw)) return undefined;
+  if (sourceKindRaw !== 'settings' && sourceKindRaw !== 'hooks') return undefined;
+  if (sourceKindRaw === 'hooks' && scopeRaw === 'local') return undefined;
+  if (!(HOOK_EVENTS as readonly string[]).includes(eventRaw)) return undefined;
+  if (!/^\d+$/.test(matcherIdxRaw) || !/^\d+$/.test(handlerIdxRaw)) return undefined;
+  const matcherIndex = Number(matcherIdxRaw);
+  const handlerIndex = Number(handlerIdxRaw);
+  if (!Number.isSafeInteger(matcherIndex) || !Number.isSafeInteger(handlerIndex)) return undefined;
+  return {
+    scope: scopeRaw as PermissionSettingsScope,
+    sourceKind: sourceKindRaw,
+    event: eventRaw as HookEventName,
+    matcherIndex,
+    handlerIndex,
+  };
+}
+
+function validateHookScope(scope: unknown): PermissionSettingsScope {
+  if (typeof scope !== 'string' || !(PERMISSION_SETTINGS_SCOPES as readonly string[]).includes(scope)) {
+    throw createCosmewError('INVALID_INPUT', `Unsupported hook settings scope "${String(scope)}".`);
+  }
+  return scope as PermissionSettingsScope;
+}
+
+function validateHookEvent(event: unknown): HookEventName {
+  if (typeof event !== 'string' || !(HOOK_EVENTS as readonly string[]).includes(event)) {
+    throw createCosmewError('INVALID_INPUT', `Unsupported hook event "${String(event)}".`);
+  }
+  return event as HookEventName;
+}
+
+function validateHookMatcher(matcher: unknown): string | undefined {
+  if (matcher === undefined) return undefined;
+  if (typeof matcher !== 'string') {
+    throw createCosmewError('INVALID_INPUT', 'Hook matcher must be a string.');
+  }
+  if (/[\u0000-\u001f\u007f]/.test(matcher)) {
+    throw createCosmewError('INVALID_INPUT', 'Hook matcher must not contain control characters.');
+  }
+  const trimmed = matcher.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > MAX_HOOK_MATCHER_CHARS) {
+    throw createCosmewError('INVALID_INPUT', `Hook matcher must be at most ${MAX_HOOK_MATCHER_CHARS} characters.`);
+  }
+  return trimmed;
+}
+
+function validateHookDefinition(
+  scope: PermissionSettingsScope,
+  event: HookEventName,
+  definition: unknown,
+  matcher: string | undefined,
+): HookHandlerDefinition {
+  const diagnostics: string[] = [];
+  const parsed = parseHookHandlerDefinition(
+    definition,
+    {
+      event,
+      scope,
+      matcher,
+      maxCommandChars: 2000,
+      timeoutMode: 'reject',
+      labelPrefix: `hooks.${event}`,
+    },
+    diagnostics,
+  );
+  if (!parsed) {
+    throw createCosmewError('INVALID_INPUT', diagnostics[0] ?? 'Invalid hook handler definition.');
+  }
+  return parsed.definition;
+}
+
+function getHooksTable(
+  raw: Record<string, unknown>,
+  sourceKind: HookSourceKind,
+  createIfMissing: boolean,
+): Record<string, unknown> | undefined {
+  if (sourceKind === 'settings') {
+    if (raw.hooks === undefined) {
+      return createIfMissing ? ((raw.hooks = {}) as Record<string, unknown>) : undefined;
+    }
+    if (!isPlainRecord(raw.hooks)) {
+      if (createIfMissing) throw createCosmewError('INVALID_INPUT', 'Settings field "hooks" must be an object.');
+      return undefined;
+    }
+    return raw.hooks;
+  }
+  if (raw.hooks !== undefined) {
+    if (!isPlainRecord(raw.hooks)) {
+      if (createIfMissing)
+        throw createCosmewError('INVALID_INPUT', 'Standalone hooks field "hooks" must be an object.');
+      return undefined;
+    }
+    return raw.hooks;
+  }
+  return raw;
+}
+
+function collectRawEventArrays(
+  hooksTable: Record<string, unknown>,
+  targetEvent: HookEventName,
+  ignoreSchemaKey: boolean,
+): Array<{key: string; list: unknown[]}> {
+  const matched: Array<{key: string; list: unknown[]}> = [];
+  for (const [key, value] of Object.entries(hooksTable)) {
+    if (ignoreSchemaKey && key === '$schema' && typeof value === 'string') continue;
+    if (normalizeHookEventName(key) === targetEvent && Array.isArray(value)) {
+      matched.push({key, list: value});
+    }
+  }
+  return matched;
+}
+
+function locateRawMatcherEntry(
+  hooksTable: Record<string, unknown>,
+  targetEvent: HookEventName,
+  matcherIndex: number,
+  ignoreSchemaKey: boolean,
+): {key: string; list: unknown[]; localIndex: number} | undefined {
+  let offset = 0;
+  for (const item of collectRawEventArrays(hooksTable, targetEvent, ignoreSchemaKey)) {
+    if (matcherIndex < offset + item.list.length) {
+      return {key: item.key, list: item.list, localIndex: matcherIndex - offset};
+    }
+    offset += item.list.length;
+  }
+  return undefined;
+}
+
+function computeRawMatcherIndex(
+  hooksTable: Record<string, unknown>,
+  targetEvent: HookEventName,
+  targetKey: string,
+  localIndex: number,
+  ignoreSchemaKey: boolean,
+): number {
+  let offset = 0;
+  for (const item of collectRawEventArrays(hooksTable, targetEvent, ignoreSchemaKey)) {
+    if (item.key === targetKey) return offset + localIndex;
+    offset += item.list.length;
+  }
+  return localIndex;
+}
+
+function countRawHooksInTable(hooksTable: Record<string, unknown>, ignoreSchemaKey: boolean): number {
+  let total = 0;
+  for (const [key, value] of Object.entries(hooksTable)) {
+    if (ignoreSchemaKey && key === '$schema' && typeof value === 'string') continue;
+    if (!normalizeHookEventName(key) || !Array.isArray(value)) continue;
+    for (const rawEntry of value) {
+      const normalized = normalizeHookMatcherEntry(rawEntry);
+      if (!normalized) continue;
+      total += normalized.hooks.length;
+    }
+  }
+  return total;
+}
+
+function extractCanonicalMatcher(rawEntry: Record<string, unknown>): {valid: boolean; matcher?: string} {
+  if (rawEntry.matcher === undefined) return {valid: true};
+  if (
+    typeof rawEntry.matcher !== 'string' ||
+    rawEntry.matcher.length > 200 ||
+    /[\u0000-\u001f]/.test(rawEntry.matcher)
+  ) {
+    return {valid: false};
+  }
+  const trimmed = rawEntry.matcher.trim();
+  return {valid: true, ...(trimmed ? {matcher: trimmed} : {})};
+}
+
+function insertHookIntoTable(
+  hooksTable: Record<string, unknown>,
+  event: HookEventName,
+  definition: HookHandlerDefinition,
+  matcher: string | undefined,
+  ignoreSchemaKey: boolean,
+): {matcherIndex: number; handlerIndex: number} {
+  if (countRawHooksInTable(hooksTable, ignoreSchemaKey) >= MAX_HOOKS_PER_FILE) {
+    throw createCosmewError('POLICY', `Cannot add more than ${MAX_HOOKS_PER_FILE} hooks to a single settings file.`);
+  }
+  if (hooksTable[event] === undefined) {
+    hooksTable[event] = [];
+  } else if (!Array.isArray(hooksTable[event])) {
+    throw createCosmewError('INVALID_INPUT', `hooks.${event} must be an array.`);
+  }
+  const entries = hooksTable[event] as unknown[];
+  for (let localIndex = 0; localIndex < entries.length; localIndex++) {
+    const rawEntry = entries[localIndex];
+    if (!isPlainRecord(rawEntry) || !Array.isArray(rawEntry.hooks)) continue;
+    const existing = extractCanonicalMatcher(rawEntry);
+    if (!existing.valid) continue;
+    if (existing.matcher === matcher) {
+      rawEntry.hooks.push(definition);
+      return {
+        matcherIndex: computeRawMatcherIndex(hooksTable, event, event, localIndex, ignoreSchemaKey),
+        handlerIndex: rawEntry.hooks.length - 1,
+      };
+    }
+  }
+  entries.push({...(matcher ? {matcher} : {}), hooks: [definition]});
+  return {
+    matcherIndex: computeRawMatcherIndex(hooksTable, event, event, entries.length - 1, ignoreSchemaKey),
+    handlerIndex: 0,
+  };
+}
+
+function removeHookFromTable(
+  hooksTable: Record<string, unknown>,
+  rawRoot: Record<string, unknown>,
+  sourceKind: HookSourceKind,
+  event: HookEventName,
+  matcherIndex: number,
+  handlerIndex: number,
+  ignoreSchemaKey: boolean,
+): boolean {
+  const located = locateRawMatcherEntry(hooksTable, event, matcherIndex, ignoreSchemaKey);
+  if (!located) return false;
+  const rawEntry = located.list[located.localIndex];
+  if (isPlainRecord(rawEntry) && Array.isArray(rawEntry.hooks)) {
+    if (handlerIndex < 0 || handlerIndex >= rawEntry.hooks.length) return false;
+    rawEntry.hooks.splice(handlerIndex, 1);
+    if (rawEntry.hooks.length === 0) {
+      located.list.splice(located.localIndex, 1);
+    }
+  } else if (handlerIndex === 0 && normalizeHookMatcherEntry(rawEntry)) {
+    located.list.splice(located.localIndex, 1);
+  } else {
+    return false;
+  }
+  if (located.list.length === 0) {
+    delete hooksTable[located.key];
+  }
+  if (sourceKind === 'settings' && Object.keys(hooksTable).length === 0) {
+    delete rawRoot.hooks;
+  }
+  return true;
+}
 
 function projectSettingsDirectory(workspace: string): string {
   return adoptLegacyStateDirectory(workspace);
@@ -123,6 +427,10 @@ export class FilePermissionSettings implements PermissionSettingsPort {
 
   pathOf(scope: PermissionSettingsScope): string {
     return this.paths[scope];
+  }
+
+  settingsPaths(): Readonly<Record<PermissionSettingsScope, string>> {
+    return {...this.paths};
   }
 
   private load(scope: PermissionSettingsScope): Loaded {
@@ -396,14 +704,18 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     });
   }
 
-  /** Read-modify-write one file, keeping every key this program does not own. */
-  private mutate(scope: PermissionSettingsScope, change: (raw: Record<string, unknown>) => void): void {
-    const path = this.paths[scope];
-    const before = this.load(scope);
+  /** Read-modify-write one JSON settings/hooks file atomically while preserving unrelated keys. */
+  private mutateFile(
+    path: string,
+    scope: PermissionSettingsScope,
+    before: Loaded,
+    change: (raw: Record<string, unknown>) => void,
+    options?: {preserveTrust?: boolean},
+  ): void {
     if (before.exists && (lstatSync(path).mode & 0o222) === 0) throw new FutrynError('POLICY');
     let raw: Record<string, unknown> = {};
     if (before.exists) {
-      if (before.diagnostics.some(line => /ignored/.test(line))) throw new FutrynError('INVALID_INPUT');
+      if (before.diagnostics.some(isFileIgnoredDiagnostic)) throw new FutrynError('INVALID_INPUT');
       try {
         const parsed: unknown = before.text.trim() ? JSON.parse(before.text) : {};
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('shape');
@@ -412,22 +724,355 @@ export class FilePermissionSettings implements PermissionSettingsPort {
         throw new FutrynError('INVALID_INPUT');
       }
     }
+    const preserveTrust = options?.preserveTrust ?? true;
     const wasPersistentlyTrusted = this.isPersistentlyTrusted(before);
     const wasSessionTrusted = !wasPersistentlyTrusted && this.isSessionTrusted(before);
     change(raw);
     const text = JSON.stringify(raw, null, 2) + '\n';
+    if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
+      throw createCosmewError('POLICY', 'Settings file would exceed the 64 KiB size limit.');
+    }
     mkdirSync(dirname(path), {recursive: true, mode: 0o700});
     const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, text, {mode: 0o600});
-    renameSync(temporary, path);
+    try {
+      writeFileSync(temporary, text, {mode: 0o600});
+      renameSync(temporary, path);
+    } catch (error) {
+      try {
+        unlinkSync(temporary);
+      } catch {
+        /* ignore temp file cleanup failures */
+      }
+      throw error;
+    }
     this.cache.delete(path);
     this.snapshotCache = undefined;
-    // Preserve the existing trust scope: never silently promote session-only trust into persistent trust,
-    // and never auto-trust a file that previously held unapproved loosening entries.
-    if (scope !== 'user') {
+    // Preserve the existing trust scope only when `preserveTrust` is true: never silently promote
+    // session-only trust into persistent trust, never auto-trust previously unapproved loosening
+    // entries, and NEVER auto-trust newly written repository hooks (`preserveTrust: false`).
+    if (scope !== 'user' && preserveTrust) {
       if (wasPersistentlyTrusted) this.trust(path, settingsHash(text), true);
       else if (wasSessionTrusted) this.trust(path, settingsHash(text), false);
     }
+  }
+
+  /** Read-modify-write one settings file, keeping every key this program does not own. */
+  private mutate(
+    scope: PermissionSettingsScope,
+    change: (raw: Record<string, unknown>) => void,
+    options?: {preserveTrust?: boolean},
+  ): void {
+    this.mutateFile(this.paths[scope], scope, this.load(scope), change, options);
+  }
+
+  /** Read-modify-write one standalone `hooks.json` file (`user` or `project`). */
+  private mutateHooksFile(
+    scope: 'user' | 'project',
+    change: (raw: Record<string, unknown>) => void,
+    options?: {preserveTrust?: boolean},
+  ): void {
+    this.mutateFile(this.hooksPaths[scope], scope, this.loadHooks(scope), change, options);
+  }
+
+  listHooks(): StoredSettingsHookEntry[] {
+    const sources: Array<{scope: PermissionSettingsScope; sourceKind: HookSourceKind; loaded: Loaded}> = [
+      {scope: 'user', sourceKind: 'hooks', loaded: this.loadHooks('user')},
+      {scope: 'user', sourceKind: 'settings', loaded: this.load('user')},
+      {scope: 'project', sourceKind: 'hooks', loaded: this.loadHooks('project')},
+      {scope: 'project', sourceKind: 'settings', loaded: this.load('project')},
+      {scope: 'local', sourceKind: 'settings', loaded: this.load('local')},
+    ];
+    const entries: StoredSettingsHookEntry[] = [];
+    for (const {scope, sourceKind, loaded} of sources) {
+      if (!loaded.exists || !loaded.text.trim() || loaded.diagnostics.some(isFileIgnoredDiagnostic)) continue;
+      let raw: unknown;
+      try {
+        raw = JSON.parse(loaded.text);
+      } catch {
+        continue;
+      }
+      if (!isPlainRecord(raw)) continue;
+      const hooksTable = getHooksTable(raw, sourceKind, false);
+      if (!hooksTable) continue;
+      const ignoreSchemaKey = sourceKind === 'hooks' && raw.hooks === undefined;
+      const trusted = this.isTrusted(loaded);
+      let totalHooks = 0;
+      const eventMatcherOffsets = new Map<HookEventName, number>();
+      for (const [rawEventName, entriesValue] of Object.entries(hooksTable)) {
+        if (ignoreSchemaKey && rawEventName === '$schema' && typeof entriesValue === 'string') continue;
+        const event = normalizeHookEventName(rawEventName);
+        if (!event || !Array.isArray(entriesValue)) continue;
+        const baseOffset = eventMatcherOffsets.get(event) ?? 0;
+        eventMatcherOffsets.set(event, baseOffset + entriesValue.length);
+        for (let localMatcherIndex = 0; localMatcherIndex < entriesValue.length; localMatcherIndex++) {
+          const matcherIndex = baseOffset + localMatcherIndex;
+          const normalizedEntry = normalizeHookMatcherEntry(entriesValue[localMatcherIndex]);
+          if (!normalizedEntry) continue;
+          let matcher: string | undefined;
+          if (normalizedEntry.matcher !== undefined) {
+            if (
+              typeof normalizedEntry.matcher !== 'string' ||
+              normalizedEntry.matcher.length > 200 ||
+              /[\u0000-\u001f]/.test(normalizedEntry.matcher)
+            ) {
+              continue;
+            }
+            const trimmed = normalizedEntry.matcher.trim();
+            if (trimmed) matcher = trimmed;
+          }
+          for (let handlerIndex = 0; handlerIndex < normalizedEntry.hooks.length; handlerIndex++) {
+            if (totalHooks >= MAX_HOOKS_PER_FILE) break;
+            const parsed = parseHookHandlerDefinition(
+              normalizedEntry.hooks[handlerIndex],
+              {
+                event,
+                scope,
+                matcher,
+                maxCommandChars: 2000,
+                timeoutMode: 'reject',
+                labelPrefix: `hooks.${event}`,
+              },
+              [],
+            );
+            if (!parsed) continue;
+            entries.push({
+              id: formatHookLocatorId(scope, sourceKind, event, matcherIndex, handlerIndex),
+              scope,
+              filePath: loaded.path,
+              trusted,
+              event,
+              ...(matcher ? {matcher} : {}),
+              matcherIndex,
+              handlerIndex,
+              definition: parsed.definition,
+              configured: parsed.configured,
+            });
+            totalHooks++;
+          }
+        }
+      }
+    }
+    return entries;
+  }
+
+  addHook(
+    scope: PermissionSettingsScope,
+    event: HookEventName,
+    definition: HookHandlerDefinition,
+    matcher?: string,
+  ): StoredSettingsHookEntry {
+    const validScope = validateHookScope(scope);
+    const validEvent = validateHookEvent(event);
+    const cleanMatcher = validateHookMatcher(matcher);
+    const cleanDefinition = validateHookDefinition(validScope, validEvent, definition, cleanMatcher);
+    let inserted: {matcherIndex: number; handlerIndex: number} | undefined;
+    // Security invariant: writing a hook to repository settings (`project` / `local`) NEVER auto-trusts.
+    this.mutate(
+      validScope,
+      raw => {
+        const hooksTable = getHooksTable(raw, 'settings', true)!;
+        inserted = insertHookIntoTable(hooksTable, validEvent, cleanDefinition, cleanMatcher, false);
+      },
+      {preserveTrust: validScope === 'user'},
+    );
+    const expectedId = formatHookLocatorId(
+      validScope,
+      'settings',
+      validEvent,
+      inserted!.matcherIndex,
+      inserted!.handlerIndex,
+    );
+    const created = this.listHooks().find(entry => entry.id === expectedId);
+    if (!created) {
+      throw createCosmewError('STORAGE', 'Hook was saved but could not be reloaded from settings.');
+    }
+    return created;
+  }
+
+  updateHook(
+    id: string,
+    event: HookEventName,
+    definition: HookHandlerDefinition,
+    matcher?: string,
+    targetScope?: PermissionSettingsScope,
+  ): StoredSettingsHookEntry {
+    const parsedId = parseHookLocatorId(id);
+    if (!parsedId) {
+      throw createCosmewError('INVALID_INPUT', `Invalid hook identifier "${id}".`);
+    }
+    const existing = this.listHooks().find(entry => entry.id === id);
+    if (!existing) {
+      throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+    }
+    const nextScope = targetScope !== undefined ? validateHookScope(targetScope) : existing.scope;
+    const validEvent = validateHookEvent(event);
+    const cleanMatcher = validateHookMatcher(matcher);
+    const cleanDefinition = validateHookDefinition(nextScope, validEvent, definition, cleanMatcher);
+
+    // Moving across scopes: add to target file first, then remove from source file (rollback if remove fails).
+    if (nextScope !== existing.scope) {
+      const added = this.addHook(nextScope, validEvent, cleanDefinition, cleanMatcher);
+      try {
+        const removed = this.removeHook(id);
+        if (!removed) {
+          throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+        }
+      } catch (error) {
+        try {
+          this.removeHook(added.id);
+        } catch {
+          /* best-effort rollback */
+        }
+        throw error;
+      }
+      return added;
+    }
+
+    const preserveTrust = nextScope === 'user';
+    const mutateTarget = (change: (raw: Record<string, unknown>) => void) => {
+      if (parsedId.sourceKind === 'hooks') {
+        this.mutateHooksFile(parsedId.scope as 'user' | 'project', change, {preserveTrust});
+      } else {
+        this.mutate(parsedId.scope, change, {preserveTrust});
+      }
+    };
+
+    // In-place update when scope, sourceKind, event, and matcher are unchanged.
+    if (validEvent === existing.event && cleanMatcher === existing.matcher) {
+      mutateTarget(raw => {
+        const hooksTable = getHooksTable(raw, parsedId.sourceKind, false);
+        if (!hooksTable) throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+        const ignoreSchemaKey = parsedId.sourceKind === 'hooks' && raw.hooks === undefined;
+        const located = locateRawMatcherEntry(hooksTable, parsedId.event, parsedId.matcherIndex, ignoreSchemaKey);
+        if (!located) throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+        const rawEntry = located.list[located.localIndex];
+        if (isPlainRecord(rawEntry) && Array.isArray(rawEntry.hooks)) {
+          if (parsedId.handlerIndex < 0 || parsedId.handlerIndex >= rawEntry.hooks.length) {
+            throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+          }
+          rawEntry.hooks[parsedId.handlerIndex] = cleanDefinition;
+        } else if (parsedId.handlerIndex === 0 && normalizeHookMatcherEntry(rawEntry)) {
+          located.list[located.localIndex] = {
+            ...(cleanMatcher ? {matcher: cleanMatcher} : {}),
+            hooks: [cleanDefinition],
+          };
+        } else {
+          throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+        }
+      });
+      const updated = this.listHooks().find(entry => entry.id === id);
+      if (!updated) {
+        throw createCosmewError('STORAGE', 'Updated hook could not be reloaded from settings.');
+      }
+      return updated;
+    }
+
+    // Event or matcher changed within the same file: remove old and insert new in one atomic write.
+    let inserted: {matcherIndex: number; handlerIndex: number} | undefined;
+    mutateTarget(raw => {
+      const hooksTable = getHooksTable(raw, parsedId.sourceKind, true)!;
+      const ignoreSchemaKey = parsedId.sourceKind === 'hooks' && raw.hooks === undefined;
+      const removed = removeHookFromTable(
+        hooksTable,
+        raw,
+        parsedId.sourceKind,
+        parsedId.event,
+        parsedId.matcherIndex,
+        parsedId.handlerIndex,
+        ignoreSchemaKey,
+      );
+      if (!removed) {
+        throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+      }
+      const targetTable = getHooksTable(raw, parsedId.sourceKind, true)!;
+      inserted = insertHookIntoTable(targetTable, validEvent, cleanDefinition, cleanMatcher, ignoreSchemaKey);
+    });
+    const expectedId = formatHookLocatorId(
+      parsedId.scope,
+      parsedId.sourceKind,
+      validEvent,
+      inserted!.matcherIndex,
+      inserted!.handlerIndex,
+    );
+    const updated = this.listHooks().find(entry => entry.id === expectedId);
+    if (!updated) {
+      throw createCosmewError('STORAGE', 'Updated hook could not be reloaded from settings.');
+    }
+    return updated;
+  }
+
+  removeHook(id: string): boolean {
+    const parsedId = parseHookLocatorId(id);
+    if (!parsedId) return false;
+    const existing = this.listHooks().find(entry => entry.id === id);
+    if (!existing) return false;
+    let removed = false;
+    const change = (raw: Record<string, unknown>) => {
+      const hooksTable = getHooksTable(raw, parsedId.sourceKind, false);
+      if (!hooksTable) return;
+      const ignoreSchemaKey = parsedId.sourceKind === 'hooks' && raw.hooks === undefined;
+      removed = removeHookFromTable(
+        hooksTable,
+        raw,
+        parsedId.sourceKind,
+        parsedId.event,
+        parsedId.matcherIndex,
+        parsedId.handlerIndex,
+        ignoreSchemaKey,
+      );
+    };
+    // Removing a hook strictly tightens permissions; preserve existing trust state.
+    if (parsedId.sourceKind === 'hooks') {
+      this.mutateHooksFile(parsedId.scope as 'user' | 'project', change, {preserveTrust: true});
+    } else {
+      this.mutate(parsedId.scope, change, {preserveTrust: true});
+    }
+    return removed;
+  }
+
+  setHookEnabled(id: string, enabled: boolean): StoredSettingsHookEntry {
+    if (typeof enabled !== 'boolean') {
+      throw createCosmewError('INVALID_INPUT', 'Hook enabled flag must be a boolean.');
+    }
+    const parsedId = parseHookLocatorId(id);
+    if (!parsedId) {
+      throw createCosmewError('INVALID_INPUT', `Invalid hook identifier "${id}".`);
+    }
+    const existing = this.listHooks().find(entry => entry.id === id);
+    if (!existing) {
+      throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+    }
+    // Disabling a hook tightens permissions (preserve trust); re-enabling a repo hook must never auto-trust.
+    const preserveTrust = enabled ? parsedId.scope === 'user' : true;
+    const change = (raw: Record<string, unknown>) => {
+      const hooksTable = getHooksTable(raw, parsedId.sourceKind, false);
+      if (!hooksTable) throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+      const ignoreSchemaKey = parsedId.sourceKind === 'hooks' && raw.hooks === undefined;
+      const located = locateRawMatcherEntry(hooksTable, parsedId.event, parsedId.matcherIndex, ignoreSchemaKey);
+      if (!located) throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+      const rawEntry = located.list[located.localIndex];
+      if (isPlainRecord(rawEntry) && Array.isArray(rawEntry.hooks)) {
+        const handler = rawEntry.hooks[parsedId.handlerIndex];
+        if (!isPlainRecord(handler)) throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+        if (enabled) delete handler.enabled;
+        else handler.enabled = false;
+      } else if (parsedId.handlerIndex === 0 && isPlainRecord(rawEntry) && normalizeHookMatcherEntry(rawEntry)) {
+        if (enabled) delete rawEntry.enabled;
+        else rawEntry.enabled = false;
+      } else {
+        throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
+      }
+    };
+    if (parsedId.sourceKind === 'hooks') {
+      this.mutateHooksFile(parsedId.scope as 'user' | 'project', change, {preserveTrust});
+    } else {
+      this.mutate(parsedId.scope, change, {preserveTrust});
+    }
+    const updated = this.listHooks().find(entry => entry.id === id);
+    if (!updated) {
+      throw createCosmewError('STORAGE', 'Updated hook could not be reloaded from settings.');
+    }
+    return updated;
   }
 
   addRule(scope: PermissionSettingsScope, effect: PermissionRuleEffect, rule: string): void {

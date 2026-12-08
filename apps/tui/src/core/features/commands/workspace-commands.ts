@@ -1,122 +1,12 @@
 import {
-  CosmewError,
   formatDurationMs,
   parseBatchCommand,
   parseGoalCommand,
   parseLoopCommand,
   parseScheduleCommand,
-  projectVerificationCheckStatus,
-  verificationModeSchema,
 } from '@cosmew/contracts';
-import {callClient, isRemoteClient} from '../../../client-call';
-import {verificationReport, verificationRerunPrompt, verificationStatusNotice} from '../verification/logic';
+import {callClient} from '../../../client-call';
 import type {CommandAction, CommandHost} from './types';
-
-export const VERIFY_USAGE =
-  'Usage: /verify [off|strict] · /verify check [criterion] · /verify rerun [criterion] · /verify status · /verify rounds <0-3> · /verify report [md|json]';
-
-function recheckFailure(error: unknown): string {
-  const code = error instanceof CosmewError ? error.code : 'ERROR';
-  if (code === 'POLICY') return 'Cannot re-check verification while a response or another check is running.';
-  if (code === 'CANCELLED') return 'Verification re-check cancelled: the session changed.';
-  if (code === 'UNSUPPORTED') return 'Verification re-check is unavailable for this backend. Use /verify rerun.';
-  return `Verification re-check failed [${code}]. Use /verify rerun for a full review.`;
-}
-
-/** `/verify <subcommand>`; the bare and mode forms stay in routeCommand so their behavior is unchanged. */
-async function verifyCommand(host: CommandHost, args: string): Promise<boolean | void> {
-  const {client} = host;
-  const [rawSub = '', ...rest] = args.trim().split(/\s+/);
-  const sub = rawSub.toLowerCase();
-  const target = rest.join(' ').trim();
-  const toggle = target.toLowerCase();
-  switch (sub) {
-    case 'check': {
-      await host.beforeWork?.();
-      let result;
-      try {
-        result =
-          !isRemoteClient(client) && host.signal
-            ? await callClient(client, 'recheckVerification', target || undefined, host.signal)
-            : await callClient(client, 'recheckVerification', target || undefined);
-      } catch (error) {
-        host.notice(host.signal?.aborted ? 'Command cancelled.' : recheckFailure(error));
-        return;
-      }
-      if (host.signal?.aborted) return;
-      const ran = result.recheck?.ran ?? 0;
-      if (!ran) {
-        const reason = result.recheck?.skippedReason ?? 'No mechanical check could run.';
-        host.notice(
-          `Verification re-check skipped: ${reason}${/\/verify rerun/.test(reason) ? '' : ' Use /verify rerun for a full review.'}`,
-        );
-        return;
-      }
-      const status = projectVerificationCheckStatus(result);
-      host.notice(
-        `Re-ran ${ran} check${ran === 1 ? '' : 's'}${target ? ` for ${target}` : ''}: ${status.shortLabel} · ${status.detail}${status.needsAction && status.state !== 'unmet' ? ' Use /verify rerun for a full review.' : ''}`,
-      );
-      return;
-    }
-    case 'rerun': {
-      if (host.busy()) {
-        host.notice('Cancel the active response with Esc before re-running verification.');
-        return;
-      }
-      const built = verificationRerunPrompt(client.verification(), target || undefined);
-      if ('error' in built) {
-        host.notice(built.error);
-        return;
-      }
-      return host.submit(built.prompt, `/verify rerun${target ? ` ${target}` : ''}`);
-    }
-    case 'status': {
-      if (target) break;
-      await host.beforeWork?.();
-      host.notice(verificationStatusNotice(await callClient(client, 'checkVerificationFreshness')));
-      return;
-    }
-    case 'rounds': {
-      if (!/^[0-3]$/.test(target)) break;
-      await callClient(client, 'setVerificationOptions', {maxCorrectionRounds: Number(target)});
-      host.notice(`Verification correction rounds set to ${target} for this session.`);
-      return;
-    }
-    case 'light':
-    case 'adaptive':
-      if (target) break;
-      host.notice("Verification modes 'light' and 'adaptive' have been removed. Use /verify off or /verify strict.");
-      return;
-    case 'exploratory':
-    case 'review':
-    case 'qa':
-    case 'qa-blocking':
-    case 'qa-model':
-    case 'isolate-probes':
-    case 'browser':
-      host.notice('Automated QA has been removed. Use /verify check for mechanical checks.');
-      return;
-    case 'report': {
-      const format =
-        !toggle || toggle === 'md' || toggle === 'markdown' ? 'md' : toggle === 'json' ? 'json' : undefined;
-      if (!format) break;
-      const snapshot = client.verification();
-      if (!snapshot.verdict) {
-        host.notice('No verification result to report yet.');
-        return;
-      }
-      const status = projectVerificationCheckStatus(snapshot);
-      const copied = (await host.copyText?.(verificationReport(snapshot, format))) ?? false;
-      host.notice(
-        copied
-          ? `Verification report (${format === 'md' ? 'Markdown' : 'JSON'}) copied to clipboard · ${snapshot.verdict.mode} · ${status.shortLabel} · ${snapshot.verdict.criteria.length} criteria.`
-          : 'Clipboard is unavailable.',
-      );
-      return;
-    }
-  }
-  host.notice(VERIFY_USAGE);
-}
 
 export const workspaceHandlers = {
   login: async ({host, args}) => {
@@ -175,6 +65,43 @@ export const workspaceHandlers = {
     const verb = (tokens[0] ?? '').toLowerCase();
     const restTokens = tokens.slice(1);
     const target = restTokens.join(' ').trim();
+    if (verb === 'browse') {
+      host.open('plugins', target ? `browse ${target}` : 'browse');
+      return;
+    }
+    if (verb === 'search' || verb === 'find') {
+      host.open('plugins', target ? `browse ${target}` : 'browse');
+      return;
+    }
+    if (verb === 'import') {
+      host.open('plugins', 'import');
+      return;
+    }
+    if (verb === 'doctor' || verb === 'check') {
+      const res = await client.managePlugin({type: 'doctor', ...(target ? {id: target} : {})}, host.signal);
+      if (res.doctor && res.doctor.length > 0) {
+        const summary = res.doctor
+          .map(report => {
+            const icon = report.status === 'healthy' ? '✔' : report.status === 'warning' ? '⚠' : '✖';
+            const issues = report.checks.filter(c => c.status !== 'ok').map(c => c.summary);
+            return `${icon} ${report.pluginId} (${report.status}${issues.length ? `: ${issues.slice(0, 2).join('; ')}` : ''})`;
+          })
+          .join(' · ');
+        host.notice(summary || res.message);
+      } else {
+        host.notice(res.message);
+      }
+      return;
+    }
+    if (verb === 'rollback') {
+      if (!target) {
+        host.notice('Usage: /plugin rollback <id>');
+        return;
+      }
+      const res = await client.managePlugin({type: 'rollback', id: target}, host.signal);
+      host.notice(res.message);
+      return;
+    }
     if (verb === 'list') {
       const snap = client.plugins();
       if (!snap.supported) {
@@ -209,6 +136,10 @@ export const workspaceHandlers = {
       return;
     }
     if (verb === 'marketplace' || verb === 'marketplaces') {
+      if (restTokens.length === 0) {
+        host.open('plugins', 'marketplaces');
+        return;
+      }
       const sub = (restTokens[0] ?? 'list').toLowerCase();
       const mktArg = restTokens.slice(1).join(' ').trim();
       if (sub === 'list') {
@@ -247,11 +178,15 @@ export const workspaceHandlers = {
         return;
       }
       host.notice(
-        'Usage: /plugin marketplace list | /plugin marketplace add <owner/repo|path> | /plugin marketplace remove <name> | /plugin marketplace refresh [name]',
+        'Usage: /plugin marketplaces · /plugin marketplace list | add <owner/repo|path> | remove <name> | refresh [name]',
       );
       return;
     }
     if (verb === 'install' || verb === 'add') {
+      if (restTokens.length === 0) {
+        host.open('plugins', 'install');
+        return;
+      }
       let sourcePath = '';
       let ref: string | undefined;
       let subpath: string | undefined;
@@ -266,7 +201,7 @@ export const workspaceHandlers = {
         }
       }
       if (!sourcePath) {
-        host.notice('Usage: /plugin install <path|owner/repo|plugin@marketplace> [--ref REF] [--subpath DIR]');
+        host.notice('Usage: /plugin install <path|owner/repo|npm:pkg|plugin@marketplace> [--ref REF] [--subpath DIR]');
         return;
       }
       const res = await client.managePlugin(
@@ -278,7 +213,7 @@ export const workspaceHandlers = {
     }
     if (!target || !['uninstall', 'remove', 'rm', 'enable', 'disable', 'trust', 'revoke', 'untrust'].includes(verb)) {
       host.notice(
-        'Usage: /plugin · /plugin list · /plugin install <spec> · /plugin update [id] · /plugin marketplace <list|add|remove|refresh> · /plugin uninstall|enable|disable|trust|revoke <id> · /plugin reload',
+        'Usage: /plugin · /plugin browse [query] · /plugin search <query> · /plugin install [spec] · /plugin import · /plugin doctor [id] · /plugin rollback <id> · /plugin list · /plugin update [id] · /plugin marketplaces [list|add|remove|refresh] · /plugin uninstall|enable|disable|trust|revoke <id> · /plugin reload',
       );
       return;
     }
@@ -383,15 +318,6 @@ export const workspaceHandlers = {
   'setup-cloud': ({host, def}) => {
     const provider = def.command === '/setup-bedrock' ? 'bedrock' : 'vertex';
     host.open('connect', provider);
-  },
-  verify: async ({host, args}) => {
-    if (args) {
-      const mode = verificationModeSchema.safeParse(args.toLowerCase());
-      // `return await` keeps subcommand failures inside the shared command error notice.
-      if (!mode.success) return await verifyCommand(host, args);
-      await callClient(host.client, 'setVerificationMode', mode.data);
-    }
-    host.open('verification');
   },
   mode: async ({host, def, args}) => {
     const {client} = host;

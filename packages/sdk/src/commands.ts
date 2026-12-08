@@ -49,7 +49,6 @@ export type CommandHandler =
   | 'setup-cloud'
   | 'skills'
   | 'goal'
-  | 'verify'
   | 'memory'
   | 'exit'
   | 'keybindings'
@@ -311,8 +310,9 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     handler: 'overlay',
     overlay: 'hooks',
     aliases: [],
+    arguments: 'optional',
     title: 'Hooks',
-    description: 'Inspect configured lifecycle hooks, scopes, matchers and trust status',
+    description: 'Manage lifecycle hooks, templates, imports, dry-run tests and trust status',
     category: 'Workspace & Security',
     duringRequest: true,
   },
@@ -463,16 +463,6 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     title: 'Setup Google Vertex AI',
     description: 'Connect a Google Vertex AI provider account (ADC or Service Account)',
     category: 'Providers & Models',
-  },
-  {
-    command: '/verify',
-    handler: 'verify',
-    aliases: [],
-    title: 'Verification',
-    description: 'Show the host verdict, set verification for this session, or check, rerun and report it',
-    category: 'Workspace & Security',
-    arguments: 'optional',
-    duringRequest: true,
   },
   {
     command: '/memory',

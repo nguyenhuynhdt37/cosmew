@@ -140,7 +140,7 @@ async function reachAutoSummary(h: ReturnType<typeof harness>, signal?: AbortSig
   return seen;
 }
 
-test('auto compaction fires at 85% of the window, keeps recent user messages and the plan, counts usage', async () => {
+test('auto compaction fires at 80% of the window, keeps recent user messages and the plan, counts usage', async () => {
   const h = harness({contextLimit: AUTO_WINDOW});
   h.app.conversations.savePlan?.(h.conversation.id, {
     items: [{step: 'ship the checkpoint feature', status: 'in_progress'}],
@@ -152,7 +152,7 @@ test('auto compaction fires at 85% of the window, keeps recent user messages and
   expect(event).toBeDefined();
   expect(event).toMatchObject({trigger: 'auto', strategy: 'model'});
   expect(event!.tokensAfter).toBeLessThan(event!.tokensBefore);
-  expect(event!.tokensBefore).toBeGreaterThanOrEqual(AUTO_WINDOW * 0.85);
+  expect(event!.tokensBefore).toBeGreaterThanOrEqual(AUTO_WINDOW * 0.8);
   expect(h.summaryCalls()).toBe(1);
 
   // The request that follows the summary sees the handoff, the retained user messages and the plan.

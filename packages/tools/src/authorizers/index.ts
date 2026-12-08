@@ -16,8 +16,6 @@ import {
   settingsReadPolicyHandler,
   statePolicyHandler,
   stateWritePolicyHandler,
-  verificationHttpPolicyHandler,
-  verificationPlanPolicyHandler,
   webFetchPolicyHandler,
   webSearchPolicyHandler,
 } from './network-mcp-auth';
@@ -50,7 +48,6 @@ export {
 
 /** Exhaustive kind-indexed dispatch table replacing branching policy checks in ToolOrchestrator. */
 export const POLICY_HANDLERS = {
-  'verification-http': verificationHttpPolicyHandler,
   output: outputPolicyHandler,
   patch: patchPolicyHandler,
   command: commandPolicyHandler,
@@ -59,7 +56,6 @@ export const POLICY_HANDLERS = {
   'web-fetch': webFetchPolicyHandler,
   'state-write': stateWritePolicyHandler,
   'settings-read': settingsReadPolicyHandler,
-  'verification-plan': verificationPlanPolicyHandler,
   state: statePolicyHandler,
   question: statePolicyHandler,
   agent: agentPolicyHandler,

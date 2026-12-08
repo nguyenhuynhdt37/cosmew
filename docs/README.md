@@ -32,6 +32,12 @@ Reliable turn recovery and tool evidence. [ADR 0137](adr/0137-agent-turn-and-too
 
 User MCP snippet parsing, import discovery and keyring-backed environment values. [ADR 0139](adr/0139-mcp-easy-setup-import-and-secure-env.md)
 
+Plugin Studio & Hooks Studio parity with MCP Studio (curated catalogs, fast online search, multi-tool import, rollback/doctor, plugin MCP vault, hooks CRUD & sandboxed testing, `cosmew hooks` CLI). [ADR 0184](adr/0184-plugin-and-hooks-studio-parity.md)
+
+Full-viewport 1-column OpenCode dialog UX across MCP, Plugins, Hooks, Skills, Agents, and Extensions Hub (`OpenDialogLayout`, `OpenDialogSelect`, `OpenDialogPrompt`, `OpenDialogConfirm`, `OpenDialogErrorDetails`) with raised 16 MiB/64 MiB plugin bounds and preserved SHA-256 trust invariants. [ADR 0185](adr/0185-opencode-full-viewport-dialog-ux.md)
+
+Removal of the Host Verification Engine (`/verify`, `--verify`, `verify_*` / `verification_plan` tools, `VerificationDialog`, SDK/IPC verification surface; contract `1.112`) with passive backward-compatible replay for legacy SQLite journals and settings, while preserving `account_verifications`, SHA-256 trust, `/goal`, and Learned Lessons. [ADR 0186](adr/0186-remove-verification-feature.md)
+
 Read-only inspection of MCP, model, appearance, and permission settings. [ADR 0138](adr/0138-settings-inspection.md)
 
 # Điều hướng đặc tả Cosmew

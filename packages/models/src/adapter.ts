@@ -711,13 +711,10 @@ export class ProviderAdapter implements ModelPort {
           calls.add(part.toolCallId);
           pending.delete(part.toolCallId);
           const invalid = 'invalid' in part && part.invalid;
-          // The SDK emits a synthetic tool-error for a hidden verification probe or a runtime-available
-          // tool withheld from `tools` by policy/deferral. Pass only those well-formed calls to the
-          // router/dispatcher (UNKNOWN_TOOL / DENIED); truly unadvertised capabilities stay PROTOCOL.
-          const allowedHidden =
-            (request.reportHiddenVerificationCalls === true &&
-              ['verification_plan', 'verify_http', 'verify_terminal', 'verify_qa'].includes(part.toolName)) ||
-            (request.reportHiddenTools?.includes(part.toolName) ?? false);
+          // The SDK emits a synthetic tool-error for a runtime-available tool withheld from `tools`
+          // by policy/deferral. Pass only those well-formed calls to the router/dispatcher
+          // (UNKNOWN_TOOL / DENIED); truly unadvertised capabilities stay PROTOCOL.
+          const allowedHidden = request.reportHiddenTools?.includes(part.toolName) ?? false;
           const unknown =
             allowedHidden &&
             invalid &&

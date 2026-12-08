@@ -134,9 +134,6 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
   const completed = new Set<string>();
   let requestId: string | undefined;
   let requestFinished = false;
-  let verificationMode: 'light' | 'strict' | 'adaptive' | undefined;
-  let verificationFinished = false;
-  let verificationBaseline = false;
   let finished = false;
 
   for (const [position, event] of turn.events.entries()) {
@@ -147,17 +144,15 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
       if (!finished) throw corrupt();
       continue;
     }
-    if (e.type === 'verification.completed' && finished) {
-      if (
-        e.verdict.turnId !== turn.id ||
-        e.verdict.stopReason === 'in_progress' ||
-        (verificationMode && verificationMode !== e.verdict.mode)
-      )
-        throw corrupt();
-      verificationMode ??= e.verdict.mode;
-      verificationFinished = true;
+    // Passive legacy verification events (ADR 0186): ignore cleanly before or after turn.finished.
+    if (
+      e.type === 'verification.started' ||
+      e.type === 'verification.updated' ||
+      e.type === 'verification.workspace' ||
+      e.type === 'verification.qaProbe' ||
+      e.type === 'verification.completed'
+    )
       continue;
-    }
     if (finished) throw corrupt();
 
     switch (e.type) {
@@ -186,45 +181,6 @@ export function validateTurn(turn: DurableTurn, row: TurnRow, pendingInput: Pend
       case 'lesson.completion':
       case 'lesson.correction':
         if (!requestId || !requestFinished || !completed.has(requestId)) throw corrupt();
-        break;
-      case 'verification.started':
-        if (
-          verificationMode ||
-          verificationFinished ||
-          e.verdict.turnId !== turn.id ||
-          e.verdict.stopReason !== 'in_progress'
-        )
-          throw corrupt();
-        verificationMode = e.verdict.mode;
-        break;
-      case 'verification.updated':
-        if (
-          verificationFinished ||
-          verificationMode !== e.verdict.mode ||
-          e.verdict.turnId !== turn.id ||
-          e.verdict.stopReason !== 'in_progress'
-        )
-          throw corrupt();
-        break;
-      case 'verification.workspace':
-        // The first workspace sample contributes to the published starting verdict.
-        if (verificationFinished || (!verificationMode && (requested.size || verificationBaseline))) throw corrupt();
-        if (!verificationMode) verificationBaseline = true;
-        break;
-      case 'verification.qaProbe':
-        if (!verificationMode || verificationFinished) throw corrupt();
-        break;
-      case 'verification.completed':
-        if (
-          verificationFinished ||
-          (verificationMode && verificationMode !== e.verdict.mode) ||
-          e.verdict.turnId !== turn.id ||
-          e.verdict.stopReason === 'in_progress' ||
-          (!verificationMode && !['cancelled', 'interrupted'].includes(e.verdict.stopReason))
-        )
-          throw corrupt();
-        verificationMode ??= e.verdict.mode;
-        verificationFinished = true;
         break;
       case 'tool.call':
         if (calls.has(e.call.id)) throw corrupt();

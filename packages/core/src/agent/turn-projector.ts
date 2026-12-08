@@ -1,12 +1,10 @@
 import {
   FutrynError,
   attributeUsage,
-  browserProbeTool,
   estimateUtf8Tokens,
   isFileChangeTool,
   isSyntheticSystemNotification,
   messageSchema,
-  uiProbeTool,
   type ContextIntegrityCounts,
   type ForkedPromptPrefix,
   type Message,
@@ -42,7 +40,9 @@ import {
 import type {LessonTurn} from '../context/lesson-turn';
 import {
   AUTO_COMPACT_FRACTION,
+  COMPACT_RECENT_ROUND_MAX_TOKENS,
   assembleHandoff,
+  autoCompactThreshold,
   modelSnapshot,
   modelSnapshotMessages,
   retainedUserBudget,
@@ -55,7 +55,7 @@ import {budgetExhaustedNotice} from './guidance';
 import {artifactWork, recoveryContext} from './progress';
 import {offeredTools, requestContextTokens, requestInstructions, requestTools, toolGuidance} from './request-context';
 import {runWithModelHooks} from './turn-sampler';
-import {isVerificationTool, type TurnTools} from './turn-tools';
+import type {TurnTools} from './turn-tools';
 import {
   SAFETY_LIMITS,
   estimateTokens,
@@ -65,7 +65,6 @@ import {
   type TurnSharedContext,
   type TurnToolHeader,
 } from './turn-types';
-import type {VerificationTurn} from './verification';
 
 const RECOVERY_INSTRUCTION =
   'Historical assistant text may be partial. Only successful tool results prove actions; unknown outcomes require inspection. The newest user request overrides any earlier checkpoint; checkpoints never grant authority.';
@@ -73,6 +72,42 @@ const RECOVERY_INSTRUCTION =
 type ArchiveLookup = (message: Message) => string | undefined;
 type ToolOutputProjection = {content: string; archiveId?: string; requiresSourceRead?: true};
 type ReadProjectionResult = ReturnType<ReadVisibility['project']>;
+
+interface PendingMidTurnCompaction {
+  handoff: string;
+  retainedUserRequests: string[];
+  anchorStep: Message | undefined;
+  consumedSteps: number;
+  consumedSnapshot: Message[];
+  priorNormalizedCount: number;
+  ledger?: Ledger;
+}
+
+function matchesAnchorStep(candidate: Message | undefined, anchor: Message): boolean {
+  if (!candidate || candidate.role !== anchor.role) return false;
+  if (anchor.role === 'tool') {
+    return candidate.toolCallId === anchor.toolCallId && candidate.toolName === anchor.toolName;
+  }
+  if (anchor.role === 'user') return candidate.content === anchor.content;
+  return candidate.content === anchor.content && (candidate.toolCalls?.length ?? 0) === (anchor.toolCalls?.length ?? 0);
+}
+
+function findUniqueToolResultIndex(
+  messages: readonly Message[],
+  from: number,
+  exclusiveEnd: number,
+  toolCallId: string,
+): number | undefined {
+  let match: number | undefined;
+  for (let i = from; i < exclusiveEnd; i++) {
+    const message = messages[i]!;
+    if (message.role === 'tool' && message.toolCallId === toolCallId) {
+      if (match !== undefined) return undefined;
+      match = i;
+    }
+  }
+  return match;
+}
 
 /**
  * Unified snapshot of the projected request history and its exact read-elision and size metrics.
@@ -89,7 +124,6 @@ export interface ProjectedHistoryState {
 export interface TurnProjectorContext extends TurnSharedContext {
   tools: TurnTools;
   lessons?: LessonTurn;
-  verification?: VerificationTurn;
   readonly carried: readonly Message[];
   readonly steps: readonly Message[];
   readonly runtimeNotices: readonly RuntimeNoticeEntry[];
@@ -100,7 +134,6 @@ export interface TurnProjectorContext extends TurnSharedContext {
   clearLessonCorrection(): void;
   addCompactionUsage(usage: Usage): void;
   onCompacted(): void;
-  invalidateVerificationLedger(): void;
 }
 
 /**
@@ -124,11 +157,11 @@ export class TurnProjector {
   private modelWindow: number | null = null;
   private window = 1;
   private maxOutputTokens: number | undefined;
-  private lastVerificationNotice = '';
-  private lastWithdrawnVerificationNotice = '';
   /** Provider-measured tokens of the previous round: its input plus its output form the next prefix. */
   private lastInput: number | null | undefined;
   private lastOutput: number | null | undefined;
+  /** True once the provider reports any cached input read in this turn. */
+  private observedCacheRead = false;
   private lastPreparedEstimate: number | undefined;
   private lastSampledEstimate: number | undefined;
   /** A model summary failed this turn: do not spend another request on it (the excerpt fallback applies). */
@@ -137,10 +170,12 @@ export class TurnProjector {
   private compactGuidance = false;
   /**
    * In-turn compaction (Codex mid-turn auto compaction): the model-visible start of this turn is a
-   * handoff, with `consumed` tool-round messages already folded into it. Memory only; the journal is
-   * intact, and the next turn compacts durably if the context is still large.
+   * handoff, with `consumed` tool-round messages already folded into it. The journal remains intact;
+   * the latest handoff is staged in `pendingMidTurnCompaction` and persisted on turn commit.
    */
   private base?: {messages: Message[]; consumed: number; frame?: LedgerFrame};
+  /** Latest successful in-turn compaction staged for atomic persistence on `TurnRun.complete()`. */
+  private pendingMidTurnCompaction?: PendingMidTurnCompaction;
   private readonly integrityFrames: LedgerFrame[] = [];
   /** Model-only replacements kept stable after each pruning pass. */
   private readonly prunedToolOutputs = new WeakMap<Message, ToolOutputProjection>();
@@ -171,9 +206,14 @@ export class TurnProjector {
     return this.window;
   }
 
-  noteMeasuredUsage(inputTokens: number | null | undefined, outputTokens: number | null | undefined): void {
+  noteMeasuredUsage(
+    inputTokens: number | null | undefined,
+    outputTokens: number | null | undefined,
+    cacheReadTokens?: number | null,
+  ): void {
     this.lastInput = inputTokens;
     this.lastOutput = outputTokens;
+    if (typeof cacheReadTokens === 'number' && cacheReadTokens > 0) this.observedCacheRead = true;
     this.lastSampledEstimate =
       inputTokens !== null && inputTokens !== undefined && inputTokens > 0 ? this.lastPreparedEstimate : undefined;
   }
@@ -246,25 +286,17 @@ export class TurnProjector {
    * whichever is larger. Near the limit the model answers without tools; past it the turn fails
    * honestly. Durable history stays intact; model-visible checkpoints are explicit.
    */
-  async prepareRequest(
-    round: number,
-    recoveringOverflow: boolean,
-    reportAuthorizationBlock?: AbortSignal,
-  ): Promise<PreparedRequest> {
+  async prepareRequest(round: number, recoveringOverflow: boolean): Promise<PreparedRequest> {
     const {ctx} = this;
-    const {host, tools, flags, lessons, verification} = ctx;
+    const {host, tools, flags, lessons} = ctx;
     const {state} = host;
-    ctx.invalidateVerificationLedger();
     const recovery = host.store.recover?.(host.id);
-    const ledger = recovery && deriveContinuationLedger(recovery, Infinity, ctx.deliveredSteering, !!verification);
+    const ledger = recovery && deriveContinuationLedger(recovery, Infinity, ctx.deliveredSteering);
     if (recovery && ledger && lessons && !host.options.analysisOnly?.()) {
       lessons.update(recovery, ledger);
       ctx.pushNotices(...lessons.drainNotices());
     }
-    if (verification && (round > 0 || ctx.deliveredSteering.size)) {
-      await verification.sync(ledger, ctx.signal);
-    }
-    const withdrawTools = Boolean(ctx.getStop() || reportAuthorizationBlock);
+    const withdrawTools = ctx.getStop() !== undefined;
     if (this.forked && this.inheritedHistory && !this.forkArchivesAvailable(this.forked, !withdrawTools)) {
       await this.restoreForkHistory();
     }
@@ -274,7 +306,7 @@ export class TurnProjector {
       this.replayProfile = previousSample?.replay ?? {...host.selection, replayReasoning: false};
     }
 
-    const offerState = this.resolveToolOffers(ledger, withdrawTools);
+    const offerState = this.resolveToolOffers(withdrawTools);
     const safeArchiveId = flags.cacheAwarePrune
       ? this.pruningArchiveLookup(recovery, !withdrawTools && offerState.liveNames.has('tool_output'))
       : undefined;
@@ -331,7 +363,7 @@ export class TurnProjector {
     const baseInstructions = () =>
       offerState.cachedHeader?.instructions ??
       offerState.forked?.instructions ??
-      this.instructions(offerState.guidanceNames, taskMessage.length > 0);
+      this.instructions(offerState.guidanceNames);
     const guidance = () => requestInstructions(baseInstructions(), extra);
     const offeredTokens = this.toolsTokenCount(offeredSchemas);
     const initialGuidanceText = guidance();
@@ -431,10 +463,9 @@ export class TurnProjector {
       }
     }
 
-    // Compact before considering tool withdrawal, using the same pressure threshold.
+    // Compact before considering tool withdrawal, using the soft-capped auto-compaction threshold.
     if (
-      !reportAuthorizationBlock &&
-      (recoveringOverflow || measure() >= this.window * AUTO_COMPACT_FRACTION) &&
+      (recoveringOverflow || measure() >= autoCompactThreshold(this.window)) &&
       host.options.autoCompact?.() !== false
     ) {
       const compacted = await this.runAutoCompaction({
@@ -525,11 +556,10 @@ export class TurnProjector {
     const cacheTools = toolsWithdrawn && flags.providerCache && retainedSchemas.length > 0;
     const requestToolList = cacheTools ? retainedSchemas : toolsWithdrawn ? [] : offeredSchemas;
     const offerTools = available.length > 0;
-    if (toolsWithdrawn) tools.setVerificationOffers([]);
     const instructions = cacheTools
       ? (retainedHeader?.instructions ?? baseInstructions())
       : ctx.getStop()
-        ? this.instructions([], taskMessage.length > 0)
+        ? this.instructions([])
         : baseInstructions();
     const additionalInstructions = retainedHeader ? retainedHeader.additionalInstructions : extra;
 
@@ -598,7 +628,6 @@ export class TurnProjector {
       tools: requestToolList,
       ...(cacheTools ? {toolChoice: 'none'} : {}),
       offerTools,
-      reportAuthorizationBlock,
       instructions,
       additionalInstructions,
       context,
@@ -607,18 +636,6 @@ export class TurnProjector {
         runtimeNotices,
         prunedHistory,
         ...(pruning && economics ? {pruning: {trigger: pruning.trigger, savedTokens: pruning.savedTokens}} : {}),
-        ...(flags.toolSchema && verification
-          ? {
-              verificationSchemas: {
-                appended: requestToolList.filter(
-                  tool =>
-                    isVerificationTool(tool.name) &&
-                    !this.toolHeader?.tools.some(previous => previous.name === tool.name),
-                ).length,
-                retained: toolsWithdrawn ? 0 : offerState.retainedNames.length,
-              },
-            }
-          : {}),
         ...(this.replayProfile && history.some(message => message.providerReplay || message.reasoning)
           ? {
               replayTokens: Math.max(0, estimate - (estimateTokens(history) + headerTokens)),
@@ -654,53 +671,26 @@ export class TurnProjector {
     return {raw, readProjection, messages, size, tokens};
   }
 
-  private resolveToolOffers(ledger: Ledger | undefined, withdrawTools: boolean) {
+  private resolveToolOffers(withdrawTools: boolean) {
     const {ctx} = this;
-    const {host, tools, flags, verification} = ctx;
+    const {host, tools, flags} = ctx;
     const cachedHeader = withdrawTools && flags.providerCache ? this.toolHeader : undefined;
     const collectOffers = !withdrawTools || (flags.providerCache && !cachedHeader);
     const forked = collectOffers ? this.forked : undefined;
-    let offered = !collectOffers
+    const offered = !collectOffers
       ? []
       : forked
         ? structuredClone([...forked.tools])
         : offeredTools(host.requestToolDescriptors(), host.options.analysisOnly?.());
     const guidanceNames = offered.map(d => d.name);
-    const analysisOnly = host.options.analysisOnly?.() === true;
-    if (verification) {
-      const verificationOffers = offered.length
-        ? verification.toolOffers(!host.options.analysisOnly?.(), !!ledger?.verificationLaunches.size)
-        : [];
-      tools.setVerificationOffers(withdrawTools ? [] : verificationOffers);
-      if (offered.length) {
-        offered = [...offered, ...verificationOffers];
-        if (!withdrawTools) {
-          const notice = verification.runtimeNotice(verificationOffers.map(d => d.name));
-          if (notice && notice !== this.lastVerificationNotice) ctx.pushRuntimeNotice(notice);
-          this.lastVerificationNotice = notice;
-        }
-      }
-    }
-    const retainVerification = !withdrawTools && !!verification && guidanceNames.length > 0 && !analysisOnly;
-    const schemaDescriptors =
-      flags.toolSchema && !withdrawTools ? tools.orderToolSchemas(offered, retainVerification) : offered;
+    const schemaDescriptors = flags.toolSchema && !withdrawTools ? tools.orderToolSchemas(offered) : offered;
     const liveNames = new Set(offered.map(tool => tool.name));
-    const retainedNames = schemaDescriptors.filter(tool => !liveNames.has(tool.name)).map(tool => tool.name);
-    if (this.lastWithdrawnVerificationNotice || retainedNames.length) {
-      const activeNames = offered.filter(tool => isVerificationTool(tool.name)).map(tool => tool.name);
-      const notice =
-        `Verification tool availability for this round. Available: ${activeNames.join(', ') || 'none'}.` +
-        (retainedNames.length ? ` Do not call currently unavailable tools: ${retainedNames.join(', ')}.` : '');
-      if (!withdrawTools && notice !== this.lastWithdrawnVerificationNotice) ctx.pushRuntimeNotice(notice);
-      if (!withdrawTools) this.lastWithdrawnVerificationNotice = notice;
-    }
     return {
       cachedHeader,
       forked,
       guidanceNames,
       schemaDescriptors,
       liveNames,
-      retainedNames,
     };
   }
 
@@ -753,7 +743,9 @@ export class TurnProjector {
           params.current,
           params.ledger,
           flags.providerCache &&
-            params.previousSample?.cache &&
+            (Boolean(params.previousSample?.cache) ||
+              Boolean(params.previousSample?.keyRouting) ||
+              this.observedCacheRead) &&
             !params.recoveringOverflow &&
             !params.pruned &&
             !preserveEvidence
@@ -1177,18 +1169,11 @@ export class TurnProjector {
   }
 
   private pinnedToolOutputs(ledger: Ledger | undefined): (message: Message) => boolean {
-    const protectedCalls = new Set(ledger?.runtimeProbes.map(probe => probe.callId));
+    const protectedCalls = new Set<string>();
     for (const check of ledger?.checks ?? []) if (!check.stale && !check.resolved) protectedCalls.add(check.callId);
     return message => {
       const name = message.toolName ?? '';
-      return (
-        !!message.attachments?.length ||
-        protectedCalls.has(message.toolCallId ?? '') ||
-        !canPruneToolOutput(name) ||
-        isVerificationTool(name) ||
-        !!browserProbeTool(name) ||
-        !!uiProbeTool(name)
-      );
+      return !!message.attachments?.length || protectedCalls.has(message.toolCallId ?? '') || !canPruneToolOutput(name);
     };
   }
 
@@ -1199,7 +1184,7 @@ export class TurnProjector {
       const entries = new Map<string, Set<string>>();
       const collect = (result: ToolResult) => {
         const id = result.evidenceOutputId;
-        if (result.status !== 'ok' || !id || result.verification?.probe || result.verification?.rootCommand) return;
+        if (result.status !== 'ok' || !id) return;
         const ids = entries.get(result.callId) ?? new Set<string>();
         ids.add(id);
         entries.set(result.callId, ids);
@@ -1236,9 +1221,149 @@ export class TurnProjector {
   }
 
   /**
+   * Persist the latest successful in-turn compaction once the turn has durably committed.
+   * Called only from `TurnRun.complete()` after `store.complete(...)` — never on failure or cancel.
+   */
+  commitMidTurnCompaction(committedMessages: readonly Message[], carriedCount: number): void {
+    const pending = this.pendingMidTurnCompaction;
+    this.pendingMidTurnCompaction = undefined;
+    if (!pending) return;
+
+    const {host, carried, user} = this.ctx;
+    const {state, store} = host;
+    const minThrough = state.snapshot?.throughRevision ?? 0;
+    const safeCarriedCount = Math.max(0, carriedCount);
+
+    // Prefer post-commit recovered messages when the store supports recovery so key order and
+    // reconstructed shapes match `cleanup()` and future `--resume` reloads byte-for-byte.
+    const recovery = store.recover?.(host.id);
+    const durableSource = recovery?.messages.length ? recovery.messages : committedMessages;
+    let normalizedAll: Message[];
+    try {
+      normalizedAll = normalizeHistory(durableSource);
+    } catch {
+      return;
+    }
+
+    const coveredCount = this.resolveCoveredCount(normalizedAll, pending, safeCarriedCount, carried, user);
+    if (
+      coveredCount === undefined ||
+      coveredCount <= minThrough ||
+      coveredCount >= normalizedAll.length ||
+      normalizedAll[coveredCount]?.role === 'tool'
+    ) {
+      return;
+    }
+
+    const covered = normalizedAll.slice(0, coveredCount);
+    const tail = normalizedAll.slice(coveredCount);
+    const snapshot = modelSnapshot(covered, pending.handoff, pending.retainedUserRequests);
+    if (pending.ledger) {
+      bindContinuationCursor(snapshot, continuationCursor(pending.ledger, this.window));
+    }
+    if (snapshot.throughRevision <= minThrough) return;
+
+    let projected: Message[];
+    try {
+      projected = useContextSnapshot(normalizedAll, snapshot);
+    } catch {
+      return;
+    }
+    if (
+      projected.length < tail.length ||
+      !tail.every((message, index) => projected[projected.length - tail.length + index] === message)
+    ) {
+      return;
+    }
+
+    state.snapshot = snapshot;
+    store.saveContextSnapshot?.(host.id, snapshot);
+  }
+
+  private resolveCoveredCount(
+    normalizedAll: readonly Message[],
+    pending: PendingMidTurnCompaction,
+    carriedCount: number,
+    carried: readonly Message[],
+    user: Message,
+  ): number | undefined {
+    const turnBodyStart = pending.priorNormalizedCount + carriedCount + 1;
+    // Leave at least the final assistant answer uncovered (index `normalizedAll.length - 1`).
+    const maxCovered = normalizedAll.length - 1;
+    if (turnBodyStart > maxCovered) return undefined;
+
+    let normalizedTurnPrefixLen: number;
+    try {
+      normalizedTurnPrefixLen = normalizeHistory([...carried, user, ...pending.consumedSnapshot]).length;
+    } catch {
+      normalizedTurnPrefixLen = carriedCount + 1 + pending.consumedSteps;
+    }
+    const expectedCount = pending.priorNormalizedCount + normalizedTurnPrefixLen;
+    const anchor = pending.anchorStep;
+
+    if (!anchor) {
+      if (
+        expectedCount === turnBodyStart &&
+        expectedCount <= maxCovered &&
+        normalizedAll[expectedCount - 1]?.role === 'user' &&
+        normalizedAll[expectedCount - 1]?.content === user.content
+      ) {
+        return expectedCount;
+      }
+      return undefined;
+    }
+
+    if (expectedCount >= turnBodyStart && expectedCount <= maxCovered) {
+      if (matchesAnchorStep(normalizedAll[expectedCount - 1], anchor)) return expectedCount;
+    }
+
+    if (anchor.role === 'tool' && anchor.toolCallId) {
+      const idx = findUniqueToolResultIndex(normalizedAll, turnBodyStart, maxCovered, anchor.toolCallId);
+      if (idx !== undefined) return idx + 1;
+    }
+
+    // Realignment fallback when journal reconstruction omits in-memory-only messages (e.g. steering
+    // skill bodies or discarded correction text) or `popLastAssistantStep()` moved a text-only step.
+    for (let stepIdx = pending.consumedSnapshot.length - 1; stepIdx >= 0; stepIdx--) {
+      const step = pending.consumedSnapshot[stepIdx]!;
+      if (step.role === 'tool' && step.toolCallId) {
+        const idx = findUniqueToolResultIndex(normalizedAll, turnBodyStart, maxCovered, step.toolCallId);
+        if (idx !== undefined) return idx + 1;
+      } else if (stepIdx === pending.consumedSnapshot.length - 1) {
+        let searchFrom = turnBodyStart;
+        let countFrom = 0;
+        for (let prevIdx = stepIdx - 1; prevIdx >= 0; prevIdx--) {
+          const prev = pending.consumedSnapshot[prevIdx]!;
+          if (prev.role === 'tool' && prev.toolCallId) {
+            const prevPos = findUniqueToolResultIndex(normalizedAll, turnBodyStart, maxCovered, prev.toolCallId);
+            if (prevPos !== undefined) {
+              searchFrom = prevPos + 1;
+              countFrom = prevIdx + 1;
+              break;
+            }
+          }
+        }
+        let targetOccurrence = 0;
+        for (let k = countFrom; k <= stepIdx; k++) {
+          if (matchesAnchorStep(pending.consumedSnapshot[k], step)) targetOccurrence++;
+        }
+        let seen = 0;
+        for (let idx = searchFrom; idx < maxCovered; idx++) {
+          if (matchesAnchorStep(normalizedAll[idx], step)) {
+            if (++seen === targetOccurrence) return idx + 1;
+          }
+        }
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
    * Model-written compaction (ADR 0054). Before the turn's first tool round it checkpoints earlier
    * turns durably (recovery reloads it); mid-turn it folds this turn's rounds into an in-memory
-   * handoff. Returns the new model-visible prior history, or undefined when it would not shrink.
+   * handoff and stages it for atomic persistence on turn commit. Returns the new model-visible
+   * prior history, or undefined when it would not shrink.
    */
   private async compactWithModel(
     normalized: Message[],
@@ -1366,7 +1491,7 @@ export class TurnProjector {
         const candidate = [...messages, ...recent];
         if (
           recent.slice(1).every(message => message.role === 'tool') &&
-          this.estimate(recent) <= this.window * 0.15 &&
+          this.estimate(recent) <= Math.min(this.window * 0.15, COMPACT_RECENT_ROUND_MAX_TOKENS) &&
           this.estimate(candidate) <= this.window * 0.65 &&
           this.estimate(candidate) < before
         )
@@ -1374,6 +1499,18 @@ export class TurnProjector {
       }
       if (this.estimate(messages) >= before) throw new FutrynError('CONTEXT_LIMIT');
       this.base = {messages, consumed: steps.length, frame};
+      const pendingRetained = ledger
+        ? []
+        : retainRecentUserMessages([...normalized, ...ctx.carried, user, ...steps], retainedUserBudget(this.window));
+      this.pendingMidTurnCompaction = {
+        handoff,
+        retainedUserRequests: pendingRetained,
+        anchorStep: steps.at(-1),
+        consumedSteps: steps.length,
+        consumedSnapshot: steps.slice(),
+        priorNormalizedCount: normalized.length,
+        ledger,
+      };
       return {visible};
     }
     const snapshot = modelSnapshot(
@@ -1410,30 +1547,20 @@ export class TurnProjector {
     const {task, messages} = this.ctx.host.state;
     const hasWork =
       task && (task.artifactTargets.length > 0 || messages.some(m => m.role === 'assistant' || m.role === 'tool'));
-    return task && this.recoveryNeeded && hasWork ? [recoveryContext(task, messages)] : [];
+    if (!task || !this.recoveryNeeded || !hasWork) return [];
+    const checkpoint = recoveryContext(task, messages);
+    // Attach recovery guidance to the trailing checkpoint message instead of mutating the system
+    // prompt so interrupted-turn retries preserve the warm KV-cache prefix (ADR 0183).
+    return [{...checkpoint, content: `${RECOVERY_INSTRUCTION}\n${checkpoint.content}`}];
   }
 
   /** Host guidance travels with the tools; once tools are withdrawn mid-turn the model is told why. */
-  private instructions(offeredNames: string[], recovering: boolean): string {
-    const {budget, getStop, verification, steps} = this.ctx;
+  private instructions(offeredNames: string[]): string {
+    const {budget, getStop, steps} = this.ctx;
     const stop = getStop();
-    const verificationInstruction = verification?.instruction();
-    let base: string;
     if (offeredNames.length)
-      base = toolGuidance(
-        offeredNames,
-        budget,
-        this.compactGuidance,
-        verificationInstruction,
-        this.ctx.host.selection.modelId,
-      );
-    else if (stop || steps.length) base = budgetExhaustedNotice(stop);
-    else
-      base =
-        'No project tools are available in this request. You can answer questions, but cannot inspect files, run commands, install MCP servers, or start background work. State this limitation for action requests; do not claim work is running or promise to continue after this response ends.';
-
-    return [base, recovering && RECOVERY_INSTRUCTION, !offeredNames.length && verificationInstruction]
-      .filter(Boolean)
-      .join('\n');
+      return toolGuidance(offeredNames, budget, this.compactGuidance, this.ctx.host.selection.modelId);
+    if (stop || steps.length) return budgetExhaustedNotice(stop);
+    return 'No project tools are available in this request. You can answer questions, but cannot inspect files, run commands, install MCP servers, or start background work. State this limitation for action requests; do not claim work is running or promise to continue after this response ends.';
   }
 }

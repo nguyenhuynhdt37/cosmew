@@ -12,12 +12,10 @@ import {
   type TurnReceipt,
   type TurnStopReason,
   type Usage,
-  type VerificationVerdict,
 } from '@cosmew/contracts';
 import {normalizeHistory} from '../context/builder';
 import {taskForRequest, steerTask, observeResult} from './progress';
 import {ProgressQueue} from './progress-queue';
-import {authorizationDenial} from './runtime-verification';
 import {TurnCompletion, sampleAssistantMessage, type NextStep} from './turn-completion';
 import {TurnProjector} from './turn-projector';
 import {
@@ -79,7 +77,6 @@ export class TurnRun {
   private settled = false;
   /** Non-undefined when a lifecycle hook blocked this turn before model sampling. */
   private promptHookBlocked?: string;
-  private journalRevision = 0;
   /** Why tools were withdrawn for a final answer (a budget, the context window or a safety limit). */
   private stop?: TurnStopReason;
   /** Usage of the parent model's own requests (sampling + compaction), kept distinct from subagent usage. */
@@ -131,7 +128,6 @@ export class TurnRun {
       () => !!host.store.recordExecution,
       () => this.revision !== undefined && !this.completed && !this.settled,
       text => {
-        this.journalRevision++;
         host.store.recordExecution?.(host.id, this.receipt.requestId, {type: 'assistant.text', text});
       },
     );
@@ -159,41 +155,17 @@ export class TurnRun {
     };
     this.completion = new TurnCompletion({
       ...shared,
-      popLastAssistantStep: () => {
-        const last = this.steps.at(-1);
-        if (last?.role === 'assistant' && !last.toolCalls?.length) return this.steps.pop();
-        return undefined;
-      },
       getTools: () => this.tools,
-      getRevision: () => this.revision,
       getWindow: () => this.projector.usableWindow,
-      getMaxOutputTokens: () => this.projector.maxOutputTokenLimit,
-      getUsage: () => this.receipt.usage,
       getDeliveredSteering: () => this.deliveredSteering,
-      getJournalState: () => ({revision: this.journalRevision, deliveredCount: this.deliveredSteering.size}),
-      estimate: value => this.projector.estimate(value),
-      addChildUsage: usage => this.syncUsage(this.modelUsage, combineUsage(this.childUsage, usage)),
       budgetStop: round => this.budgetStop(round),
       takeStagnationAction: () => this.sampler.takeStagnationAction(),
     });
-    const verification = this.completion.verification;
     const configuredSlots = host.options.parallelSlots?.();
     this.tools = new TurnTools({
       port: host.tools,
       readElision: this.flags.readElision,
       sessionId: host.id,
-      ...(verification
-        ? {
-            verification: verification.dispatch,
-            stableVerificationSchemas: this.flags.toolSchema,
-            isAuthorizationBlock: result => verification.isAuthorizationBlock(result),
-            verificationSignal: () => verification.signal,
-            verificationExhausted: () => {
-              this.completion.updateUsage();
-              return verification.correcting && verification.exhausted(0, true);
-            },
-          }
-        : {}),
       budget: this.budget,
       workspaceRoot: host.options.workspaceRoot,
       signal: this.signal,
@@ -211,7 +183,6 @@ export class TurnRun {
       ...shared,
       tools: this.tools,
       lessons: this.completion.lessons,
-      verification,
       carried: this.carried,
       steps: this.steps,
       runtimeNotices: this.runtimeNotices,
@@ -225,7 +196,6 @@ export class TurnRun {
         this.receipt.responseContext = null;
         this.observeTurn();
       },
-      invalidateVerificationLedger: () => this.completion.invalidateLedger(),
     });
     this.sampler = new TurnSampler({
       ...shared,
@@ -237,16 +207,14 @@ export class TurnRun {
       recordModelUsage: (usageBefore, usage) =>
         this.syncUsage(combineUsage(usageBefore, usage), this.childUsage, false),
       hasChildUsage: () => this.childUsage !== null,
-      onMeasuredUsage: (inputTokens, outputTokens) => this.projector.noteMeasuredUsage(inputTokens, outputTokens),
+      onMeasuredUsage: (inputTokens, outputTokens, cacheReadTokens) =>
+        this.projector.noteMeasuredUsage(inputTokens, outputTokens, cacheReadTokens),
       onToolHeader: header => this.projector.noteToolHeader(header),
       onLessonNoticeShown: ({message, ids, correction}) => {
         this.runtimeNotices.push({afterStep: this.steps.length, message, artifact: false});
         this.completion.lessons?.markShown(ids);
         if (correction) this.completion.clearLessonCorrection();
       },
-      hasVerification: () => !!verification,
-      verificationSignal: () => verification?.signal,
-      verificationOutputLimit: estimateTokens => this.completion.provisionalOutputLimit(estimateTokens),
     });
   }
 
@@ -254,7 +222,6 @@ export class TurnRun {
     try {
       yield* this.loop();
     } catch (error) {
-      const event = this.completion.endInterrupted(this.signal.aborted ? 'cancelled' : 'interrupted');
       const failure = this.failure(error);
       if (failure instanceof FutrynError && failure.code === 'CANCELLED' && this.host.options.hooks) {
         try {
@@ -264,7 +231,6 @@ export class TurnRun {
           /* interrupt hooks must never mask cancellation */
         }
       }
-      if (event) yield event;
       throw failure;
     } finally {
       this.cleanup();
@@ -289,13 +255,6 @@ export class TurnRun {
 
   private async *loop(): AsyncGenerator<ModelEvent> {
     await this.begin();
-    const verificationStarted = await this.completion.syncInitial(
-      this.budget,
-      this.projector.usableWindow,
-      this.promptHookBlocked !== undefined,
-      this.signal,
-    );
-    if (verificationStarted) yield verificationStarted;
     if (this.promptHookBlocked !== undefined) {
       yield* this.flushNotices();
       const err = new FutrynError('POLICY');
@@ -310,20 +269,9 @@ export class TurnRun {
     let recoveredOverflow = false;
     let forceCompaction = false;
     let rejectedContext: PreparedRequest['context'] | undefined;
-    let reportAuthorizationBlock: AbortSignal | undefined;
 
-    const blockStop = (sig?: AbortSignal) =>
-      !!(this.stop || sig?.aborted || (this.completion.hasProvisional && this.completion.isBudgetSpent()));
     for (let round = 0, attempt = 0, requests = 0; ; requests++) {
       this.stop ??= this.budgetStop(round);
-      if (reportAuthorizationBlock && blockStop(reportAuthorizationBlock)) {
-        yield* this.completeAuthorizationBlock();
-        return;
-      }
-      if (this.completion.hasProvisional && blockStop()) {
-        yield* this.completeProvisional();
-        return;
-      }
       // Codex run_turn: pending input is drained into history before every request except the
       // turn's first (whose fresh input is sampled first). Preemptive steering already queued
       // before request 0 is also folded in up front so we do not open and abort the first stream.
@@ -336,26 +284,9 @@ export class TurnRun {
         yield* this.deliverSteering();
       }
 
-      let prepared: PreparedRequest;
-      try {
-        prepared = await this.projector.prepareRequest(round, forceCompaction, reportAuthorizationBlock);
-      } catch (error) {
-        if (reportAuthorizationBlock && error instanceof FutrynError && error.code === 'CONTEXT_LIMIT') {
-          yield* this.completeAuthorizationBlock();
-          return;
-        }
-        if (!this.completion.hasProvisional || !(error instanceof FutrynError) || error.code !== 'CONTEXT_LIMIT') {
-          throw error;
-        }
-        yield* this.completeProvisional();
-        return;
-      }
+      const prepared = await this.projector.prepareRequest(round, forceCompaction);
       forceCompaction = false;
       yield* this.flushNotices();
-      if (reportAuthorizationBlock && this.stop) {
-        yield* this.completeAuthorizationBlock();
-        return;
-      }
       // Input accepted while this request was being prepared is delivered with it, keeping the
       // journal (steering before a non-first request) and the model-visible order identical.
       if (shouldDeliverPending()) {
@@ -367,38 +298,10 @@ export class TurnRun {
       }
       rejectedContext = undefined;
 
-      if (
-        this.completion.hasProvisional &&
-        (this.stop || this.completion.isBudgetSpent(prepared.context.estimateTokens))
-      ) {
-        yield* reportAuthorizationBlock ? this.completeAuthorizationBlock() : this.completeProvisional();
-        return;
-      }
-      this.completion.noteSampleStarted();
       const sample = yield* this.sampler.sample(prepared, requests, round);
-      const pendingVerification = this.completion.consumePendingVerification();
-      if (pendingVerification) yield pendingVerification;
-
-      if (reportAuthorizationBlock) {
-        yield* this.completeAuthorizationBlock(sample);
-        return;
-      }
-      if (this.tools.authorizationBlock) {
-        round++;
-        reportAuthorizationBlock = this.completion.verification!.authorizationReportSignal();
-        continue;
-      }
-      if (this.completion.hasProvisional && this.completion.verification!.signal?.aborted && !this.signal.aborted) {
-        yield* this.completeProvisional();
-        return;
-      }
 
       if (sample.streamError !== undefined) {
         if (sample.streamError instanceof FutrynError && sample.streamError.code === 'CONTEXT_LIMIT') {
-          if (this.completion.hasProvisional) {
-            yield* this.completeProvisional();
-            return;
-          }
           if (
             recoveredOverflow ||
             this.host.options.autoCompact?.() === false ||
@@ -445,7 +348,7 @@ export class TurnRun {
 
       const resolution = yield* this.completion.resolve(sample, prepared, round);
       if (resolution.kind === 'follow-up') continue;
-      yield* this.complete(sample, resolution.next, resolution.suffix, resolution.verdict);
+      yield* this.complete(sample, resolution.next, resolution.suffix);
       return;
     }
   }
@@ -466,10 +369,6 @@ export class TurnRun {
       !!recovered?.turns.some(t => ['interrupted', 'failed', 'cancelled'].includes(t.state));
     const userIsSynthetic = isSyntheticSystemNotification(this.user.content);
     state.task = userIsSynthetic ? previousTask : taskForRequest(this.user.content, previousTask);
-    if (!userIsSynthetic && state.task) {
-      const paths = this.completion.applyTaskArtifactPaths(this.user.content);
-      if (paths) state.task.artifactTargets = paths;
-    }
     state.snapshot = recovered?.compaction ?? state.snapshot;
     if (recovered) state.pendingInput = recovered.pendingInput ?? [];
 
@@ -490,7 +389,6 @@ export class TurnRun {
     this.carried.push(...carry.map(c => c.message));
     state.pendingInput = state.pendingInput.filter(p => !carry.includes(p));
     if (state.task) store.saveTask?.(host.id, state.task);
-    this.completion.restore(recovered, userIsSynthetic, this.user.content);
 
     // The turn is durable: from here it is the one active owner and may receive steering.
     this.textBuffer.attachLifecycle(this.signal);
@@ -522,22 +420,10 @@ export class TurnRun {
           const staleNotice = this.runtimeNotices.findIndex(notice => notice.artifact);
           if (staleNotice !== -1) this.runtimeNotices.splice(staleNotice, 1);
         }
-        const paths = this.completion.applyTaskArtifactPaths(state.task.objective);
-        if (paths) state.task.artifactTargets = paths;
         store.saveTask?.(id, state.task);
       }
       yield {type: 'steered', steerId: item.steerId, content: item.message.content};
     }
-  }
-
-  private async *completeProvisional(): AsyncGenerator<ModelEvent> {
-    const resolved = await this.completion.resolveProvisional();
-    yield* this.complete(resolved.sample, resolved.next, resolved.suffix, resolved.verdict);
-  }
-
-  private async *completeAuthorizationBlock(sample?: SampleResult): AsyncGenerator<ModelEvent> {
-    const resolved = await this.completion.resolveAuthorizationBlock(sample);
-    yield* this.complete(resolved.sample, resolved.next, undefined, resolved.verdict);
   }
 
   /** Completion: no follow-up remains. Steering that arrives from now on starts a new turn. */
@@ -545,7 +431,6 @@ export class TurnRun {
     sample: SampleResult,
     next: Extract<NextStep, {kind: 'complete'}>,
     suffix?: string,
-    verdict?: VerificationVerdict,
   ): AsyncGenerator<ModelEvent> {
     const {host, receipt, stop} = this;
     const {state, store} = host;
@@ -554,36 +439,28 @@ export class TurnRun {
     this.turn.accepting = false;
     const deferred = this.deferPending();
     if (state.task) {
-      state.task.state =
-        suffix ||
-        (verdict?.mode === 'strict' && verdict.passed < verdict.required) ||
-        verdict?.evidence.some(item => authorizationDenial(item.probe))
-          ? 'unfinished'
-          : this.completion.finalTaskState(next);
+      state.task.state = suffix ? 'unfinished' : this.completion.finalTaskState(next);
       if (state.task.state === 'verified') state.task.pending = [];
       store.saveTask?.(host.id, state.task);
     }
     receipt.outcome = 'completed';
     receipt.stopReason = stop ?? 'completed';
     receipt.finishedAt = new Date().toISOString();
-    const {hostSuffix, event} = this.completion.finalizeForComplete(verdict);
     const answer: Message = {
       role: 'assistant',
-      content: sample.text + (suffix ?? '') + (hostSuffix ?? ''),
-      ...(sample.providerReplay && !suffix && !hostSuffix ? {providerReplay: sample.providerReplay} : {}),
+      content: sample.text + (suffix ?? ''),
+      ...(sample.providerReplay && !suffix ? {providerReplay: sample.providerReplay} : {}),
       ...(sample.reasoningText ? {reasoning: sample.reasoningText} : {}),
     };
     if (suffix) this.textBuffer.buffer(suffix);
-    if (hostSuffix) this.textBuffer.buffer(hostSuffix);
     this.textBuffer.flush();
     store.complete(host.id, this.revision!, answer, receipt, this.steps);
     this.completed = true;
     state.messages.push(...this.carried, this.user, ...this.steps, answer);
+    this.projector.commitMidTurnCompaction(state.messages, this.carried.length);
 
     if (deferred.length) yield {type: 'inputDeferred', steerIds: deferred, reason: stop ?? 'completed'};
     if (suffix) yield {type: 'textDelta', text: suffix, source: 'lesson-verification'};
-    if (event) yield event;
-    if (hostSuffix) yield {type: 'textDelta', text: hostSuffix, source: 'host-verification'};
     yield {...terminal, usage: receipt.usage ?? terminal.usage};
   }
 
@@ -644,7 +521,6 @@ export class TurnRun {
   private cleanup(): void {
     const {host} = this;
     const {state, store} = host;
-    this.completion.closeWorkspace();
     this.textBuffer.detachLifecycle(this.signal);
     this.turn.accepting = false;
     this.deferPending();
@@ -653,7 +529,6 @@ export class TurnRun {
 
     // The caller stopped iterating without an error (e.g. closed the stream): record a cancellation.
     if (this.revision !== undefined && !this.completed && !this.settled) {
-      this.completion.endInterrupted('cancelled');
       this.settleInterrupted('cancelled', 'cancelled', 'CANCELLED', 'cancelled');
     }
     if (this.revision !== undefined) {
@@ -693,7 +568,6 @@ export class TurnRun {
 
   private record(event: ExecutionEventData): number {
     this.textBuffer.flush();
-    this.journalRevision++;
     return this.host.store.recordExecution?.(this.host.id, this.receipt.requestId, event) ?? 0;
   }
 

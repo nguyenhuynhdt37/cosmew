@@ -37,7 +37,6 @@ export interface AccountsStatusSnapshot {
 export interface AccountsAndModelsHost {
   readonly ports: CosmewBackendPorts;
   isSending(): boolean;
-  isVerificationRechecking(): boolean;
   currentSession(): ClientSessionState | null;
   setCurrentSession(session: ClientSessionState | null): void;
   sessionSelection(): Selection | null;
@@ -102,7 +101,7 @@ export class AccountsAndModelsController {
   }
 
   updateProvider(previousId: string, provider: Provider): Provider {
-    if (this.host.isSending() || this.host.isVerificationRechecking()) throw new CosmewError('POLICY');
+    if (this.host.isSending()) throw new CosmewError('POLICY');
     if (!this.host.ports.updateProvider) throw new CosmewError('UNSUPPORTED');
     const updated = this.host.ports.updateProvider(previousId, provider);
     this.host.notifyStateChange();

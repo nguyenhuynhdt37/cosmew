@@ -19,7 +19,6 @@ function stubClient(onBackground: () => BackgroundTask | undefined): FutrynClien
     appearanceNotices: () => [],
     editorMode: () => 'default',
     userPreferences: () => ({verbose: false}),
-    verification: () => ({mode: 'off', settingsMode: 'off', verdict: undefined}),
     onboardingState: () => ({done: true}),
     mode: () => 'chat',
     permissionMode: () => 'default',

@@ -58,7 +58,7 @@ export function markNonPreemptivePending(entry: object): void {
   nonPreemptivePending.add(entry);
 }
 
-/** True when a pending steering entry should preempt active model or QA sampling. */
+/** True when a pending steering entry should preempt active model sampling. */
 export function isPreemptivePending(entry: object): boolean {
   return !nonPreemptivePending.has(entry);
 }
@@ -279,12 +279,13 @@ export interface TurnSamplerContext extends TurnSharedContext {
   getModelUsage(): Usage | null;
   recordModelUsage(usageBefore: Usage | null, usage: Usage): void;
   hasChildUsage(): boolean;
-  onMeasuredUsage(inputTokens: number | null | undefined, outputTokens: number | null | undefined): void;
+  onMeasuredUsage(
+    inputTokens: number | null | undefined,
+    outputTokens: number | null | undefined,
+    cacheReadTokens?: number | null,
+  ): void;
   onToolHeader(header: TurnToolHeader): void;
   onLessonNoticeShown(notice: NonNullable<PreparedRequest['lessonNotice']>): void;
-  hasVerification(): boolean;
-  verificationSignal(): AbortSignal | undefined;
-  verificationOutputLimit(estimateTokens: number): number | undefined;
 }
 
 /**
@@ -349,7 +350,7 @@ export class TurnSampler {
     const stepId = crypto.randomUUID();
     // Preemption requests another model call, so it is off once a budget or the context window has
     // stopped tool use: then steering waits (deferred) instead of bypassing the stop.
-    const preemptable = !ctx.getStop() && !prepared.reportAuthorizationBlock;
+    const preemptable = !ctx.getStop();
     // Aborting the request closes only the model stream; dispatched tools keep the turn signal.
     const requestAbort = new AbortController();
     const sampler = this;
@@ -395,18 +396,14 @@ export class TurnSampler {
                 ...(prepared.archiveOutputIds.length ? {archiveOutputIds: prepared.archiveOutputIds} : {}),
               });
             const hiddenTools = prepared.offerTools ? (host.tools?.hiddenToolNames?.() ?? []) : [];
-            const baseMaxOutput = ctx.getMaxOutputTokens();
-            const provisionalLimit = ctx.verificationOutputLimit(prepared.context.estimateTokens);
             const request: ModelRequest = {
               requestId: requests === 0 ? receipt.requestId : crypto.randomUUID(),
               modelId: host.selection.modelId,
               messages: prepared.history,
-              maxOutputTokens:
-                provisionalLimit !== undefined ? Math.min(baseMaxOutput ?? Infinity, provisionalLimit) : baseMaxOutput,
+              maxOutputTokens: ctx.getMaxOutputTokens(),
               maxEstimatedCostUSD: ctx.request.maxEstimatedCostUSD,
               reasoningEffort: ctx.request.reasoningEffort,
               ...(ctx.request.fastMode ? {fastMode: true} : {}),
-              ...(ctx.hasVerification() ? {reportHiddenVerificationCalls: true} : {}),
               ...(hiddenTools.length ? {reportHiddenTools: [...hiddenTools].slice(0, 500)} : {}),
               tools: prepared.tools,
               ...(prepared.toolChoice ? {toolChoice: prepared.toolChoice} : {}),
@@ -430,17 +427,8 @@ export class TurnSampler {
             result.requestedAt = Date.now();
             result.previousSampleAt = host.cacheTracker.noteAttempt(host.selection, cacheKey, result.requestedAt);
             hookCtx.markDispatched();
-            const verificationSignal = ctx.verificationSignal();
             const iterator = host.model
-              .stream(
-                request,
-                AbortSignal.any([
-                  signal,
-                  requestAbort.signal,
-                  ...(prepared.reportAuthorizationBlock ? [prepared.reportAuthorizationBlock] : []),
-                  ...(verificationSignal ? [verificationSignal] : []),
-                ]),
-              )
+              .stream(request, AbortSignal.any([signal, requestAbort.signal]))
               [Symbol.asyncIterator]();
             yield* sampler.readStream(iterator, requestAbort, preemptable, prepared, result, flights, usageBefore);
           } catch (error) {
@@ -713,7 +701,7 @@ export class TurnSampler {
         usageChanged = true;
         result.usage = usage;
         ctx.recordModelUsage(usageBefore, usage);
-        ctx.onMeasuredUsage(usage.inputTokens, usage.outputTokens);
+        ctx.onMeasuredUsage(usage.inputTokens, usage.outputTokens, usage.cacheReadTokens);
         if (usage.inputTokens != null || usage.outputTokens != null) {
           const snapshot = host.state.snapshot;
           receipt.responseContext = {
@@ -748,7 +736,6 @@ export class TurnSampler {
     }
 
     if (event.type === 'toolCallComplete') {
-      if (prepared.reportAuthorizationBlock) return undefined;
       // A complete call (adapters emit it only once its arguments parsed) is dispatched now, while
       // the rest of the response streams. Incomplete argument deltas never reach here.
       if (!prepared.offerTools || !prepared.available.length || prepared.toolChoice === 'none')

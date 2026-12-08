@@ -302,7 +302,7 @@ test.skipIf(process.platform === 'win32')(
       await wait('Plan mode');
       await send('/agents');
       await send('\r');
-      await wait('Agents');
+      await wait('Search agents');
       await send('\x1b');
       await send('/memory');
       await send('\r');

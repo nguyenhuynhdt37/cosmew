@@ -8,6 +8,7 @@ import {useDisplayMode} from '../contexts/display-mode';
 import {TranscriptItem as TranscriptItemView} from '../features/transcript/transcript-item';
 import type {TranscriptItem} from '../../core/features/transcript/logic';
 import {WelcomeHero} from '../features/welcome';
+import type {WelcomeUpdateHint} from '../../core/features/welcome/types';
 import type {HeroSessionSummary} from '../../core/features/welcome/hero-logic';
 import {Box} from '../ui';
 
@@ -80,6 +81,7 @@ export interface InlineScrollbackOptions {
       }
     | undefined
   >;
+  updateAvailable?: Accessor<WelcomeUpdateHint | undefined>;
   verbose: Accessor<boolean>;
   showTurnDuration: Accessor<boolean>;
   model: Accessor<string | undefined>;
@@ -126,6 +128,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
     if (!canCommitNative() || !renderer) return;
     const snapshotStatus = untrack(options.status);
     const meta = untrack(options.heroMetadata);
+    const updateHint = untrack(() => options.updateAvailable?.());
     const engine = options.theme.engine;
     const cols = Math.max(1, untrack(options.columns));
     const availableRows = Math.max(12, Math.min(24, untrack(options.terminalRows) - 6));
@@ -140,6 +143,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
                 availableRows={availableRows}
                 inline
                 displayMode="inline"
+                updateAvailable={updateHint}
                 recentSessions={meta?.recentSessions}
                 skillCount={meta?.skillCount}
                 mcpConnected={meta?.mcpConnected}

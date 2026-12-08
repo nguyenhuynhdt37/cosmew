@@ -50,7 +50,8 @@ export interface ShellCommandsOptions {
   onEdit?: (draft: string) => Promise<string | undefined>;
   checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
   runUpdate?: (options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateResult>;
-  markResumeDriftNotice: (text: string) => void;
+  onUpdateCheckResult?: (result: TuiUpdateCheck | null) => void;
+  onUpdateRunResult?: (result: TuiUpdateResult) => void;
   openDialog: (route: string, args?: string) => boolean;
   closeDialog: () => Promise<void> | void;
 }
@@ -144,7 +145,6 @@ export function useShellCommands(options: ShellCommandsOptions) {
       busy: options.commandBusy,
       open: (route, args) => openRoute(route, args, prompt),
       notice: text => {
-        options.markResumeDriftNotice(text);
         if (resetToHero) notices.addNotice(text);
         else if (id) lines.push(safeText(text));
         else commandNotice(text, prompt);
@@ -156,8 +156,20 @@ export function useShellCommands(options: ShellCommandsOptions) {
       setTheme: themeId => theme.engine.setTheme(themeId),
       displayMode: options.displayMode,
       setDisplayMode: options.setDisplayMode,
-      checkForUpdate: options.checkForUpdate,
-      runUpdate: options.runUpdate,
+      checkForUpdate: options.checkForUpdate
+        ? async opts => {
+            const result = await options.checkForUpdate!(opts);
+            if (options.isMounted() && !options.isClosing()) options.onUpdateCheckResult?.(result);
+            return result;
+          }
+        : undefined,
+      runUpdate: options.runUpdate
+        ? async opts => {
+            const result = await options.runUpdate!(opts);
+            if (options.isMounted() && !options.isClosing()) options.onUpdateRunResult?.(result);
+            return result;
+          }
+        : undefined,
       submit: options.submit,
       exit: options.requestExit,
       exportTranscript: () => safeText(parseMemoryCitations(transcriptPlainText(transcript.snapshot())).content),

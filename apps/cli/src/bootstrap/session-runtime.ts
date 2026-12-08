@@ -7,7 +7,6 @@ import {
   GOAL_LIMITS,
   goalStartSpecSchema,
   permissionRuleDecision,
-  readOptimizationFlags,
   type Account,
   type CommandOutputChunk,
   type GoalView,
@@ -25,7 +24,6 @@ import {
   type SubagentNotice,
   type ToolPort,
   type TurnBudget,
-  type VerificationSnapshot,
 } from '@cosmew/contracts';
 import {buildServerSpecs, type LspManager} from '@cosmew/code-intel';
 import {Conversation, GoalRunner, SessionScheduler, estimateInitialContext, learnFromUserShell} from '@cosmew/core';
@@ -71,7 +69,7 @@ import {
   type SandboxConfig,
   type ToolDispatcher,
 } from '@cosmew/tools';
-import {AgentDefinitionCatalog, SkillCatalog, createWorkspaceFingerprint, type WorkspaceRoot} from '@cosmew/workspace';
+import {AgentDefinitionCatalog, SkillCatalog, type WorkspaceRoot} from '@cosmew/workspace';
 import {ChatGPTOAuth, openExternalURL} from '../subscriptions/chatgpt-oauth';
 import {grantLabel} from './approvals';
 import {BackgroundTasks} from './background-tasks';
@@ -81,13 +79,13 @@ import type {HostConfigStore} from './host-config';
 import type {McpManager} from './mcp-manager';
 import type {FilePermissionSettings} from './permission-settings';
 import type {PluginManager} from './plugin-manager';
+import {HooksManager} from './hooks-manager';
 import {committedMessages} from './ephemeral-tasks';
 import type {createProjectInstructionsRuntime} from './project-instructions';
 import type {createHistoryController, createWorkspaceDiffTracker} from './rewind-and-diff';
 import type {ConversationWiring} from './subagent-runtime';
 import type {FileAppearanceStore} from './user-settings';
 import {runUserShellCommand} from './user-shell';
-import {sessionVerification} from './verification-session';
 import {scanWorkspaceFiles} from './workspace-info';
 
 type PersistenceDb = ReturnType<typeof openPrivateDatabase>;
@@ -329,9 +327,6 @@ export function createWorkspaceCatalogs(deps: {
       trackManager: manager => deps.languageServerManagers.add(manager),
     }));
 
-  let fingerprint: ReturnType<typeof createWorkspaceFingerprint> | undefined;
-  const workspaceFingerprint = () => (fingerprint ??= createWorkspaceFingerprint(deps.workspaceTree().root));
-
   const currentAgentsConfig = () => {
     const fresh = deps.hostConfig.load();
     return fresh.usable ? fresh.agents : deps.hostLoadedNow.agents;
@@ -368,7 +363,6 @@ export function createWorkspaceCatalogs(deps: {
     getCommandRuntime: () => commandRuntime,
     getRuntimeReport: () => runtimeReport,
     languageServers,
-    workspaceFingerprint,
     currentAgentsConfig,
     availableSubagentModels,
   };
@@ -636,7 +630,6 @@ export function createConversationWiring(deps: {
   redactor: Redactor;
   rootSubagents: SubagentManager;
   activeHooks: HookPort;
-  appearanceStore: FileAppearanceStore;
   getClient: () => CosmewClient | undefined;
   execOptions?: {onFirstModelFailure: (failure: AccountVerificationFailure) => CosmewError | undefined};
   setFirstExecModelError: (error: CosmewError | undefined) => void;
@@ -694,16 +687,6 @@ export function createConversationWiring(deps: {
       return notes;
     },
     budget: () => deps.getClient()?.turnBudget(),
-    verification: () => {
-      const vSettings = deps.appearanceStore.readVerification();
-      const snapshot = deps.getClient()?.verification();
-      const maxCorrectionRounds = snapshot ? snapshot.options?.maxCorrectionRounds : vSettings.maxCorrectionRounds;
-      return {
-        mode: snapshot?.mode ?? vSettings.mode,
-        ...(vSettings.budget ? {budget: vSettings.budget} : {}),
-        ...(maxCorrectionRounds !== undefined ? {maxCorrectionRounds} : {}),
-      };
-    },
     analysisOnly: () => ['plan', 'review'].includes(deps.getClient()?.mode() ?? 'chat'),
     hooks: deps.activeHooks,
     modeInstructions: () => {
@@ -762,10 +745,6 @@ export function buildWorkspaceClientPorts(deps: {
   };
   history: HistoryController;
   sessionHelpers: ReturnType<typeof createSessionLifecycleHelpers>;
-  verificationSession: {
-    checkFreshness: NonNullable<CosmewBackendPorts['checkVerificationFreshness']>;
-    recheck: NonNullable<CosmewBackendPorts['recheckVerification']>;
-  };
   automation: {
     hookExecutor: HookExecutor;
     sessionScheduler: SessionScheduler;
@@ -814,6 +793,17 @@ export function buildWorkspaceClientPorts(deps: {
   ) => Conversation;
 }): CosmewBackendPorts {
   let discoveryTask: Promise<void> | undefined;
+  const hooksManager = new HooksManager({
+    permissionSettings: deps.permissionSettings,
+    hookExecutor: deps.automation.hookExecutor,
+    workspace: deps.canonicalWorkspace,
+    getPermissionMode: () =>
+      ['plan', 'review'].includes(deps.getClient()?.mode() ?? '')
+        ? 'plan'
+        : (deps.getClient()?.permissionMode() ?? 'default'),
+    pluginHooks: () => deps.pluginManager.allPluginHooks(),
+    redact: text => terminalText(deps.redactor.text(text)),
+  });
   const automationAndMcp = buildAutomationAndMcpPorts({
     canonicalWorkspace: deps.canonicalWorkspace,
     historyTransitions: deps.historyTransitions,
@@ -842,7 +832,6 @@ export function buildWorkspaceClientPorts(deps: {
   });
 
   return {
-    mechanicalVerificationOnly: true,
     redactText: text => deps.redactor.text(text),
     prepareImage: async input => {
       if (
@@ -901,6 +890,8 @@ export function buildWorkspaceClientPorts(deps: {
       return deps.projectInstructions.skillReport();
     },
     hooks: () => deps.automation.hookExecutor.snapshot(),
+    hooksManagerSnapshot: () => hooksManager.snapshot(),
+    manageHooks: (action, signal) => hooksManager.manage(action, signal),
     onNotificationHook: event => {
       if (!deps.toolsEnabled()) return;
       void deps.automation.hookExecutor
@@ -1152,43 +1143,7 @@ export function buildWorkspaceClientPorts(deps: {
         return null;
       }
     },
-    listSessions: () =>
-      readOptimizationFlags().runtime
-        ? deps.conversations.listWithVerification(deps.canonicalWorkspace)
-        : deps.conversations.list(deps.canonicalWorkspace).map(summary => {
-            try {
-              const verification = sessionVerification(deps.conversations.recover(summary.id));
-              return verification ? {...summary, verification} : summary;
-            } catch {
-              return summary;
-            }
-          }),
-    checkVerificationFreshness: deps.verificationSession.checkFreshness,
-    recheckVerification: (input, signal) =>
-      deps.withSession(input.sessionId, async () => {
-        const result = await deps.verificationSession.recheck(input, signal);
-        const verdictChanged =
-          result.ran > 0 ||
-          result.verdict.status !== input.verdict.status ||
-          result.verdict.stopReason !== input.verdict.stopReason ||
-          result.verdict.workspaceDigest !== input.verdict.workspaceDigest ||
-          result.verdict.criteria.some((criterion, index) => {
-            const prior = input.verdict.criteria[index];
-            return (
-              criterion.status !== prior?.status ||
-              criterion.reason !== prior.reason ||
-              criterion.oracles.some((oracle, oracleIndex) => oracle.status !== prior.oracles[oracleIndex]?.status)
-            );
-          });
-        if (!signal?.aborted && verdictChanged) {
-          try {
-            deps.conversations.recordVerification(input.sessionId, result.verdict.turnId, result.verdict);
-          } catch (error) {
-            if (!(error instanceof CosmewError) || !['POLICY', 'NOT_FOUND'].includes(error.code)) throw error;
-          }
-        }
-        return result;
-      }),
+    listSessions: () => deps.conversations.list(deps.canonicalWorkspace),
     renameSession: (id, title) => {
       deps.assertSessionWorkspace(id);
       return deps.conversations.rename(id, title);
@@ -1221,9 +1176,7 @@ export function buildWorkspaceClientPorts(deps: {
     getSession: id => {
       if (deps.conversations.getSubagentSession(id)) deps.assertSubagentWorkspace(id);
       else if (deps.conversations.workspace(id) !== undefined) deps.assertSessionWorkspace(id);
-      const record = deps.conversations.get(id);
-      const verification = sessionVerification(record?.recovery);
-      return record && verification ? {...record, verification} : record;
+      return deps.conversations.get(id);
     },
     deleteSession: id => {
       if (deps.conversations.workspace(id) !== undefined) deps.assertSessionWorkspace(id);
@@ -1365,11 +1318,16 @@ export function buildAutomationAndMcpPorts(deps: {
 }) {
   return {
     managePlugin: async (action: import('@cosmew/contracts').PluginManagementAction, signal?: AbortSignal) => {
+      const removedMcpServers = action.type === 'uninstall' ? deps.pluginManager.pluginMcpServerNames(action.id) : [];
       const result = await deps.pluginManager.manageAsync(action, signal);
-      if (result.ok && ['install', 'update', 'uninstall', 'enable', 'disable', 'reload'].includes(action.type)) {
-        deps.reloadCatalogs();
+      if (result.ok && action.type === 'uninstall' && removedMcpServers.length > 0) {
+        await Promise.allSettled(removedMcpServers.map(name => deps.mcpManager.clearPluginServerValues(name)));
       }
-      if (['trust', 'revoke', 'enable', 'disable', 'uninstall', 'update', 'reload'].includes(action.type)) {
+      if (
+        ['trust', 'revoke', 'enable', 'disable', 'uninstall', 'update', 'rollback', 'import', 'reload'].includes(
+          action.type,
+        )
+      ) {
         await deps.mcpManager.connect(signal).catch(() => {
           /* Individual MCP failures are captured in MCP status/diagnostics. */
         });
@@ -1520,4 +1478,4 @@ function requireGoalStartSpec(spec: import('@cosmew/contracts').GoalStartSpec, r
   return {...parsed.data, objective};
 }
 
-export type {Account, ModelInfo, TurnBudget, VerificationSnapshot, ToolPort, HookExecutor, ProjectContextOptions};
+export type {Account, ModelInfo, TurnBudget, ToolPort, HookExecutor, ProjectContextOptions};

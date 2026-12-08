@@ -7,7 +7,7 @@ export const contextMeasurementSchema = z.strictObject({
   measuredAt: z.string().datetime(),
 });
 export type ContextMeasurement = z.infer<typeof contextMeasurementSchema>;
-export const CONTEXT_COMPACTION_FRACTION = 0.85;
+export const CONTEXT_COMPACTION_FRACTION = 0.8;
 /** Local estimate of a single prepared model request, with its effective window. */
 export const requestContextSchema = z.strictObject({
   estimateTokens: z.number().int().nonnegative(),

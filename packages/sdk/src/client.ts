@@ -18,7 +18,10 @@ import {
   type GoalEvent,
   type GoalStartSpec,
   type GoalView,
+  type HookManagementAction,
+  type HookManagementResult,
   type HookRanEvent,
+  type HooksManagerSnapshot,
   type HooksSnapshot,
   type Integration,
   type Lesson,
@@ -84,11 +87,6 @@ import {
   type UserAnswers,
   type UserInputOutcome,
   type UserQuestion,
-  type VerificationBrowserConfigResult,
-  type VerificationBrowserServer,
-  type VerificationMode,
-  type VerificationOptions,
-  type VerificationSnapshot,
   type WorkspaceDiffFile,
   type WorkspaceDiffOptions,
   type WorkspaceDiffReport,
@@ -126,7 +124,6 @@ import {
   type UserPreferences,
   type VerifyAccountOptions,
 } from './domains/types';
-import {VerificationController} from './domains/verification-controller';
 import {WorkspaceResourcesController} from './domains/workspace-resources';
 
 export * from './domains/types';
@@ -139,7 +136,6 @@ export class FutrynClient {
   private readonly planAndQuestions: PlanAndQuestionsController;
   private readonly accountsAndModels: AccountsAndModelsController;
   private readonly automationAndExports: AutomationAndExportsController;
-  private readonly verificationController: VerificationController;
   private readonly sessions: SessionTurnsController;
   private readonly workspaceResources: WorkspaceResourcesController;
 
@@ -187,12 +183,6 @@ export class FutrynClient {
       notifyStateChange: () => this.notifyStateChange(),
       notifyDesktop: input => this.notifications.notifyDesktop(input),
       emitInteraction: (event, sessionId) => this.emitInteraction(event, sessionId),
-    });
-    this.verificationController = new VerificationController({
-      ports,
-      currentSessionId: () => this.sessions.currentSession()?.id,
-      isSending: () => this.sessions.isSending(),
-      notifyStateChange: () => this.notifyStateChange(),
     });
     this.workspaceResources = new WorkspaceResourcesController({
       ports,
@@ -242,17 +232,6 @@ export class FutrynClient {
       deleteSessionQuestions: sessionId => this.planAndQuestions.dismissSessionQuestions(sessionId),
       deleteSessionPermissions: sessionId => this.permissionGate.deleteSessionPermissions(sessionId),
       pauseActiveGoal: reason => this.automationAndExports.pauseActiveGoal(reason),
-      isVerificationRechecking: () => this.verificationController.isRechecking(),
-      hasVerificationRecord: sessionId => this.verificationController.hasRecordForSession(sessionId),
-      invalidateVerificationFreshness: sessionId => this.verificationController.invalidateFreshnessForTurn(sessionId),
-      carryVerificationMode: sessionId => this.verificationController.carryVerificationMode(sessionId),
-      carryVerificationOnFork: (fromId, toId) => this.verificationController.carryOnFork(fromId, toId),
-      deleteVerificationState: sessionId => this.verificationController.deleteSessionState(sessionId),
-      recordVerification: (sessionId, verdict) => this.verificationController.recordVerification(sessionId, verdict),
-      restoreVerification: (sessionId, recovery, resumed) =>
-        this.verificationController.restoreVerification(sessionId, recovery, resumed),
-      settleInterruptedVerification: (sessionId, getRecovery) =>
-        this.verificationController.settleInterruptedTurn(sessionId, getRecovery),
       hasRunningBackgroundTasks: () => this.backgroundTasks().some(task => task.status === 'running'),
       backgroundCurrentTask: () => this.workspaceResources.backgroundCurrentTask(),
       handleSubagentEvent: (parentSessionId, event) =>
@@ -269,7 +248,6 @@ export class FutrynClient {
     this.accountsAndModels = new AccountsAndModelsController({
       ports,
       isSending: () => this.sessions.isSending(),
-      isVerificationRechecking: () => this.verificationController.isRechecking(),
       currentSession: () => this.currentSession,
       setCurrentSession: session => this.sessions.setCurrentSession(session),
       sessionSelection: () => this.sessions.sessionSelection(),
@@ -476,7 +454,7 @@ export class FutrynClient {
     return this.permissionGate.dismissPermissionDialog(approvalId);
   }
 
-  // ---- Turn budget, mode, verification & instructions ----
+  // ---- Turn budget, mode & instructions ----
   currentTurnId(): string | undefined {
     return this.sessions.currentTurnId();
   }
@@ -491,30 +469,6 @@ export class FutrynClient {
   }
   setTurnBudget(budget: TurnBudget | null): TurnBudget | undefined {
     return this.sessions.setTurnBudget(budget);
-  }
-  verification(): VerificationSnapshot {
-    return this.verificationController.verification();
-  }
-  setVerificationMode(mode: VerificationMode, scope: 'session' | 'user' | 'run' = 'session'): VerificationSnapshot {
-    return this.verificationController.setVerificationMode(mode, scope);
-  }
-  async checkVerificationFreshness(): Promise<VerificationSnapshot> {
-    return this.verificationController.checkVerificationFreshness();
-  }
-  async recheckVerification(criterionId?: string, signal?: AbortSignal): Promise<VerificationSnapshot> {
-    return this.verificationController.recheckVerification(criterionId, signal);
-  }
-  async setVerificationOptions(
-    patch: VerificationOptions,
-    scope: 'session' | 'user' = 'session',
-  ): Promise<VerificationSnapshot> {
-    return this.verificationController.setVerificationOptions(patch, scope);
-  }
-  async listVerificationBrowserServers(): Promise<VerificationBrowserServer[]> {
-    return this.verificationController.listVerificationBrowserServers();
-  }
-  async applyVerificationBrowserConfig(server?: string): Promise<VerificationBrowserConfigResult> {
-    return this.verificationController.applyVerificationBrowserConfig(server);
   }
   additionalInstructions(): string | undefined {
     return this.sessions.additionalInstructions();
@@ -656,6 +610,12 @@ export class FutrynClient {
   }
   hooks(): HooksSnapshot {
     return this.workspaceResources.hooks();
+  }
+  async hooksManager(): Promise<HooksManagerSnapshot> {
+    return this.workspaceResources.hooksManager();
+  }
+  async manageHooks(action: HookManagementAction, signal?: AbortSignal): Promise<HookManagementResult> {
+    return this.workspaceResources.manageHooks(action, signal);
   }
   onHookRan(listener: (event: HookRanEvent) => void): () => void {
     return this.notifications.onHookRan(listener);

@@ -2,7 +2,6 @@ import {join, resolve} from 'node:path';
 import {
   CosmewError,
   attributeUsage,
-  normalizeVerificationQaPath,
   permissionRuleDecision,
   type Account,
   type Message,
@@ -82,18 +81,6 @@ export function createWorkspaceDiffTracker(deps: {
   const diffAllowed = (path: string) =>
     readAllowedWithoutApproval(deps.workspaceTree(), path, deps.stateDirectory) &&
     !['ask', 'deny'].includes(permissionRuleDecision(deps.permissionRules(), {tool: 'Read', target: path}) ?? '');
-
-  const verificationReadAllowed = (path: string) => {
-    const decision = permissionRuleDecision(deps.permissionRules(), {tool: 'Tool', target: 'read'});
-    if (decision === 'deny' || decision === 'ask') return false;
-    if (!normalizeVerificationQaPath(path) || !diffAllowed(path)) return false;
-    try {
-      const file = deps.workspaceTree().resolve(path);
-      return file.kind === 'file' && diffAllowed(file.relative);
-    } catch (error) {
-      return error instanceof WorkspaceDenied && error.reason === 'not-found';
-    }
-  };
 
   const diffMetadataAllowed = (path: string) => {
     const protectedParts = new Set(['..', '.git', '.cosmew', ...LEGACY_STATE_DIRECTORIES]);
@@ -175,7 +162,6 @@ export function createWorkspaceDiffTracker(deps: {
 
   return {
     diffAllowed,
-    verificationReadAllowed,
     getWorkspaceDiff,
     refreshWorkspaceDiff,
     captureSessionSnapshot: (sessionId: string) => {

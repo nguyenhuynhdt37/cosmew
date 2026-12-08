@@ -37,7 +37,6 @@ export interface CacheRequestTelemetry extends CacheRequestPrefix {
   readonly reasoningTokens: number | null;
   readonly estimatedCostUSD: number | null;
   readonly pruning?: {trigger: PruneTrigger; savedTokens: number};
-  readonly verificationSchemas?: {appended: number; retained: number};
   readonly providerCache?: {ttlMs?: number; keyRouting?: true; expired?: true; keyChanged?: true};
   readonly replayTokens?: number;
   /** Counts over the current bounded window, attached to its latest enhanced entry. */
@@ -48,7 +47,6 @@ export interface CacheProjection {
   runtimeNotices?: ReadonlySet<number>;
   prunedHistory?: ReadonlySet<number>;
   pruning?: CacheRequestTelemetry['pruning'];
-  verificationSchemas?: CacheRequestTelemetry['verificationSchemas'];
   replayTokens?: number;
 }
 
@@ -333,7 +331,6 @@ export class CacheTelemetry {
         reasoningTokens: usage.reasoningTokens ?? null,
         estimatedCostUSD: usage.costEstimated === false ? null : costUSD,
         ...(projection?.pruning ? {pruning: projection.pruning} : {}),
-        ...(projection?.verificationSchemas ? {verificationSchemas: projection.verificationSchemas} : {}),
         ...(projection?.replayTokens ? {replayTokens: projection.replayTokens} : {}),
         ...(diagnostic ? {providerCache: diagnostic} : {}),
       }),
@@ -344,7 +341,7 @@ export class CacheTelemetry {
   entries(): readonly CacheRequestTelemetry[] {
     const entries = this.completed.slice();
     const latest = entries.at(-1);
-    if (latest && (latest.providerCache || latest.verificationSchemas || latest.pruning || latest.replayTokens))
+    if (latest && (latest.providerCache || latest.pruning || latest.replayTokens))
       entries[entries.length - 1] = Object.freeze({
         ...latest,
         invalidationReasonCounts: this.invalidationReasonCounts(),

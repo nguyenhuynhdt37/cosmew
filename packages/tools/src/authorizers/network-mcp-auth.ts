@@ -1,4 +1,4 @@
-import {permissionRuleDecision, uiProbeTool, type PermissionDecision} from '@cosmew/contracts';
+import {permissionRuleDecision, type PermissionDecision} from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
 import type {ResolvedPath} from '@cosmew/workspace';
 import {createHash} from 'node:crypto';
@@ -23,13 +23,11 @@ const agentAuthSnapshots = new WeakMap<
 const isAgentToolDenied = (options: ToolDispatcherOptions, toolName: string): boolean =>
   options.toolPolicy?.('agent') === 'deny' || options.toolPolicy?.(toolName) === 'deny';
 
-type PreparedVerificationHttp = Extract<PreparedTool, {kind: 'verification-http'}>;
 type PreparedOutput = Extract<PreparedTool, {kind: 'output'}>;
 type PreparedWebSearch = Extract<PreparedTool, {kind: 'web-search'}>;
 type PreparedWebFetch = Extract<PreparedTool, {kind: 'web-fetch'}>;
 type PreparedStateWrite = Extract<PreparedTool, {kind: 'state-write'}>;
 type PreparedSettingsRead = Extract<PreparedTool, {kind: 'settings-read'}>;
-type PreparedVerificationPlan = Extract<PreparedTool, {kind: 'verification-plan'}>;
 type PreparedState = Extract<PreparedTool, {kind: 'state' | 'question'}>;
 type PreparedAgent = Extract<PreparedTool, {kind: 'agent'}>;
 type PreparedMcp = Extract<PreparedTool, {kind: 'mcp'}>;
@@ -109,7 +107,6 @@ async function authorizeMcp(
   signal?: AbortSignal,
   identity?: string,
   reviewArguments?: string,
-  reviewTarget?: string,
 ): Promise<Authorization> {
   const {options, gateway} = runtime;
   const config = sandboxConfig(options);
@@ -135,14 +132,7 @@ async function authorizeMcp(
       target,
       reason: 'mcp-call',
       scopeKey: `mcp:${target}:${identity ?? 'legacy'}`,
-      ...(reviewArguments === undefined && reviewTarget === undefined
-        ? {}
-        : {
-            review: {
-              ...(reviewArguments === undefined ? {} : {arguments: reviewArguments}),
-              ...(reviewTarget === undefined ? {} : {target: reviewTarget}),
-            },
-          }),
+      ...(reviewArguments === undefined ? {} : {review: {arguments: reviewArguments}}),
     },
     identity ? `${target}:${identity}` : target,
     target,
@@ -367,69 +357,6 @@ function agentMessageRestriction(options: ToolDispatcherOptions): ToolOutput | n
   };
 }
 
-export const verificationHttpPolicyHandler: PolicyHandler<PreparedVerificationHttp> = {
-  async authorize(runtime, state, prepared) {
-    const origin = new URL(prepared.url).origin;
-    const decision = runtime.observer.verificationNetworkDecision(origin);
-    const authorization = await runtime.gateway.permission(
-      decision,
-      {
-        tool: 'verify_http',
-        capability: 'network.connect',
-        target: origin,
-        reason: decision.reason,
-        scopeKey: prepared.grantKey,
-        review: {target: prepared.review.slice(0, 8192)},
-      },
-      prepared.grantKey,
-      origin,
-      state.audit,
-      'Loopback verification denied by policy.',
-      'Loopback verification declined.',
-      state.signal,
-    );
-    return {...authorization, readDecision: decision};
-  },
-  prepareExecution(runtime, state, prepared, authorization) {
-    const origin = new URL(prepared.url).origin;
-    const grant = prepared.grantKey;
-    const generation = runtime.options.grants.generationFor('network.connect');
-    const revoked = 'approval was revoked or permissions changed';
-    state.authorizeNetwork = () => {
-      const rule = runtime.observer.probeDenyRule(state.call.name, prepared);
-      const decision = runtime.observer.verificationNetworkDecision(origin);
-      const allowed =
-        !state.liveDenial &&
-        !rule &&
-        !runtime.observer.verificationRestriction(state.call.name) &&
-        decision.effect !== 'deny' &&
-        runtime.options.grants.generationFor('network.connect') === generation &&
-        (authorization.readDecision?.effect !== 'allow' || decision.effect === 'allow') &&
-        (!authorization.viaSession || runtime.options.grants.has('network.connect', grant));
-      if (!allowed) state.setLiveDenial(rule);
-      return allowed;
-    };
-    if (!state.authorizeNetwork()) {
-      return state.blockProbe(prepared, revoked, state.liveDenial?.rule)!;
-    }
-    return null;
-  },
-  tracksUntrackedCheckpoint: prepared => prepared.mutates,
-  afterExecute(_runtime, state, prepared, output) {
-    if (state.liveDenial) {
-      return {
-        early: state.blockProbe(
-          prepared,
-          'approval was revoked or permissions changed',
-          state.liveDenial.rule,
-          output.code,
-        )!,
-      };
-    }
-    return output;
-  },
-};
-
 export const outputPolicyHandler: PolicyHandler<PreparedOutput> = {
   authorize(runtime, state, prepared) {
     return authorizeOutput(runtime, prepared, state.audit, state.signal);
@@ -437,7 +364,7 @@ export const outputPolicyHandler: PolicyHandler<PreparedOutput> = {
   revalidate(runtime, state, prepared, authorization) {
     if (!authorization.sourceRead) return null;
     const denied = revalidateOutputSource(runtime.options, prepared, authorization, state.audit);
-    return denied ? state.finishAuthorization(prepared, denied) : null;
+    return denied ? state.finish(denied) : null;
   },
   prepareExecution(_runtime, state, prepared) {
     if (!prepared.valid()) {
@@ -607,39 +534,6 @@ export const settingsReadPolicyHandler: PolicyHandler<PreparedSettingsRead> = {
         code: 'DENIED',
         content: 'Settings view access changed before execution.',
       });
-    }
-    return null;
-  },
-};
-
-export const verificationPlanPolicyHandler: PolicyHandler<PreparedVerificationPlan> = {
-  async authorize(runtime, state) {
-    const tool = 'verification_plan';
-    const decision: PermissionDecision = {
-      effect: runtime.options.toolPolicy?.(tool) ?? 'allow',
-      reason: 'verification-plan',
-    };
-    const authorization = await runtime.gateway.permission(
-      decision,
-      {tool, capability: 'agent.state.write', target: tool, reason: decision.reason},
-      tool,
-      tool,
-      state.audit,
-      'Verification proposals are denied by the tool policy.',
-      'Verification proposal permission declined.',
-      state.signal,
-    );
-    return {...authorization, readDecision: decision};
-  },
-  prepareExecution(runtime, state, _prepared, authorization) {
-    const policy = runtime.options.toolPolicy?.(state.call.name);
-    if (
-      policy === 'deny' ||
-      (policy === 'ask' && authorization.readDecision?.effect !== 'ask') ||
-      (authorization.viaSession && !runtime.options.grants.has('agent.state.write', state.call.name))
-    ) {
-      state.audit({target: state.call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-      return state.finish({status: 'denied', code: 'DENIED', content: 'Verification proposal permission changed.'});
     }
     return null;
   },
@@ -818,14 +712,6 @@ export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
 };
 
 export const mcpPolicyHandler: PolicyHandler<PreparedMcp> = {
-  beforeAuthorize(runtime, state, prepared) {
-    const uiTool = uiProbeTool(state.call.name);
-    const uiSession = uiTool ? runtime.options.sessionId?.() : undefined;
-    const uiTracked = !!(uiTool && runtime.observer.isUiTrackedTool(state.call.name));
-    state.uiSession = uiSession;
-    state.uiTracked = uiTracked;
-    state.uiReview = runtime.observer.uiApprovalContext(state.call.name, prepared, uiTracked, uiSession);
-  },
   authorize(runtime, state, prepared) {
     return authorizeMcp(
       runtime,
@@ -835,50 +721,11 @@ export const mcpPolicyHandler: PolicyHandler<PreparedMcp> = {
       state.signal,
       prepared.identity,
       prepared.reviewArguments,
-      state.uiReview?.target,
     );
   },
   revalidate(runtime, state, prepared, authorization) {
     const denied = revalidateMcp(runtime.options, state.call.name, prepared, authorization.viaSession, state.audit);
-    if (denied) return state.finishAuthorization(prepared, denied);
-    if (state.uiReview?.valid && (state.uiSession !== runtime.options.sessionId?.() || !state.uiReview.valid())) {
-      state.audit({target: state.call.name, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-      return state.finishAuthorization(prepared, {
-        status: 'denied',
-        code: 'DENIED',
-        content: 'The selected UI target changed before execution. Focus the intended target and retry.',
-      });
-    }
-    return null;
+    return denied ? state.finish(denied) : null;
   },
   tracksUntrackedCheckpoint: () => true,
-  beginExecution(runtime, state, prepared) {
-    state.mcpHooks = runtime.observer.beginMcp(
-      state.call.name,
-      state.call.id,
-      state.effectiveInput,
-      prepared,
-      !!state.uiTracked,
-      state.verification,
-    );
-  },
-  finallyExecution(runtime, state, _prepared, output) {
-    if (!state.mcpHooks) return;
-    const permitted =
-      (!!state.verification || !!state.uiTracked) &&
-      !state.signal?.aborted &&
-      !runtime.observer.verificationRestriction(state.call.name);
-    const browserProbe = state.mcpHooks.browser?.(state.verification && permitted ? output : undefined);
-    const uiRoute = state.uiTracked && permitted && output ? runtime.resolveRoute(state.call.name) : undefined;
-    const uiProbe = state.mcpHooks.ui?.(
-      uiRoute &&
-        'handler' in uiRoute &&
-        uiRoute.handler === state.resolvedHandler &&
-        state.uiSession === runtime.options.sessionId?.()
-        ? output
-        : undefined,
-    );
-    const probe = browserProbe ?? uiProbe;
-    if (state.observation && probe) state.observation.probe = probe;
-  },
 };

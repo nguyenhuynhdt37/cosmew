@@ -245,92 +245,90 @@ test.each(['before', 'after'])('keeps original command evidence when its archive
 });
 
 test.each(['on', 'off'])(
-  'R01 probes append after earlier tools and a withdrawn schema cannot dispatch, mode %s',
+  'dynamic MCP tools append in stable schema order and reflect live withdrawals, mode %s',
   async mode => {
     process.env.COSMEW_OPT_TOOL_SCHEMA = mode;
     const dir = mkdtempSync(join(tmpdir(), 'cosmew-p01-offers-'));
     const db = openPrivateDatabase(dir);
     try {
       const store = new SqliteConversations(db);
+      const selection = {accountId: crypto.randomUUID(), modelId: 'fixture'};
       const requests: ModelRequest[] = [];
-      let hasBackgroundTask = false;
-      let hasActivatedMcp = false;
-      let invokedProbe = 0;
+      let phase = 0;
       const model: ModelPort = {
         async generate() {
           throw new Error('Unexpected generation');
         },
         async *stream(request) {
           const round = requests.push(request) - 1;
-          if (round === 2) hasActivatedMcp = true;
           if (round < 3)
             yield {
               type: 'toolCallComplete',
-              call: {id: `call-${round}`, name: round === 2 ? 'verify_http' : 'read', input: {round}},
+              call: {id: `call-${round}`, name: 'read', input: {round}},
             };
           else yield {type: 'textDelta', text: 'Inspection finished.'};
-          yield {
+          const completed: SampledPromptEvent = {
             type: 'completed',
             finishReason: round < 3 ? 'tool_calls' : 'stop',
             usage: {...usage, inputTokens: 50},
+            [SAMPLED_PROMPT]: {replay: {...selection, replayReasoning: false}, cache: economics},
           };
+          yield completed;
         },
       };
       const tools: ToolPort = {
-        descriptors: () =>
-          hasActivatedMcp ? [descriptor('read'), descriptor('mcp__fixture__read')] : [descriptor('read')],
-        verificationHasBackgroundTask: () => hasBackgroundTask,
-        verificationProbes: () => [descriptor('verify_http', 'agent.state')],
+        descriptors: () => {
+          if (phase === 0) return [descriptor('read'), descriptor('mcp__fixture__a', 'mcp.call')];
+          if (phase === 1)
+            return [
+              descriptor('read'),
+              descriptor('mcp__fixture__b', 'mcp.call'),
+              descriptor('mcp__fixture__a', 'mcp.call'),
+            ];
+          if (phase === 2)
+            return [
+              descriptor('read'),
+              descriptor('mcp__fixture__a', 'mcp.call'),
+              descriptor('mcp__fixture__b', 'mcp.call'),
+            ];
+          return [descriptor('read'), descriptor('mcp__fixture__b', 'mcp.call')];
+        },
         async invoke(call) {
-          if (call.name === 'verify_http') {
-            invokedProbe++;
-            return {
-              callId: call.id,
-              name: call.name,
-              status: 'error',
-              code: 'UNKNOWN_TOOL',
-              content: 'Probe unavailable',
-            };
-          }
-          hasBackgroundTask = (call.input as {round: number}).round === 0;
+          const round = (call.input as {round: number}).round;
+          phase = round + 1;
           return {callId: call.id, name: call.name, status: 'ok', content: call.id};
         },
       };
-      const conversation = new Conversation(
-        {accountId: crypto.randomUUID(), modelId: 'fixture'},
-        model,
-        store,
-        undefined,
-        tools,
-        undefined,
-        undefined,
-        {verification: () => ({mode: 'strict', maxCorrectionRounds: 0})},
-      );
+      const conversation = new Conversation(selection, model, store, undefined, tools);
       const events = await Array.fromAsync(conversation.send('Inspect module exports.'));
-      expect(invokedProbe).toBe(mode === 'on' ? 0 : 1);
-      expect(events.find(event => event.type === 'toolResult' && event.result.callId === 'call-2')).toMatchObject({
-        type: 'toolResult',
-        result: {code: 'UNKNOWN_TOOL'},
-      });
+      expect(events.at(-1)?.type).toBe('completed');
       expect(requests.slice(0, 4).map(request => request.tools.map(tool => tool.name))).toEqual(
         mode === 'on'
-          ? [['read'], ['read', 'verify_http'], ['read', 'verify_http'], ['read', 'verify_http', 'mcp__fixture__read']]
-          : [['read'], ['read', 'verify_http'], ['read'], ['read', 'mcp__fixture__read']],
+          ? [
+              ['read', 'mcp__fixture__a'],
+              ['read', 'mcp__fixture__a', 'mcp__fixture__b'],
+              ['read', 'mcp__fixture__a', 'mcp__fixture__b'],
+              ['read', 'mcp__fixture__b'],
+            ]
+          : [
+              ['read', 'mcp__fixture__a'],
+              ['read', 'mcp__fixture__b', 'mcp__fixture__a'],
+              ['read', 'mcp__fixture__a', 'mcp__fixture__b'],
+              ['read', 'mcp__fixture__b'],
+            ],
       );
       if (mode === 'on') {
-        expect(
-          requests[2]?.messages.some(
-            message =>
-              message.role === 'user' &&
-              message.content.includes('Do not call currently unavailable tools: verify_http'),
-          ),
-        ).toBe(true);
-        expect(conversation.cacheTelemetry()[2]?.verificationSchemas).toEqual({appended: 0, retained: 1});
         expect(conversation.cacheTelemetry()[2]?.invalidationReason).toBe('stable_append');
         expect(conversation.cacheTelemetry().at(-1)?.invalidationReasonCounts).toEqual({
           initial: 1,
           tools_changed: 2,
           stable_append: 1,
+        });
+      } else {
+        expect(conversation.cacheTelemetry()[2]?.invalidationReason).toBe('tools_changed');
+        expect(conversation.cacheTelemetry().at(-1)?.invalidationReasonCounts).toEqual({
+          initial: 1,
+          tools_changed: 3,
         });
       }
     } finally {

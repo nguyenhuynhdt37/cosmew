@@ -51,10 +51,10 @@ describe('ContextBlockView Ink/Solid frame equivalence', () => {
         expect(frame).toMatchSnapshot();
         const lines = frame.split('\n');
         expect(lines[1]).toContain('Used ~0 / 100k tokens (0%)');
-        expect(frame).toContain('Free space: 85k');
-        expect(frame).toContain('(85%)');
-        expect(frame).toContain('Autocompact buffer: 15k');
-        expect(frame).toContain('(15%)');
+        expect(frame).toContain('Free space: 80k');
+        expect(frame).toContain('(80%)');
+        expect(frame).toContain('Autocompact buffer: 20k');
+        expect(frame).toContain('(20%)');
         if (width === 40) {
           expect(lines.length).toBeLessThanOrEqual(10);
           expect(frame).not.toContain('⛶ ⛶ ⛶');

@@ -6,6 +6,7 @@ export interface TuiUpdateCheck {
   latestVersion: string;
   updateAvailable: boolean;
   installMethod: string;
+  releaseUrl?: string;
 }
 
 export interface TuiUpdateResult {
@@ -26,6 +27,7 @@ export interface FutrynTuiOptions {
   cols?: number;
   rows?: number;
   env?: Record<string, string | undefined>;
+  initialUpdateCheck?: TuiUpdateCheck | null;
   checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
   runUpdate?: (options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateResult>;
 }

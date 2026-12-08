@@ -393,7 +393,7 @@ test('model-family prompts stay byte-identical across rounds and dynamic mcp__* 
 
     const familySelection = {accountId: crypto.randomUUID(), modelId};
     const conv = new Conversation(familySelection, model, store, undefined, tools);
-    const expectedInstructions = explorationGuidance(baseNames, {}, undefined, modelId);
+    const expectedInstructions = explorationGuidance(baseNames, {}, modelId);
     previewByModel.set(modelId, conv.previewContext({role: 'user', content: 'Find GitHub issues'}, 0).estimateTokens);
 
     for await (const _ of conv.send('Find GitHub issues')) {

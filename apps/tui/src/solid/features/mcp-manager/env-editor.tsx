@@ -1,21 +1,10 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, Show, Switch, Match} from 'solid-js';
+import {createMemo, createSignal, Match, Switch} from 'solid-js';
 import type {McpManagedServer, McpManagementAction, McpManagerSnapshot} from '@cosmew/sdk';
 import {fieldLabel, isSecretKey, isSecretValue, shellReference} from '../../../core/features/mcp-manager/setup';
 import {useClient} from '../../contexts/client';
-import {useTheme} from '../../contexts/theme';
-import {Text, TextLine} from '../../ui';
-import {maskSecretValue} from '../picker';
-import {
-  SetupFrame,
-  SetupMenu,
-  SetupWarnings,
-  setupError,
-  useMcpInput,
-  useSetupMenu,
-  useSetupTask,
-  type MenuRow,
-} from './setup-ui';
+import {OpenDialogConfirm, OpenDialogPrompt, OpenDialogSelect, type OpenDialogSelectOption} from '../../ui';
+import {DiscardForm, setupError, useSetupTask} from './setup-ui';
 
 type Stage = 'list' | 'actions' | 'key' | 'value' | 'confirm' | 'discard';
 
@@ -29,12 +18,13 @@ export function isSensitiveEnvName(name: string): boolean {
 export function EnvEditor(props: {
   server: McpManagedServer;
   width: number;
+  embedded?: boolean;
   initialKey?: string;
+  readClipboard?: () => Promise<string | undefined>;
   onSnapshot: (snapshot: McpManagerSnapshot) => void;
   onBack: () => void;
 }) {
   const client = useClient();
-  const theme = useTheme();
   const task = useSetupTask();
   const headers = () => props.server.transport === 'http';
   const values = () => (headers() ? props.server.headers : props.server.env) ?? [];
@@ -51,8 +41,6 @@ export function EnvEditor(props: {
       isSensitiveEnvName(key()) || item?.kind === 'keyring' || (item?.kind === 'plain' && item.value === undefined)
     );
   };
-  const [cursor, setCursor] = createSignal(0);
-  const [listCursor, setListCursor] = createSignal(0);
   const [message, setMessage] = createSignal('');
   const [confirmation, setConfirmation] = createSignal<'remove' | 'secure'>();
   const [discardFrom, setDiscardFrom] = createSignal<'key' | 'value'>('value');
@@ -61,7 +49,6 @@ export function EnvEditor(props: {
     setMessage('');
     setKey('');
     setValue('');
-    setListCursor(0);
     setStage('list');
   };
   const startAdd = () => {
@@ -73,7 +60,6 @@ export function EnvEditor(props: {
   };
   const ask = (operation: 'remove' | 'secure') => {
     setConfirmation(operation);
-    setCursor(0);
     setMessage('');
     setStage('confirm');
   };
@@ -94,6 +80,7 @@ export function EnvEditor(props: {
       ? {type: 'set-headers', name, headers: patch, ...(secrets ? {secrets} : {})}
       : {type: 'set-env', name, env: patch, ...(secrets ? {secrets} : {})};
   };
+
   const run = (action: McpManagementAction) => {
     setMessage('');
     task.run(async (signal, owner) => {
@@ -109,73 +96,125 @@ export function EnvEditor(props: {
           if (owner.aborted) return;
           if (latest) props.onSnapshot(latest);
           setMessage('Save cancelled. Check the current values before retrying.');
-        } else setMessage(setupError(error, 'Could not save this change. Try again.'));
+        } else {
+          setMessage(setupError(error, 'Could not save this change. Try again.'));
+        }
       }
     });
   };
 
-  const listRows = createMemo<MenuRow[]>(() => [
-    ...values().map(item => ({
-      id: item.key,
-      label: `${item.key} · ${fieldLabel(item).length > 116 ? fieldLabel(item).slice(0, 113) + '…' : fieldLabel(item)}`,
-      content:
-        item.kind === 'missing'
-          ? () => <Text color={theme.color('warning')}>{`${item.key} · missing`}</Text>
-          : undefined,
-      choose: () => {
-        setMessage('');
-        setKey(item.key);
-        setAdding(false);
-        setCursor(0);
-        setStage('actions');
-      },
-    })),
-    {id: 'add', label: headers() ? 'Add header…' : 'Add variable…', choose: startAdd},
-    ...(canSecure() ? [{id: 'secure', label: 'Move secrets to keychain', choose: () => ask('secure')}] : []),
-  ]);
-  useSetupMenu(listRows, listCursor, setListCursor, props.onBack, () => stage() === 'list');
-
-  const entryActions: MenuRow[] = [
+  const listOptions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
+    ...values().map(item => {
+      const label = fieldLabel(item);
+      return {
+        id: `entry:${item.key}`,
+        value: item.key,
+        title: item.key,
+        description: label,
+        category: headers() ? 'Headers' : 'Variables',
+        footer:
+          item.kind === 'missing'
+            ? 'Required !'
+            : item.kind === 'keyring'
+              ? 'Keychain'
+              : item.kind === 'host-env'
+                ? 'Shell'
+                : 'Plain',
+        footerTone:
+          item.kind === 'missing'
+            ? ('warning' as const)
+            : item.kind === 'keyring'
+              ? ('success' as const)
+              : ('dim' as const),
+        detail: [`${item.key} · ${label}`],
+        onSelect: () => {
+          setMessage('');
+          setKey(item.key);
+          setAdding(false);
+          setStage('actions');
+        },
+      };
+    }),
     {
-      id: 'edit',
-      label: 'Edit value…',
-      choose: () => {
+      id: 'add',
+      value: '__add__',
+      title: headers() ? 'Add header…' : 'Add variable…',
+      description: headers() ? 'Add a new HTTP header or API key' : 'Add a new environment variable or secret',
+      category: 'Actions',
+      footer: 'Ctrl+A',
+      footerTone: 'accent',
+      onSelect: startAdd,
+    },
+    ...(canSecure()
+      ? [
+          {
+            id: 'secure',
+            value: '__secure__',
+            title: 'Move secrets to keychain',
+            description: 'Migrate plaintext secrets into the OS keychain',
+            category: 'Actions',
+            footer: 'Keychain',
+            footerTone: 'warning' as const,
+            onSelect: () => ask('secure'),
+          },
+        ]
+      : []),
+  ]);
+
+  const entryActions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
+    {
+      value: 'edit',
+      title: 'Edit value…',
+      description: shouldMaskValue() ? 'Enter a new masked secret or ${ENV_VAR}' : 'Enter a new value or ${ENV_VAR}',
+      footer: 'Edit',
+      footerTone: 'accent',
+      onSelect: () => {
         const item = visibleValue();
         setValue(item?.kind === 'plain' ? (item.value ?? '') : '');
         setMessage('');
         setStage('value');
       },
     },
-    {id: 'remove', label: 'Remove…', choose: () => ask('remove')},
-  ];
-  useSetupMenu(
-    () => entryActions,
-    cursor,
-    setCursor,
-    backToList,
-    () => stage() === 'actions',
-  );
+    {
+      value: 'remove',
+      title: 'Remove…',
+      description: 'Delete this entry from server configuration',
+      footer: 'Danger',
+      footerTone: 'error',
+      onSelect: () => ask('remove'),
+    },
+  ]);
 
-  const finishKey = () => {
-    const name = key().trim();
+  const finishKey = (raw: string) => {
+    setKey(raw);
+    const name = raw.trim();
     const valid = headers() ? /^[\w-]{1,64}$/.test(name) : /^[A-Za-z_][A-Za-z0-9_]{0,64}$/.test(name);
-    if (!valid || name === '__proto__')
-      return void setMessage(
+    if (!valid || name === '__proto__') {
+      setMessage(
         headers()
           ? 'Use up to 64 letters, digits, hyphens or underscores.'
           : 'Use up to 65 letters, digits or underscores. Start with a letter or underscore.',
       );
-    if (values().some(item => (headers() ? item.key.toLowerCase() === name.toLowerCase() : item.key === name)))
-      return void setMessage('This name already exists. Edit it from the list.');
+      return;
+    }
+    if (values().some(item => (headers() ? item.key.toLowerCase() === name.toLowerCase() : item.key === name))) {
+      setMessage('This name already exists. Edit it from the list.');
+      return;
+    }
     setKey(name);
     setMessage('');
     setStage('value');
   };
-  const finishValue = () => {
-    if (!value().trim() && (isSensitiveEnvName(key()) || visibleValue()?.kind === 'keyring'))
-      return void setMessage(`${key()} needs a value. Use Remove to clear it.`);
-    run(update(value()));
+
+  const finishValue = (raw: string) => {
+    setValue(raw);
+    if (!raw.trim() && (isSensitiveEnvName(key()) || visibleValue()?.kind === 'keyring')) {
+      setMessage(`${key()} needs a value. Use Remove to clear it.`);
+      return;
+    }
+    run(update(raw));
   };
+
   const editBack = () => {
     const from = stage() as 'key' | 'value';
     if (from === 'value' && adding()) {
@@ -188,168 +227,159 @@ export function EnvEditor(props: {
       from === 'key' ? Boolean(key() || value()) : value() !== (item?.kind === 'plain' ? (item.value ?? '') : '');
     if (changed) {
       setDiscardFrom(from);
-      setCursor(0);
       setStage('discard');
-    } else if (props.initialKey && !adding()) backToList();
-    else if (adding()) backToList();
-    else {
+    } else if (props.initialKey && !adding()) {
+      backToList();
+    } else if (adding()) {
+      backToList();
+    } else {
       setMessage('');
       setStage('actions');
     }
   };
-  useMcpInput({
-    value: () => (stage() === 'key' ? key() : value()),
-    onInput: text => {
-      if (stage() === 'key') setKey(text);
-      else setValue(text);
-      setMessage('');
-    },
-    submit: () => (stage() === 'key' ? finishKey() : finishValue()),
-    back: editBack,
-    active: () => (stage() === 'key' || stage() === 'value') && !task.busy(),
-  });
 
   const confirmBack = () => {
     setMessage('');
-    setCursor(0);
     setStage(confirmation() === 'secure' ? 'list' : 'actions');
   };
-  const confirmationRows = (): MenuRow[] => [
-    {id: 'back', label: 'Go back', choose: confirmBack},
-    {
-      id: 'confirm',
-      label: task.busy()
-        ? task.cancelling()
-          ? '◌ Cancelling…'
-          : '◌ Saving…'
-        : confirmation() === 'secure'
-          ? 'Move secrets to keychain'
-          : 'Remove value',
-      choose: () => run(confirmation() === 'secure' ? {type: 'secure-env', name: props.server.name} : update(null)),
-    },
-  ];
-  useSetupMenu(confirmationRows, cursor, setCursor, confirmBack, () => stage() === 'confirm' && !task.busy());
 
-  const discardBack = () => {
-    setMessage('');
-    setStage(discardFrom());
-  };
-  const discardRows: MenuRow[] = [
-    {id: 'keep', label: 'Keep editing', choose: discardBack},
-    {
-      id: 'discard',
-      label: 'Discard draft',
-      choose: () => {
-        if (adding() || props.initialKey) backToList();
-        else {
-          setValue('');
-          setMessage('');
-          setCursor(0);
-          setStage('actions');
-        }
-      },
-    },
-  ];
-  useSetupMenu(
-    () => discardRows,
-    cursor,
-    setCursor,
-    discardBack,
-    () => stage() === 'discard',
-  );
+  const valueDescription = () =>
+    shouldMaskValue()
+      ? isSensitiveEnvName(key()) ||
+        visibleValue()?.kind === 'keyring' ||
+        (visibleValue()?.kind === 'plain' && visibleValue()?.value === undefined)
+        ? 'Saved in your system keychain. Use ${VAR} to read from your shell instead.'
+        : 'The value is hidden while you type.'
+      : 'Visible configuration value. Use ${VAR} to read from your shell.';
 
   return (
     <Switch>
       <Match when={stage() === 'list'}>
-        <SetupFrame
+        <OpenDialogSelect
           width={props.width}
+          embedded={props.embedded}
           title={title()}
-          body={
-            <Show when={!values().length}>
-              <TextLine>
-                {headers() ? 'No API keys or headers configured yet.' : 'No API keys or settings configured yet.'}
-              </TextLine>
-            </Show>
-          }
-          options={
-            <SetupMenu
-              rows={listRows()}
-              cursor={listCursor()}
-              setCursor={setListCursor}
-              width={props.width}
-              reserve={1}
-            />
-          }
+          subtitle={props.server.name}
+          placeholder={headers() ? 'Filter headers…' : 'Filter variables…'}
+          closeLabel="esc back"
+          options={listOptions()}
+          notice={message() ? {text: message(), tone: 'error'} : undefined}
+          detailLines={active => {
+            if (!values().length) {
+              return [headers() ? 'No API keys or headers configured yet.' : 'No API keys or settings configured yet.'];
+            }
+            if (!active?.detail) return [];
+            return typeof active.detail === 'string' ? [active.detail] : active.detail;
+          }}
+          keybinds={[
+            {
+              id: 'add',
+              chord: 'ctrl+a',
+              title: headers() ? 'add header' : 'add variable',
+              onTrigger: startAdd,
+            },
+          ]}
+          readClipboard={props.readClipboard}
+          onClose={props.onBack}
         />
       </Match>
       <Match when={stage() === 'actions'}>
-        <SetupFrame
+        <OpenDialogSelect
           width={props.width}
+          embedded={props.embedded}
+          filterable={false}
           title={key()}
-          body={<TextLine>{visibleValue() ? fieldLabel(visibleValue()!) : 'missing'}</TextLine>}
-          options={<SetupMenu rows={entryActions} cursor={cursor()} setCursor={setCursor} width={props.width} />}
+          subtitle={props.server.name}
+          closeLabel="esc back"
+          options={entryActions()}
+          detailLines={() => [visibleValue() ? fieldLabel(visibleValue()!) : 'missing']}
+          onClose={backToList}
         />
       </Match>
-      <Match when={stage() === 'key' || stage() === 'value'}>
-        <SetupFrame
+      <Match when={stage() === 'key'}>
+        <OpenDialogPrompt
           width={props.width}
-          title={stage() === 'key' ? (headers() ? 'Name of header' : 'Name of variable') : `Value for ${key()}`}
-          hint={stage() === 'key' ? 'Enter next · Esc back' : 'Enter save · Esc back'}
-          body={
-            <>
-              <TextLine>
-                {`❯ ${stage() === 'key' ? key() : shouldMaskValue() ? maskSecretValue(value()) : value()}▏`}
-              </TextLine>
-              <Show when={stage() === 'value'}>
-                <TextLine>
-                  {shouldMaskValue()
-                    ? isSensitiveEnvName(key()) ||
-                      visibleValue()?.kind === 'keyring' ||
-                      (visibleValue()?.kind === 'plain' && visibleValue()?.value === undefined)
-                      ? 'Saved in your system keychain. Use a shell variable reference to read from your shell.'
-                      : 'The value is hidden while you type.'
-                    : 'Visible configuration value. Use ${VAR} to read from your shell.'}
-                </TextLine>
-              </Show>
-              <TextLine color={theme.color('foregroundMuted')}>Ctrl+U clears the field.</TextLine>
-              <Show when={task.busy()}>
-                <TextLine>{task.cancelling() ? '◌ Cancelling…' : '◌ Saving…'}</TextLine>
-              </Show>
-              <SetupWarnings problems={message() ? [message()] : []} />
-            </>
-          }
+          embedded={props.embedded}
+          title={headers() ? 'Name of header' : 'Name of variable'}
+          subtitle={props.server.name}
+          placeholder={headers() ? 'Authorization or X-API-Key' : 'API_KEY or PORT'}
+          initialValue={key()}
+          submitLabel="Next"
+          error={message() || undefined}
+          readClipboard={props.readClipboard}
+          onChange={next => {
+            setKey(next);
+            setMessage('');
+          }}
+          onConfirm={finishKey}
+          onCancel={editBack}
+        />
+      </Match>
+      <Match when={stage() === 'value'}>
+        <OpenDialogPrompt
+          width={props.width}
+          embedded={props.embedded}
+          title={`Value for ${key()}`}
+          subtitle={props.server.name}
+          description={valueDescription()}
+          placeholder={shouldMaskValue() ? 'Paste secret or ${VAR}…' : 'Enter value or ${VAR}…'}
+          initialValue={value()}
+          masked={shouldMaskValue()}
+          submitLabel="Save"
+          error={message() || undefined}
+          busy={task.busy()}
+          busyText={task.cancelling() ? 'Cancelling…' : 'Saving…'}
+          readClipboard={props.readClipboard}
+          onChange={next => {
+            setValue(next);
+            setMessage('');
+          }}
+          onConfirm={finishValue}
+          onCancel={editBack}
         />
       </Match>
       <Match when={stage() === 'confirm'}>
-        <SetupFrame
+        <OpenDialogConfirm
           width={props.width}
+          embedded={props.embedded}
           title={confirmation() === 'secure' ? 'Move secrets to keychain?' : `Remove ${key()}?`}
-          body={
-            <>
-              <TextLine>
-                {confirmation() === 'secure'
-                  ? 'Your system keychain stores the secret values. mcp.json keeps only references.'
-                  : 'The server will start or connect without this value.'}
-              </TextLine>
-              <SetupWarnings problems={message() ? [message()] : []} />
-            </>
+          subtitle={props.server.name}
+          message={
+            confirmation() === 'secure'
+              ? 'Your system keychain stores the secret values. mcp.json keeps only references.'
+              : 'The server will start or connect without this value.'
           }
-          options={
-            <SetupMenu
-              rows={confirmationRows()}
-              cursor={cursor()}
-              setCursor={setCursor}
-              width={props.width}
-              active={!task.busy()}
-            />
+          details={message() ? [message()] : undefined}
+          confirmLabel={confirmation() === 'secure' ? 'Move to keychain' : 'Remove'}
+          cancelLabel="Go back"
+          confirmTone={confirmation() === 'secure' ? 'accent' : 'error'}
+          defaultFocus="cancel"
+          busy={task.busy()}
+          busyText={task.cancelling() ? 'Cancelling…' : 'Saving…'}
+          onConfirm={() =>
+            run(confirmation() === 'secure' ? {type: 'secure-env', name: props.server.name} : update(null))
           }
+          onCancel={confirmBack}
         />
       </Match>
       <Match when={stage() === 'discard'}>
-        <SetupFrame
+        <DiscardForm
           width={props.width}
+          embedded={props.embedded}
           title="Discard these changes?"
-          options={<SetupMenu rows={discardRows} cursor={cursor()} setCursor={setCursor} width={props.width} />}
+          keep={() => {
+            setMessage('');
+            setStage(discardFrom());
+          }}
+          discard={() => {
+            if (adding() || props.initialKey) {
+              backToList();
+            } else {
+              setValue('');
+              setMessage('');
+              setStage('actions');
+            }
+          }}
         />
       </Match>
     </Switch>

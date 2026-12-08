@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import {formatResumeVerificationNotice, type SessionRecord, type SessionSummary} from '@cosmew/contracts';
+import type {SessionRecord, SessionSummary} from '@cosmew/contracts';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
-import {sessionVerificationLine} from '../../../core/features/verification/logic';
 import {createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch} from 'solid-js';
 import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings, type Keystroke} from '../../contexts/keymap';
@@ -393,9 +392,6 @@ export function SessionsDialog(props: SessionsDialogProps) {
     void task.run(async () => {
       await callClient(client, 'resumeSession', id);
       done();
-      // After done(): resuming resets the shell's notices.
-      const notice = formatResumeVerificationNotice(client.verification());
-      if (notice) props.onNotice?.(notice);
     });
 
   const forkSessionById = (id: string) =>
@@ -562,7 +558,6 @@ export function SessionsDialog(props: SessionsDialogProps) {
 
   const renderTargetInspector = (session: SessionSummary, detailWidth: number, showRenameHint = false) => {
     const isActiveSession = () => session.id === status().activeSessionId;
-    const verificationLine = () => sessionVerificationLine(session.verification);
     const metaRows = () => buildSessionMetaRows(session, isActiveSession());
     const compactInspector = () => effectiveRows() < 28;
     const maxPreviewLines = () => {
@@ -587,7 +582,6 @@ export function SessionsDialog(props: SessionsDialogProps) {
           marginTop={compactInspector() ? 0 : 1}
         >
           <StudioMetaGrid width={detailWidth} rows={metaRows()} />
-          <Show when={verificationLine()}>{line => <TextLine>{line()}</TextLine>}</Show>
         </StudioSection>
         <StudioSection
           title={
@@ -1121,7 +1115,6 @@ export function SessionsDialog(props: SessionsDialogProps) {
                     <BreadcrumbBar compact backLabel="Sessions" onBack={backToSessions} />
                   </Show>
                   <TextLine>{t().preview}</TextLine>
-                  <Show when={sessionVerificationLine(t().verification)}>{line => <TextLine>{line()}</TextLine>}</Show>
                 </PickerDialog>
               }
             >

@@ -78,7 +78,6 @@ import {
 } from './session-runtime';
 import {createHooksAndAutomationRuntime, type ConversationWiring} from './subagent-runtime';
 import {FileAppearanceStore} from './user-settings';
-import {createVerificationSessionChecks} from './verification-session';
 
 export {computeWorkspaceGitDiff, scanWorkspaceFiles} from './workspace-info';
 export {
@@ -158,6 +157,8 @@ export function startup(
   const pluginReloadListeners = new Set<() => void>();
   const pluginManager = new PluginManager({
     directory,
+    fetch: services.fetch,
+    mcpServers: async () => (await mcpManager.snapshot(true)).servers,
     redact: text => terminalText(redactor.text(text)),
     onChange: () => {
       for (const reload of pluginReloadListeners) reload();
@@ -320,8 +321,6 @@ export function startup(
         skills: wiring.skills,
         memories: wiring.memories,
         lessons: wiring.lessons,
-        verification: wiring.verification,
-        redactVerification: text => redactor.text(text),
         contextNotes: wiring.contextNotes,
         additionalInstructions: wiring.modeInstructions,
         budget: wiring.budget ?? (() => undefined),
@@ -622,11 +621,8 @@ export function startup(
     const tools = (): ToolDispatcher => {
       if (dispatcher) return dispatcher;
       const created = createRootScopedToolDispatcher({
-        workspaceRoot,
         workspace: workspaceTree(),
         stateDirectory,
-        workspaceFingerprint: catalogs.workspaceFingerprint(),
-        verificationReadAllowed: diffTracker.verificationReadAllowed,
         permissionRules: () => client?.permissionRules(),
         lessonsEnabled: catalogs.lessonsEnabled,
         outputArchive,
@@ -695,11 +691,6 @@ export function startup(
       rememberRuleFile: projectInstructions.rememberRuleFile,
       withNestedInstructions: projectInstructions.withNestedInstructions,
     });
-    const verificationSession = createVerificationSessionChecks(
-      catalogs.workspaceFingerprint,
-      (path, signal) => tools().verificationOracle(path, signal),
-      toolPort.invoke,
-    );
     const wiring = createConversationWiring({
       canonicalWorkspace,
       workspaceRoot,
@@ -714,7 +705,6 @@ export function startup(
       redactor,
       rootSubagents: automation.rootSubagents,
       activeHooks: automation.activeHooks,
-      appearanceStore,
       getClient: () => client,
       execOptions: clientOptions.exec,
       setFirstExecModelError: err => {
@@ -822,7 +812,6 @@ export function startup(
         ephemeralTasks,
         history,
         sessionHelpers,
-        verificationSession,
         automation,
         activeGoalRuns,
         activeConversations,

@@ -11,7 +11,7 @@ import {readDecision, type ToolDispatcherOptions, type ToolOutput} from '../cont
 import {readTargetDecision, resolveWorkspacePath} from '../working-roots';
 import {ReadLedger, type HydratedWorkspaceFile} from './read-ledger';
 import {readTextPage, type TextReadInput} from '../read-text-page';
-import {ReadCursor, readCursorUnavailable} from '../read-cursor';
+import {ReadCursor} from '../read-cursor';
 
 /** Filesystem operations on workspace-checked targets; invoked after orchestration. */
 export class FileSystemRuntime {
@@ -96,15 +96,13 @@ export class FileSystemRuntime {
     input: TextReadInput,
     callId?: string,
     signal?: AbortSignal,
-    qaReadPaths?: true,
     binding?: ReturnType<typeof readVisibilityFor>,
   ): ReadOutcome & {archiveReadProjection?: true} {
     signal?.throwIfAborted();
     const redact = (text: string) => this.options.redact(text);
-    if (input.cursor)
-      return qaReadPaths ? readCursorUnavailable() : this.cursor.resume(file, input.path, input.cursor, signal);
+    if (input.cursor) return this.cursor.resume(file, input.path, input.cursor, signal);
     const offset = input.offset ?? 1;
-    if (!qaReadPaths && offset > 0) {
+    if (offset > 0) {
       const selection = input.column === undefined ? {limit: input.limit ?? LIMITS.readLines} : {column: input.column};
       const continued = this.cursor.start(file, input.path, offset, selection, signal);
       if (continued) return continued;
@@ -115,7 +113,7 @@ export class FileSystemRuntime {
         ? page
         : {ok: false, code: 'INVALID_INPUT', message: 'Column reads require a plain-text file.'};
     }
-    if (this.readElision && !qaReadPaths) {
+    if (this.readElision) {
       this.ledger.countRead();
       const page = readTextPage(this.options.workspace, file, input, redact, signal);
       if (page && !('outcome' in page)) return page;
@@ -166,16 +164,11 @@ export class FileSystemRuntime {
   instruction(file: ResolvedPath, maxBytes: number) {
     return this.options.workspace.readBytes(file, maxBytes);
   }
-  grep(
-    base: ResolvedPath,
-    input: z.infer<typeof grepInput>,
-    signal?: AbortSignal,
-    qaReadPaths?: true,
-  ): Promise<ToolOutput> {
+  grep(base: ResolvedPath, input: z.infer<typeof grepInput>, signal?: AbortSignal): Promise<ToolOutput> {
     const deadline = Date.now() + (this.options.searchDeadlineMs ?? LIMITS.deadlineMs);
     return this.ripgrep
-      ? this.grepWithRipgrep(this.ripgrep, base, input, deadline, signal, qaReadPaths)
-      : this.grepBuiltIn(base, input, deadline, signal, qaReadPaths);
+      ? this.grepWithRipgrep(this.ripgrep, base, input, deadline, signal)
+      : this.grepBuiltIn(base, input, deadline, signal);
   }
 
   /** Trusted ripgrep, resolved once; null selects the built-in search. */
@@ -195,7 +188,6 @@ export class FileSystemRuntime {
     input: z.infer<typeof grepInput>,
     deadline: number,
     signal?: AbortSignal,
-    qaReadPaths?: true,
   ): Promise<ToolOutput> {
     const outcome = await ripgrepSearch({
       rg,
@@ -214,16 +206,10 @@ export class FileSystemRuntime {
         target: base.relative,
         content: `ripgrep rejected the search:\n${outcome.error}`,
       };
-    return formatGrep(
-      outcome.files,
-      input,
-      base.relative,
-      [
-        ...(outcome.cut ? ['search output was cut short; narrow the pattern, path or glob'] : []),
-        ...skippedNote(outcome.skippedSecret),
-      ],
-      qaReadPaths,
-    );
+    return formatGrep(outcome.files, input, base.relative, [
+      ...(outcome.cut ? ['search output was cut short; narrow the pattern, path or glob'] : []),
+      ...skippedNote(outcome.skippedSecret),
+    ]);
   }
 
   private grepBuiltIn(
@@ -231,7 +217,6 @@ export class FileSystemRuntime {
     input: z.infer<typeof grepInput>,
     deadline: number,
     signal?: AbortSignal,
-    qaReadPaths?: true,
   ): Promise<ToolOutput> {
     const query = grepQuery(input);
     if (!compilePattern(input.pattern, input.ignoreCase))
@@ -281,7 +266,6 @@ export class FileSystemRuntime {
               ...(query.before || query.after ? ['context lines need ripgrep and were not included'] : []),
               ...skippedNote(event.data.skippedSecret + skippedSecret),
             ],
-            qaReadPaths,
           ),
         );
       };

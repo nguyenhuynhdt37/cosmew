@@ -1,11 +1,6 @@
 import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
 import {isHistoricalLimit, limitKindLabel, limitValueLabel, limitWindowLabel} from '../usage/logic';
-import {
-  PERMISSION_MODE_LABELS,
-  VERIFICATION_MODE_DESCRIPTIONS,
-  type AppearanceConfig,
-  type VerificationMode,
-} from '@cosmew/contracts';
+import {PERMISSION_MODE_LABELS, type AppearanceConfig} from '@cosmew/contracts';
 
 export interface SettingRow {
   label: string;
@@ -90,7 +85,6 @@ export type ConfigurationAction =
   | 'autoFormat'
   | 'learnFromMistakes'
   | 'desktopNotifications'
-  | 'verification'
   | 'budget-steps'
   | 'budget-calls'
   | 'budget-tokens'
@@ -131,7 +125,6 @@ export function untrustedSettingsSummary(
 
 export interface ConfigurationOverrides {
   userPreferences?: Partial<ReturnType<import('@cosmew/sdk').CosmewClient['userPreferences']>>;
-  verificationMode?: VerificationMode;
   editorMode?: ReturnType<import('@cosmew/sdk').CosmewClient['editorMode']>;
   mode?: ReturnType<import('@cosmew/sdk').CosmewClient['mode']>;
   turnBudget?: {value: ReturnType<import('@cosmew/sdk').CosmewClient['turnBudget']>};
@@ -161,7 +154,6 @@ export function isInlineValueAction(action: ConfigurationAction | undefined, app
     action === 'showTurnDuration' ||
     action === 'displayMode' ||
     action === 'editor-mode' ||
-    action === 'verification' ||
     action === 'mode' ||
     action.startsWith('budget-')
   )
@@ -325,7 +317,6 @@ export function configurationRows(
       ...client.userPreferences(),
       ...overrides?.userPreferences,
     };
-    const verification = overrides?.verificationMode ?? client.verification().settingsMode;
     const untrusted = untrustedSettingsSummary(client);
     return [
       ...(untrusted.count > 0
@@ -439,15 +430,6 @@ export function configurationRows(
         source: 'user',
         scope: 'global',
         description: 'Switch composer input between normal and Vim keybindings',
-      },
-      {
-        label: 'Verify before finishing',
-        value:
-          verification[0]!.toUpperCase() + verification.slice(1) + ' · ' + VERIFICATION_MODE_DESCRIPTIONS[verification],
-        action: 'verification',
-        source: 'user',
-        scope: 'global',
-        description: 'Default verification mode before completing tasks',
       },
     ];
   }

@@ -329,26 +329,28 @@ async function openReady(
 }
 const isRule = (line: string | undefined) => /^─{10,}$/.test(line ?? '');
 
-for (const [columns, rows, rule] of [
-  [100, 30, 25],
-  [120, 36, 31],
+for (const [columns, rows] of [
+  [100, 30],
+  [120, 36],
 ] as const)
-  test(`idle fullscreen frame at ${columns}x${rows} pins the composer to the reference rows`, async () => {
+  test(`idle fullscreen frame at ${columns}x${rows} renders Centered Focus Stage cleanly`, async () => {
     const view = await openReady(columns, rows);
     try {
       const frame = view.rows();
       expect(frame).toHaveLength(rows);
-      // Welcome above the prompt, bounded by two rules and one status line at the bottom.
-      expect(frame[0]!.trim()).toBe('');
-      const viewport = frame.slice(0, rule).join('\n');
-      expect(viewport).toContain('Cosmew v');
-      expect(viewport).toContain('sample-model');
-      expect(isRule(frame[rule]), frame.join('\n')).toBe(true);
-      expect(frame[rule + 1]).toContain('❯ Suggestion · Explain this codebase');
-      expect(isRule(frame[rule + 2])).toBe(true);
-      expect(frame[rule + 3]).toContain('tab/→ accept suggestion');
-      expect(frame.at(-1)).toMatch(/manual mode on · sample-model · ◐ .*\? help/);
-      expect(frame.at(-1)).toBe(frame[rule + 4]);
+      expect(frame[0]).toContain('Cosmew v');
+      expect(frame[0]).toContain('Fullscreen');
+      const full = frame.join('\n');
+      expect(full).toContain('sample-model');
+      const stageWidth = Math.max(64, Math.min(columns - 4, 92));
+      const promptRow = frame.findIndex(line => line.includes('┃ ❯ Suggestion · Explain this codebase'));
+      expect(promptRow, full).toBeGreaterThan(4);
+      expect(promptRow, full).toBeLessThan(rows - 6);
+      expect(frame[promptRow - 1]?.trim()).toBe('─'.repeat(stageWidth));
+      expect(frame[promptRow + 2]).toContain('Tab accept · Enter send · Shift+Tab mode');
+      expect(frame[promptRow + 3]?.trim()).toBe('─'.repeat(stageWidth));
+      expect(frame.at(-1)).toMatch(/manual mode on · sample-model.*\? help/);
+      for (const line of frame) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
     } finally {
       await view.unmount();
     }
@@ -366,8 +368,13 @@ test('ready interface fills the terminal after enlarging and shrinking the windo
       await settle();
       const frame = view.rows();
       expect(frame).toHaveLength(rows);
-      expect(frame[rows - 5]).toBe('─'.repeat(columns));
-      expect(frame[rows - 4]).toContain('❯ ');
+      if (columns >= 88 && rows >= 26) {
+        expect(frame[0]).toContain('Cosmew v');
+        expect(frame.some(line => line.includes('┃ ❯ '))).toBe(true);
+      } else {
+        expect(frame[rows - 5]).toBe('─'.repeat(columns));
+        expect(frame[rows - 4]).toContain('❯ ');
+      }
       expect(frame.at(-1)).toContain('manual mode on');
       for (const line of frame) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
     }
@@ -930,7 +937,7 @@ test('detailed transcript scroll aliases keep normal prompt typing and composer 
       view.stdin.write(key);
       await settle();
     }
-    expect(view.rows()[26]).toContain('❯ jkgG bqn');
+    expect(view.fullFrame()).toContain('❯ jkgG bqn');
     // The normal composer still owns history navigation and Ctrl+D deletion.
     view.stdin.write('\x1b[D');
     await settle();
@@ -967,7 +974,7 @@ for (const [label, key] of [
       expect(view.fullFrame()).not.toContain('Showing detailed transcript');
       view.stdin.write('!');
       await settle();
-      expect(view.rows()[26]).toContain('❯ kept draft!');
+      expect(view.fullFrame()).toContain('❯ kept draft!');
     } finally {
       await view.unmount();
     }

@@ -486,40 +486,36 @@ test('root list supports Ctrl+R rename, Ctrl+D delete, and Ctrl+F fork on the hi
 });
 
 test('actions and delete sub-views keep 2-column preview inspector, clickable BreadcrumbBar, and narrow 40x15 fallback', async () => {
-  const verifiedSession: SessionSummary = {
+  const previewSession: SessionSummary = {
     ...session,
     id: 'sess-preview',
     title: 'Checkout polish',
     preview: 'Fallback preview text',
     messageCount: 3,
-    verification: {mode: 'strict', status: 'pass', passed: 2, required: 2, stopReason: 'verified'},
   };
   const record: SessionRecord = {
-    ...verifiedSession,
+    ...previewSession,
     messages: [
       {role: 'user', content: 'Fix cart tax rounding', revision: 1, state: 'committed'},
       {role: 'assistant', content: 'Rounded to nearest cent', revision: 1, state: 'committed'},
     ],
   };
   const fixture = dialogFixture({
-    listSessions: () => [verifiedSession],
+    listSessions: () => [previewSession],
     getSession: () => record,
   });
 
   const wide = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 110, rows: 28});
   try {
     await settle();
-    // Root list omits Verification: line per verification-resume contract
-    expect(wide.frame()).not.toContain('Verification:');
 
-    // Enter -> actions 2-column view with BreadcrumbBar, Verification:, and conversation preview
+    // Enter -> actions 2-column view with BreadcrumbBar and conversation preview
     await wide.press('\r');
     await settle();
     const actionsFrame = wide.frame();
     expect(actionsFrame).toContain('← Sessions / Checkout polish');
     expect(actionsFrame).toContain('Resume session');
     expect(actionsFrame).toContain('Back to sessions');
-    expect(actionsFrame).toContain('Verification: strict · pass (2/2)');
     expect(actionsFrame).toContain('You: Fix cart tax rounding');
     expect(actionsFrame).toContain('Cosmew: Rounded to nearest cent');
 
@@ -538,7 +534,6 @@ test('actions and delete sub-views keep 2-column preview inspector, clickable Br
     await wide.mockMouse.click(backPos.column + 2, backPos.row);
     await wide.flush();
     expect(wide.frame()).toContain('Resume session');
-    expect(wide.frame()).not.toContain('Verification:');
   } finally {
     await wide.unmount();
   }
@@ -597,7 +592,6 @@ test('StudioTabs click, Tab/Shift+Tab, StudioOverview, and + New Chat work witho
     expect(initial).toContain('+ New Chat');
     expect(initial).toContain('Tab/Shift+Tab switch · Click any tab');
     expect(initial).toContain('2 sessions · fixture · sample-model');
-    expect(initial).not.toContain('Verification:');
 
     // Digit keys must filter directly in ListPicker (never hijacked by 1-3 tab shortcuts)
     await view.press('sess-1');
@@ -725,17 +719,6 @@ test('SessionsDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivid
       title: `Session ${num}`,
       preview: `Initial prompt ${num}`,
       messageCount: i === 0 ? 16 : 2,
-      ...(i === 0
-        ? {
-            verification: {
-              mode: 'strict' as const,
-              status: 'pass' as const,
-              passed: 2,
-              required: 2,
-              stopReason: 'verified' as const,
-            },
-          }
-        : {}),
     };
   });
   const richRecord: SessionRecord = {
@@ -790,10 +773,8 @@ test('SessionsDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivid
     expect(frame).toContain('Conversation preview');
     expect(frame).toContain('Line 05 conversation turn');
     expect(frame).toContain('Line 16 conversation turn');
-    // Root list contract: never show Verification: on the root list
-    expect(frame).not.toContain('Verification:');
 
-    // Enter -> actions sub-view keeps 40/40 full-height chrome, Verification:, and clickable ✕ Esc back to root
+    // Enter -> actions sub-view keeps 40/40 full-height chrome and clickable ✕ Esc back to root
     await view.press('\r');
     await settle();
     const subFrame = view.frame();
@@ -802,7 +783,6 @@ test('SessionsDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivid
     expect(subLines[1]).toContain('✕ Esc');
     expect(subLines[38]).toContain('─'.repeat(116));
     expect(subLines[39]).toContain('Esc back');
-    expect(subFrame).toContain('Verification: strict · pass (2/2)');
     expect(subFrame).toContain('Line 03 conversation turn');
     expect(subFrame).toContain('Line 16 conversation turn');
 
@@ -810,7 +790,6 @@ test('SessionsDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivid
     await view.mockMouse.click(subClose.column + 1, subClose.row);
     await view.flush();
     expect(view.frame()).toContain('Resume session');
-    expect(view.frame()).not.toContain('Verification:');
 
     // Clicking ✕ Esc on root closes the overlay
     const rootClose = locate(view.frame(), '✕ Esc');

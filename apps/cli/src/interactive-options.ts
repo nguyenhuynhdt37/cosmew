@@ -1,8 +1,6 @@
 import {parseArgs} from 'node:util';
-import type {VerificationMode} from '@cosmew/contracts';
 import type {DisplayMode} from '@cosmew/sdk';
 
-const VERIFICATION_MODES = new Set<VerificationMode>(['off', 'strict']);
 const DISPLAY_MODES = new Set<DisplayMode>(['fullscreen', 'inline']);
 
 export function resolveDisplayModeFlag(
@@ -30,9 +28,9 @@ export function resolveDisplayModeFlag(
 import {PERMISSION_CLI_OPTIONS, resolvePermissionFlags, permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 import type {BackendTuiOptions} from './interactive-entry';
 
-export type RoutedSubcommandName = 'mcp' | 'plugin' | 'exec' | 'acp' | 'update' | 'upgrade';
+export type RoutedSubcommandName = 'mcp' | 'plugin' | 'hooks' | 'hook' | 'exec' | 'acp' | 'update' | 'upgrade';
 
-const ROUTED_SUBCOMMANDS = new Set<string>(['mcp', 'plugin', 'exec', 'acp', 'update', 'upgrade']);
+const ROUTED_SUBCOMMANDS = new Set<string>(['mcp', 'plugin', 'hooks', 'hook', 'exec', 'acp', 'update', 'upgrade']);
 
 const SUBCOMMAND_STRING_OPTIONS = [
   'provider',
@@ -46,7 +44,6 @@ const SUBCOMMAND_STRING_OPTIONS = [
   'method',
   'env',
   'model',
-  'verify',
   'timeout-ms',
   'capability',
   'max-output-tokens',
@@ -82,8 +79,6 @@ const SUBCOMMAND_STRING_OPTIONS = [
   'resume',
   'goal',
   'max-time',
-  'verify-qa',
-  'verify-qa-model',
   'effort',
   'fallback-model',
   'json-schema',
@@ -107,6 +102,18 @@ const SUBCOMMAND_STRING_OPTIONS = [
   'subpath',
   'path',
   'view',
+  'category',
+  'marketplace',
+  'event',
+  'matcher',
+  'scope',
+  'prompt',
+  'mcp',
+  'on-failure',
+  'status-message',
+  'tool',
+  'input-json',
+  'source',
 ] as const;
 
 const SUBCOMMAND_BOOLEAN_OPTIONS = new Set([
@@ -139,6 +146,11 @@ const SUBCOMMAND_BOOLEAN_OPTIONS = new Set([
   'yes',
   'from-stdin',
   'secret',
+  'github',
+  'live',
+  'async',
+  'include-workspace',
+  'disabled',
 ]);
 
 const SUBCOMMAND_STRING_OPTION_SET = new Set<string>([
@@ -215,7 +227,6 @@ export function interactiveLaunch(
         ...PERMISSION_CLI_OPTIONS,
         account: {type: 'string'},
         model: {type: 'string'},
-        verify: {type: 'string'},
         resume: {type: 'string'},
         continue: {type: 'boolean', short: 'c'},
         tui: {type: 'boolean'},
@@ -239,11 +250,6 @@ export function interactiveLaunch(
     values.standalone !== true
   )
     return;
-  let verify: VerificationMode | undefined;
-  if (values.verify !== undefined) {
-    if (!VERIFICATION_MODES.has(values.verify as VerificationMode)) return;
-    verify = values.verify as VerificationMode;
-  }
   const [group, action] =
     values.resume && (!parsed.positionals.length || parsed.positionals[0] === 'tui')
       ? ['resume', values.resume]
@@ -262,7 +268,6 @@ export function interactiveLaunch(
       account: values.account,
       model: values.model,
       ...(display.mode ? {displayMode: display.mode} : {}),
-      ...(verify === undefined ? {} : {verify}),
       continueLatest: values.continue === true && !values.resume,
       initialCommand: explicitTui
         ? action

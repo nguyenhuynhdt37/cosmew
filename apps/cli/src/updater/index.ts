@@ -3,11 +3,13 @@ export {
   detectInstallMethod,
   hostReleaseAssetName,
   isNewerVersion,
+  isProductionRuntime,
   parseSemver,
   type DetectedInstall,
   type DetectInstallOptions,
   type InstallMethod,
   type ParsedSemver,
+  type ProductionRuntimeOptions,
 } from './detect';
 export {
   buildReleaseUrl,
@@ -18,6 +20,8 @@ export {
   DEFAULT_NPM_REGISTRY,
   fetchRegistryDistTagVersion,
   isAllowedRegistryUrl,
+  MAX_PEEK_CACHE_AGE_MS,
+  peekCachedUpdate,
   readUpdateCache,
   readUserUpdatePreferences,
   updateCachePath,

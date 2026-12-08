@@ -322,7 +322,7 @@ test('ignored skill roots and ignored nested scope cannot contribute project ski
   f.put(f.project, '.cosmew/skills/demo/SKILL.md');
   f.put(f.project, 'ignored/.agents/skills/ignored/SKILL.md', document('ignored'));
   const catalog = new SkillCatalog({workspace: new WorkspaceRoot(join(f.project, 'ignored')), home: f.home});
-  expect(catalog.report().skills.map(s => s.name)).toEqual(['skill-creator']);
+  expect(catalog.report().skills.map(s => s.name)).toEqual(['frontend-design', 'skill-creator']);
 });
 
 test('default ~/.cosmew state keeps all files hidden except the exact discovered user SKILL.md', async () => {

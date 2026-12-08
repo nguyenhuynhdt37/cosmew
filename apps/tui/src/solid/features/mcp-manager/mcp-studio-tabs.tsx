@@ -1,47 +1,64 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo} from 'solid-js';
-import {StudioTabs, type StudioTabItem} from '../../ui';
+import {OpenDialogTabs, type OpenDialogTabItem} from '../../ui';
 
 export const MCP_STUDIO_TABS = ['Installed', 'Browse', 'Add', 'Import'] as const;
 export type McpStudioTab = (typeof MCP_STUDIO_TABS)[number];
 
-export interface McpStudioTabsProps {
-  tab: McpStudioTab;
-  onSelect: (tab: McpStudioTab) => void;
-  serverCount: number;
-  needsAttentionCount: number;
-  importCount: number;
-  width: number;
-  embedded?: boolean;
-  isActive?: boolean;
-}
+export const MCP_OPEN_TABS = ['Installed', 'Browse', 'Import'] as const;
+export type McpOpenTab = (typeof MCP_OPEN_TABS)[number];
 
-/** GUI-style tab bar for MCP Studio supporting mouse click and compact wrapping. */
-export function McpStudioTabs(props: McpStudioTabsProps) {
-  const tabs = createMemo<readonly StudioTabItem<McpStudioTab>[]>(() => [
+export function buildMcpOpenTabs(counts: {
+  serverCount: number;
+  importCount: number;
+  browseCount?: number;
+}): readonly OpenDialogTabItem<McpOpenTab>[] {
+  return [
     {
       id: 'Installed',
       label: 'Installed',
       compactLabel: 'Mine',
-      count: props.serverCount,
-      attention: props.needsAttentionCount > 0,
+      count: counts.serverCount,
     },
-    {id: 'Browse', label: 'Browse'},
-    {id: 'Add', label: 'Add Server', compactLabel: 'Add'},
+    {
+      id: 'Browse',
+      label: 'Browse',
+      count: counts.browseCount && counts.browseCount > 0 ? counts.browseCount : undefined,
+    },
     {
       id: 'Import',
       label: 'Import',
-      count: props.importCount > 0 ? props.importCount : undefined,
+      count: counts.importCount > 0 ? counts.importCount : undefined,
     },
-  ]);
+  ];
+}
+
+export interface McpStudioTabsProps {
+  tab: McpOpenTab;
+  onSelect: (tab: McpOpenTab) => void;
+  serverCount: number;
+  importCount: number;
+  browseCount?: number;
+  width: number;
+  isActive?: boolean;
+}
+
+/** Single-line minimal OpenCode tab strip for MCP manager views. */
+export function McpStudioTabs(props: McpStudioTabsProps) {
+  const tabs = createMemo(() =>
+    buildMcpOpenTabs({
+      serverCount: props.serverCount,
+      importCount: props.importCount,
+      browseCount: props.browseCount,
+    }),
+  );
 
   return (
-    <StudioTabs
+    <OpenDialogTabs
       tabs={tabs()}
       selected={props.tab}
       onSelect={props.onSelect}
       width={props.width}
-      embedded={props.embedded}
       isActive={props.isActive}
     />
   );

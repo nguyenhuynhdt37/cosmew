@@ -278,34 +278,3 @@ test('sync fields persist without an appearance store, globally and per project'
   client.updateAppearance({darkTheme: 'github-dark-dimmed'}, 'project');
   expect(client.getAppearance()).toMatchObject({syncWithSystem: true, darkTheme: 'github-dark-dimmed'});
 });
-
-test('verification is Off by default and updating its mode preserves the user budget', () => {
-  const f = fixture();
-  const store = new FileAppearanceStore({stateDirectory: f.directory});
-  expect(store.readVerification()).toEqual({mode: 'off'});
-  writeFileSync(
-    f.path,
-    JSON.stringify({
-      verification: {mode: 'strict', budget: {maxSteps: 2}},
-      autoCompact: false,
-    }),
-  );
-  expect(store.readVerification()).toEqual({mode: 'strict', budget: {maxSteps: 2}});
-  store.writeVerificationMode('strict');
-  const restarted = new FileAppearanceStore({stateDirectory: f.directory});
-  expect(restarted.readVerification()).toEqual({mode: 'strict', budget: {maxSteps: 2}});
-  expect(restarted.readPreferences().autoCompact).toBe(false);
-
-  for (const legacyMode of ['light', 'adaptive'] as const) {
-    writeFileSync(
-      f.path,
-      JSON.stringify({
-        verification: {mode: legacyMode, budget: {maxSteps: 3}},
-      }),
-    );
-    expect(new FileAppearanceStore({stateDirectory: f.directory}).readVerification()).toEqual({
-      mode: 'off',
-      budget: {maxSteps: 3},
-    });
-  }
-});

@@ -52,7 +52,7 @@ export function modelFamilyGuidance(
   if (canWrite) {
     const craftLines = [
       'Engineering craft (ambition vs. precision):',
-      '- Greenfield apps, UIs, & new features: deliver complete, cohesive, production-grade work end to end—clean modular architecture, real state/routing/data flow, input validation, and full edge-case handling (loading, empty, error, and boundary states). For visual interfaces, apply intentional craft: clear typographic hierarchy, a deliberate color palette with strong contrast, balanced spacing and visual rhythm, responsive layouts, accessible interactive feedback, and zero generic boilerplate UI.',
+      '- Greenfield apps, UIs, & new features: deliver complete, cohesive, production-grade work end to end—clean modular architecture, real state/routing/data flow, input validation, and full edge-case handling (loading, empty, error, and boundary states). For visual interfaces, consult the `frontend-design` skill when available before styling new web UIs, and apply restrained editorial craft: commit to one cohesive primary accent paired with 3–4 layered neutrals and hairline borders (never multi-neon clutter or unmotivated glassmorphism), clear typographic hierarchy with generous breathing room, non-occluding overlays/toasts that never cover modal or drawer close buttons, no native `<track default>` captions colliding with custom video subtitle overlays, desktop viewport fit at `1280×800` (side-by-side 2-pane workspaces from `lg:` `>=1024px` with pinned composers and vertical media players fitting cleanly inside `800px` height), and clean responsive/split-view overflow without clipping labels, buttons, or filter chips.',
       '- Existing codebases (bugfixes, targeted features, & refactors): be surgical and disciplined—match local conventions, architecture, naming, formatting, error handling, and existing helpers rather than introducing parallel abstractions or unnecessary dependencies. Keep changes strictly scoped to the task without unrelated rewrites or drive-by reformatting.',
       '- Context-first integration: read enough surrounding context before editing—type definitions, interfaces, callers, sibling modules, configuration, and related tests—so integrations fit cleanly on the first pass and preserve existing contracts, security invariants, and defensive error handling.',
     ];
@@ -80,47 +80,58 @@ function familyAddendum(family: PromptModelFamily, capabilities: {canWrite: bool
   const {canWrite, canExec} = capabilities;
   switch (family) {
     case 'openai-gpt': {
-      const suffix =
+      const parts = [
+        'Model profile (OpenAI GPT / reasoning): keep tool-turn commentary brief, concrete, and action-oriented; never end a turn with commentary alone when tool steps remain.',
         canWrite && canExec
-          ? ' Emit your final answer only after all edits, wiring, and real verification checks are complete.'
+          ? 'Emit your final answer only after all edits, wiring, and real verification checks are complete.'
           : canWrite
-            ? ' Emit your final answer only after all required file edits, imports, and wiring are complete.'
+            ? 'Emit your final answer only after all required file edits, imports, and wiring are complete.'
             : canExec
-              ? ' Emit your final answer only after all required inspection commands and outputs are collected.'
-              : ' Emit your final answer only after all required inspections are complete.';
-      return (
-        'Model profile (OpenAI GPT / reasoning): keep tool-turn commentary brief, concrete, and action-oriented; ' +
-        'never end a turn with commentary alone when tool steps remain.' +
-        suffix +
-        ' Batch independent read-only or non-conflicting tool calls in parallel.'
-      );
+              ? 'Emit your final answer only after all required inspection commands and outputs are collected.'
+              : 'Emit your final answer only after all required inspections are complete.',
+        'Batch independent read-only or non-conflicting tool calls in parallel.',
+      ];
+      if (canExec) {
+        parts.push(
+          'Omit `yield_time_ms` for normal non-interactive commands so they finish in one call instead of triggering 1-second session-polling loops.',
+        );
+      }
+      if (canWrite) {
+        parts.push('Reserve subagents for large, genuinely parallel workstreams rather than tiny single-file edits.');
+      }
+      return parts.join(' ');
     }
     case 'anthropic-claude': {
       const parts = [
         'Model profile (Anthropic Claude): execute requested work directly to completion without stopping for premature summaries, meta-commentary, or unnecessary scaffolding, and report verification honestly.',
+        'Batch independent read-only inspections and non-conflicting file writes or edits in parallel rather than issuing one tool call per round.',
       ];
       if (canWrite) {
         parts.push(
-          'Balance thorough end-to-end craftsmanship on greenfield work with surgical restraint on existing repositories without deferring core implementation to later turns.',
+          'Balance thorough end-to-end craftsmanship on greenfield work with surgical restraint on existing repositories without deferring core implementation to later turns; avoid re-reading files you just wrote or edited unchanged.',
         );
       }
       if (canExec) {
-        parts.push('Confirm outcomes with actual commands instead of relying on static inspection alone.');
+        parts.push(
+          'Confirm outcomes with actual commands instead of relying on static inspection alone, combining sequential verification commands (e.g. typecheck and build) into one shell call when independent.',
+        );
       }
       return parts.join(' ');
     }
     case 'gemini': {
       const parts = [
         'Model profile (Google Gemini): follow the request through end to end without truncating details or stopping on the first obstacle; inspect relevant definitions and callers thoroughly before concluding.',
+        'Batch independent read-only calls (`read`, `grep`, `glob`) and non-conflicting file writes or edits in parallel within a single round instead of stepping one file per round.',
       ];
       if (canWrite) {
         parts.push(
-          'Complete every required file, import, export, type, style, and wiring step in full—never leave partial files, omitted sections, or placeholder implementations.',
+          'Complete every required file, import, export, type, style, and wiring step in full—never leave partial files, omitted sections, or placeholder implementations; trust successful write/edit receipts instead of redundantly re-reading files you just wrote.',
+          'For web UIs, favor restrained editorial density—one primary accent color, crisp layered neutrals, generous whitespace, `1280×800` desktop viewport fit for 2-pane workspaces and vertical media players, and zero neon, glassmorphism, or badge clutter—alongside thorough end-to-end implementation.',
         );
       }
       if (canExec) {
         parts.push(
-          'Verify with actual build, typecheck, lint, or test commands when available and iterate through compiler or test errors until clean rather than stopping on the first failure.',
+          'Verify with actual build, typecheck, lint, or test commands when available—combining chained checks (e.g. `typecheck && build`) into a single command call where practical—and iterate through compiler or test errors until clean rather than stopping on the first failure.',
         );
       }
       return parts.join(' ');

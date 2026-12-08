@@ -24,6 +24,7 @@ export * from './notifications';
 export * from './synthetic-notifications';
 
 export * from './hooks';
+export * from './hooks-management';
 
 export * from './checkpoints';
 
@@ -33,6 +34,5 @@ export * from './plugins';
 export * from './automation';
 export * from './goals';
 
-export * from './verification';
 export * from './prompt-estimate';
 export * from './token-optimization';

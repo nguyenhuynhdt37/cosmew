@@ -120,7 +120,6 @@ export function buildRemoteSnapshot(
     appearanceNotices: client.appearanceNotices(),
     editorMode: client.editorMode(),
     userPreferences: client.userPreferences(),
-    verification: client.verification(),
     onboardingState: client.onboardingState(),
     mode: client.mode(),
     permissionMode: client.permissionMode(),

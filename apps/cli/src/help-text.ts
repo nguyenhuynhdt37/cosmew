@@ -20,9 +20,15 @@ export const MCP_HELP = `  mcp [list] [--managed] [--json]
 `;
 
 export const PLUGIN_HELP = `  plugin [list] [--json]
-  plugin install <PATH|owner/repo|https://...|plugin@marketplace> [--ref REF] [--subpath DIR] [--json]
-  plugin add <PATH|owner/repo|https://...|plugin@marketplace> [--ref REF] [--subpath DIR] [--json]
+  plugin recommended [--json]
+  plugin search QUERY [--category CAT] [--marketplace NAME] [--github] [--json]
+  plugin info ID [--json]
+  plugin install <PATH|owner/repo|https://...|plugin@marketplace|npm:pkg> [--ref REF] [--subpath DIR] [--json]
+  plugin add <PATH|owner/repo|https://...|plugin@marketplace|npm:pkg> [--ref REF] [--subpath DIR] [--json]
+  plugin import [--from claude-code|codex|cursor|gemini] [--all] [--yes] [--json]
   plugin update [ID] [--json]
+  plugin rollback ID [--json]
+  plugin doctor [ID] [--json]
   plugin uninstall ID [--json]
   plugin enable ID [--json]
   plugin disable ID [--json]
@@ -34,9 +40,27 @@ export const PLUGIN_HELP = `  plugin [list] [--json]
   plugin marketplace remove NAME [--json]
   plugin marketplace refresh [NAME] [--json]
     User-scoped plugins live under ~/.cosmew/plugins/.
-    Supports Cosmew, Claude Code (.claude-plugin), and Codex (.codex-plugin / plugin.toml) formats.
+    Supports Cosmew, Claude Code (.claude-plugin), Codex (.codex-plugin / plugin.toml), Cursor, and Gemini formats.
     Hooks and MCP servers declared by a plugin remain disabled until you approve its exact SHA-256 hash.
     Repository directories are never automatically loaded as plugins.
+`;
+
+export const HOOKS_HELP = `  hooks [list] [--all] [--json]
+  hooks templates [QUERY] [--category CAT] [--event EVENT] [--json]
+  hooks search QUERY [--category CAT] [--event EVENT] [--json]
+  hooks install <TEMPLATE_ID> [--scope user|local|project] [--matcher REGEX] [--json]
+  hooks add --event EVENT (--command CMD | --url URL | --prompt TEXT | --mcp SERVER:TOOL)
+    [--matcher REGEX] [--scope user|local|project] [--timeout-ms MS] [--async]
+    [--on-failure continue|block] [--status-message TEXT] [--disabled] [--json]
+  hooks edit ID --event EVENT (--command CMD | --url URL | --prompt TEXT | --mcp SERVER:TOOL)
+    [--matcher REGEX] [--scope user|local|project] [--timeout-ms MS] [--async] [--on-failure continue|block] [--json]
+  hooks enable ID [--json]
+  hooks disable ID [--json]
+  hooks remove ID [--json]
+  hooks test ID [--live] [--tool NAME] [--input-json JSON] [--json]
+  hooks import [--from claude-code|codex|claude-project] [--include-workspace] [--scope user|local] [--yes] [--json]
+  hooks validate [ID] [--json]
+    Defaults to user scope (~/.cosmew/settings.json). Repository settings files are never auto-trusted.
 `;
 
 export const CLI_HELP = `Cosmew (cosmew) provider, authentication & TUI CLI
@@ -57,6 +81,7 @@ export const CLI_HELP = `Cosmew (cosmew) provider, authentication & TUI CLI
   logout [--account <id-or-alias>] | status | doctor
 ${MCP_HELP.trimEnd()}
 ${PLUGIN_HELP.trimEnd()}
+${HOOKS_HELP.trimEnd()}
   auth login --provider <id> [--alias <alias>] [--env KEY_VARIABLE | --key-stdin]
     [--method api-key|env|none|oauth-browser] [--model <manual-model-id>]
   auth list | methods | status [--account <id-or-alias>] | logout --account <id-or-alias>
@@ -73,7 +98,7 @@ ${PLUGIN_HELP.trimEnd()}
   themes remove <custom-theme-id> | reset [--project]
   cosmew resume <id> | cosmew --resume <id>
   cosmew [tui] [--inline | --fullscreen | --view inline|fullscreen] [--standalone] [--permission-mode default|acceptEdits|plan|bypassPermissions] [--dangerously-skip-permissions]
-    [--allowedTools <rules>] [--disallowedTools <rules>] [--verify off|strict]
+    [--allowedTools <rules>] [--disallowedTools <rules>]
     --inline uses native terminal scrollback; --fullscreen uses the full-screen workspace (also COSMEW_DISPLAY_MODE).
     --standalone uses a backend tied to this TUI (also COSMEW_STANDALONE=1).
   cosmew [chat] [--project] [--max-output-tokens <n>] [--max-estimated-cost-usd <n>]
@@ -82,7 +107,7 @@ ${PLUGIN_HELP.trimEnd()}
   cosmew update | upgrade [--check] [--version <semver>] [--channel <tag>] [--method <m>] [--force] [--json]
   cosmew exec <prompt|-|--goal <objective>> --cd|-C <dir> [--json] [--permission-mode default|acceptEdits|plan|bypassPermissions]
     [--dangerously-skip-permissions] [--allowedTools <rules>] [--disallowedTools <rules>]
-    [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify-account] [--verify off|strict]
+    [--output-last-message|-o <file>] [--account <id>] [--model <id>] [--verify-account]
 
 Options: --json, --help (-h), --version (-v), --continue (-c), --account <id>, --model <id>, --project.
 API keys are entered hidden, from secret-manager stdin, or referenced by environment

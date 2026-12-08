@@ -12,10 +12,8 @@ import {
   type CommandRuntimeCapabilities,
   type CommandSandbox,
   type CommandSessionInfo,
-  type RunningVerificationTask,
   type RuntimeAvailability,
   type ServiceProcess,
-  type TerminalProbeControl,
 } from '@cosmew/contracts';
 import {WorkspaceDenied, WorkspaceRoot} from '@cosmew/workspace';
 import {spawn, type ChildProcess} from 'node:child_process';
@@ -32,7 +30,6 @@ import {
   EXEC_ENV,
   findExecutable,
   initNativeSandboxEnvironment,
-  preservesVerificationPathSeparators as preservesPathSeparatorsForPath,
   probeWindowsPty,
   READ_ONLY,
   resolveWindowsConPtyProgram,
@@ -175,11 +172,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   backgroundCurrentTask(sessionId?: string): BackgroundTask | undefined {
     const session = [...this.sessions.values()].find(
       value =>
-        value.busy &&
-        !value.ended &&
-        !value.background &&
-        !value.probe &&
-        (!sessionId || value.request.taskSessionId === sessionId),
+        value.busy && !value.ended && !value.background && (!sessionId || value.request.taskSessionId === sessionId),
     );
     if (!session) return undefined;
     this.moveToBackground(session);
@@ -200,11 +193,6 @@ export class NativeCommandRuntime implements CommandRuntime {
       this.windowsBunTerminal = probed.bunTerminal;
       return (this.windowsPtyAvailable = probed.available);
     });
-  }
-
-  /** An unquoted backslash survives the Windows native shell but is consumed by Bash. */
-  preservesVerificationPathSeparators(shell?: string): boolean {
-    return preservesPathSeparatorsForPath(this.sandboxEnv.path, shell);
   }
 
   private preflightAvailability(): RuntimeAvailability | undefined {
@@ -309,45 +297,17 @@ export class NativeCommandRuntime implements CommandRuntime {
     };
   }
 
-  verificationTask(id: string, ownerSessionId: string): RunningVerificationTask | undefined {
-    const session = this.sessions.get(id);
-    if (
-      !session?.background ||
-      session.ended ||
-      session.exitObserved ||
-      session.stop ||
-      !session.pid ||
-      session.request.taskSessionId !== ownerSessionId
-    )
-      return;
-    // A network namespace with its own loopback cannot be reached by a host-side probe.
-    if (process.platform === 'linux' && !session.sandbox.unsandboxed) return;
-    return (session.verificationTask ??= Object.freeze({
-      cwd: session.request.cwd,
-      processId: session.pid,
-      startedAt: session.start,
-      runMarker: session.request.verificationRunMarker,
-      logCursor: () => session.recentLogs?.cursor ?? 0,
-      readLogs: (sinceCursor?: number, maxBytes?: number) => session.recentLogs?.read(sinceCursor, maxBytes) ?? '',
-    }));
-  }
-
   run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome> {
     return this.runSession(request, signal);
   }
 
   runWithStdin(request: CommandRequest, stdin: string, signal?: AbortSignal): Promise<CommandOutcome> {
-    return this.runSession({...request, tty: false}, signal, undefined, stdin);
-  }
-
-  runTerminalProbe(request: CommandRequest, control: TerminalProbeControl, signal?: AbortSignal) {
-    return this.runSession({...request, tty: true}, signal, control);
+    return this.runSession({...request, tty: false}, signal, stdin);
   }
 
   private async runSession(
     request: CommandRequest,
     signal?: AbortSignal,
-    probe?: TerminalProbeControl,
     initialStdin?: string,
   ): Promise<CommandOutcome> {
     if (this.closed || this.sandboxEnv.invalidWorkspaceReason) throw new FutrynError('UNSUPPORTED');
@@ -399,7 +359,6 @@ export class NativeCommandRuntime implements CommandRuntime {
       sandbox.unsandboxed === true ? baseArgv : this.sandboxEnv.sandbox!.wrap(baseArgv, sandbox, cwd.absolute);
     const session = createSession({...request, cwd: cwd.absolute}, sandbox);
     session.guarded = guarded;
-    session.probe = probe;
 
     try {
       if (session.tty) this.startPty(session, argv, cwd.absolute);
@@ -426,40 +385,6 @@ export class NativeCommandRuntime implements CommandRuntime {
     signal?.addEventListener('abort', abort, {once: true});
     session.releaseAbort = () => signal?.removeEventListener('abort', abort);
 
-    if (probe) {
-      let outcome: CommandOutcome;
-      const deadline = AbortSignal.timeout(request.timeoutMs);
-      const controlSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-      try {
-        await probe.run(
-          {
-            alive: () => !session.ended && !session.exitObserved && !session.stop,
-            write: keys => {
-              if (!session.ended && !session.stop) sendInput(session, keys);
-            },
-            resize: (cols, rows) => this.resize(session.id, cols, rows),
-          },
-          controlSignal,
-        );
-        outcome = this.outcome(session);
-      } finally {
-        try {
-          await this.stop(session, deadline.aborted ? 'timeout' : 'cancelled');
-          const terminal = session.ptyChild?.terminal;
-          if (terminal && !terminal.closed) terminal.close();
-        } finally {
-          session.releaseAbort?.();
-          this.sessions.delete(session.id);
-        }
-      }
-      signal?.throwIfAborted();
-      if (session.unconfirmed || session.stop === 'timeout') outcome = this.outcome(session);
-      return {
-        ...outcome,
-        sessionId: undefined,
-        ...(session.orphanWarning ? {orphanWarning: session.orphanWarning} : {}),
-      };
-    }
     try {
       return await this.collect(session, request.yieldTimeMs ?? request.timeoutMs + 2500, signal);
     } finally {
@@ -470,7 +395,6 @@ export class NativeCommandRuntime implements CommandRuntime {
   /** PTY session: Bun allocates the terminal on POSIX; Windows falls back to native ConPTY (ADR 0153). */
   private startPty(session: NativeSession, argv: string[], cwd: string): void {
     const onData = (data: Uint8Array) => {
-      session.probe?.onData(data);
       recordOutput(session, 'stdout', Buffer.from(data));
     };
     let child: ReturnType<typeof Bun.spawn> | WindowsConPtyProcess;
@@ -516,8 +440,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   private sessionEnv(session: NativeSession) {
     const env = this.env(session.tty, !session.guarded && session.sandbox.unsandboxed === true, session.sandbox);
     if (session.guarded) env.PATH = '/usr/bin:/bin';
-    const marker = session.request.verificationRunMarker;
-    return marker ? {...env, COSMEW_VERIFY_RUN: marker} : env;
+    return env;
   }
 
   /** Pipe session: a detached process group on POSIX (hidden console on Windows) so the whole tree can be stopped. */
@@ -659,13 +582,6 @@ export class NativeCommandRuntime implements CommandRuntime {
       exitCode,
       signal: kind === 'exited' ? session.signal : session.stop ? 'SIGTERM' : null,
       output,
-      ...(session.snapshots
-        ? {
-            stdout: session.snapshots.stdout.text(),
-            stderr: session.snapshots.stderr.text(),
-          }
-        : {}),
-      ...(session.orphanWarning ? {orphanWarning: session.orphanWarning} : {}),
       omittedBytes,
       // Once a shell yields, even a short or empty window participates in archive redaction.
       ...(session.capture &&
@@ -674,16 +590,6 @@ export class NativeCommandRuntime implements CommandRuntime {
         session.yielded ||
         ((kind === 'timeout' || kind === 'cancelled') && readOptimizationFlags().outputFolding))
         ? {capturedOutput: session.capture.result()}
-        : {}),
-      ...(session.request.verificationRunMarker || session.probe
-        ? {
-            verificationIdentity: {
-              processSessionId: session.id,
-              processId: session.pid,
-              startedAt: session.start,
-              runMarker: session.request.verificationRunMarker,
-            },
-          }
         : {}),
       durationMs: Date.now() - session.start,
       lifecycle: {

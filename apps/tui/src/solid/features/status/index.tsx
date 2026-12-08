@@ -57,4 +57,13 @@ export function useStatusLine(
   });
   return data;
 }
-export {ComposerFooter, SandboxBanner, SessionModeBanner, type ComposerFooterProps} from '../composer/status';
+export {
+  ComposerFooter,
+  SandboxBanner,
+  SessionModeBanner,
+  UpdateBanner,
+  formatUpdateBannerLayout,
+  type ComposerFooterProps,
+  type UpdateBannerProps,
+  type UpdateBannerState,
+} from '../composer/status';

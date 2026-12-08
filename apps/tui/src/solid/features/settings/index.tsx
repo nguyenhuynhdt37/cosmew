@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {verificationModeSchema, type AppearanceConfig} from '@cosmew/contracts';
+import type {AppearanceConfig} from '@cosmew/contracts';
 import type {MouseEvent} from '@opentui/core';
 import {useWorkspaceReportClient} from '../../hooks/workspace-report';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
@@ -366,26 +366,6 @@ export function SettingsDialog(input: SettingsDialogProps) {
     }
     if (input.isStreaming && action !== 'sandbox' && !action.startsWith('appearance-')) {
       setInlineMessage({text: 'Wait for the active turn before changing agent settings.', tone: 'warning'});
-      return true;
-    }
-    if (action === 'verification') {
-      const modes = verificationModeSchema.options;
-      const current = overrides().verificationMode ?? client.verification().settingsMode;
-      const next = modes[(modes.indexOf(current) + delta + modes.length) % modes.length]!;
-      const token = nextToken(action);
-      task.setMessage('');
-      setInlineMessage(undefined);
-      setOverrides(prev => ({...prev, verificationMode: next}));
-      runBackground(
-        action,
-        token,
-        () => callClient(client, 'setVerificationMode', next, 'user'),
-        () => setOverrides(prev => ({...prev, verificationMode: undefined})),
-        error => {
-          setOverrides(prev => ({...prev, verificationMode: undefined}));
-          setInlineMessage({text: describeDialogError(error), tone: 'error'});
-        },
-      );
       return true;
     }
     if (action === 'editor-mode') {

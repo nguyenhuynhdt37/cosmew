@@ -1,9 +1,9 @@
 import {resolve} from 'node:path';
-import {CosmewError, readOptimizationFlags, type VerificationMode} from '@cosmew/contracts';
-import type {DisplayMode, FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
+import {CosmewError, readOptimizationFlags} from '@cosmew/contracts';
+import type {DisplayMode} from '@cosmew/sdk';
 import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
 import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
-import {checkForUpdateQuietly, runSelfUpdate} from './updater';
+import {checkForUpdateQuietly, peekCachedUpdate, runSelfUpdate} from './updater';
 
 const BACKEND_SHUTDOWN_MS = 500;
 
@@ -12,27 +12,9 @@ export interface BackendTuiOptions {
   initialCommand?: string;
   account?: string;
   model?: string;
-  verify?: VerificationMode;
   displayMode?: DisplayMode;
   continueLatest?: boolean;
   standalone?: boolean;
-}
-
-export async function applyLaunchVerification(
-  client: FutrynClient | RemoteCosmewClient,
-  mode: VerificationMode,
-  initialCommand?: string,
-): Promise<string | undefined> {
-  // An override belongs to the active session. Resume before setting it when the launch selected a session.
-  const resumeId = initialCommand?.startsWith('/resume ') ? initialCommand.slice('/resume '.length).trim() : '';
-  if (resumeId && process.stdin.isTTY && process.stdout.isTTY) {
-    if ('call' in client) await client.call('resumeSession', resumeId);
-    else client.resumeSession(resumeId);
-    initialCommand = undefined;
-  }
-  if ('call' in client) await client.call('setVerificationMode', mode);
-  else client.setVerificationMode(mode);
-  return initialCommand;
 }
 
 /** The parent owns only IPC + terminal UI; startup/composition stays in the child. */
@@ -67,8 +49,6 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
       const latest = client.listSessions()[0];
       if (latest) initialCommand = `/resume ${latest.id}`;
     }
-    if (options.verify !== undefined)
-      initialCommand = await applyLaunchVerification(client, options.verify, initialCommand);
     if (controller.signal.aborted) throw new CosmewError('CANCELLED');
     return {
       client,
@@ -76,6 +56,7 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
       initialCommand,
       signal: controller.signal,
       detachOnExit: 'detached' in connected && connected.detached,
+      initialUpdateCheck: peekCachedUpdate(),
       checkForUpdate: (opts?: {force?: boolean; signal?: AbortSignal}) =>
         checkForUpdateQuietly({force: opts?.force, signal: opts?.signal}),
       runUpdate: (opts?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) =>

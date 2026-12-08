@@ -1,6 +1,6 @@
-import {createComputed, createEffect, createMemo, on, onCleanup, onMount, untrack, type Accessor} from 'solid-js';
+import {createComputed, createEffect, createMemo, on, onCleanup, onMount, type Accessor} from 'solid-js';
 import type {CliRenderer} from '@opentui/core';
-import {formatResumeVerificationNotice, type ToolCall, type VerificationSnapshot} from '@cosmew/contracts';
+import type {ToolCall} from '@cosmew/contracts';
 import type {RemoteCosmewClient} from '@cosmew/sdk';
 import {callClient} from '../../client-call';
 import {TaskNotifications} from '../../core/features/background-tasks/notifications';
@@ -27,6 +27,8 @@ export interface ShellLifecycleOptions {
   registerShutdown?: (shutdown: () => Promise<void>) => void;
   onExit?: () => void;
   checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
+  updateCheckDelayMs?: number;
+  onUpdateCheck?: (result: TuiUpdateCheck | null) => void;
   renderer: CliRenderer;
   theme: ThemeValue;
   overlay: OverlayRouter;
@@ -51,8 +53,6 @@ export interface ShellLifecycleOptions {
   diffOpen: Accessor<boolean>;
   setDiffOpen: (value: boolean) => void;
   setDiffFocused: (value: boolean) => void;
-  verification: Accessor<VerificationSnapshot>;
-  markResumeDriftNotice: (text: string) => void;
   changed: () => void;
   command: (raw: string) => Promise<boolean | void>;
   pulseActivity: () => void;
@@ -82,16 +82,21 @@ export function useShellLifecycle(options: ShellLifecycleOptions) {
     startupUpdateChecked = true;
     const check = options.checkForUpdate;
     const abort = new AbortController();
+    const delayMs = options.updateCheckDelayMs ?? 1500;
     const timer = setTimeout(() => {
       void check({force: false, signal: abort.signal})
         .then(result => {
-          if (!options.isMounted() || options.isClosing() || !result?.updateAvailable) return;
-          notices.addNotice(
-            `Cosmew v${result.latestVersion} available (current v${result.currentVersion}) — run /update or cosmew update.`,
-          );
+          if (!options.isMounted() || options.isClosing()) return;
+          if (options.onUpdateCheck) {
+            options.onUpdateCheck(result);
+          } else if (result?.updateAvailable) {
+            notices.addNotice(
+              `Cosmew v${result.latestVersion} available (current v${result.currentVersion}) — run /update or cosmew update.`,
+            );
+          }
         })
         .catch(() => {});
-    }, 1500);
+    }, delayMs);
     timer.unref?.();
     onCleanup(() => {
       clearTimeout(timer);
@@ -179,16 +184,6 @@ export function useShellLifecycle(options: ShellLifecycleOptions) {
     if (options.ready() && !started) {
       started = true;
       if (options.initialCommand) void options.command(options.initialCommand);
-      else {
-        // A launcher may resume before mounting (e.g. --resume with --verify); only a resume sets these fields.
-        const snapshot = untrack(options.verification);
-        const resumed =
-          snapshot.freshness || snapshot.resumedFromMode ? formatResumeVerificationNotice(snapshot) : null;
-        if (resumed) {
-          options.markResumeDriftNotice(resumed);
-          notices.addNotice(resumed);
-        }
-      }
     }
   });
 

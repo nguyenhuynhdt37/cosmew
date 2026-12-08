@@ -1,4 +1,4 @@
-/** Scripted provider fixture for the continuation and verification contract tests. */
+/** Scripted provider fixture for the continuation contract tests. */
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -99,24 +99,17 @@ export function makeHarness(
     deny?: (target: string) => boolean;
     approve?: ToolDispatcherOptions['approve'];
     toolPolicy?: ToolDispatcherOptions['toolPolicy'];
-    networkPolicy?: ToolDispatcherOptions['networkPolicy'];
     beforeReply?: (id: string) => void;
     afterModelFinished?: (steer: Conversation['steer']) => void;
     summary?: string;
     failSummary?: boolean;
     commandOutput?: string;
     commandNames?: readonly string[];
-    verificationSurface?: (workspace: string) => NonNullable<ToolDispatcherOptions['verificationSurface']>;
-    verificationChangedPaths?: ToolDispatcherOptions['verificationChangedPaths'];
-    workspaceFingerprint?: (workspace: string) => NonNullable<ToolDispatcherOptions['workspaceFingerprint']>;
     commandRuntime?: (workspace: string) => CommandRuntime;
-    correctionReplies?: readonly Reply[] | ((round: number) => readonly Reply[]);
     artifactReply?: WireReply;
     mcp?: ToolDispatcherOptions['mcp'];
     codeIntel?: ConstructorParameters<typeof ToolDispatcher>[0]['codeIntel'];
     onEvent?: (event: import('@cosmew/contracts').ModelEvent) => void;
-    verification?: import('@cosmew/contracts').VerificationSettings;
-    redactVerification?: (text: string) => string;
     fastMode?: boolean;
     budget?: import('@cosmew/contracts').TurnBudget;
     archive?: boolean;
@@ -257,15 +250,11 @@ export function makeHarness(
   const dispatcher = options.tools
     ? new ToolDispatcher({
         workspace: tree,
-        workspaceFingerprint: options.workspaceFingerprint?.(tree.root),
-        verificationSurface: options.verificationSurface?.(tree.root),
-        verificationChangedPaths: options.verificationChangedPaths,
         ...(options.codeIntel ? {codeIntel: options.codeIntel} : {}),
         lessonsEnabled: () => enabled() === true,
         grants: new SessionGrants(),
         approve: options.approve ?? (async request => (options.deny?.(request.target) ? 'deny' : 'once')),
         toolPolicy: options.toolPolicy,
-        networkPolicy: options.networkPolicy,
         redact: text => text,
         ...(options.archive
           ? {
@@ -293,17 +282,6 @@ export function makeHarness(
     hiddenToolNames: () => dispatcher.hiddenToolNames().filter(name => toolNames.includes(name)),
     invoke: dispatcher.invoke.bind(dispatcher),
     outputArchiveAvailable: dispatcher.outputArchiveAvailable.bind(dispatcher),
-    verificationPlan: dispatcher.verificationPlan.bind(dispatcher),
-    verificationSurface: () => dispatcher.verificationSurface(),
-    verificationChangedPaths: () => dispatcher.verificationChangedPaths(),
-    verificationProbes: dispatcher.verificationProbes.bind(dispatcher),
-    verificationHasBackgroundTask: dispatcher.verificationHasBackgroundTask.bind(dispatcher),
-    verificationLiveServerUrls: dispatcher.verificationLiveServerUrls.bind(dispatcher),
-    verificationBrowserTools: dispatcher.verificationBrowserTools.bind(dispatcher),
-    verificationDesktopTools: dispatcher.verificationDesktopTools.bind(dispatcher),
-    verificationMobileTools: dispatcher.verificationMobileTools.bind(dispatcher),
-    verificationOracle: dispatcher.verificationOracle.bind(dispatcher),
-    ...(options.workspaceFingerprint ? {verificationWorkspace: dispatcher.verificationWorkspace.bind(dispatcher)} : {}),
   };
   const make = (id?: string) =>
     new Conversation(
@@ -320,8 +298,6 @@ export function makeHarness(
         ...(options.budget ? {budget: () => options.budget} : {}),
         ...(options.learn ? {lessons: () => (enabled() ? lessons : undefined)} : {}),
         memories,
-        ...(options.verification ? {verification: () => options.verification} : {}),
-        ...(options.redactVerification ? {redactVerification: options.redactVerification} : {}),
       },
     );
   let conversation: Conversation = make();
@@ -357,14 +333,12 @@ export function makeHarness(
     set contextWindowTokens(tokens: number) {
       contextWindowTokens = tokens;
     },
-    verification: () => conversation.verification(),
     cacheTelemetry: () => conversation.cacheTelemetry(),
     async send(text: string, replies: Reply[] = [ANSWER], allowContextLimit = false, signal?: AbortSignal) {
       pending = [...replies];
       const start = requests.length;
       const outputStart = outputEstimate.length;
-      let expected = replies.length;
-      let correctionRound = 0;
+      const expected = replies.length;
       const startArtifacts = artifactReplies;
       const tools: ToolResult[] = [];
       let events: import('@cosmew/contracts').ModelEvent[] = [];
@@ -380,15 +354,6 @@ export function makeHarness(
           options.fastMode,
         )) {
           events.push(event);
-          if (event.type === 'verification.updated' && event.continuing && options.correctionReplies) {
-            correctionRound++;
-            const next =
-              typeof options.correctionReplies === 'function'
-                ? options.correctionReplies(correctionRound)
-                : options.correctionReplies;
-            pending.push(...next);
-            expected += next.length;
-          }
           options.onEvent?.(event);
         }
         requireFixture(

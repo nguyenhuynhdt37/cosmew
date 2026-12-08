@@ -15,7 +15,7 @@ export const EXEC_LIMITS = {
   minYieldMs: 250,
   maxYieldMs: 120_000,
   stdinDefaultYieldMs: 250,
-  pollDefaultYieldMs: 5_000,
+  pollDefaultYieldMs: 15_000,
   /** Lease for commands that may become sessions; one-shot runtimes keep the old 10 s default. */
   defaultLeaseMs: 300_000,
   defaultTimeoutMs: 10_000,
@@ -69,7 +69,7 @@ export const execDescriptor = {
       login: {type: 'boolean', description: 'Login.'},
       yield_time_ms: {
         type: 'integer',
-        description: `Wait ms (${EXEC_LIMITS.defaultYieldMs}; ${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}; 2000-5000 for interactive/server only).`,
+        description: `Omit for normal build/test/typecheck/git (1-round ${EXEC_LIMITS.defaultYieldMs}ms default); 2000-5000 for interactive/server only.`,
       },
       max_output_tokens: {
         type: 'integer',

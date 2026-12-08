@@ -13,6 +13,9 @@ import {
   type BackgroundTask,
   type BackgroundTaskEvent,
   type BackgroundTaskStopOptions,
+  type HookManagementAction,
+  type HookManagementResult,
+  type HooksManagerSnapshot,
   type HooksSnapshot,
   type Lesson,
   type LessonAction,
@@ -286,6 +289,34 @@ export class WorkspaceResourcesController {
       if (error instanceof CosmewError)
         throw new McpManagementError(error.code, this.host.ports.sanitizeText(error.message).slice(0, 300));
       throw error;
+    } finally {
+      this.host.notifyStateChange();
+    }
+  }
+
+  async hooksManager(): Promise<HooksManagerSnapshot> {
+    if (!this.host.ports.hooksManagerSnapshot) {
+      return {
+        supported: false,
+        enabled: false,
+        userConfigPath: '',
+        hooks: [],
+        installedCounts: {},
+        activeCount: 0,
+        disabledCount: 0,
+        untrustedRepoCount: 0,
+        untrustedPluginCount: 0,
+        diagnostics: [],
+      };
+    }
+    return structuredClone(await this.host.ports.hooksManagerSnapshot());
+  }
+
+  async manageHooks(action: HookManagementAction, signal?: AbortSignal): Promise<HookManagementResult> {
+    if (!this.host.ports.manageHooks) throw new CosmewError('UNSUPPORTED');
+    if (signal?.aborted) throw new CosmewError('CANCELLED');
+    try {
+      return structuredClone(await this.host.ports.manageHooks(action, signal));
     } finally {
       this.host.notifyStateChange();
     }

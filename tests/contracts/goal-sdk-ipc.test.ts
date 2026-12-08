@@ -12,7 +12,6 @@ import {
   type ModelPort,
   type ModelRequest,
   type Usage,
-  type VerificationVerdict,
 } from '@cosmew/contracts';
 import {
   CosmewIpcHost,
@@ -271,31 +270,6 @@ test('default goal turns derive evidence from successful file receipts and actua
   const goal = client.startGoal({objective: 'collect evidence'});
   await client.waitForGoal();
   client.setGoalTurnExecutor();
-  const verification: VerificationVerdict = {
-    turnId: 'verification-turn',
-    mode: 'strict',
-    status: 'blocked',
-    stopReason: 'reported',
-    generation: 1,
-    criteria: [
-      {
-        id: 'criterion',
-        sourceId: 'user:1',
-        sourceDigest: 'digest',
-        acceptedSeq: 1,
-        text: 'Tests pass',
-        binding: true,
-        oracles: [{path: 'test.ts', status: 'modified'}],
-        status: 'blocked',
-        reason: 'Test changed',
-        evidenceIds: [],
-      },
-    ],
-    evidence: [],
-    required: 1,
-    passed: 0,
-    budget: {limits: {}, used: {steps: 0, toolCalls: 0, tokens: 0, durationMs: 0, knownCostUSD: 0}, corrections: 0},
-  };
   const command = (id: string, cmd: string, exitCode: number): ModelEvent[] => [
     {type: 'toolCallComplete', call: {id, name: 'exec_command', input: {cmd}}},
     {type: 'toolResult', result: {callId: id, name: 'exec_command', status: 'ok', content: '', exitCode}},
@@ -321,7 +295,6 @@ test('default goal turns derive evidence from successful file receipts and actua
     ...command('first', 'bun test', 1),
     ...command('second', 'bun test', 0),
     ...command('third', 'bun run typecheck', 2),
-    {type: 'verification.completed', verdict: verification},
   ];
   const send = spyOn(client, 'sendMessage').mockImplementation(async function* () {
     yield* events;
@@ -335,7 +308,6 @@ test('default goal turns derive evidence from successful file receipts and actua
       evidence: {
         modifiedFiles: ['real.ts', 'second.ts', 'third.ts'],
         openFailedChecks: [{command: 'bun run typecheck', exitCode: 2}],
-        verificationStatus: 'unverified_modified_oracle',
       },
     });
   } finally {
@@ -447,54 +419,48 @@ test('headless goal flags reject conflicting arguments and invalid durations', a
 });
 
 test.each([
-  ['done', 'completed', 0, 'off', '1.90'],
-  ['blocked', 'blocked', 4, 'off', '1.90'],
-  ['continue', 'budget_limited', 4, 'off', '1.90'],
-  ['done', 'completed', 0, 'strict', '1.98'],
-] as const)(
-  'headless evaluator decision %s yields %s and exits %d in %s',
-  async (decision, status, code, mode, version) => {
-    const {root, fetchFixture} = await setup(decision);
-    const outputPath = join(root, 'last-message.txt');
-    const previousState = process.env.COSMEW_HOME;
-    process.env.COSMEW_HOME = join(root, 'state');
-    const fetch = spyOn(globalThis, 'fetch').mockImplementation(fetchFixture);
-    const stdout = spyOn(process.stdout, 'write').mockReturnValue(true);
-    const stderr = spyOn(process.stderr, 'write').mockReturnValue(true);
-    try {
-      expect(
-        await execCli([
-          '--goal',
-          'headless objective',
-          '--cd',
-          root,
-          '--max-turns',
-          '1',
-          '--max-time',
-          '1m',
-          '--verify',
-          mode,
-          '--json',
-          '--output-last-message',
-          outputPath,
-        ]),
-      ).toBe(code);
-      const events = stdout.mock.calls.map(([chunk]) => JSON.parse(String(chunk)));
-      expect(events.length).toBeGreaterThan(2);
-      expect(events.every(event => event.contractVersion === version)).toBe(true);
-      expect(events.at(-1)).toMatchObject({
-        type: 'goal',
-        event: {goal: {status, maxDurationMs: 60_000, maxTurns: 1}},
-      });
-      expect(readFileSync(outputPath, 'utf8')).toBe(
-        (status === 'budget_limited' ? 'Reached maximum turns (1).' : `Evaluator voted ${decision}.`) + '\n',
-      );
-    } finally {
-      stderr.mockRestore();
-      stdout.mockRestore();
-      fetch.mockRestore();
-      if (previousState === undefined) delete process.env.COSMEW_HOME;
-      else process.env.COSMEW_HOME = previousState;
-    }
-  },
-);
+  ['done', 'completed', 0],
+  ['blocked', 'blocked', 4],
+  ['continue', 'budget_limited', 4],
+] as const)('headless evaluator decision %s yields %s and exits %d', async (decision, status, code) => {
+  const {root, fetchFixture} = await setup(decision);
+  const outputPath = join(root, 'last-message.txt');
+  const previousState = process.env.COSMEW_HOME;
+  process.env.COSMEW_HOME = join(root, 'state');
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(fetchFixture);
+  const stdout = spyOn(process.stdout, 'write').mockReturnValue(true);
+  const stderr = spyOn(process.stderr, 'write').mockReturnValue(true);
+  try {
+    expect(
+      await execCli([
+        '--goal',
+        'headless objective',
+        '--cd',
+        root,
+        '--max-turns',
+        '1',
+        '--max-time',
+        '1m',
+        '--json',
+        '--output-last-message',
+        outputPath,
+      ]),
+    ).toBe(code);
+    const events = stdout.mock.calls.map(([chunk]) => JSON.parse(String(chunk)));
+    expect(events.length).toBeGreaterThan(2);
+    expect(events.every(event => event.contractVersion === '1.90')).toBe(true);
+    expect(events.at(-1)).toMatchObject({
+      type: 'goal',
+      event: {goal: {status, maxDurationMs: 60_000, maxTurns: 1}},
+    });
+    expect(readFileSync(outputPath, 'utf8')).toBe(
+      (status === 'budget_limited' ? 'Reached maximum turns (1).' : `Evaluator voted ${decision}.`) + '\n',
+    );
+  } finally {
+    stderr.mockRestore();
+    stdout.mockRestore();
+    fetch.mockRestore();
+    if (previousState === undefined) delete process.env.COSMEW_HOME;
+    else process.env.COSMEW_HOME = previousState;
+  }
+});

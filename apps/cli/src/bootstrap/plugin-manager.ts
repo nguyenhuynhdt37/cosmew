@@ -1,5 +1,16 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {
   FutrynError,
@@ -7,6 +18,10 @@ import {
   type ConfiguredHook,
   type HookEventName,
   type InstalledPluginView,
+  type McpManagedServer,
+  type PluginCatalogItem,
+  type PluginDoctorCheck,
+  type PluginDoctorReport,
   type PluginFormatKind,
   type PluginInstallSource,
   type PluginManagementAction,
@@ -23,13 +38,25 @@ import {
   parseMarketplaceDirectory,
   parsePluginDirectory,
   resolveSafePluginSubpath,
+  type MarketplacePluginOverlay,
   type MarketplacePluginSourceSpec,
   type ParsedMarketplaceCatalog,
   type ParsedMarketplacePluginEntry,
   type ParsedPluginPackage,
+  type PluginOverlayManifest,
 } from '@cosmew/workspace';
 import {
+  CURATED_PLUGINS,
+  OFFICIAL_CLAUDE_MARKETPLACE_NAME,
+  OFFICIAL_CLAUDE_MARKETPLACE_REPO,
+  OFFICIAL_CLAUDE_MARKETPLACE_URL,
+  fetchMarketplaceManifestFast,
+  searchPluginCatalog,
+} from './plugin-catalog';
+import {discoverPluginImports, isPathInsideWorkspace} from './plugin-import';
+import {
   cloneGitRepositoryHardened,
+  downloadNpmPluginHardened,
   isBareGitRepoDirectory,
   parseMarketplaceSourceSpec,
   parsePluginInstallSpec,
@@ -38,8 +65,74 @@ import {
 
 const MAX_MARKETPLACES = 32;
 const MAX_REGISTRY_BYTES = 8 * 1024 * 1024;
+const MAX_ROLLBACK_SNAPSHOTS = 5;
 const GIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
-const VALID_PLUGIN_FORMATS = new Set<PluginFormatKind>(['cosmew', 'claude', 'codex-json', 'codex-toml']);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const VALID_PLUGIN_FORMATS = new Set<PluginFormatKind>([
+  'cosmew',
+  'claude',
+  'codex-json',
+  'codex-toml',
+  'cursor',
+  'gemini',
+  'inferred',
+]);
+const SHELL_BUILTINS = new Set([
+  ':',
+  '.',
+  '[',
+  'alias',
+  'bg',
+  'break',
+  'builtin',
+  'cd',
+  'command',
+  'continue',
+  'echo',
+  'eval',
+  'exec',
+  'exit',
+  'export',
+  'false',
+  'fc',
+  'fg',
+  'for',
+  'getopts',
+  'hash',
+  'if',
+  'jobs',
+  'kill',
+  'local',
+  'printf',
+  'pwd',
+  'read',
+  'readonly',
+  'return',
+  'set',
+  'shift',
+  'source',
+  'test',
+  'times',
+  'trap',
+  'true',
+  'type',
+  'ulimit',
+  'umask',
+  'unalias',
+  'unset',
+  'wait',
+  'while',
+]);
+
+interface PluginRollbackSnapshotMeta {
+  id: string;
+  version: string;
+  contentHash: string;
+  installedAt: string;
+  format?: PluginFormatKind;
+  source?: PluginInstallSource;
+  savedAt: string;
+}
 
 interface StoredPluginRecord {
   id: string;
@@ -84,6 +177,12 @@ export interface PluginManagerOptions {
   onChange?: () => void;
   /** Test-only seam allowing local bare Git repositories without network. */
   allowLocalGitPaths?: boolean;
+  /** Optional custom fetch implementation (used for HTTP catalog, redirect pre-flight, npm, and GitHub search). */
+  fetch?: typeof fetch;
+  /** Current workspace root used to prevent importing untrusted workspace plugins. */
+  workspace?: string;
+  /** Optional live MCP server status provider used by `doctor` checks. */
+  mcpServers?: () => Promise<readonly McpManagedServer[]> | readonly McpManagedServer[];
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -119,6 +218,62 @@ function pickStrings<K extends string>(raw: Record<string, unknown>, keys: reado
   return picked;
 }
 
+function clonePlainJson(value: unknown, depth = 0): unknown {
+  if (depth > 8) return undefined;
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => clonePlainJson(item, depth + 1)).filter(item => item !== undefined);
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (FORBIDDEN_KEYS.has(key)) continue;
+      const cloned = clonePlainJson(item, depth + 1);
+      if (cloned !== undefined) out[key] = cloned;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function sanitizeStringArray(raw: unknown, maxItems: number): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (!out.includes(trimmed)) out.push(trimmed);
+    if (out.length >= maxItems) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeStoredOverlay(raw: unknown): MarketplacePluginOverlay | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const skills = sanitizeStringArray(raw.skills, 32);
+  let hooks: unknown;
+  if (typeof raw.hooks === 'string' && raw.hooks.trim()) {
+    hooks = raw.hooks.trim();
+  } else if (isPlainObject(raw.hooks)) {
+    const cloned = clonePlainJson(raw.hooks);
+    if (isPlainObject(cloned) && Object.keys(cloned).length > 0) hooks = cloned;
+  }
+  const mcpCloned = isPlainObject(raw.mcpServers) ? clonePlainJson(raw.mcpServers) : undefined;
+  const mcpServers = isPlainObject(mcpCloned) && Object.keys(mcpCloned).length > 0 ? mcpCloned : undefined;
+  const lspCloned = isPlainObject(raw.lspServers) ? clonePlainJson(raw.lspServers) : undefined;
+  const lspServers = isPlainObject(lspCloned) && Object.keys(lspCloned).length > 0 ? lspCloned : undefined;
+  if (!skills && hooks === undefined && !mcpServers && !lspServers) return undefined;
+  return {
+    ...(skills ? {skills} : {}),
+    ...(hooks !== undefined ? {hooks} : {}),
+    ...(mcpServers ? {mcpServers} : {}),
+    ...(lspServers ? {lspServers} : {}),
+  };
+}
+
 function sanitizeStoredPluginSource(raw: unknown): PluginInstallSource | undefined {
   if (!isPlainObject(raw)) return undefined;
   if (raw.kind === 'local') {
@@ -128,6 +283,12 @@ function sanitizeStoredPluginSource(raw: unknown): PluginInstallSource | undefin
   if (raw.kind === 'git') {
     const url = nonBlankStr(raw.url);
     return url ? {kind: 'git', url, ...pickStrings(raw, ['subpath', 'ref', 'commitSha'])} : undefined;
+  }
+  if (raw.kind === 'npm') {
+    const packageName = nonBlankStr(raw.packageName);
+    const version = nonBlankStr(raw.version);
+    const integrity = nonBlankStr(raw.integrity);
+    return packageName && version ? {kind: 'npm', packageName, version, ...(integrity ? {integrity} : {})} : undefined;
   }
   if (
     raw.kind === 'marketplace' &&
@@ -163,6 +324,11 @@ function sanitizeStoredMarketplaceSourceSpec(raw: unknown): MarketplacePluginSou
     const url = nonEmptyStr(raw.url);
     return url ? {kind: 'git-url', url, ...pickStrings(raw, ['subpath', 'ref']), ...(sha ? {sha} : {})} : undefined;
   }
+  if (raw.kind === 'npm') {
+    const packageName = nonBlankStr(raw.packageName);
+    const version = nonBlankStr(raw.version);
+    return packageName ? {kind: 'npm', packageName, ...(version ? {version} : {})} : undefined;
+  }
   return undefined;
 }
 
@@ -185,13 +351,27 @@ function sanitizeStoredMarketplaceRecord(id: string, raw: unknown): StoredMarket
       if (!isPlainObject(entry) || typeof entry.name !== 'string' || !PLUGIN_ID_PATTERN.test(entry.name)) continue;
       const source = sanitizeStoredMarketplaceSourceSpec(entry.source);
       if (!source) continue;
+      const displayName = nonBlankStr(entry.displayName);
       const version = optionalStr(entry.version);
+      const author = nonBlankStr(entry.author);
+      const homepage = nonBlankStr(entry.homepage);
       const category = optionalStr(entry.category);
+      const tags = sanitizeStringArray(entry.tags, 16);
+      const strict = typeof entry.strict === 'boolean' ? entry.strict : undefined;
+      const provides = sanitizeStringArray(entry.provides, 12);
+      const overlay = sanitizeStoredOverlay(entry.overlay);
       plugins.push({
         name: entry.name,
+        ...(displayName ? {displayName} : {}),
         ...(version !== undefined ? {version} : {}),
         description: optionalStr(entry.description) ?? '',
+        ...(author ? {author} : {}),
+        ...(homepage ? {homepage} : {}),
         ...(category !== undefined ? {category} : {}),
+        ...(tags ? {tags} : {}),
+        ...(strict !== undefined ? {strict} : {}),
+        ...(provides ? {provides} : {}),
+        ...(overlay ? {overlay} : {}),
         source,
         sourceSummary: optionalStr(entry.sourceSummary) ?? '',
       });
@@ -210,6 +390,82 @@ function sanitizeStoredMarketplaceRecord(id: string, raw: unknown): StoredMarket
   };
 }
 
+function buildOverlayManifest(entry: ParsedMarketplacePluginEntry): PluginOverlayManifest | undefined {
+  if (entry.strict !== false && !entry.overlay) return undefined;
+  return {
+    name: entry.name,
+    ...(entry.version ? {version: entry.version} : {}),
+    ...(entry.description ? {description: entry.description} : {}),
+    ...(entry.author ? {author: entry.author} : {}),
+    ...(entry.homepage ? {homepage: entry.homepage} : {}),
+    ...(entry.tags ? {tags: [...entry.tags]} : {}),
+    ...(entry.strict !== undefined ? {strict: entry.strict} : {}),
+    ...(entry.overlay?.skills ? {skills: [...entry.overlay.skills]} : {}),
+    ...(entry.overlay?.hooks !== undefined ? {hooks: entry.overlay.hooks} : {}),
+    ...(entry.overlay?.mcpServers ? {mcpServers: entry.overlay.mcpServers} : {}),
+    ...(entry.overlay?.lspServers ? {lspServers: entry.overlay.lspServers} : {}),
+  };
+}
+
+function extractCommandBinary(rawCommand: string): string | undefined {
+  const trimmed = rawCommand.trim();
+  if (!trimmed) return undefined;
+  // Tokenize leading tokens respecting single/double quotes and skipping leading VAR=VALUE assignments.
+  let idx = 0;
+  while (idx < trimmed.length) {
+    while (idx < trimmed.length && /\s/.test(trimmed[idx]!)) idx++;
+    if (idx >= trimmed.length) return undefined;
+    let token = '';
+    let quoted = false;
+    while (idx < trimmed.length) {
+      const ch = trimmed[idx]!;
+      if (!quoted && /\s/.test(ch)) break;
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        quoted = true;
+        idx++;
+        while (idx < trimmed.length && trimmed[idx] !== quote) {
+          if (quote === '"' && trimmed[idx] === '\\' && idx + 1 < trimmed.length) {
+            idx++;
+          }
+          token += trimmed[idx]!;
+          idx++;
+        }
+        if (idx < trimmed.length && trimmed[idx] === quote) idx++;
+        quoted = false;
+      } else if (ch === '\\' && idx + 1 < trimmed.length) {
+        idx++;
+        token += trimmed[idx]!;
+        idx++;
+      } else {
+        token += ch;
+        idx++;
+      }
+    }
+    if (!token) continue;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) continue;
+    return token;
+  }
+  return undefined;
+}
+
+function isBinaryAvailable(binary: string): boolean {
+  if (!binary) return false;
+  if (SHELL_BUILTINS.has(binary)) return true;
+  if (binary.includes('/') || binary.includes('\\')) {
+    try {
+      const stat = lstatSync(binary);
+      return stat.isFile() || stat.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+  if (typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
+    return Boolean(Bun.which(binary));
+  }
+  return true;
+}
+
 /**
  * User-scoped plugin host manager (ADR 0125, ADR 0167).
  * Stores installed packages under `<stateDirectory>/plugins/<id>`, marketplace metadata under
@@ -224,6 +480,7 @@ export class PluginManager {
   private marketplaces: PluginMarketplaceView[] = [];
   private globalDiagnostics: string[] = [];
   private readonly redact: (text: string) => string;
+  private rollbackSeq = 0;
 
   constructor(private readonly options: PluginManagerOptions) {
     this.pluginsDir = join(options.directory, 'plugins');
@@ -231,6 +488,164 @@ export class PluginManager {
     this.registryPath = join(options.directory, 'plugins.json');
     this.redact = options.redact ?? (text => text);
     this.reload();
+  }
+
+  private historyRootFor(id: string): string {
+    return join(this.pluginsDir, '.history', id);
+  }
+
+  private listRollbackSnapshots(
+    id: string,
+  ): Array<{dir: string; packageDir: string; meta: PluginRollbackSnapshotMeta}> {
+    if (!isSafeRegistryId(id)) return [];
+    const root = this.historyRootFor(id);
+    if (!existsSync(root)) return [];
+    let rootStat;
+    try {
+      rootStat = lstatSync(root);
+    } catch {
+      return [];
+    }
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+
+    let dirs: string[];
+    try {
+      dirs = readdirSync(root, {withFileTypes: true})
+        .filter(item => !item.name.startsWith('.') && item.isDirectory())
+        .map(item => item.name)
+        .sort((a, b) => b.localeCompare(a));
+    } catch {
+      return [];
+    }
+
+    const snapshots: Array<{dir: string; packageDir: string; meta: PluginRollbackSnapshotMeta}> = [];
+    for (const name of dirs) {
+      const snapDir = join(root, name);
+      const pkgDir = join(snapDir, 'package');
+      const metaPath = join(snapDir, 'snapshot.json');
+      try {
+        const snapStat = lstatSync(snapDir);
+        const pkgStat = lstatSync(pkgDir);
+        const metaStat = lstatSync(metaPath);
+        if (
+          snapStat.isSymbolicLink() ||
+          !snapStat.isDirectory() ||
+          pkgStat.isSymbolicLink() ||
+          !pkgStat.isDirectory() ||
+          metaStat.isSymbolicLink() ||
+          !metaStat.isFile() ||
+          metaStat.size > 256 * 1024
+        ) {
+          continue;
+        }
+        const raw: unknown = JSON.parse(readFileSync(metaPath, 'utf8'));
+        if (!isPlainObject(raw)) continue;
+        const version = nonBlankStr(raw.version) ?? '0.0.0';
+        const contentHash =
+          typeof raw.contentHash === 'string' && /^[a-f0-9]{64}$/.test(raw.contentHash) ? raw.contentHash : '';
+        const installedAt = nonBlankStr(raw.installedAt) ?? new Date(0).toISOString();
+        const savedAt = nonBlankStr(raw.savedAt) ?? new Date(0).toISOString();
+        const format =
+          typeof raw.format === 'string' && VALID_PLUGIN_FORMATS.has(raw.format as PluginFormatKind)
+            ? (raw.format as PluginFormatKind)
+            : undefined;
+        const source = sanitizeStoredPluginSource(raw.source);
+        snapshots.push({
+          dir: snapDir,
+          packageDir: pkgDir,
+          meta: {
+            id,
+            version,
+            contentHash,
+            installedAt,
+            savedAt,
+            ...(format ? {format} : {}),
+            ...(source ? {source} : {}),
+          },
+        });
+      } catch {
+        /* ignore malformed snapshot entry */
+      }
+    }
+    return snapshots;
+  }
+
+  private readRollbackInfo(id: string): {rollbackCount: number; previousVersion?: string} {
+    const snapshots = this.listRollbackSnapshots(id);
+    if (snapshots.length === 0) return {rollbackCount: 0};
+    return {
+      rollbackCount: snapshots.length,
+      previousVersion: snapshots[0]!.meta.version,
+    };
+  }
+
+  private saveRollbackSnapshot(
+    id: string,
+    existingDir: string,
+    record: StoredPluginRecord | undefined,
+  ): {dir: string; contentHash: string} | undefined {
+    if (!isSafeRegistryId(id) || !existsSync(existingDir)) return undefined;
+    let parsedOld: ParsedPluginPackage;
+    try {
+      parsedOld = parsePluginDirectory(existingDir, id);
+    } catch {
+      // Do not block an update if the currently installed copy on disk is corrupted.
+      return undefined;
+    }
+
+    const root = this.historyRootFor(id);
+    const snapName = `${String(Date.now()).padStart(15, '0')}-${String(++this.rollbackSeq).padStart(4, '0')}-${randomUUID().slice(0, 8)}`;
+    const snapDir = join(root, snapName);
+    const pkgDir = join(snapDir, 'package');
+    try {
+      mkdirSync(snapDir, {recursive: true, mode: 0o700});
+      copyPluginDirectorySafe(existingDir, pkgDir, {expectedId: id});
+      const meta: PluginRollbackSnapshotMeta = {
+        id,
+        version: parsedOld.manifest.version,
+        contentHash: parsedOld.contentHash,
+        installedAt: record?.installedAt ?? new Date().toISOString(),
+        savedAt: new Date().toISOString(),
+        format: parsedOld.format,
+        ...(record?.source ? {source: record.source} : {}),
+      };
+      const metaPath = join(snapDir, 'snapshot.json');
+      const tempMeta = `${metaPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+      writeFileSync(tempMeta, `${JSON.stringify(meta, null, 2)}\n`, {mode: 0o600});
+      renameSync(tempMeta, metaPath);
+      this.pruneRollbackHistory(id);
+      return {dir: snapDir, contentHash: parsedOld.contentHash};
+    } catch {
+      try {
+        rmSync(snapDir, {recursive: true, force: true});
+      } catch {
+        /* best effort */
+      }
+      return undefined;
+    }
+  }
+
+  private pruneRollbackHistory(id: string): void {
+    const snapshots = this.listRollbackSnapshots(id);
+    for (const stale of snapshots.slice(MAX_ROLLBACK_SNAPSHOTS)) {
+      try {
+        rmSync(stale.dir, {recursive: true, force: true});
+      } catch {
+        /* best effort */
+      }
+    }
+  }
+
+  private removeRollbackHistory(id: string): void {
+    if (!isSafeRegistryId(id)) return;
+    const root = this.historyRootFor(id);
+    if (existsSync(root)) {
+      try {
+        rmSync(root, {recursive: true, force: true});
+      } catch {
+        /* best effort */
+      }
+    }
   }
 
   private readRegistry(): StoredRegistry {
@@ -332,9 +747,15 @@ export class PluginManager {
         ...(record.commitSha ? {commitSha: record.commitSha} : {}),
         plugins: record.plugins.map(entry => ({
           name: entry.name,
+          ...(entry.displayName ? {displayName: entry.displayName} : {}),
           ...(entry.version ? {version: entry.version} : {}),
           description: entry.description,
+          ...(entry.author ? {author: entry.author} : {}),
+          ...(entry.homepage ? {homepage: entry.homepage} : {}),
           ...(entry.category ? {category: entry.category} : {}),
+          ...(entry.tags?.length ? {tags: [...entry.tags]} : {}),
+          ...(entry.strict !== undefined ? {strict: entry.strict} : {}),
+          ...(entry.provides?.length ? {provides: [...entry.provides]} : {}),
           sourceSummary: this.redact(entry.sourceSummary),
         })),
       }));
@@ -376,6 +797,7 @@ export class PluginManager {
         installedAt: new Date().toISOString(),
       };
       const pluginPath = join(this.pluginsDir, id);
+      const rollbackInfo = this.readRollbackInfo(id);
       if (!existsSync(pluginPath)) {
         this.entries.set(id, {
           view: {
@@ -392,6 +814,8 @@ export class PluginManager {
             trustedHash: record.trustedHash,
             installedAt: record.installedAt,
             counts: {skills: 0, commands: 0, agents: 0, hooks: 0, mcpServers: 0},
+            ...(rollbackInfo.rollbackCount > 0 ? {rollbackCount: rollbackInfo.rollbackCount} : {}),
+            ...(rollbackInfo.previousVersion ? {previousVersion: rollbackInfo.previousVersion} : {}),
             grants: [],
             diagnostics: ['Plugin directory is missing on disk.'],
           },
@@ -404,7 +828,10 @@ export class PluginManager {
       try {
         const parsed = parsePluginDirectory(pluginPath, id);
         const diagnostics = [...parsed.diagnostics];
-        const hasExec = parsed.hooks.length > 0 || Object.keys(parsed.rawMcpServers).length > 0;
+        const mcpServerNames = Object.keys(parsed.rawMcpServers);
+        const lspServers = parsed.lspServerNames;
+        const hasExec =
+          parsed.hooks.length > 0 || mcpServerNames.length > 0 || Object.keys(parsed.rawLspServers).length > 0;
         let trustState: PluginTrustState;
         if (!hasExec) {
           trustState = 'no-exec';
@@ -420,7 +847,7 @@ export class PluginManager {
         }
 
         let mcpSpecs: McpServerSpec[] = [];
-        if (Object.keys(parsed.rawMcpServers).length > 0) {
+        if (mcpServerNames.length > 0) {
           const mcpParsed = parseMcpConfig(JSON.stringify({mcpServers: parsed.rawMcpServers}));
           for (const problem of mcpParsed.problems) diagnostics.push(problem);
           if (record.enabled && trustState === 'trusted') {
@@ -441,6 +868,8 @@ export class PluginManager {
             version: parsed.manifest.version,
             description: parsed.manifest.description,
             ...(parsed.manifest.author ? {author: parsed.manifest.author} : {}),
+            ...(parsed.manifest.homepage ? {homepage: parsed.manifest.homepage} : {}),
+            ...(parsed.manifest.tags?.length ? {tags: [...parsed.manifest.tags]} : {}),
             format: parsed.format,
             ...(record.source
               ? {source: this.redactSource(record.source)}
@@ -454,6 +883,10 @@ export class PluginManager {
             trustedHash: record.trustedHash,
             installedAt: record.installedAt,
             counts: parsed.counts,
+            ...(mcpServerNames.length > 0 ? {mcpServerNames} : {}),
+            ...(lspServers.length > 0 ? {lspServers} : {}),
+            ...(rollbackInfo.rollbackCount > 0 ? {rollbackCount: rollbackInfo.rollbackCount} : {}),
+            ...(rollbackInfo.previousVersion ? {previousVersion: rollbackInfo.previousVersion} : {}),
             grants: parsed.grants.map(grant => ({
               kind: grant.kind,
               summary: this.redact(grant.summary),
@@ -478,6 +911,8 @@ export class PluginManager {
             trustedHash: record.trustedHash,
             installedAt: record.installedAt,
             counts: {skills: 0, commands: 0, agents: 0, hooks: 0, mcpServers: 0},
+            ...(rollbackInfo.rollbackCount > 0 ? {rollbackCount: rollbackInfo.rollbackCount} : {}),
+            ...(rollbackInfo.previousVersion ? {previousVersion: rollbackInfo.previousVersion} : {}),
             grants: [],
             diagnostics: [msg],
           },
@@ -583,6 +1018,38 @@ export class PluginManager {
     return specs;
   }
 
+  /** Returns parsed hooks for every installed plugin that defines hooks (regardless of enabled/trust state). */
+  allPluginHooks(): Array<{
+    pluginId: string;
+    enabled: boolean;
+    trustState: PluginTrustState;
+    hooks: ConfiguredHook[];
+  }> {
+    const groups: Array<{
+      pluginId: string;
+      enabled: boolean;
+      trustState: PluginTrustState;
+      hooks: ConfiguredHook[];
+    }> = [];
+    for (const entry of this.entries.values()) {
+      if (!entry.parsed || entry.parsed.hooks.length === 0) continue;
+      groups.push({
+        pluginId: entry.view.id,
+        enabled: entry.view.enabled,
+        trustState: entry.view.trustState,
+        hooks: [...entry.parsed.hooks],
+      });
+    }
+    return groups;
+  }
+
+  /** Returns MCP server names declared by an installed plugin (or an empty array if not found). */
+  pluginMcpServerNames(id: string): string[] {
+    if (!PLUGIN_ID_PATTERN.test(id)) return [];
+    const entry = this.entries.get(id);
+    return entry?.parsed ? Object.keys(entry.parsed.rawMcpServers) : [];
+  }
+
   private installFromLocalDirectory(
     sourceDir: string,
     provenance: PluginInstallSource,
@@ -592,6 +1059,8 @@ export class PluginManager {
       expectedId?: string;
       preservedEnabled?: boolean;
       keepPreviousTrustOnChange?: boolean;
+      overlayManifest?: PluginOverlayManifest;
+      forceUntrusted?: boolean;
     },
   ): PluginManagementResult {
     const resolvedSource = options?.subpath ? resolveSafePluginSubpath(sourceDir, options.subpath) : resolve(sourceDir);
@@ -604,33 +1073,73 @@ export class PluginManager {
       fail('POLICY', `Maximum installed plugin limit (${MAX_INSTALLED_PLUGINS}) reached.`);
     }
 
-    let preview: ParsedPluginPackage;
-    try {
-      preview = parsePluginDirectory(resolvedSource, options?.expectedId);
-    } catch (error) {
-      fail('INVALID_INPUT', error instanceof Error ? error.message : 'Invalid plugin package.');
+    let id: string;
+    if (options?.overlayManifest) {
+      const overlayId = options.overlayManifest.name.trim();
+      if (!isSafeRegistryId(overlayId)) {
+        fail('INVALID_INPUT', 'Plugin overlay manifest "name" must match /^[a-z0-9][a-z0-9._-]{0,63}$/.');
+      }
+      if (options.expectedId && overlayId !== options.expectedId) {
+        fail(
+          'INVALID_INPUT',
+          `Plugin overlay manifest name "${overlayId}" does not match expected id "${options.expectedId}".`,
+        );
+      }
+      id = overlayId;
+    } else {
+      let preview: ParsedPluginPackage;
+      try {
+        preview = parsePluginDirectory(resolvedSource, options?.expectedId);
+      } catch (error) {
+        fail('INVALID_INPUT', error instanceof Error ? error.message : 'Invalid plugin package.');
+      }
+      id = preview.manifest.name;
     }
 
-    const id = preview.manifest.name;
     if (!isUpdate && !registry.plugins[id] && Object.keys(registry.plugins).length >= MAX_INSTALLED_PLUGINS) {
       fail('POLICY', `Maximum installed plugin limit (${MAX_INSTALLED_PLUGINS}) reached.`);
     }
     const destination = join(this.pluginsDir, id);
+    const previous = registry.plugins[id];
+    const rollbackSnap =
+      isUpdate && existsSync(destination) ? this.saveRollbackSnapshot(id, destination, previous) : undefined;
+
     let installed: ParsedPluginPackage;
     try {
-      installed = copyPluginDirectorySafe(resolvedSource, destination);
+      installed = copyPluginDirectorySafe(resolvedSource, destination, {
+        expectedId: options?.expectedId ?? id,
+        ...(options?.overlayManifest ? {overlayManifest: options.overlayManifest} : {}),
+      });
     } catch (error) {
+      if (rollbackSnap) {
+        try {
+          rmSync(rollbackSnap.dir, {recursive: true, force: true});
+        } catch {
+          /* best effort */
+        }
+      }
       fail('INVALID_INPUT', error instanceof Error ? error.message : 'Failed to copy plugin package.');
     }
 
-    const previous = registry.plugins[id];
+    // Drop redundant no-op snapshot when update yielded identical content hash.
+    if (rollbackSnap && rollbackSnap.contentHash === installed.contentHash) {
+      try {
+        rmSync(rollbackSnap.dir, {recursive: true, force: true});
+      } catch {
+        /* best effort */
+      }
+    }
+
+    // On import (`forceUntrusted`), never carry forward trust for executable plugins.
     // On fresh install, never carry forward old trust unless SHA-256 is byte-identical.
     // On update, keep `previous.trustedHash` so differing hashes transition to `'trust-changed'` and pause execution!
-    const nextTrustHash = options?.keepPreviousTrustOnChange
-      ? (previous?.trustedHash ?? null)
-      : previous?.trustedHash === installed.contentHash
-        ? previous.trustedHash
-        : null;
+    const nextTrustHash = options?.forceUntrusted
+      ? null
+      : options?.keepPreviousTrustOnChange
+        ? (previous?.trustedHash ?? null)
+        : previous?.trustedHash === installed.contentHash
+          ? previous.trustedHash
+          : null;
 
     registry.plugins[id] = {
       id,
@@ -674,7 +1183,7 @@ export class PluginManager {
       allowLocalGitPaths: this.options.allowLocalGitPaths,
     });
     if (spec.kind !== 'local') {
-      fail('UNSUPPORTED', 'Remote Git or marketplace plugins require manageAsync().');
+      fail('UNSUPPORTED', 'Remote Git, npm, or marketplace plugins require manageAsync().');
     }
     if (!existsSync(spec.path)) {
       fail('NOT_FOUND', `Plugin source path not found: ${sourcePath}`);
@@ -694,12 +1203,28 @@ export class PluginManager {
       ref: spec.ref,
       sha: spec.sha,
       signal: spec.signal,
+      fetcher: this.options.fetch,
       allowLocalGitPaths: this.options.allowLocalGitPaths,
     });
     try {
       return await fn(cloned);
     } finally {
       cloned.cleanup();
+    }
+  }
+
+  private async withNpmPackage<T>(
+    spec: {packageName: string; version?: string; signal?: AbortSignal},
+    fn: (pkg: {dir: string; packageName: string; version: string; integrity?: string}) => Promise<T> | T,
+  ): Promise<T> {
+    const downloaded = await downloadNpmPluginHardened(spec.packageName, spec.version, {
+      fetcher: this.options.fetch,
+      signal: spec.signal,
+    });
+    try {
+      return await fn(downloaded);
+    } finally {
+      downloaded.cleanup();
     }
   }
 
@@ -725,9 +1250,31 @@ export class PluginManager {
       return {record};
     }
 
+    // Fast path for public GitHub repositories: fetch `marketplace.json` over HTTPS without running `git clone`.
+    if (!this.options.allowLocalGitPaths) {
+      const fast = await fetchMarketplaceManifestFast(origin.url, {
+        ref: origin.ref,
+        fetcher: this.options.fetch,
+        signal,
+      });
+      if (fast) {
+        const record: StoredMarketplaceRecord = {
+          name: fast.catalog.name,
+          description: fast.catalog.description,
+          format: fast.catalog.format,
+          source: displaySource,
+          origin,
+          updatedAt: new Date().toISOString(),
+          plugins: fast.catalog.plugins,
+        };
+        return {record};
+      }
+    }
+
     const cloned = await cloneGitRepositoryHardened(origin.url, {
       ref: origin.ref,
       signal,
+      fetcher: this.options.fetch,
       allowLocalGitPaths: this.options.allowLocalGitPaths,
     });
     try {
@@ -872,6 +1419,27 @@ export class PluginManager {
       marketplace: marketplaceName,
       pluginName: entry.name,
     };
+    const overlayManifest = buildOverlayManifest(entry);
+    const installOpts = {
+      ...options,
+      expectedId: options?.expectedId ?? entry.name,
+      ...(overlayManifest ? {overlayManifest} : {}),
+    };
+
+    if (src.kind === 'npm') {
+      return this.withNpmPackage({packageName: src.packageName, version: src.version, signal}, pkg =>
+        this.installFromLocalDirectory(
+          pkg.dir,
+          {
+            kind: 'npm',
+            packageName: pkg.packageName,
+            version: pkg.version,
+            ...(pkg.integrity ? {integrity: pkg.integrity} : {}),
+          },
+          installOpts,
+        ),
+      );
+    }
 
     if (src.kind === 'local-subdir') {
       if (origin.kind === 'local') {
@@ -879,7 +1447,7 @@ export class PluginManager {
         if (!pluginDir || !existsSync(pluginDir)) {
           fail('NOT_FOUND', `Marketplace plugin "${entry.name}" directory "${src.subpath}" not found.`);
         }
-        return this.installFromLocalDirectory(pluginDir, {...provenanceBase, subpath: src.subpath}, options);
+        return this.installFromLocalDirectory(pluginDir, {...provenanceBase, subpath: src.subpath}, installOpts);
       }
       if (options?.preClonedDir) {
         return this.installFromLocalDirectory(
@@ -891,7 +1459,7 @@ export class PluginManager {
             ...(origin.ref ? {ref: origin.ref} : {}),
             ...(options.preClonedCommitSha ? {commitSha: options.preClonedCommitSha} : {}),
           },
-          {...options, subpath: src.subpath},
+          {...installOpts, subpath: src.subpath},
         );
       }
       return this.withClonedRepo({url: origin.url, ref: origin.ref, signal}, cloned =>
@@ -904,7 +1472,7 @@ export class PluginManager {
             ...(origin.ref ? {ref: origin.ref} : {}),
             commitSha: cloned.commitSha,
           },
-          {...options, subpath: src.subpath},
+          {...installOpts, subpath: src.subpath},
         ),
       );
     }
@@ -917,7 +1485,7 @@ export class PluginManager {
           return this.installFromLocalDirectory(
             origin.path,
             {...provenanceBase, subpath: src.subpath, ...(targetRef ? {ref: targetRef} : {})},
-            {...options, subpath: src.subpath},
+            {...installOpts, subpath: src.subpath},
           );
         }
         fail('INVALID_INPUT', `Marketplace entry "${entry.name}" has git-subdir without a repository URL.`);
@@ -939,7 +1507,7 @@ export class PluginManager {
             ...(targetRef ? {ref: targetRef} : {}),
             ...(options.preClonedCommitSha ? {commitSha: options.preClonedCommitSha} : {}),
           },
-          {...options, subpath: src.subpath},
+          {...installOpts, subpath: src.subpath},
         );
       }
       return this.withClonedRepo({url: validatedUrl, ref: targetRef, sha: src.sha, signal}, cloned =>
@@ -952,7 +1520,7 @@ export class PluginManager {
             ...(targetRef ? {ref: targetRef} : {}),
             commitSha: cloned.commitSha,
           },
-          {...options, subpath: src.subpath},
+          {...installOpts, subpath: src.subpath},
         ),
       );
     }
@@ -969,7 +1537,7 @@ export class PluginManager {
           ...(src.ref ? {ref: src.ref} : {}),
           commitSha: cloned.commitSha,
         },
-        {...options, subpath: src.subpath},
+        {...installOpts, subpath: src.subpath},
       ),
     );
   }
@@ -998,9 +1566,21 @@ export class PluginManager {
       );
     }
 
+    if (spec.kind === 'npm') {
+      return this.withNpmPackage({packageName: spec.packageName, version: spec.version, signal: options?.signal}, pkg =>
+        this.installFromLocalDirectory(pkg.dir, {
+          kind: 'npm',
+          packageName: pkg.packageName,
+          version: pkg.version,
+          ...(pkg.integrity ? {integrity: pkg.integrity} : {}),
+        }),
+      );
+    }
+
     if (spec.kind === 'at-selector') {
       const registry = this.readRegistry();
-      const registered = registry.marketplaces[spec.target.toLowerCase()];
+      const targetLower = spec.target.toLowerCase();
+      const registered = registry.marketplaces[targetLower];
       if (registered) {
         const entry = registered.plugins.find(p => p.name === spec.pluginName);
         if (!entry) {
@@ -1011,6 +1591,36 @@ export class PluginManager {
           );
         }
         return this.installMarketplaceEntry(registered.name, registered.origin, entry, options?.signal);
+      }
+
+      // Built-in one-step resolution for `<name>@claude-plugins-official` without requiring manual `marketplace add`.
+      if (targetLower === OFFICIAL_CLAUDE_MARKETPLACE_NAME) {
+        const officialOrigin: StoredMarketplaceOrigin = {
+          kind: 'git',
+          url: OFFICIAL_CLAUDE_MARKETPLACE_URL,
+          ...(spec.ref ? {ref: spec.ref} : {}),
+        };
+        const fetched = await this.fetchMarketplaceFromOrigin(
+          officialOrigin,
+          OFFICIAL_CLAUDE_MARKETPLACE_REPO,
+          options?.signal,
+        );
+        try {
+          const entry = fetched.record.plugins.find(p => p.name === spec.pluginName);
+          if (!entry) {
+            const available = fetched.record.plugins.map(p => p.name).join(', ') || '(none)';
+            fail(
+              'NOT_FOUND',
+              `Plugin "${spec.pluginName}" not found in marketplace "${fetched.record.name}". Available: ${available}`,
+            );
+          }
+          return await this.installMarketplaceEntry(fetched.record.name, officialOrigin, entry, options?.signal, {
+            preClonedDir: fetched.clonedDir,
+            preClonedCommitSha: fetched.record.commitSha,
+          });
+        } finally {
+          fetched.cleanup?.();
+        }
       }
 
       // Ad-hoc `plugin@owner/repo` or `plugin@https://...` or `plugin@/repo.git`
@@ -1133,6 +1743,21 @@ export class PluginManager {
       });
     }
 
+    if (source.kind === 'npm') {
+      return this.withNpmPackage({packageName: source.packageName, signal}, pkg =>
+        this.installFromLocalDirectory(
+          pkg.dir,
+          {
+            kind: 'npm',
+            packageName: pkg.packageName,
+            version: pkg.version,
+            ...(pkg.integrity ? {integrity: pkg.integrity} : {}),
+          },
+          commonOpts,
+        ),
+      );
+    }
+
     // Marketplace provenance update
     const mkt = registry.marketplaces[source.marketplace];
     if (mkt) {
@@ -1146,6 +1771,31 @@ export class PluginManager {
           fail('NOT_FOUND', `Plugin "${source.pluginName}" is no longer listed in marketplace "${mkt.name}".`);
         }
         return await this.installMarketplaceEntry(mkt.name, mkt.origin, entry, signal, {
+          ...commonOpts,
+          preClonedDir: fetched.clonedDir,
+          preClonedCommitSha: fetched.record.commitSha,
+        });
+      } finally {
+        fetched.cleanup?.();
+      }
+    }
+
+    if (!source.url && source.marketplace === OFFICIAL_CLAUDE_MARKETPLACE_NAME) {
+      const officialOrigin: StoredMarketplaceOrigin = {
+        kind: 'git',
+        url: OFFICIAL_CLAUDE_MARKETPLACE_URL,
+        ...(source.ref ? {ref: source.ref} : {}),
+      };
+      const fetched = await this.fetchMarketplaceFromOrigin(officialOrigin, OFFICIAL_CLAUDE_MARKETPLACE_REPO, signal);
+      try {
+        const entry = fetched.record.plugins.find(p => p.name === source.pluginName);
+        if (!entry) {
+          fail(
+            'NOT_FOUND',
+            `Plugin "${source.pluginName}" is no longer listed in marketplace "${OFFICIAL_CLAUDE_MARKETPLACE_NAME}".`,
+          );
+        }
+        return await this.installMarketplaceEntry(fetched.record.name, officialOrigin, entry, signal, {
           ...commonOpts,
           preClonedDir: fetched.clonedDir,
           preClonedCommitSha: fetched.record.commitSha,
@@ -1233,9 +1883,489 @@ export class PluginManager {
     if (existsSync(pluginPath)) {
       rmSync(pluginPath, {recursive: true, force: true});
     }
+    this.removeRollbackHistory(id);
     const snapshot = this.reload();
     this.options.onChange?.();
     return {ok: true, message: `Uninstalled plugin "${id}".`, snapshot};
+  }
+
+  /** Restores the most recent saved rollback snapshot for an installed plugin while preserving SHA-256 trust invariants. */
+  rollback(id: string): PluginManagementResult {
+    if (!PLUGIN_ID_PATTERN.test(id)) throw new FutrynError('INVALID_INPUT');
+    const snapshots = this.listRollbackSnapshots(id);
+    const latest = snapshots[0];
+    if (!latest) {
+      fail('NOT_FOUND', `No rollback snapshot available for plugin "${id}".`);
+    }
+
+    const registry = this.readRegistry();
+    const previous = registry.plugins[id];
+    const destination = join(this.pluginsDir, id);
+
+    let restored: ParsedPluginPackage;
+    try {
+      restored = copyPluginDirectorySafe(latest.packageDir, destination, {expectedId: id});
+    } catch (error) {
+      fail(
+        'INVALID_INPUT',
+        error instanceof Error ? error.message : `Failed to restore rollback snapshot for "${id}".`,
+      );
+    }
+
+    // Security invariant: preserve `previous.trustedHash` so rolling back to content with a different SHA-256
+    // transitions to `'trust-changed'` and pauses executable capabilities until explicitly re-trusted.
+    const preservedTrustedHash = previous?.trustedHash ?? null;
+    const restoredSource = latest.meta.source ?? previous?.source;
+    registry.plugins[id] = {
+      id,
+      enabled: previous?.enabled ?? true,
+      trustedHash: preservedTrustedHash,
+      installedAt: latest.meta.installedAt || previous?.installedAt || new Date().toISOString(),
+      format: restored.format,
+      ...(restoredSource ? {source: restoredSource} : {}),
+      ...(previous?.sourcePath ? {sourcePath: previous.sourcePath} : {}),
+    };
+    this.writeRegistry(registry);
+
+    try {
+      rmSync(latest.dir, {recursive: true, force: true});
+      const historyDir = this.historyRootFor(id);
+      if (existsSync(historyDir) && readdirSync(historyDir).length === 0) {
+        rmSync(historyDir, {recursive: true, force: true});
+      }
+    } catch {
+      /* best effort history cleanup */
+    }
+
+    const snapshot = this.reload();
+    this.options.onChange?.();
+    const plugin = snapshot.plugins.find(p => p.id === id);
+    const trustChanged = plugin?.trustState === 'trust-changed';
+    const needsTrust = plugin && (plugin.trustState === 'untrusted' || trustChanged);
+    return {
+      ok: true,
+      message: trustChanged
+        ? `Rolled back plugin "${id}" to ${restored.manifest.version}. Content SHA-256 differs from approved hash; hooks/MCP are paused (${restored.contentHash.slice(0, 12)}…) until re-trusted.`
+        : needsTrust
+          ? `Rolled back plugin "${id}" to ${restored.manifest.version}. Hooks/MCP are paused until you approve SHA-256 ${restored.contentHash.slice(0, 12)}…`
+          : `Rolled back plugin "${id}" to ${restored.manifest.version}.`,
+      ...(plugin ? {plugin} : {}),
+      snapshot,
+    };
+  }
+
+  recommended(): PluginManagementResult {
+    const installedIds = new Set<string>(this.entries.keys());
+    const entries: PluginCatalogItem[] = CURATED_PLUGINS.map(item => ({
+      ...item,
+      installed: installedIds.has(item.name) || installedIds.has(item.id),
+    }));
+    return {
+      ok: true,
+      message: `Loaded ${entries.length} recommended plugins.`,
+      entries,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  async searchAsync(
+    action: {query: string; category?: string; marketplace?: string; includeGitHub?: boolean},
+    signal?: AbortSignal,
+  ): Promise<PluginManagementResult> {
+    const installedIds = new Set<string>(this.entries.keys());
+    const result = await searchPluginCatalog({
+      query: action.query,
+      category: action.category,
+      marketplace: action.marketplace,
+      includeGitHub: action.includeGitHub,
+      registeredMarketplaces: this.marketplaces,
+      installedIds,
+      cacheDir: this.marketplacesDir,
+      fetcher: this.options.fetch,
+      signal,
+    });
+    const baseMsg = `Found ${result.entries.length} plugin${result.entries.length === 1 ? '' : 's'}${action.query.trim() ? ` matching "${action.query.trim()}"` : ''}.`;
+    const message = result.notices.length > 0 ? `${baseMsg} ${result.notices.join(' ')}` : baseMsg;
+    return {
+      ok: true,
+      message,
+      entries: result.entries,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  importScan(): PluginManagementResult {
+    const existingIds = new Set<string>(this.entries.keys());
+    const existingMarketplaces = new Set<string>(this.marketplaces.map(m => m.name.toLowerCase()));
+    const workspace = this.options.workspace ?? process.cwd();
+    const importSources = discoverPluginImports(existingIds, existingMarketplaces, workspace);
+    const totalCandidates = importSources.reduce((sum, src) => sum + src.candidates.length, 0);
+    return {
+      ok: true,
+      message:
+        importSources.length === 0
+          ? 'No external plugin installations detected in user home directories.'
+          : `Detected ${totalCandidates} plugin candidate${totalCandidates === 1 ? '' : 's'} across ${importSources.length} source${importSources.length === 1 ? '' : 's'}.`,
+      importSources,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  importPlugin(sourcePath: string, expectedId?: string): PluginManagementResult {
+    const trimmed = sourcePath.trim();
+    if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+      fail('INVALID_INPUT', 'Import source path cannot be empty.');
+    }
+    if (expectedId !== undefined && !isSafeRegistryId(expectedId)) {
+      fail('INVALID_INPUT', `Invalid expected plugin id "${expectedId}".`);
+    }
+    const expanded =
+      trimmed === '~' ? homedir() : trimmed.startsWith('~/') ? resolve(homedir(), trimmed.slice(2)) : resolve(trimmed);
+    const workspace = this.options.workspace;
+    if (workspace && isPathInsideWorkspace(workspace, expanded)) {
+      fail('POLICY', 'Refused to import a plugin located inside the project workspace.');
+    }
+    let stat;
+    try {
+      stat = lstatSync(expanded);
+    } catch {
+      fail('NOT_FOUND', `Plugin import source not found: ${sourcePath}`);
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      fail('POLICY', 'Plugin import source must be a real directory, not a symlink.');
+    }
+    const canonicalPath = realpathSync(expanded);
+    if (workspace && isPathInsideWorkspace(workspace, canonicalPath)) {
+      fail('POLICY', 'Refused to import a plugin resolving inside the project workspace.');
+    }
+    // Always enforce `forceUntrusted: true` so imported plugins with hooks/MCP/LSP start with trustedHash: null.
+    return this.installFromLocalDirectory(
+      canonicalPath,
+      {kind: 'local', path: canonicalPath},
+      {
+        ...(expectedId ? {expectedId} : {}),
+        forceUntrusted: true,
+      },
+    );
+  }
+
+  async doctorAsync(id?: string): Promise<PluginManagementResult> {
+    if (id !== undefined && !PLUGIN_ID_PATTERN.test(id)) {
+      throw new FutrynError('INVALID_INPUT');
+    }
+    const snapshot = this.reload();
+    let targets: LoadedPluginEntry[];
+    if (id !== undefined) {
+      const found = this.entries.get(id);
+      if (!found) fail('NOT_FOUND', `Plugin "${id}" is not installed.`);
+      targets = [found];
+    } else {
+      targets = [...this.entries.values()];
+    }
+
+    const mcpList = this.options.mcpServers ? await this.options.mcpServers() : undefined;
+    const mcpByName = new Map<string, McpManagedServer>();
+    if (mcpList) {
+      for (const srv of mcpList) mcpByName.set(srv.name, srv);
+    }
+
+    const reports: PluginDoctorReport[] = targets.map(entry => {
+      const checks: PluginDoctorCheck[] = [];
+      const view = entry.view;
+
+      // 1. Manifest & content hash
+      if (!entry.parsed || !view.contentHash) {
+        checks.push({
+          id: 'manifest',
+          kind: 'manifest',
+          status: 'error',
+          summary: 'Plugin manifest or directory layout failed validation.',
+          detail: view.diagnostics.join('; ') || 'Unable to parse plugin package.',
+          quickFix: 'reinstall',
+        });
+      } else if (view.diagnostics.length > 0) {
+        checks.push({
+          id: 'manifest',
+          kind: 'manifest',
+          status: 'warn',
+          summary: `Manifest valid with ${view.diagnostics.length} diagnostic${view.diagnostics.length === 1 ? '' : 's'}.`,
+          detail: view.diagnostics.join('; '),
+        });
+      } else {
+        checks.push({
+          id: 'manifest',
+          kind: 'manifest',
+          status: 'ok',
+          summary: `Manifest valid (${view.format ?? 'cosmew'} v${view.version}, sha256:${view.contentHash.slice(0, 12)}).`,
+        });
+      }
+
+      // 2. Trust state
+      if (view.trustState === 'trust-changed') {
+        checks.push({
+          id: 'trust',
+          kind: 'trust',
+          status: 'warn',
+          summary: 'Plugin content changed since trust approval; hooks/MCP/LSP are paused until re-trusted.',
+          quickFix: 'trust',
+        });
+      } else if (view.trustState === 'untrusted') {
+        checks.push({
+          id: 'trust',
+          kind: 'trust',
+          status: 'warn',
+          summary: 'Executable capabilities (hooks/MCP/LSP) require SHA-256 trust approval.',
+          quickFix: 'trust',
+        });
+      } else if (view.trustState === 'trusted') {
+        checks.push({
+          id: 'trust',
+          kind: 'trust',
+          status: 'ok',
+          summary: 'SHA-256 execution trust approved.',
+        });
+      } else {
+        checks.push({
+          id: 'trust',
+          kind: 'trust',
+          status: 'ok',
+          summary: 'Text-only plugin (no executable capabilities).',
+        });
+      }
+
+      // 3. Hook binaries in PATH
+      const hooks = entry.parsed?.hooks ?? [];
+      if (hooks.length > 0) {
+        let missingCount = 0;
+        hooks.forEach((hook, idx) => {
+          if (hook.handlerType && hook.handlerType !== 'command') return;
+          const binary = extractCommandBinary(hook.command);
+          if (!binary) {
+            missingCount++;
+            checks.push({
+              id: `hook:${idx}`,
+              kind: 'hook',
+              status: 'error',
+              summary: `Hook ${hook.event} has an empty or unparseable command.`,
+            });
+            return;
+          }
+          if (!isBinaryAvailable(binary)) {
+            missingCount++;
+            checks.push({
+              id: `hook:${idx}`,
+              kind: 'hook',
+              status: 'error',
+              summary: `Hook ${hook.event}: executable "${binary}" not found in PATH.`,
+              detail: this.redact(hook.command.slice(0, 160)),
+            });
+          }
+        });
+        if (missingCount === 0) {
+          checks.push({
+            id: 'hook',
+            kind: 'hook',
+            status: 'ok',
+            summary: `All ${hooks.length} hook executable${hooks.length === 1 ? '' : 's'} available.`,
+          });
+        }
+      }
+
+      // 4. MCP servers cross-referenced with McpManager
+      const mcpNames = view.mcpServerNames ?? [];
+      for (const serverName of mcpNames) {
+        if (mcpList !== undefined) {
+          const srv = mcpByName.get(serverName);
+          if (!srv) {
+            if (!view.enabled) {
+              checks.push({
+                id: `mcp:${serverName}`,
+                kind: 'mcp',
+                status: 'warn',
+                summary: `MCP server "${serverName}" is inactive because plugin is disabled.`,
+                quickFix: 'enable',
+                targetServer: serverName,
+              });
+            } else if (view.trustState !== 'trusted') {
+              checks.push({
+                id: `mcp:${serverName}`,
+                kind: 'mcp',
+                status: 'warn',
+                summary: `MCP server "${serverName}" is paused awaiting SHA-256 trust approval.`,
+                quickFix: 'trust',
+                targetServer: serverName,
+              });
+            } else {
+              checks.push({
+                id: `mcp:${serverName}`,
+                kind: 'mcp',
+                status: 'warn',
+                summary: `MCP server "${serverName}" is not currently loaded in MCP manager.`,
+                targetServer: serverName,
+              });
+            }
+            continue;
+          }
+          const missingEnv = (srv.env ?? []).filter(v => v.kind === 'missing');
+          const missingHeaders = (srv.headers ?? []).filter(v => v.kind === 'missing');
+          if (missingEnv.length > 0 || missingHeaders.length > 0) {
+            const missingKeys = [...missingEnv, ...missingHeaders].map(v => v.key).join(', ');
+            checks.push({
+              id: `mcp:${serverName}`,
+              kind: 'mcp',
+              status: 'error',
+              summary: `MCP server "${serverName}" is missing required env/headers: ${missingKeys}.`,
+              ...(srv.diagnostic ? {detail: this.redact(srv.diagnostic)} : {}),
+              quickFix: 'mcp-env',
+              targetServer: serverName,
+            });
+          } else if (
+            srv.connection === 'needs-auth' ||
+            srv.auth.state === 'needs-login' ||
+            srv.auth.state === 'expired'
+          ) {
+            checks.push({
+              id: `mcp:${serverName}`,
+              kind: 'mcp',
+              status: 'warn',
+              summary: `MCP server "${serverName}" requires authentication.`,
+              ...(srv.diagnostic ? {detail: this.redact(srv.diagnostic)} : {}),
+              quickFix: 'mcp-auth',
+              targetServer: serverName,
+            });
+          } else if (srv.connection === 'failed') {
+            checks.push({
+              id: `mcp:${serverName}`,
+              kind: 'mcp',
+              status: 'error',
+              summary: `MCP server "${serverName}" failed to connect.`,
+              ...(srv.diagnostic ? {detail: this.redact(srv.diagnostic)} : {}),
+              targetServer: serverName,
+            });
+          } else if (srv.connection === 'disabled' || !srv.enabled) {
+            checks.push({
+              id: `mcp:${serverName}`,
+              kind: 'mcp',
+              status: 'warn',
+              summary: `MCP server "${serverName}" is disabled.`,
+              targetServer: serverName,
+            });
+          } else {
+            checks.push({
+              id: `mcp:${serverName}`,
+              kind: 'mcp',
+              status: 'ok',
+              summary: `MCP server "${serverName}" is ${srv.connection} (${srv.toolCount} tool${srv.toolCount === 1 ? '' : 's'}).`,
+              targetServer: serverName,
+            });
+          }
+        } else if (!view.enabled) {
+          checks.push({
+            id: `mcp:${serverName}`,
+            kind: 'mcp',
+            status: 'warn',
+            summary: `MCP server "${serverName}" is inactive because plugin is disabled.`,
+            quickFix: 'enable',
+            targetServer: serverName,
+          });
+        } else if (view.trustState !== 'trusted') {
+          checks.push({
+            id: `mcp:${serverName}`,
+            kind: 'mcp',
+            status: 'warn',
+            summary: `MCP server "${serverName}" is paused awaiting SHA-256 trust approval.`,
+            quickFix: 'trust',
+            targetServer: serverName,
+          });
+        } else {
+          checks.push({
+            id: `mcp:${serverName}`,
+            kind: 'mcp',
+            status: 'ok',
+            summary: `MCP server "${serverName}" configured.`,
+            targetServer: serverName,
+          });
+        }
+      }
+
+      // 5. LSP binaries in PATH
+      const lspNames = view.lspServers ?? [];
+      for (const lspName of lspNames) {
+        const spec = entry.parsed?.rawLspServers[lspName];
+        const rawCmd = isPlainObject(spec) && typeof spec.command === 'string' ? spec.command.trim() : '';
+        if (!rawCmd) {
+          checks.push({
+            id: `lsp:${lspName}`,
+            kind: 'lsp',
+            status: 'warn',
+            summary: `LSP server "${lspName}" does not specify a command.`,
+          });
+          continue;
+        }
+        const binary = extractCommandBinary(rawCmd) ?? rawCmd;
+        if (!isBinaryAvailable(binary)) {
+          checks.push({
+            id: `lsp:${lspName}`,
+            kind: 'lsp',
+            status: 'error',
+            summary: `LSP server "${lspName}": executable "${binary}" not found in PATH.`,
+          });
+        } else {
+          checks.push({
+            id: `lsp:${lspName}`,
+            kind: 'lsp',
+            status: 'ok',
+            summary: `LSP server "${lspName}": executable "${binary}" available.`,
+          });
+        }
+      }
+
+      // 6. Asset presence
+      const totalAssets =
+        view.counts.skills +
+        view.counts.commands +
+        view.counts.agents +
+        view.counts.hooks +
+        view.counts.mcpServers +
+        (view.counts.lspServers ?? 0);
+      if (totalAssets === 0) {
+        checks.push({
+          id: 'assets',
+          kind: 'assets',
+          status: 'warn',
+          summary: 'Plugin contains no discoverable skills, commands, agents, hooks, MCP, or LSP assets.',
+          quickFix: 'reinstall',
+        });
+      } else {
+        checks.push({
+          id: 'assets',
+          kind: 'assets',
+          status: 'ok',
+          summary: `Plugin exposes ${totalAssets} asset${totalAssets === 1 ? '' : 's'}.`,
+        });
+      }
+
+      const status: PluginDoctorReport['status'] = checks.some(c => c.status === 'error')
+        ? 'error'
+        : checks.some(c => c.status === 'warn')
+          ? 'warning'
+          : 'healthy';
+      return {pluginId: view.id, status, checks};
+    });
+
+    const errorCount = reports.filter(r => r.status === 'error').length;
+    const warnCount = reports.filter(r => r.status === 'warning').length;
+    const message =
+      reports.length === 0
+        ? 'No plugins installed to diagnose.'
+        : `Diagnosed ${reports.length} plugin${reports.length === 1 ? '' : 's'}: ${reports.length - errorCount - warnCount} healthy, ${warnCount} warning, ${errorCount} error.`;
+
+    return {
+      ok: true,
+      message,
+      doctor: reports,
+      snapshot,
+    };
   }
 
   setEnabled(id: string, enabled: boolean): PluginManagementResult {
@@ -1352,9 +2482,19 @@ export class PluginManager {
         return this.revokeTrust(action.id);
       case 'marketplace_remove':
         return this.removeMarketplace(action.name);
+      case 'recommended':
+        return this.recommended();
+      case 'import-scan':
+        return this.importScan();
+      case 'import':
+        return this.importPlugin(action.sourcePath, action.expectedId);
+      case 'rollback':
+        return this.rollback(action.id);
       case 'update':
       case 'marketplace_add':
       case 'marketplace_refresh':
+      case 'search':
+      case 'doctor':
         fail('UNSUPPORTED', `Action "${action.type}" requires manageAsync().`);
       case 'reload': {
         const snapshot = this.reload();
@@ -1380,6 +2520,18 @@ export class PluginManager {
         return this.refreshMarketplaces(action.name, signal);
       case 'marketplace_remove':
         return this.removeMarketplace(action.name);
+      case 'search':
+        return this.searchAsync(action, signal);
+      case 'doctor':
+        return this.doctorAsync(action.id);
+      case 'recommended':
+        return this.recommended();
+      case 'import-scan':
+        return this.importScan();
+      case 'import':
+        return this.importPlugin(action.sourcePath, action.expectedId);
+      case 'rollback':
+        return this.rollback(action.id);
       default:
         return this.manage(action);
     }

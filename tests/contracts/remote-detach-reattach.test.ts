@@ -5,13 +5,7 @@ import {
   type TranscriptState,
 } from '../../apps/tui/src/core/features/transcript/logic';
 import {createTranscriptBatcher} from '../../apps/tui/src/core/features/transcript/stream-batch';
-import type {
-  DesktopNotificationEvent,
-  ModelEvent,
-  PermissionPromptRequest,
-  ToolResult,
-  VerificationVerdict,
-} from '@cosmew/contracts';
+import type {DesktopNotificationEvent, ModelEvent, PermissionPromptRequest, ToolResult} from '@cosmew/contracts';
 import {
   CosmewIpcHost,
   RemoteCosmewClient,
@@ -459,28 +453,15 @@ for (const {count, size, retained} of [
   });
 }
 
-test('reattach during post-turn work renders the committed verification warning once', async () => {
+test('reattach during post-turn work renders the committed lesson warning once', async () => {
   const committed = Promise.withResolvers<void>();
   const settle = Promise.withResolvers<void>();
-  const warning = '⚠ Not verified: 0/1 requirements';
-  const verdict = {
-    turnId: 'verification-reattach',
-    mode: 'strict',
-    status: 'unknown',
-    generation: 0,
-    required: 1,
-    passed: 0,
-    criteria: [],
-    evidence: [],
-    stopReason: 'round_limit',
-    budget: {limits: {}, used: {steps: 0, toolCalls: 0, tokens: 0, durationMs: 0, knownCostUSD: 0}, corrections: 0},
-  } satisfies VerificationVerdict;
+  const warning = '⚠ Lesson check: 1 unverified claim';
   const {client, host, connect} = fixture(
     async function* () {
-      yield {type: 'started', requestId: verdict.turnId};
+      yield {type: 'started', requestId: 'post-turn-reattach'};
       yield {type: 'textDelta', text: 'Changes made.'};
-      yield {type: 'verification.completed', verdict};
-      yield {type: 'textDelta', source: 'host-verification', text: '\n\n' + warning};
+      yield {type: 'textDelta', source: 'lesson-verification', text: '\n\n' + warning};
       yield completed;
     },
     {
@@ -496,8 +477,8 @@ test('reattach during post-turn work renders the committed verification warning 
     const live = first.sendMessage('Change it');
     while (true) {
       const next = await live.next();
-      if (next.done) throw new Error('Expected the verification status line.');
-      if (next.value.type === 'textDelta' && next.value.source === 'host-verification') break;
+      if (next.done) throw new Error('Expected the lesson warning status line.');
+      if (next.value.type === 'textDelta' && next.value.source === 'lesson-verification') break;
     }
     await committed.promise;
     expect(client.activeSession()?.messages.at(-1)?.content).toContain(warning);
@@ -510,16 +491,16 @@ test('reattach during post-turn work renders the committed verification warning 
     const batcher = createTranscriptBatcher(state, next => (state = next));
     batcher.apply({type: 'begin', id: 'replay', prompt: 'Change it', now: 1});
     const replay = remote.attachActiveStream();
-    for (let index = 0; index < 4; index++) {
+    for (let index = 0; index < 3; index++) {
       const next = await replay.next();
-      if (next.done) throw new Error('Expected the verification replay.');
+      if (next.done) throw new Error('Expected the lesson warning replay.');
       batcher.apply({type: 'event', event: next.value, now: 2});
     }
-    expect(transcriptPlainText(batcher.snapshot().items).match(/⚠ Not verified:/g)).toHaveLength(1);
+    expect(transcriptPlainText(batcher.snapshot().items).match(/⚠ Lesson check:/g)).toHaveLength(1);
     settle.resolve();
     for await (const event of replay) batcher.apply({type: 'event', event, now: 3});
     batcher.apply({type: 'finish', now: 4});
-    expect(transcriptPlainText(state.items).match(/⚠ Not verified:/g)).toHaveLength(1);
+    expect(transcriptPlainText(state.items).match(/⚠ Lesson check:/g)).toHaveLength(1);
     expect(remote.activeSession()?.messages.at(-1)?.content).toBe('Changes made.\n\n' + warning);
     batcher.dispose();
     remote.detach();

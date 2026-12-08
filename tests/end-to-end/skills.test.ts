@@ -163,7 +163,7 @@ test('TUI slash skill reaches a model turn and /skills lists source and errors w
   expect(text(body)).toContain('S3_HIDDEN_BODY selected-file.ts');
   await tui.executeSlashCommand('/skills');
   const frame = tui.computeFrameSnapshot().plainText;
-  expect(frame).toContain('/s3-hidden');
+  expect(frame).toContain('s3-hidden');
   expect(frame).toContain('INVALID_OR_UNREADABLE_SKILL');
   const before = h.server.requests.length;
   await tui.submitPrompt('/usage');
@@ -176,12 +176,13 @@ test('/skill saves workspace visibility on Esc and hides disabled commands from 
   const tui = await openSolid(h.client, {width: 120});
   cleanup.push(() => tui.shutdown());
   await tui.executeSlashCommand('/skill');
-  await tui.waitFor('/s3-demo [Enabled]', 1500);
-  expect(tui.frame()).toContain('Esc save and close');
-  for (const key of [' ', '\r', ' ']) await tui.press(key);
-  await tui.waitFor('/s3-demo [Disabled]', 1500);
+  await tui.waitFor('s3-demo', 1500);
+  expect(tui.frame()).toContain('Enabled ✓');
+  // Space cycles on -> name-only -> user-invocable-only -> off cleanly without leaving the list.
+  for (const key of [' ', ' ', ' ']) await tui.press(key);
+  await tui.waitFor('Disabled ○', 1500);
   expect(h.client.isSkillCommand('/s3-demo')).toBe(true);
-  await tui.pressToFrame('\x1b', frame => !frame.includes('Esc save and close'));
+  await tui.pressToFrame('\x1b', frame => !frame.includes('Search skills…'));
   expect(h.client.isSkillCommand('/s3-demo')).toBe(false);
   await tui.submitPrompt('/s3-demo');
   await tui.waitFor('Skill /s3-demo is disabled in /skills.');

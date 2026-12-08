@@ -3,11 +3,12 @@ import {existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, 
 import {join, resolve} from 'node:path';
 import {version as CLI_VERSION} from '../../package.json';
 import {defaultStateDirectory} from '../bootstrap/paths';
-import {detectInstallMethod, isNewerVersion, parseSemver, type InstallMethod} from './detect';
+import {detectInstallMethod, isNewerVersion, isProductionRuntime, parseSemver, type InstallMethod} from './detect';
 
 export const COSMEW_NPM_PACKAGE = 'cosmew';
 export const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org';
 export const DEFAULT_CHECK_TTL_MS = 12 * 60 * 60 * 1000;
+export const MAX_PEEK_CACHE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 2_500;
 const CACHE_FILENAME = 'update-check.json';
 const MAX_SETTINGS_BYTES = 256 * 1024;
@@ -46,12 +47,17 @@ export interface CheckForUpdateOptions {
   registry?: string;
   force?: boolean;
   ttlMs?: number;
+  maxCacheAgeMs?: number;
   timeoutMs?: number;
   now?: () => number;
   env?: Record<string, string | undefined>;
   fetcher?: FetchLike;
   signal?: AbortSignal;
   installMethod?: InstallMethod;
+  production?: boolean;
+  execPath?: string;
+  wrapperPath?: string;
+  modulePath?: string;
 }
 
 export function isAllowedRegistryUrl(raw: string): boolean {
@@ -231,7 +237,14 @@ export async function checkForUpdate(options: CheckForUpdateOptions = {}): Promi
   const registry = (options.registry?.trim() || prefs.registry).replace(/\/+$/, '');
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? DEFAULT_CHECK_TTL_MS;
-  const installMethod = options.installMethod ?? detectInstallMethod().method;
+  const installMethod =
+    options.installMethod ??
+    detectInstallMethod({
+      env,
+      execPath: options.execPath,
+      wrapperPath: options.wrapperPath,
+      modulePath: options.modulePath,
+    }).method;
 
   if (!options.force) {
     const cached = readUpdateCache(stateDir);
@@ -282,12 +295,72 @@ export async function checkForUpdate(options: CheckForUpdateOptions = {}): Promi
   };
 }
 
-/** Background startup check: respects `autoCheck` and never throws on network/cache errors. */
-export async function checkForUpdateQuietly(options: CheckForUpdateOptions = {}): Promise<UpdateCheckResult | null> {
+function resolveAutoCheckEligibility(options: CheckForUpdateOptions): {
+  env: Record<string, string | undefined>;
+  stateDir: string;
+  prefs: UserUpdatePreferences;
+  eligible: boolean;
+} {
   const env = options.env ?? process.env;
   const stateDir = resolve(options.stateDirectory ?? defaultStateDirectory(env));
   const prefs = readUserUpdatePreferences(stateDir, env);
-  if (!options.force && !prefs.autoCheck) return null;
+  const isProd =
+    options.production ??
+    isProductionRuntime({
+      env,
+      execPath: options.execPath,
+      wrapperPath: options.wrapperPath,
+      modulePath: options.modulePath,
+    });
+  return {env, stateDir, prefs, eligible: prefs.autoCheck && isProd};
+}
+
+/**
+ * Synchronously inspect the local update cache without making any network requests.
+ * Returns a result only in production builds (when `autoCheck` is enabled) and only
+ * when a newer version is already recorded in cache.
+ */
+export function peekCachedUpdate(options: CheckForUpdateOptions = {}): UpdateCheckResult | null {
+  try {
+    const {env, stateDir, prefs, eligible} = resolveAutoCheckEligibility(options);
+    if (!options.force && !eligible) return null;
+    const currentVersion = options.currentVersion ?? CLI_VERSION;
+    const channel = options.channel?.trim() || prefs.channel;
+    const registry = (options.registry?.trim() || prefs.registry).replace(/\/+$/, '');
+    const cached = readUpdateCache(stateDir);
+    if (!cached || cached.channel !== channel || cached.registry !== registry) return null;
+    const now = options.now ?? Date.now;
+    const ageMs = now() - cached.checkedAt;
+    const maxAgeMs = options.maxCacheAgeMs ?? MAX_PEEK_CACHE_AGE_MS;
+    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= maxAgeMs) return null;
+    if (!isNewerVersion(cached.latestVersion, currentVersion)) return null;
+    const installMethod =
+      options.installMethod ??
+      detectInstallMethod({
+        env,
+        execPath: options.execPath,
+        wrapperPath: options.wrapperPath,
+        modulePath: options.modulePath,
+      }).method;
+    return {
+      currentVersion,
+      latestVersion: cached.latestVersion,
+      updateAvailable: true,
+      channel,
+      checkedAt: cached.checkedAt,
+      fromCache: true,
+      installMethod,
+      releaseUrl: buildReleaseUrl(cached.latestVersion),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Background startup check: production-only unless forced, respects `autoCheck`, and never throws. */
+export async function checkForUpdateQuietly(options: CheckForUpdateOptions = {}): Promise<UpdateCheckResult | null> {
+  const {env, stateDir, eligible} = resolveAutoCheckEligibility(options);
+  if (!options.force && !eligible) return null;
   try {
     return await checkForUpdate({...options, stateDirectory: stateDir, env});
   } catch {

@@ -1,5 +1,6 @@
-import {basename, join, resolve} from 'node:path';
-import {lstatSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {basename, dirname, join, resolve} from 'node:path';
+import {lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {
   FutrynError,
   MCP_OAUTH_ISSUES,
@@ -20,7 +21,9 @@ import {
   parseMcpConfig,
   parseMcpEntry,
   parseMcpSnippet,
+  hasMcpHostReference,
   mcpValueLooksSecret,
+  mcpValueNeedsInput,
   resolveMcpValues,
   recommendedMcpRecipes,
   type McpElicitationRequest,
@@ -264,25 +267,113 @@ export class McpManager {
       this.changing.delete(name);
     }
   }
+  private pluginValuesPath(): string {
+    return join(this.options.directory, 'plugin-mcp-values.json');
+  }
+
+  private readPluginValues(): Record<string, {env?: Record<string, string>; headers?: Record<string, string>}> {
+    const path = this.pluginValuesPath();
+    try {
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 128 * 1024) return {};
+      const parsed = object(JSON.parse(readFileSync(path, 'utf8')));
+      const out: Record<string, {env?: Record<string, string>; headers?: Record<string, string>}> = {};
+      for (const [serverName, rawServer] of Object.entries(parsed)) {
+        if (!validMcpServerName(serverName)) continue;
+        const entry = object(rawServer);
+        const pickMap = (rawMap: unknown): Record<string, string> | undefined => {
+          const rec = object(rawMap);
+          const clean: Record<string, string> = {};
+          for (const [k, v] of Object.entries(rec)) {
+            if (typeof v === 'string' && k.length > 0 && k.length <= 128 && !/[\r\n\0]/.test(k)) clean[k] = v;
+          }
+          return Object.keys(clean).length > 0 ? clean : undefined;
+        };
+        const env = pickMap(entry.env);
+        const headers = pickMap(entry.headers);
+        if (env || headers) out[serverName] = {...(env ? {env} : {}), ...(headers ? {headers} : {})};
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  private writePluginValues(
+    doc: Record<string, {env?: Record<string, string>; headers?: Record<string, string>}>,
+  ): void {
+    const path = this.pluginValuesPath();
+    mkdirSync(dirname(path), {recursive: true, mode: 0o700});
+    const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n', {mode: 0o600});
+    renameSync(tmp, path);
+  }
+
+  private getPluginOverrides(serverName: string, field: 'env' | 'headers'): Record<string, string> {
+    return this.readPluginValues()[serverName]?.[field] ?? {};
+  }
+
+  /** Removes stored keyring/override values for a plugin MCP server when its plugin is uninstalled. */
+  async clearPluginServerValues(serverName: string): Promise<void> {
+    if (!validMcpServerName(serverName)) return;
+    const all = this.readPluginValues();
+    const previous = all[serverName];
+    if (!previous) return;
+    delete all[serverName];
+    this.writePluginValues(all);
+    await this.values.cleanup(serverName, previous);
+  }
+
   private async resolveSpec(spec: McpServerSpec): Promise<McpServerSpec> {
     const field = spec.transport === 'stdio' ? 'env' : 'headers';
     const entries = spec.transport === 'stdio' ? spec.env : spec.headers;
-    const values =
-      spec.configurationOrigin === 'plugin'
-        ? entries
-        : await resolveMcpValues(
-            entries,
-            process.env,
-            (key, id) => this.authStore.readServerValue(spec.name, field, key, id),
-            this.options.registerSecret,
-          );
-    if (spec.transport === 'stdio') return {...spec, env: values};
-    try {
-      const bearer = await this.auth.bearer(spec.url);
-      if (bearer) return {...spec, headers: {...values, Authorization: `Bearer ${bearer}`}};
-    } catch {
-      /* Non-OAuth transports remain valid; errors are visible in auth status. */
+    let bearer: string | undefined;
+    if (spec.transport === 'http') {
+      try {
+        bearer = (await this.auth.bearer(spec.url)) ?? undefined;
+      } catch {
+        /* Non-OAuth transports remain valid; errors are visible in auth status. */
+      }
     }
+    let values: Record<string, string>;
+    if (spec.configurationOrigin === 'plugin') {
+      const overrides = this.getPluginOverrides(spec.name, field);
+      const pluginOnly: Record<string, string> = {};
+      const userOverrides: Record<string, string> = {};
+      for (const [key, val] of Object.entries(entries)) {
+        // When a stored OAuth/PAT bearer exists for this endpoint, drop unresolved plugin placeholder Authorization.
+        if (field === 'headers' && key.toLowerCase() === 'authorization' && bearer && !Object.hasOwn(overrides, key)) {
+          continue;
+        }
+        if (!Object.hasOwn(overrides, key)) pluginOnly[key] = val;
+      }
+      for (const [key, val] of Object.entries(overrides)) {
+        userOverrides[key] = val;
+      }
+      // Security invariant: plugin-declared keys never read ambient host process.env implicitly.
+      const resolvedPlugin = await resolveMcpValues(
+        pluginOnly,
+        {},
+        (key, id) => this.authStore.readServerValue(spec.name, field, key, id),
+        this.options.registerSecret,
+      );
+      const resolvedUser = await resolveMcpValues(
+        userOverrides,
+        process.env,
+        (key, id) => this.authStore.readServerValue(spec.name, field, key, id),
+        this.options.registerSecret,
+      );
+      values = {...resolvedPlugin, ...resolvedUser};
+    } else {
+      values = await resolveMcpValues(
+        entries,
+        process.env,
+        (key, id) => this.authStore.readServerValue(spec.name, field, key, id),
+        this.options.registerSecret,
+      );
+    }
+    if (spec.transport === 'stdio') return {...spec, env: values};
+    if (bearer) return {...spec, headers: {...values, Authorization: `Bearer ${bearer}`}};
     return {...spec, headers: values};
   }
   async connect(signal?: AbortSignal) {
@@ -302,9 +393,13 @@ export class McpManager {
         live = this.hub.snapshot();
       const tools = this.hub.tools();
       const servers: McpManagedServer[] = [];
+      const pluginOverridesDoc = this.readPluginValues();
       for (const spec of saved.servers) {
         const entry = object(saved.document.mcpServers[spec.name]);
         const meta = object(entry.cosmew) as Metadata;
+        const pluginOverride = spec.configurationOrigin === 'plugin' ? pluginOverridesDoc[spec.name] : undefined;
+        const effectiveEnv = spec.transport === 'stdio' ? {...spec.env, ...(pluginOverride?.env ?? {})} : {};
+        const effectiveHeaders = spec.transport === 'http' ? {...spec.headers, ...(pluginOverride?.headers ?? {})} : {};
         const observed = live.servers.find(server => server.name === spec.name);
         const connection =
           spec.enabled === false
@@ -333,8 +428,21 @@ export class McpManager {
             } catch {
               auth = {state: 'unknown'};
             }
-          if (Object.keys(spec.headers).some(key => key.toLowerCase() === 'authorization'))
-            auth = {state: 'authorized'};
+          const authHeaderEntry = Object.entries(effectiveHeaders).find(
+            ([key]) => key.toLowerCase() === 'authorization',
+          );
+          if (authHeaderEntry) {
+            const [authKey, authVal] = authHeaderEntry;
+            const unresolvedPluginAuth =
+              spec.configurationOrigin === 'plugin' &&
+              !Object.hasOwn(pluginOverride?.headers ?? {}, authKey) &&
+              (hasMcpHostReference(authVal) || mcpValueNeedsInput(authVal, authKey));
+            if (!unresolvedPluginAuth && !mcpValueNeedsInput(authVal, authKey)) {
+              auth = {state: 'authorized'};
+            } else if (auth.state === 'unknown') {
+              auth = {state: 'needs-login'};
+            }
+          }
           if (usesGitHubPat(spec)) {
             auth = {
               ...auth,
@@ -388,10 +496,23 @@ export class McpManager {
                 return url.origin + url.pathname;
               })()
             : undefined;
-        const source = ['manual', 'registry', 'recommended', 'plugin'].includes(meta.source ?? '')
-          ? meta.source!
-          : 'manual';
+        const source =
+          spec.configurationOrigin === 'plugin'
+            ? 'plugin'
+            : ['manual', 'registry', 'recommended', 'plugin'].includes(meta.source ?? '')
+              ? meta.source!
+              : 'manual';
         const promptCount = this.hub.prompts().filter(prompt => prompt.server === spec.name).length;
+        const viewValues = (entries: Record<string, string>, userKeys?: Readonly<Record<string, string>>) => {
+          const items = mcpValueView(entries, text => terminalText(this.options.redact(text)));
+          if (spec.configurationOrigin !== 'plugin') return items;
+          // Plugin-declared ${VAR} references without a user override are missing until configured by the user.
+          return items.map(item =>
+            item.kind === 'host-env' && !(userKeys && Object.hasOwn(userKeys, item.key))
+              ? {...item, kind: 'missing' as const}
+              : item,
+          );
+        };
         servers.push({
           name: spec.name,
           transport: spec.transport,
@@ -402,11 +523,11 @@ export class McpManager {
           installation,
           toolCount: observed?.tools ?? 0,
           ...(promptCount ? {promptCount} : {}),
-          ...(spec.transport === 'stdio' && Object.keys(spec.env).length
-            ? {env: mcpValueView(spec.env, text => terminalText(this.options.redact(text)))}
+          ...(spec.transport === 'stdio' && Object.keys(effectiveEnv).length
+            ? {env: viewValues(effectiveEnv, pluginOverride?.env)}
             : {}),
-          ...(spec.transport === 'http' && Object.keys(spec.headers).length
-            ? {headers: mcpValueView(spec.headers, text => terminalText(this.options.redact(text)))}
+          ...(spec.transport === 'http' && Object.keys(effectiveHeaders).length
+            ? {headers: viewValues(effectiveHeaders, pluginOverride?.headers)}
             : {}),
           tools: tools
             .filter(tool => tool.server === spec.name)
@@ -738,7 +859,6 @@ export class McpManager {
     signal: AbortSignal | undefined,
   ): Promise<NamedActionOutcome> {
     const {saved, spec, previous} = this.existingServerContext(action.name);
-    if (!Object.hasOwn(saved.document.mcpServers, action.name)) throw new FutrynError('UNSUPPORTED');
     const field = spec.transport === 'http' ? 'headers' : 'env';
     const entries = spec.transport === 'http' ? spec.headers : spec.env;
     const update = action.type === 'set-env' ? action.env : action.type === 'set-headers' ? action.headers : {};
@@ -751,6 +871,49 @@ export class McpManager {
     ) {
       throw new FutrynError('INVALID_INPUT');
     }
+    if (spec.configurationOrigin === 'plugin') {
+      const allOverrides = this.readPluginValues();
+      const prevPlugin = allOverrides[action.name] ?? {};
+      const currentOverrides = prevPlugin[field] ?? {};
+      const mergedOverrides: Record<string, string> = {...currentOverrides};
+      for (const [k, v] of Object.entries(update)) {
+        if (v === null) delete mergedOverrides[k];
+        else mergedOverrides[k] = v;
+      }
+      if (action.type === 'secure-env') {
+        for (const [k, v] of Object.entries(entries)) {
+          if (!Object.hasOwn(mergedOverrides, k)) mergedOverrides[k] = v;
+        }
+      }
+      let committed = false;
+      try {
+        await this.values.publish(
+          action.name,
+          field,
+          mcpImportIdentity(spec),
+          mergedOverrides,
+          prevPlugin,
+          secrets,
+          published => {
+            signal?.throwIfAborted();
+            const nextEntry = {...prevPlugin, [field]: published};
+            if (Object.keys(published).length === 0) delete nextEntry[field];
+            if (!nextEntry.env && !nextEntry.headers) delete allOverrides[action.name];
+            else allOverrides[action.name] = nextEntry;
+            this.writePluginValues(allOverrides);
+            this.options.onChange?.();
+            committed = true;
+          },
+        );
+      } finally {
+        if (committed) {
+          await this.connect(signal?.aborted ? undefined : signal);
+          await this.hub.reconnect(action.name, signal?.aborted ? undefined : signal);
+        }
+      }
+      return {message: 'Plugin MCP configuration values saved securely.'};
+    }
+    if (!Object.hasOwn(saved.document.mcpServers, action.name)) throw new FutrynError('UNSUPPORTED');
     const values = Object.fromEntries(Object.entries({...entries, ...update}).filter(([, value]) => value !== null));
     await this.saveValues(action.name, {...previous, [field]: values}, saved, secrets, signal);
     return {message: 'MCP configuration values saved.'};

@@ -70,12 +70,17 @@ function paintedColor(view: SolidRender, needle: string): string {
 }
 
 async function chooseMenu(view: SolidRender, label: string) {
-  for (let i = 0; i < 20; i++) await view.press(UP);
   for (let i = 0; i < 30; i++) {
     const active = view
       .frame()
       .split('\n')
-      .find(line => line.trimStart().startsWith('❯') || /│\s*❯\s/.test(line));
+      .find(
+        line =>
+          line.trimStart().startsWith('❯') ||
+          line.trimStart().startsWith('┃') ||
+          line.trimStart().startsWith('> ') ||
+          /│\s*❯\s/.test(line),
+      );
     if (active?.includes(label)) {
       await view.press(ENTER);
       return;
@@ -159,11 +164,11 @@ describe('MCP manager audit fixes', () => {
     try {
       await Bun.sleep(10);
       await view.flush();
-      await chooseMenu(view, 'Set up URL or command manually…');
-      await chooseMenu(view, 'Online service (URL)');
+      await chooseMenu(view, 'Add local or remote server');
+      await chooseMenu(view, 'Online service (HTTP URL)');
       await view.mockInput.pasteBracketedText('https://api.example.test/mcp\n');
       await view.flush();
-      expect(view.frame()).toContain('❯ Web address (URL): https://api.example.test/mcp');
+      expect(view.frame()).toContain('https://api.example.test/mcp');
     } finally {
       await view.unmount();
     }
@@ -210,9 +215,10 @@ describe('MCP manager audit fixes', () => {
       await Bun.sleep(10);
       await view.flush();
       await chooseMenu(view, 'remote');
-      await chooseMenu(view, 'Edit web address…');
+      await chooseMenu(view, 'Edit server');
       await view.press('\x15'); // Ctrl+U clears initial endpoint
-      await view.press('not-a-valid-url');
+      await view.mockInput.typeText('not-a-valid-url');
+      await view.flush();
       await view.press(ENTER);
       expect(view.frame()).toContain('New web address (URL)');
       expect(view.frame()).toContain('not-a-valid-url');
@@ -221,15 +227,17 @@ describe('MCP manager audit fixes', () => {
 
       await view.press(ESC);
       expect(view.frame()).toContain('Discard this draft?');
-      await view.press(DOWN);
+      await view.press('\x1b[C'); // move to Confirm / Discard
       await view.press(ENTER);
       await view.press(ESC);
 
       await chooseMenu(view, 'local-srv');
-      await chooseMenu(view, 'Edit command…');
-      await view.press('node');
+      await chooseMenu(view, 'Edit server');
+      await view.mockInput.typeText('node');
+      await view.flush();
       await view.press(ENTER);
-      await view.press('["broken-json');
+      await view.mockInput.typeText('["broken-json');
+      await view.flush();
       await view.press(ENTER);
       expect(view.frame()).toContain('New arguments (optional)');
       expect(view.frame()).toContain('["broken-json');
@@ -240,23 +248,24 @@ describe('MCP manager audit fixes', () => {
       await view.press(ESC); // Step 1 -> Step 0
       await view.press(ESC); // Step 0 -> Discard confirmation
       expect(view.frame()).toContain('Discard this draft?');
-      await view.press(DOWN);
+      await view.press('\x1b[C');
       await view.press(ENTER);
       await view.press(ESC);
-      await view.press('2'); // Switch to Browse tab
+      await view.press('\x02'); // Ctrl+B -> Browse tab
       await Bun.sleep(10);
       await view.flush();
-      await view.press('/');
-      await view.press('docs');
-      await view.press(ENTER);
+      await view.mockInput.typeText('docs');
+      await view.flush();
+      await view.press(ENTER); // triggers Search MCP registry for "docs"
       await Bun.sleep(10);
       await view.flush();
       await chooseMenu(view, 'Docs Catalog');
       await chooseMenu(view, 'Change display name');
       await view.press('\x15');
-      await view.press('bad.name');
+      await view.mockInput.typeText('bad.name');
+      await view.flush();
       await view.press(ENTER);
-      expect(view.frame()).toContain('Display name: bad.name');
+      expect(view.frame()).toContain('bad.name');
       expect(view.frame()).toContain('Use 1–32 letters');
     } finally {
       await view.unmount();
@@ -285,17 +294,18 @@ describe('MCP manager audit fixes', () => {
     try {
       await Bun.sleep(10);
       await view.flush();
-      await view.press('/docs');
-      await view.press(ENTER); // Finish typing filter, query remains 'docs'
-      expect(view.frame()).toContain('1 of 2 tools');
+      await view.mockInput.typeText('docs');
+      await view.flush();
+      expect(view.frame()).toContain('docs▏');
+      expect(view.frame()).not.toContain('remote');
       // Tab must remain locked on MCP while filter query is active
       await view.press('\t');
-      expect(view.frame()).toContain('1 of 2 tools');
-      expect(view.frame()).not.toContain('No plugins installed');
+      expect(view.frame()).toContain('docs▏');
+      expect(view.frame()).not.toContain('Browse (');
       // Esc clears filter instead of closing the dialog
       await view.press(ESC);
-      expect(view.frame()).toContain('2 MCPs');
-      expect(view.frame()).not.toContain('1 of 2 tools');
+      expect(view.frame()).toContain('remote');
+      expect(view.frame()).not.toContain('docs▏');
     } finally {
       await view.unmount();
     }
@@ -307,8 +317,8 @@ describe('MCP manager audit fixes', () => {
     try {
       await Bun.sleep(10);
       await standalone.flush();
-      await standalone.press('/docs');
-      await standalone.press(ENTER);
+      await standalone.mockInput.typeText('docs');
+      await standalone.flush();
       expect(subflows.at(-1)).toBe(true);
       await standalone.press(ESC);
       expect(subflows.at(-1)).toBe(false);
@@ -355,25 +365,28 @@ describe('MCP manager audit fixes', () => {
     );
     try {
       await chooseMenu(view, 'PORT');
-      await chooseMenu(view, 'Edit value');
-      await view.press('8080');
-      expect(view.frame()).toContain('❯ 8080▏');
+      await chooseMenu(view, 'Edit value…');
+      await view.mockInput.typeText('8080');
+      await view.flush();
+      expect(view.frame()).toContain('8080▏');
       expect(view.frame()).not.toContain('••••');
       await view.press('\x15');
       await view.press(ESC);
       await view.press(ESC);
 
       await chooseMenu(view, 'LOG_LEVEL');
-      await chooseMenu(view, 'Edit value');
-      await view.press('debug');
-      expect(view.frame()).toContain('❯ debug▏');
+      await chooseMenu(view, 'Edit value…');
+      await view.mockInput.typeText('debug');
+      await view.flush();
+      expect(view.frame()).toContain('debug▏');
       await view.press('\x15');
       await view.press(ESC);
       await view.press(ESC);
 
       await chooseMenu(view, 'PRIVATE_TOKEN');
-      await chooseMenu(view, 'Edit value');
-      await view.press('super-secret-value');
+      await chooseMenu(view, 'Edit value…');
+      await view.mockInput.typeText('super-secret-value');
+      await view.flush();
       expect(view.frame()).toContain('••••');
       expect(view.frame()).not.toContain('super-secret-value');
     } finally {
@@ -450,26 +463,31 @@ describe('Panels plugins, marketplaces, rewind, and legacy MCP audit fixes', () 
       rows: 36,
     });
     try {
-      // 1. InstallPluginView has no "No matches" and stays on screen with error color on failure
-      await chooseMenu(view, 'Install plugin');
+      // 1. Install prompt has no "No matches" and stays on screen with error color on failure
+      await view.press('\x01'); // Ctrl+A -> Install plugin prompt
       expect(view.frame()).not.toContain('No matches');
-      await view.press('example/bad-pack');
+      await view.mockInput.typeText('example/bad-pack');
+      await view.flush();
       await view.press(ENTER);
       await view.flush();
-      expect(view.frame()).toContain('Install plugin');
+      expect(view.frame()).toContain('Install Plugin');
       expect(view.frame()).toContain('FAILED_install');
       expect(paintedColor(view, 'FAILED_install')).toBe(errorHex);
       expect(paintedColor(view, 'FAILED_install')).not.toBe(successHex);
       await view.press(ESC);
 
-      // 2. AddMarketplaceView has no "No matches" and stays on screen on failure
-      await chooseMenu(view, 'Manage marketplaces');
-      await chooseMenu(view, 'Add marketplace');
+      // 2. Marketplaces tab -> Add marketplace prompt stays on screen with error color on failure
+      const mktRow = rowIndex(view, 'Marketplaces (1)');
+      const mktX = view.frame().split('\n')[mktRow]!.indexOf('Marketplaces (1)') + 2;
+      await view.mockMouse.click(mktX, mktRow);
+      await view.flush();
+      await view.press('\x01'); // Ctrl+A -> Add marketplace prompt
       expect(view.frame()).not.toContain('No matches');
-      await view.press('example/bad-market');
+      await view.mockInput.typeText('example/bad-market');
+      await view.flush();
       await view.press(ENTER);
       await view.flush();
-      expect(view.frame()).toContain('Add plugin marketplace');
+      expect(view.frame()).toContain('Add Marketplace');
       expect(view.frame()).toContain('FAILED_marketplace_add');
       expect(paintedColor(view, 'FAILED_marketplace_add')).toBe(errorHex);
       await view.press(ESC);
@@ -481,43 +499,44 @@ describe('Panels plugins, marketplaces, rewind, and legacy MCP audit fixes', () 
       expect(view.frame()).toContain('FAILED_marketplace_refresh');
       expect(view.frame()).toContain('Refresh marketplace');
       await chooseMenu(view, 'Remove marketplace');
-      expect(view.frame()).toContain('Remove marketplace demo-market?');
-      expect(view.frame()).toContain('❯ Keep marketplace');
+      expect(view.frame()).toContain('Remove marketplace');
       expect(actions.filter(a => a.type === 'marketplace_remove')).toHaveLength(0);
-      await view.press(ENTER); // Keep marketplace
+      await view.press(ENTER); // default focus is Cancel / Keep marketplace
       expect(view.frame()).toContain('Refresh marketplace');
       expect(actions.filter(a => a.type === 'marketplace_remove')).toHaveLength(0);
 
       await chooseMenu(view, 'Remove marketplace');
-      await view.press(DOWN);
+      await view.press('\x1b[C'); // move focus to Remove
       await view.press(ENTER);
       await view.flush();
-      expect(view.frame()).toContain('Remove marketplace demo-market?');
+      expect(view.frame()).toContain('Remove marketplace');
       expect(view.frame()).toContain('FAILED_marketplace_remove');
       expect(paintedColor(view, 'FAILED_marketplace_remove')).toBe(errorHex);
 
       failAction = false;
       await view.press(ENTER); // Retry Remove demo-market
       await view.flush();
-      expect(view.frame()).toContain('Plugin Marketplaces');
       expect(view.frame()).toContain('OK_marketplace_remove');
       expect(paintedColor(view, 'OK_marketplace_remove')).toBe(successHex);
-      await view.press(ESC);
 
       // 4. Plugin actions stay on actions/uninstall view on failure (including thrown errors) and paint in error color
+      const instRow = rowIndex(view, 'Installed (1)');
+      const instX = view.frame().split('\n')[instRow]!.indexOf('Installed (1)') + 2;
+      await view.mockMouse.click(instX, instRow);
+      await view.flush();
       failAction = 'throw';
       await chooseMenu(view, 'qa-pack');
       await chooseMenu(view, 'Disable plugin');
       await view.flush();
-      expect(view.frame()).toContain('qa-pack v1.0.0 · Actions');
+      expect(view.frame()).toContain('qa-pack');
       expect(view.frame()).toContain('THROWN_disable');
       expect(paintedColor(view, 'THROWN_disable')).toBe(errorHex);
       failAction = 'reject';
       await chooseMenu(view, 'Uninstall plugin');
-      await view.press(DOWN);
+      await view.press('\x1b[C'); // move focus from Cancel to Uninstall
       await view.press(ENTER);
       await view.flush();
-      expect(view.frame()).toContain('Uninstall qa-pack?');
+      expect(view.frame()).toContain('Uninstall');
       expect(view.frame()).toContain('FAILED_uninstall');
       expect(paintedColor(view, 'FAILED_uninstall')).toBe(errorHex);
     } finally {
@@ -637,10 +656,12 @@ describe('Skills, Sandbox, AgentCompose, Sessions, Memory, and Usage audit fixes
       rows: 30,
     });
     try {
-      await view.press('my skill');
+      await view.mockInput.typeText('my skill');
+      await view.flush();
       expect(changes).toEqual([]);
-      expect(view.frame()).toContain('/alpha-one [Enabled]');
-      expect(view.frame()).not.toContain('/beta-two');
+      expect(view.frame()).toContain('alpha-one');
+      expect(view.frame()).toContain('Enabled ✓');
+      expect(view.frame()).not.toContain('beta-two');
     } finally {
       await view.unmount();
     }

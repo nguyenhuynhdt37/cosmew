@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
 import {attachmentSchema} from './tools';
 
-export const CONTRACT_VERSION = '1.110' as const;
+export const CONTRACT_VERSION = '1.112' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -429,8 +429,6 @@ export const requestSchema = z.strictObject({
   reasoningEffort: z.string().min(1).max(40).optional(),
   fastMode: z.boolean().optional(),
   maxEstimatedCostUSD: z.number().positive().max(1000).optional(),
-  /** Forward a provider call with a hidden verification tool name to the host's UNKNOWN_TOOL handling. */
-  reportHiddenVerificationCalls: z.literal(true).optional(),
   /** Forward well-formed calls to registered tools withheld from `tools` by policy/deferral to the dispatcher. */
   reportHiddenTools: z.array(idSchema).max(500).optional(),
   // MCP catalogs can offer many more tools than a model calls in a response.
@@ -470,9 +468,8 @@ export interface ContextCompaction {
   fallback?: boolean;
 }
 export type ModelEvent =
-  | import('./verification').VerificationEvent
   | {type: 'started'; requestId: string}
-  | {type: 'textDelta'; text: string; source?: 'lesson-verification' | 'host-verification'}
+  | {type: 'textDelta'; text: string; source?: 'lesson-verification'}
   | {type: 'reasoningDelta'; text: string}
   /** Private adapter-to-core state; consume internally, never forward as an agent/UI event. */
   | {type: 'providerReplay'; replay: ProviderReplay}
@@ -713,7 +710,6 @@ export const settingsSchema = z
     projects: z.record(z.string(), selectionSchema),
     catalogs: z.array(cacheSchema).max(200),
     reasoningPreferences: z.record(z.string(), z.string().min(1).max(40)).optional(),
-    sessionVerificationModes: z.record(z.string().uuid(), z.enum(['off', 'light', 'strict', 'adaptive'])).optional(),
     sessionModes: z.record(z.string().uuid(), z.enum(['chat', 'plan', 'review'])).optional(),
     agentPreferences: z.strictObject({turnBudget: turnBudgetSchema.optional()}).optional(),
     appearance: appearanceSchema.optional(),

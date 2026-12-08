@@ -241,10 +241,6 @@ export function probeWindowsPty(): {available: boolean; bunTerminal: boolean} {
   }
 }
 
-export function preservesVerificationPathSeparators(path: string, shell?: string): boolean {
-  return process.platform === 'win32' && (shell === 'sh' || !findWindowsBash(path, process.env));
-}
-
 export function computeNativeCapabilities(
   os: NodeJS.Platform,
   path: string,

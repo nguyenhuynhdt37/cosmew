@@ -18,7 +18,15 @@ import {useTerminalSize} from './contexts/terminal-size';
 import {useTheme} from './contexts/theme';
 import {Box} from './ui';
 import {useTranscript, useDetailedTranscript, taskNotificationSummary} from './features/transcript';
-import {useComposer, editorName, visualRows, type ComposerFooterAction} from './features/composer';
+import {
+  ComposerView,
+  useComposer,
+  editorName,
+  visualRows,
+  type ComposerFooterAction,
+  type UpdateBannerState,
+} from './features/composer';
+import {HomeStage} from './features/welcome';
 import {createPasteState} from './features/paste';
 import {Notices, useNotices} from './features/notices';
 import {useDiff, diffPanelLayout, changeReceipt} from './features/diff';
@@ -41,7 +49,6 @@ import {useShellCommands} from './shell/use-shell-commands';
 import {useShellKeybindings} from './shell/use-shell-keybindings';
 import {useShellLifecycle} from './shell/use-shell-lifecycle';
 import {useShellTelemetry} from './shell/use-shell-telemetry';
-import {useVerificationDrift} from './shell/use-verification-drift';
 
 export interface SolidAppSlots {
   transcript?: JSX.Element;
@@ -66,6 +73,8 @@ export interface SolidShellProps {
   setTerminalTitle?: (title: string) => void;
   detachOnExit?: boolean;
   registerShutdown?: (shutdown: () => Promise<void>) => void;
+  initialUpdateCheck?: TuiUpdateCheck | null;
+  updateCheckDelayMs?: number;
   checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
   runUpdate?: (options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateResult>;
   animateMascot?: boolean;
@@ -111,6 +120,59 @@ export function SolidShell(props: SolidShellProps) {
   const [diffOpen, setDiffOpen] = createSignal(false);
   const [diffFocused, setDiffFocused] = createSignal(false);
   const [session, setSession] = createSignal(client.status().activeSessionId ?? undefined);
+  const [updateBanner, setUpdateBanner] = createSignal<UpdateBannerState | undefined>(
+    props.initialUpdateCheck?.updateAvailable
+      ? {
+          kind: 'available',
+          currentVersion: props.initialUpdateCheck.currentVersion,
+          latestVersion: props.initialUpdateCheck.latestVersion,
+        }
+      : undefined,
+  );
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = createSignal<string | undefined>(undefined);
+  const visibleUpdateBanner = createMemo<UpdateBannerState | undefined>(() => {
+    const current = updateBanner();
+    if (!current) return undefined;
+    if (current.kind === 'available' && dismissedUpdateVersion() === current.latestVersion) return undefined;
+    return current;
+  });
+  const welcomeUpdateHint = createMemo(() => {
+    const current = visibleUpdateBanner();
+    return current?.kind === 'available'
+      ? {currentVersion: current.currentVersion, latestVersion: current.latestVersion}
+      : undefined;
+  });
+  const applyUpdateCheckResult = (result: TuiUpdateCheck | null, explicit = false) => {
+    if (!result) return;
+    if (result.updateAvailable) {
+      const current = updateBanner();
+      if (!explicit && current?.kind === 'updated') return;
+      if (explicit) setDismissedUpdateVersion(undefined);
+      setUpdateBanner({
+        kind: 'available',
+        currentVersion: result.currentVersion,
+        latestVersion: result.latestVersion,
+      });
+      return;
+    }
+    if (updateBanner()?.kind === 'available') {
+      setUpdateBanner(undefined);
+    }
+  };
+  const applyUpdateRunResult = (result: TuiUpdateResult) => {
+    if (result.status === 'updated' && result.targetVersion) {
+      setDismissedUpdateVersion(undefined);
+      setUpdateBanner({kind: 'updated', version: result.targetVersion});
+    } else if (result.status === 'up-to-date' && updateBanner()?.kind === 'available') {
+      setUpdateBanner(undefined);
+    }
+  };
+  const dismissUpdateBanner = () => {
+    const current = updateBanner();
+    if (!current) return;
+    if (current.kind === 'available') setDismissedUpdateVersion(current.latestVersion);
+    else setUpdateBanner(undefined);
+  };
   const [viewerStatus, setViewerStatus] = createSignal<string>();
   createEffect(() => {
     if (viewerStatus()) {
@@ -213,7 +275,8 @@ export function SolidShell(props: SolidShellProps) {
         noticeLines +
         (textSelection() ? 1 : 0) +
         (status().mode !== 'chat' ? 1 : 0) +
-        (status().sandbox.enabled && status().sandboxBlockedOperations > 0 ? 1 : 0)
+        (status().sandbox.enabled && status().sandboxBlockedOperations > 0 ? 1 : 0) +
+        (visibleUpdateBanner() ? 1 : 0)
       );
     },
     setTerminalTitle: props.setTerminalTitle,
@@ -230,7 +293,6 @@ export function SolidShell(props: SolidShellProps) {
 
   const externalEditor = createExternalEditor({suspend: props.suspend});
   const editPlan = props.onEditPlan ?? (text => externalEditor(text, true));
-  const drift = useVerificationDrift({client, revision: state.revision, notices, isMounted: () => mounted});
 
   const inlineScrollback = useInlineScrollback({
     items: () => transcript.items,
@@ -238,6 +300,7 @@ export function SolidShell(props: SolidShellProps) {
     theme,
     status,
     heroMetadata: telemetry.heroMetadata,
+    updateAvailable: welcomeUpdateHint,
     verbose: telemetry.appliedVerbose,
     showTurnDuration: telemetry.appliedShowTurnDuration,
     model: () => status().selection?.modelId,
@@ -250,7 +313,6 @@ export function SolidShell(props: SolidShellProps) {
   });
 
   const reset = () => {
-    drift.resetDrift();
     transcript.reset();
     notifications.reset(client.status().activeSessionId ?? undefined);
     setSession(client.status().activeSessionId ?? undefined);
@@ -351,7 +413,8 @@ export function SolidShell(props: SolidShellProps) {
     onEdit: props.onEdit,
     checkForUpdate: props.checkForUpdate,
     runUpdate: props.runUpdate,
-    markResumeDriftNotice: drift.markResumeDriftNotice,
+    onUpdateCheckResult: result => applyUpdateCheckResult(result, true),
+    onUpdateRunResult: applyUpdateRunResult,
     openDialog: (route, args) => dialogs.open(route, args),
     closeDialog: () => dialogs.close(),
   });
@@ -372,10 +435,7 @@ export function SolidShell(props: SolidShellProps) {
     width: () => terminal().columns,
     ready,
     busy: submission.busy,
-    notice: text => {
-      drift.markResumeDriftNotice(text);
-      notices.addNotice(text);
-    },
+    notice: text => notices.addNotice(text),
     command: raw => {
       void shellCommands.command(raw);
     },
@@ -402,6 +462,26 @@ export function SolidShell(props: SolidShellProps) {
     }
   };
 
+  const homeStageWidth = () => Math.max(64, Math.min(terminal().columns - 4, 92));
+  const isHomeStageBase = createMemo(
+    () =>
+      fullscreen() &&
+      !display.inlineActive() &&
+      !props.slots?.transcript &&
+      !props.slots?.composer &&
+      !props.slots?.plan &&
+      !props.slots?.status &&
+      ready() &&
+      telemetry.showHero() &&
+      !overlay.active &&
+      !detail.detailed &&
+      !layout().visible &&
+      !submission.busy() &&
+      !inlineShell.shellCall() &&
+      terminal().columns >= 88 &&
+      terminal().rows >= 26,
+  );
+
   const composer = useComposer({
     get transcriptItems() {
       return transcript.items.some(
@@ -420,7 +500,7 @@ export function SolidShell(props: SolidShellProps) {
       return ready() && !overlay.active && !detail.detailed && !diffHasFocus();
     },
     get inputWidth() {
-      return Math.max(1, terminal().columns - 3);
+      return Math.max(1, isHomeStageBase() ? homeStageWidth() - 4 : terminal().columns - 3);
     },
     onToggleTasks: plan.toggleTodos,
     onRewind: () => shellCommands.open('rewind'),
@@ -475,6 +555,8 @@ export function SolidShell(props: SolidShellProps) {
     registerShutdown: props.registerShutdown,
     onExit: props.onExit,
     checkForUpdate: props.checkForUpdate,
+    updateCheckDelayMs: props.updateCheckDelayMs,
+    onUpdateCheck: result => applyUpdateCheckResult(result, false),
     renderer,
     theme,
     overlay,
@@ -493,8 +575,6 @@ export function SolidShell(props: SolidShellProps) {
     diffOpen,
     setDiffOpen,
     setDiffFocused,
-    verification: drift.verification,
-    markResumeDriftNotice: drift.markResumeDriftNotice,
     changed,
     command: shellCommands.command,
     pulseActivity: telemetry.pulseActivity,
@@ -510,6 +590,15 @@ export function SolidShell(props: SolidShellProps) {
   const commandBusy = () => submission.busy() || composer.busy || goalChip()?.active === true;
   const canOpenPalette = () => ready() && !closing && !overlay.active && !detail.detailed;
   const canUseHero = () => canOpenPalette() && !commandBusy();
+  const homeStageActive = createMemo(
+    () =>
+      isHomeStageBase() &&
+      !composer.search &&
+      !composer.shortcuts &&
+      !composer.busy &&
+      composer.tasks.length === 0 &&
+      status().mode === 'chat',
+  );
 
   useShellKeybindings({
     client,
@@ -572,6 +661,7 @@ export function SolidShell(props: SolidShellProps) {
       (warning() ? warning()!.split('\n').length : 0) +
       (status().mode !== 'chat' ? 1 : 0) +
       (status().sandbox.enabled && status().sandboxBlockedOperations > 0 ? 1 : 0) +
+      (visibleUpdateBanner() ? 1 : 0) +
       (status().sessionTitle ? 1 : 0);
     const noticeRows = notices.notices().length + (toastInTranscript() && !composer.exitKey && composer.toast ? 1 : 0);
     const height = computeInlineFooterHeight({
@@ -661,9 +751,6 @@ export function SolidShell(props: SolidShellProps) {
       case 'compact':
         void shellCommands.command('/usage');
         break;
-      case 'verification':
-        void shellCommands.command('/verify');
-        break;
       case 'tasks':
         void shellCommands.command('/tasks');
         break;
@@ -699,129 +786,212 @@ export function SolidShell(props: SolidShellProps) {
       }
     >
       <InputScope active={!overlay.active || detail.detailed}>
-        <Show when={showContextHeader()}>
-          <FullscreenContextHeader
-            workspace={status().workspace}
-            sessionTitle={status().sessionTitle ?? undefined}
-            diffFiles={headerDiffSummary().files}
-            diffAdditions={headerDiffSummary().additions}
-            diffDeletions={headerDiffSummary().deletions}
-            diffOpen={diffOpen()}
-            runningTasks={Math.max(composer.tasks.length, composer.backgroundShells)}
-            displayMode={display.displayMode()}
-            width={terminal().columns}
-            onAction={handleHeaderAction}
-          />
-        </Show>
-        <ShellTranscriptPane
-          slot={props.slots?.transcript}
-          client={client}
-          theme={theme}
-          overlay={overlay}
-          status={status}
-          terminal={terminal}
-          fullscreen={fullscreen}
-          displayMode={display.displayMode}
-          inlineScrollbackActive={inlineScrollback.scrollbackActive}
-          liveItems={inlineScrollback.liveItems}
-          ready={ready}
-          detailed={() => detail.detailed}
-          verbose={telemetry.appliedVerbose}
-          showTurnDuration={telemetry.appliedShowTurnDuration}
-          diffHasFocus={diffHasFocus}
-          diffVisible={layout().visible}
-          diffPanelWidth={layout().panelWidth}
-          mainWidth={layout().mainWidth}
-          diff={diff}
-          transcript={transcript}
-          composer={composer}
-          notices={notices}
-          gate={gate}
-          viewerStatus={viewerStatus}
-          setViewerStatus={setViewerStatus}
-          working={submission.busy() || composer.busy}
-          textSelection={textSelection}
-          selectionMessage={selectionMessage}
-          toastInTranscript={toastInTranscript}
-          scrollBack={scrollBack}
-          showHero={telemetry.showHero}
-          heroRows={telemetry.heroRows}
-          heroMetadata={telemetry.heroMetadata}
-          canUseHero={canUseHero}
-          animateMascot={() =>
-            Boolean(props.animateMascot) && theme.animate && !theme.appearance.animations.reducedMotion
-          }
-          onActivityFocus={setFocusedActivity}
-          onScrollBack={setScrollBack}
-          onExitDetailed={() => detail.setDetailed(false)}
-          externalEditor={externalEditor}
-          suspend={props.suspend}
-          runSuspended={runSuspended}
-          writeTranscript={props.writeTranscript}
-          onCommand={raw => void shellCommands.command(raw)}
-          onPrefill={text => {
-            const current = composer.draft.value;
-            const next = current ? (/\s$/.test(current) ? `${current}${text}` : `${current} ${text}`) : text;
-            composer.setDraft(createPasteState(next), true);
-          }}
-          onCycleMode={() => {
-            if (!commandBusy()) void permissions.cycleMode();
-          }}
-          onSetDiffOpen={setDiffOpen}
-          onSetDiffFocused={setDiffFocused}
-        />
-        {props.slots?.plan}
-        <Show when={ready()}>
-          <InputScope active={!overlay.active && !detail.detailed}>
-            <Box
-              flexDirection="column"
-              flexShrink={0}
-              visible={!overlay.active && !detail.detailed}
-              maxHeight={overlay.active || detail.detailed ? 0 : undefined}
-              overflow="hidden"
-              onMouseDown={() => {
-                if (diffHasFocus()) setDiffFocused(false);
-              }}
-            >
-              <Show when={scrollBack() > 0 && !overlay.active && !detail.detailed && notices.notices().length > 0}>
-                <Notices notices={notices.notices()} width={terminal().columns} />
+        <Show
+          when={homeStageActive()}
+          fallback={
+            <>
+              <Show when={showContextHeader()}>
+                <FullscreenContextHeader
+                  workspace={status().workspace}
+                  sessionTitle={status().sessionTitle ?? undefined}
+                  diffFiles={headerDiffSummary().files}
+                  diffAdditions={headerDiffSummary().additions}
+                  diffDeletions={headerDiffSummary().deletions}
+                  diffOpen={diffOpen()}
+                  runningTasks={Math.max(composer.tasks.length, composer.backgroundShells)}
+                  displayMode={display.displayMode()}
+                  width={terminal().columns}
+                  onAction={handleHeaderAction}
+                />
               </Show>
-              <ShellComposerPane
+              <ShellTranscriptPane
+                slot={props.slots?.transcript}
+                client={client}
                 theme={theme}
+                overlay={overlay}
                 status={status}
                 terminal={terminal}
                 fullscreen={fullscreen}
                 displayMode={display.displayMode}
-                hideSessionTitle={showContextHeader}
-                composerSlot={props.slots?.composer}
-                planSlot={props.slots?.plan}
-                statusSlot={props.slots?.status}
+                inlineScrollbackActive={inlineScrollback.scrollbackActive}
+                liveItems={inlineScrollback.liveItems}
+                ready={ready}
+                detailed={() => detail.detailed}
+                verbose={telemetry.appliedVerbose}
+                showTurnDuration={telemetry.appliedShowTurnDuration}
+                diffHasFocus={diffHasFocus}
+                diffVisible={layout().visible}
+                diffPanelWidth={layout().panelWidth}
+                mainWidth={layout().mainWidth}
+                diff={diff}
+                transcript={transcript}
                 composer={composer}
-                sessionUsage={telemetry.sessionUsage}
-                toastInTranscript={toastInTranscript}
-                transcriptHint={
-                  focusedActivity() || scrollBack()
-                    ? `${previousActivityKey()}/${nextActivityKey()} focus · ${toggleActivityKey()} toggle`
-                    : undefined
-                }
-                warning={warning()}
+                notices={notices}
+                gate={gate}
+                viewerStatus={viewerStatus}
+                setViewerStatus={setViewerStatus}
+                working={submission.busy() || composer.busy}
                 textSelection={textSelection}
                 selectionMessage={selectionMessage}
-                verificationChip={drift.verificationChip()}
+                toastInTranscript={toastInTranscript}
+                scrollBack={scrollBack}
+                showHero={telemetry.showHero}
+                heroRows={telemetry.heroRows}
+                heroMetadata={telemetry.heroMetadata}
+                updateAvailable={welcomeUpdateHint}
+                canUseHero={canUseHero}
+                animateMascot={() =>
+                  Boolean(props.animateMascot) && theme.animate && !theme.appearance.animations.reducedMotion
+                }
+                onActivityFocus={setFocusedActivity}
+                onScrollBack={setScrollBack}
+                onExitDetailed={() => detail.setDetailed(false)}
+                externalEditor={externalEditor}
+                suspend={props.suspend}
+                runSuspended={runSuspended}
+                writeTranscript={props.writeTranscript}
+                onCommand={raw => void shellCommands.command(raw)}
+                onPrefill={text => {
+                  const current = composer.draft.value;
+                  const next = current ? (/\s$/.test(current) ? `${current}${text}` : `${current} ${text}`) : text;
+                  composer.setDraft(createPasteState(next), true);
+                }}
+                onCycleMode={() => {
+                  if (!commandBusy()) void permissions.cycleMode();
+                }}
+                onSetDiffOpen={setDiffOpen}
+                onSetDiffFocused={setDiffFocused}
+              />
+              {props.slots?.plan}
+              <Show when={ready()}>
+                <InputScope active={!overlay.active && !detail.detailed}>
+                  <Box
+                    flexDirection="column"
+                    flexShrink={0}
+                    visible={!overlay.active && !detail.detailed}
+                    maxHeight={overlay.active || detail.detailed ? 0 : undefined}
+                    overflow="hidden"
+                    onMouseDown={() => {
+                      if (diffHasFocus()) setDiffFocused(false);
+                    }}
+                  >
+                    <Show
+                      when={scrollBack() > 0 && !overlay.active && !detail.detailed && notices.notices().length > 0}
+                    >
+                      <Notices notices={notices.notices()} width={terminal().columns} />
+                    </Show>
+                    <ShellComposerPane
+                      theme={theme}
+                      status={status}
+                      terminal={terminal}
+                      fullscreen={fullscreen}
+                      displayMode={display.displayMode}
+                      hideSessionTitle={showContextHeader}
+                      composerSlot={props.slots?.composer}
+                      planSlot={props.slots?.plan}
+                      statusSlot={props.slots?.status}
+                      composer={composer}
+                      sessionUsage={telemetry.sessionUsage}
+                      toastInTranscript={toastInTranscript}
+                      transcriptHint={
+                        focusedActivity() || scrollBack()
+                          ? `${previousActivityKey()}/${nextActivityKey()} focus · ${toggleActivityKey()} toggle`
+                          : undefined
+                      }
+                      warning={warning()}
+                      updateBanner={visibleUpdateBanner()}
+                      textSelection={textSelection}
+                      selectionMessage={selectionMessage}
+                      goalChip={goalChip()}
+                      activity={lifecycle.activity}
+                      activityTick={telemetry.activityTick}
+                      activityPhase={activityPhase}
+                      userTurnCount={userTurnCount}
+                      submissionBusy={submission.busy()}
+                      plan={plan}
+                      onFooterAction={handleFooterAction}
+                      onSandboxClick={() => runChromeCommand('/sandbox')}
+                      onSessionModeClick={() => runChromeCommand('/permissions')}
+                      onWarningClick={handleWarningClick}
+                      onUpdateClick={() => {
+                        if (!commandBusy()) runChromeCommand('/update');
+                      }}
+                      onUpdateDismiss={dismissUpdateBanner}
+                    />
+                  </Box>
+                </InputScope>
+              </Show>
+            </>
+          }
+        >
+          <HomeStage
+            status={status()}
+            width={terminal().columns}
+            rows={terminal().rows}
+            stageWidth={homeStageWidth()}
+            displayMode={display.displayMode()}
+            updateAvailable={welcomeUpdateHint()}
+            recentSessions={telemetry.heroMetadata()?.recentSessions}
+            skillCount={telemetry.heroMetadata()?.skillCount}
+            mcpConnected={telemetry.heroMetadata()?.mcpConnected}
+            mcpTotal={telemetry.heroMetadata()?.mcpTotal}
+            animateMascot={Boolean(props.animateMascot) && theme.animate && !theme.appearance.animations.reducedMotion}
+            autocompleteOpen={composer.items.length > 0}
+            notices={notices.notices()}
+            toast={!composer.exitKey && composer.toast ? composer.toast : undefined}
+            warning={warning()}
+            exitKey={composer.exitKey}
+            textSelection={textSelection()}
+            selectionMessage={selectionMessage()}
+            sandboxBlockedOperations={status().sandboxBlockedOperations}
+            goalChip={goalChip()}
+            onCommand={canUseHero() ? raw => void shellCommands.command(raw) : undefined}
+            onResumeSession={canUseHero() ? sessionId => void shellCommands.command(`/resume ${sessionId}`) : undefined}
+            onPrefill={
+              canUseHero()
+                ? text => {
+                    const current = composer.draft.value;
+                    const next = current ? (/\s$/.test(current) ? `${current}${text}` : `${current} ${text}`) : text;
+                    composer.setDraft(createPasteState(next), true);
+                  }
+                : undefined
+            }
+            onCycleMode={
+              canUseHero()
+                ? () => {
+                    if (status().permissionMode === 'bypassPermissions') void shellCommands.command('/permissions');
+                    else if (!commandBusy()) void permissions.cycleMode();
+                  }
+                : undefined
+            }
+            onWarningClick={handleWarningClick}
+            onSandboxClick={() => runChromeCommand('/sandbox')}
+            onGoalClick={() => handleFooterAction('goal')}
+            composer={
+              <ComposerView
+                controller={composer}
+                usage={telemetry.sessionUsage()}
+                toastInTranscript
+                width={homeStageWidth()}
+                maxRows={terminal().rows < 30 ? 3 : 6}
+                showHints={false}
+                fullscreen
+                heroStage
+                displayMode={display.displayMode()}
+                warning={warning()}
+                updateBanner={visibleUpdateBanner()}
                 goalChip={goalChip()}
-                activity={lifecycle.activity}
-                activityTick={telemetry.activityTick}
-                activityPhase={activityPhase}
-                userTurnCount={userTurnCount}
-                submissionBusy={submission.busy()}
-                plan={plan}
                 onFooterAction={handleFooterAction}
                 onSandboxClick={() => runChromeCommand('/sandbox')}
                 onSessionModeClick={() => runChromeCommand('/permissions')}
                 onWarningClick={handleWarningClick}
+                onUpdateClick={() => {
+                  if (!commandBusy()) runChromeCommand('/update');
+                }}
+                onUpdateDismiss={dismissUpdateBanner}
               />
-            </Box>
-          </InputScope>
+            }
+          />
         </Show>
       </InputScope>
       <ShellOverlayLayer

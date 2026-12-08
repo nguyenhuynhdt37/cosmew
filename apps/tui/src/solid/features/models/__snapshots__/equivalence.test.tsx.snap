@@ -82,33 +82,33 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
  │ ⌕ Press / to filter…               │
  ╰────────────────────────────────────╯
    General
- ❯ Auto-compact            ON
-   Verbose                 OFF
-   Show turn duration      ON
-   Format edited files     ON
-   Display mode            FULLSCREEN
-   Workspace               /fixture
-   Active directory        /fixture
-   Shell                   Runtime-sel…
-   Notifications           ON
-   Language                English int…
-   Learn from mistakes     ON
-   Terminal shortcuts      Defaults pl…
-   Editor mode             normal
-   Verify before finishi…  Off · Finis…
+ ❯ Auto-compact         ON
+   Verbose              OFF
+   Show turn duration   ON
+   Format edited files  ON
+   Display mode         FULLSCREEN
+   Workspace            /fixture
+   Active directory     /fixture
+   Shell                Runtime-select…
+   Notifications        ON
+   Language             English interf…
+   Learn from mistakes  ON
+   Terminal shortcuts   Defaults plus …
+   Editor mode          normal
    Models & Providers
-   Provider                Sample API
-   Account                 Personal
-   Default model           sample-model
-   Reasoning effort        Provider de…
-   Endpoint / sign-in      Use secure …
-   Tools capability        supported
+   Provider             Sample API
+   Account              Personal
+   Default model        sample-model
+   Reasoning effort     Provider defau…
+   Endpoint / sign-in   Use secure pro…
+   Tools capability     supported
    Agent
-   Mode                    chat
-   Available tools         None
-   Execution owner         Cosmew agen…
-   Request rounds          Unlimited
-     ↓ 32 more
+   Mode                 chat
+   Available tools      None
+   Execution owner      Cosmew agent ·…
+   Request rounds       Unlimited
+   Tool calls           Unlimited
+     ↓ 31 more
  Global · Automatically summarize olde…
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc close"
@@ -258,33 +258,33 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
  │ ⌕ Press / to filter…                                                       │
  ╰────────────────────────────────────────────────────────────────────────────╯
    General
- ❯ Auto-compact             ON
-   Verbose                  OFF
-   Show turn duration       ON
-   Format edited files      ON
-   Display mode             FULLSCREEN
-   Workspace                /fixture
-   Active directory         /fixture
-   Shell                    Runtime-selected shell
-   Notifications            ON
-   Language                 English interface
-   Learn from mistakes      ON
-   Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /key…
-   Editor mode              normal
-   Verify before finishing  Off · Finish without an extra verification step.
+ ❯ Auto-compact         ON
+   Verbose              OFF
+   Show turn duration   ON
+   Format edited files  ON
+   Display mode         FULLSCREEN
+   Workspace            /fixture
+   Active directory     /fixture
+   Shell                Runtime-selected shell
+   Notifications        ON
+   Language             English interface
+   Learn from mistakes  ON
+   Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.json (run /keybind…
+   Editor mode          normal
    Models & Providers
-   Provider                 Sample API
-   Account                  Personal
-   Default model            sample-model
-   Reasoning effort         Provider default
-   Endpoint / sign-in       Use secure provider connection flow
-   Tools capability         supported
+   Provider             Sample API
+   Account              Personal
+   Default model        sample-model
+   Reasoning effort     Provider default
+   Endpoint / sign-in   Use secure provider connection flow
+   Tools capability     supported
    Agent
-   Mode                     chat
-   Available tools          None
-   Execution owner          Cosmew agent · Cosmew tools
-   Request rounds           Unlimited
-     ↓ 32 more
+   Mode                 chat
+   Available tools      None
+   Execution owner      Cosmew agent · Cosmew tools
+   Request rounds       Unlimited
+   Tool calls           Unlimited
+     ↓ 31 more
  Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
@@ -489,33 +489,33 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
  │ ⌕ Press / to filter…                                                                                               │
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
    General
- ❯ Auto-compact             ON
-   Verbose                  OFF
-   Show turn duration       ON
-   Format edited files      ON
-   Display mode             FULLSCREEN
-   Workspace                /fixture
-   Active directory         /fixture
-   Shell                    Runtime-selected shell
-   Notifications            ON
-   Language                 English interface
-   Learn from mistakes      ON
-   Terminal shortcuts       Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
-   Editor mode              normal
-   Verify before finishing  Off · Finish without an extra verification step.
+ ❯ Auto-compact         ON
+   Verbose              OFF
+   Show turn duration   ON
+   Format edited files  ON
+   Display mode         FULLSCREEN
+   Workspace            /fixture
+   Active directory     /fixture
+   Shell                Runtime-selected shell
+   Notifications        ON
+   Language             English interface
+   Learn from mistakes  ON
+   Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
+   Editor mode          normal
    Models & Providers
-   Provider                 Sample API
-   Account                  Personal
-   Default model            sample-model
-   Reasoning effort         Provider default
-   Endpoint / sign-in       Use secure provider connection flow
-   Tools capability         supported
+   Provider             Sample API
+   Account              Personal
+   Default model        sample-model
+   Reasoning effort     Provider default
+   Endpoint / sign-in   Use secure provider connection flow
+   Tools capability     supported
    Agent
-   Mode                     chat
-   Available tools          None
-   Execution owner          Cosmew agent · Cosmew tools
-   Request rounds           Unlimited
-     ↓ 32 more
+   Mode                 chat
+   Available tools      None
+   Execution owner      Cosmew agent · Cosmew tools
+   Request rounds       Unlimited
+   Tool calls           Unlimited
+     ↓ 31 more
  Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"

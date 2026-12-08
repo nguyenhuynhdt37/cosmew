@@ -11,9 +11,6 @@ import {
   type RecoveredConversation,
   type ToolCall,
   type ToolResult,
-  type VerificationProbe,
-  type VerificationWorkspaceCheckpoint,
-  type VerificationWorkspaceObservation,
 } from '@cosmew/contracts';
 import {contextHash, estimateContextTokens} from './builder';
 
@@ -38,9 +35,6 @@ export interface Check {
   callId: string;
   command: string;
   learnedCommand?: LessonCommand;
-  verificationRoot?: true;
-  probe?: Extract<VerificationProbe, {kind: 'command'}>;
-  blocked?: boolean;
   exitCode?: number | null;
   status: 'passed' | 'failed' | 'running' | 'unknown';
   stale: boolean;
@@ -127,7 +121,6 @@ export function deriveContinuationLedger(
   recovery: RecoveredConversation,
   through = Infinity,
   delivering: ReadonlySet<string> = new Set(),
-  observeVerification = false,
 ) {
   const requirements = new Map<string, Requirement>();
   const delivered = new Set(recovery.messages);
@@ -142,18 +135,6 @@ export function deriveContinuationLedger(
   const copiedCalls = new Map<string, ToolCall>();
   const checks: Check[] = [];
   const writes: {seq: number; paths?: string[]; unscoped?: boolean}[] = [];
-  const verificationWrites: {
-    seq: number;
-    callId: string;
-    paths?: string[];
-    unscoped?: boolean;
-    workspace?: VerificationWorkspaceCheckpoint;
-    diagnostics?: NonNullable<ToolResult['verification']>['diagnostics'];
-    digest?: string;
-  }[] = [];
-  let verificationWorkspace: VerificationWorkspaceCheckpoint | undefined;
-  const runtimeProbes: {seq: number; startedSeq: number; callId: string; probe: VerificationProbe}[] = [];
-  const verificationLaunches = new Map<string, number>();
   const open = new Map<string, Check[]>();
   const running = new Map<string, {call: ToolCall; key: string; check: Check}>();
   let cursor = 0;
@@ -214,8 +195,6 @@ export function deriveContinuationLedger(
           intents.set(data.callId, seq);
           if (results.has(data.callId)) break;
           const call = calls.get(data.callId);
-          if (observeVerification && call && isFileChangeTool(call.name))
-            verificationWrites.push({seq, callId: call.id, unscoped: true});
           const key = call && commandKey(call);
           if (!call || !key) break;
           // An interrupted launch without a receipt has an unknown outcome.
@@ -226,12 +205,6 @@ export function deriveContinuationLedger(
           track(check, key);
           break;
         }
-        case 'verification.workspace':
-          if (observeVerification) observeWorkspace(data.observation, seq, `workspace:${seq}`);
-          break;
-        case 'verification.qaProbe':
-          if (observeVerification) runtimeProbes.push({seq, startedSeq: seq, callId: data.callId, probe: data.probe});
-          break;
         case 'tool.result': {
           const {result} = data;
           const call = calls.get(result.callId);
@@ -280,26 +253,10 @@ export function deriveContinuationLedger(
     requirements: [...all.values()],
     checks,
     writes,
-    verificationWrites,
-    verificationWorkspace,
-    runtimeProbes,
-    verificationLaunches,
     cursor,
     messageSources,
     deliveredSeqs: hasJournalSources ? deliveredSeqs : undefined,
   };
-
-  function observeWorkspace(observation: VerificationWorkspaceObservation, seq: number, callId: string) {
-    verificationWorkspace = observation.workspace;
-    if (observation.unscopedChange)
-      verificationWrites.push({
-        seq,
-        callId,
-        paths: observation.changedPaths,
-        unscoped: true,
-        workspace: observation.workspace,
-      });
-  }
 
   function observeResult(call: ToolCall, result: ToolResult, seq: number, at: string, intent?: number): void {
     if (result.status === 'ok' && (isFileChangeTool(result.name) || result.name === 'restore_checkpoint'))
@@ -313,45 +270,10 @@ export function deriveContinuationLedger(
         (isFileChangeTool(result.name) || result.name === 'restore_checkpoint'))
     )
       writes.push({seq, paths: changed, unscoped: result.lessonEvidence?.unscopedChange});
-    const verification = result.verification;
-    if (observeVerification) {
-      if (verification?.workspace)
-        observeWorkspace({...verification, workspace: verification.workspace}, seq, result.callId);
-      const probe = verification?.probe;
-      if (probe) runtimeProbes.push({seq, startedSeq: intent ?? seq, callId: call.id, probe});
-      if (call.name === 'exec_command' && result.sessionId && result.status === 'ok')
-        verificationLaunches.set(result.sessionId, intent ?? seq);
-      const verificationPaths = verification?.changedPaths ?? changed;
-      if (
-        (isFileChangeTool(result.name) || result.name === 'restore_checkpoint') &&
-        (verificationPaths?.length ||
-          verification?.unscopedChange ||
-          result.lessonEvidence?.unscopedChange ||
-          (verificationPaths === undefined &&
-            (result.status === 'ok' || ['PARTIAL_APPLY', 'EXECUTION_UNKNOWN'].includes(result.code ?? ''))))
-      ) {
-        verificationWrites.push({
-          seq,
-          callId: result.callId,
-          paths: verificationPaths,
-          unscoped:
-            verification?.unscopedChange || result.lessonEvidence?.unscopedChange || verificationPaths === undefined,
-          diagnostics: verification?.diagnostics,
-          digest: result.evidenceDigest,
-        });
-      }
-    }
     const key = commandKey(call);
     if (key) {
       const check = checkFromResult(call, result, seq, at, commandText(call));
       check.learnedCommand = result.lessonEvidence?.command;
-      if (observeVerification) {
-        check.verificationRoot = verification?.rootCommand;
-        if (verification?.probe?.kind === 'command') check.probe = verification.probe;
-        check.blocked =
-          result.status === 'denied' ||
-          ['TOOL_UNAVAILABLE', 'TOOLS_DISABLED', 'SANDBOX_FAILED', 'SANDBOX_UNAVAILABLE'].includes(result.code ?? '');
-      }
       check.startedSeq = intent ?? seq;
       checks.push(check);
       if (result.sessionId && check.status === 'running') running.set(result.sessionId, {call, key, check});
@@ -359,14 +281,9 @@ export function deriveContinuationLedger(
     } else if (call.name === 'write_stdin') {
       const session = (call.input as {session_id?: string})?.session_id;
       const prior = session ? running.get(session) : undefined;
-      if (observeVerification && prior && !verification?.readOnlyPoll) prior.check.verificationRoot = undefined;
       if (prior && typeof result.exitCode === 'number') {
         const check = checkFromResult(call, result, seq, at, commandText(prior.call));
         check.learnedCommand = prior.check.learnedCommand;
-        if (observeVerification) {
-          check.verificationRoot = prior.check.verificationRoot;
-          if (verification?.probe?.kind === 'command') check.probe = verification.probe;
-        }
         check.startedSeq = prior.check.startedSeq;
         prior.check.resolved = true;
         prior.check.resolvedBy = check.id;

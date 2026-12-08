@@ -526,19 +526,19 @@ test('/agents lists types and children, shows a transcript and stops a running b
   expect(child!.status).toBe('running');
 
   await tui.executeSlashCommand('/agents');
-  await tui.waitFor('running · slow scan', 1500);
+  await tui.waitFor('slow scan', 1500);
   const frame = tui.frame();
   expect(frame).toContain('reader');
   expect(frame).toContain('explore');
-  expect(frame).toContain('Child runs');
+  expect(frame).toContain('CHILD RUNS');
   expect(frame).toContain(`explore · ${child!.id.slice(0, 8)}`);
 
   // Move the cursor to the child row and open its menu.
-  for (let i = 0; i < 12 && !/❯ +.*slow scan/.test(tui.frame()); i++) await tui.handleKey('Down');
-  expect(tui.frame()).toMatch(/❯ +.*slow scan/);
+  for (let i = 0; i < 12 && !/(?:❯|┃|>)\s+.*slow scan/.test(tui.frame()); i++) await tui.handleKey('Down');
+  expect(tui.frame()).toMatch(/(?:❯|┃|>)\s+.*slow scan/);
   await tui.handleKey('Enter');
   await tui.waitFor('Stop agent', 1500);
-  expect(tui.frame()).toMatch(/❯ +View transcript/);
+  expect(tui.frame()).toMatch(/(?:❯|┃|>)\s+View transcript/);
   expect(tui.frame()).toContain('running · bg');
   expect(tui.frame()).not.toContain('Stop agent (unavailable)');
   await tui.handleKey('Enter'); // View transcript
@@ -553,8 +553,7 @@ test('/agents lists types and children, shows a transcript and stops a running b
   expect(h.client.subagents()[0]!.status).toBe('running');
   await tui.handleKey('Down');
   await tui.handleKey('Down');
-  await tui.handleKey('Up'); // Stop agent
-  expect(tui.frame()).toMatch(/❯ +Stop agent/);
+  expect(tui.frame()).toMatch(/(?:❯|┃|>)\s+Stop agent/);
   await tui.handleKey('Enter');
   await until(() => h.client.subagents()[0]!.status === 'cancelled');
   // A user stop is reported to the model like any other result; the idle TUI turns it into the next parent turn.

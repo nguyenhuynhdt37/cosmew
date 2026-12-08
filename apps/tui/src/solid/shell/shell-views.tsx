@@ -7,7 +7,7 @@ import type {ClientStatus, CosmewClient} from '../contexts/client';
 import {useInputEnabled} from '../contexts/input-scope';
 import type {OverlayRouter} from '../contexts/overlay';
 import type {ThemeValue} from '../contexts/theme';
-import type {ComposerController, ComposerFooterAction} from '../features/composer';
+import type {ComposerController, ComposerFooterAction, UpdateBannerState} from '../features/composer';
 import {ComposerView} from '../features/composer';
 import {DiffSidePanel, type useDiff} from '../features/diff';
 import {NoticeLine, Notices, type useNotices} from '../features/notices';
@@ -18,6 +18,7 @@ import type {TranscriptItem} from '../../core/features/transcript/logic';
 import {describeActiveProgress} from '../../core/features/transcript/progress';
 import {TranscriptViewport} from '../features/transcript/viewport';
 import {Welcome, WelcomeHero} from '../features/welcome';
+import type {WelcomeUpdateHint} from '../../core/features/welcome/types';
 import {heroLayout} from '../../core/features/welcome/hero-logic';
 import type {SessionUsageDisplay} from '../../core/features/usage/logic';
 import {splitEditorCommand} from '../editor';
@@ -65,6 +66,7 @@ export interface ShellTranscriptPaneProps {
       }
     | undefined
   >;
+  updateAvailable?: Accessor<WelcomeUpdateHint | undefined>;
   canUseHero: () => boolean;
   animateMascot?: () => boolean;
   onActivityFocus: (id: string | undefined) => void;
@@ -94,7 +96,8 @@ export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
   const inputEnabled = useInputEnabled();
   const autocompleteRows = () =>
     props.composer.items.length > 0 ? 1 + Math.min(props.composer.items.length, props.terminal().rows < 16 ? 3 : 5) : 0;
-  const effectiveHeroRows = () => Math.max(1, props.heroRows() - autocompleteRows());
+  const toastRows = () => (props.toastInTranscript() && !props.composer.exitKey && props.composer.toast ? 1 : 0);
+  const effectiveHeroRows = () => Math.max(1, props.heroRows() - autocompleteRows() - toastRows());
   const animateMascot = () => props.animateMascot?.() ?? false;
   const inlineScrollback = () => Boolean(props.inlineScrollbackActive?.() && !props.detailed());
   const displayedItems = () => (inlineScrollback() && props.liveItems ? props.liveItems() : props.transcript.items);
@@ -251,6 +254,7 @@ export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
                       <Welcome
                         status={props.status()}
                         width={props.mainWidth}
+                        updateAvailable={props.updateAvailable?.()}
                         animate={animateMascot()}
                         onCommand={props.canUseHero() ? raw => props.onCommand(raw) : undefined}
                       />
@@ -263,6 +267,7 @@ export function ShellTranscriptPane(props: ShellTranscriptPaneProps) {
                       width={props.mainWidth}
                       availableRows={effectiveHeroRows()}
                       displayMode={props.displayMode?.()}
+                      updateAvailable={props.updateAvailable?.()}
                       animate={animateMascot()}
                       recentSessions={props.heroMetadata()?.recentSessions}
                       skillCount={props.heroMetadata()?.skillCount}
@@ -341,9 +346,9 @@ export interface ShellComposerPaneProps {
   toastInTranscript: () => boolean;
   transcriptHint?: string;
   warning?: string;
+  updateBanner?: UpdateBannerState | null;
   textSelection: Accessor<boolean>;
   selectionMessage: () => string;
-  verificationChip?: string;
   goalChip?: {label: string; active: boolean};
   activity: Accessor<ReturnType<typeof useTranscript>['items'][number] | undefined>;
   activityTick: Accessor<number>;
@@ -355,6 +360,8 @@ export interface ShellComposerPaneProps {
   onSandboxClick?: () => void;
   onSessionModeClick?: () => void;
   onWarningClick?: () => void;
+  onUpdateClick?: () => void;
+  onUpdateDismiss?: () => void;
 }
 
 export function ShellComposerPane(props: ShellComposerPaneProps) {
@@ -411,12 +418,14 @@ export function ShellComposerPane(props: ShellComposerPaneProps) {
           displayMode={props.displayMode?.()}
           transcriptHint={props.transcriptHint}
           warning={props.warning}
-          verificationChip={props.verificationChip}
+          updateBanner={props.updateBanner}
           goalChip={props.goalChip}
           onFooterAction={props.onFooterAction}
           onSandboxClick={props.onSandboxClick}
           onSessionModeClick={props.onSessionModeClick}
           onWarningClick={props.onWarningClick}
+          onUpdateClick={props.onUpdateClick}
+          onUpdateDismiss={props.onUpdateDismiss}
           activity={
             <Show when={props.activity()}>
               {item => (

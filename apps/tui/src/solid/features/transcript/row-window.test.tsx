@@ -1,6 +1,5 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
-import type {VerificationVerdict} from '@cosmew/contracts';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {useTranscript} from './use-transcript';
 import {createSignal} from 'solid-js';
@@ -174,20 +173,8 @@ test('packed Markdown preserves visible cells, styling and history through viewp
   }
 });
 
-test('a live verification status line appears once before and after the duration row mounts', async () => {
-  const warning = '\n\n⚠ Not verified: 1 unmet (0/1 criteria).';
-  const verdict: VerificationVerdict = {
-    turnId: 'packed-verification',
-    mode: 'strict',
-    status: 'unknown',
-    generation: 0,
-    required: 1,
-    passed: 0,
-    criteria: [],
-    evidence: [],
-    stopReason: 'round_limit',
-    budget: {limits: {}, used: {steps: 0, toolCalls: 0, tokens: 0, durationMs: 0, knownCostUSD: 0}, corrections: 0},
-  };
+test('a sourced live status line appears once before and after the duration row mounts', async () => {
+  const warning = '\n\n⚠ Lesson check: review updated guidance.';
   let transcript!: ReturnType<typeof useTranscript>;
   const view = await renderSolid(
     () => {
@@ -206,15 +193,14 @@ test('a live verification status line appears once before and after the duration
   );
   try {
     transcript.begin('Make a change');
-    transcript.applyEvent({type: 'started', requestId: verdict.turnId});
+    transcript.applyEvent({type: 'started', requestId: 'packed-sourced-delta'});
     transcript.applyEvent({type: 'textDelta', text: 'Changes made.'});
     transcript.flush();
     await view.flush();
-    transcript.applyEvent({type: 'verification.completed', verdict});
-    transcript.applyEvent({type: 'textDelta', source: 'host-verification', text: warning});
+    transcript.applyEvent({type: 'textDelta', source: 'lesson-verification', text: warning});
     transcript.flush();
     await view.flush();
-    expect(view.frame().match(/⚠ Not verified:/g)).toHaveLength(1);
+    expect(view.frame().match(/⚠ Lesson check:/g)).toHaveLength(1);
     transcript.applyEvent({
       type: 'completed',
       finishReason: 'stop',
@@ -222,7 +208,7 @@ test('a live verification status line appears once before and after the duration
     });
     transcript.finish();
     await view.flush();
-    expect(view.frame().match(/⚠ Not verified:/g)).toHaveLength(1);
+    expect(view.frame().match(/⚠ Lesson check:/g)).toHaveLength(1);
     expect(view.frame()).toMatch(/✻ \w+ for /);
     expect(transcript.snapshot().at(-1)?.content).toBe('Changes made.' + warning);
   } finally {

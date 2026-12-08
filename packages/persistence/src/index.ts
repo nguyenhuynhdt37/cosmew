@@ -68,6 +68,11 @@ function parseStoredSettings(row: {data: string} | null): Settings {
   } catch {
     throw invalidStoredSettings([]);
   }
+  // Strip removed sessionVerificationModes from historical SQLite settings rows (ADR 0186).
+  if (data && typeof data === 'object' && !Array.isArray(data) && 'sessionVerificationModes' in data) {
+    const {sessionVerificationModes: _legacy, ...rest} = data as Record<string, unknown>;
+    data = rest;
+  }
   const result = settingsSchema.safeParse(data);
   if (result.success) return result.data;
   // Zod reports unknown keys on the containing object. Include only the first key.

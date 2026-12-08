@@ -161,7 +161,7 @@ test('exec appends opt-in JSON timings after a fake-provider tool round and tear
   const provider = spyOn(globalThis, 'fetch').mockImplementation(fetchFixture);
   const stdout = spyOn(process.stdout, 'write').mockReturnValue(true);
   const stderr = spyOn(process.stderr, 'write').mockReturnValue(true);
-  const args = ['--cd', root, '--verify', 'off', 'Read in.txt'];
+  const args = ['--cd', root, 'Read in.txt'];
   const lines = () =>
     stdout.mock.calls.flatMap(([chunk]) =>
       String(chunk)
@@ -584,75 +584,6 @@ test('exec --json and redactJsonValue redact quotes, backslashes, and Bearer tok
   expect((parsed.billing as {message: string}).message).toContain('Bearer [REDACTED]"extra [REDACTED]');
 });
 
-test('headless verification emits a typed unknown verdict and Strict returns exit 3', async () => {
-  const x = await setup();
-  const lines: string[] = [];
-  const output = spyOn(process.stdout, 'write').mockImplementation(value => {
-    lines.push(String(value));
-    return true;
-  });
-  try {
-    expect(await runExec(x.app, {prompt: 'Make it better.', workspace: x.root, json: true, verify: 'strict'})).toBe(3);
-  } finally {
-    output.mockRestore();
-  }
-  const events = lines
-    .join('')
-    .trim()
-    .split('\n')
-    .map(line => JSON.parse(line));
-  expect(events.every(event => event.contractVersion === '1.98')).toBe(true);
-  expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
-    verdict: {mode: 'strict', status: 'unknown', required: 1, passed: 0},
-  });
-  expect(events.filter(event => event.type === 'textDelta').at(-1)).toMatchObject({source: 'host-verification'});
-  expect(events.at(-1).type).toBe('turn.completed');
-});
-
-test.each(['light', 'adaptive'] as const)('headless CLI rejects removed --verify %s mode with exit 64', async mode => {
-  const errors: string[] = [];
-  const stderr = spyOn(process.stderr, 'write').mockImplementation(value => {
-    errors.push(String(value));
-    return true;
-  });
-  try {
-    expect(await execCli(['--verify', mode, 'hi'])).toBe(64);
-    expect(errors.join('')).toContain("Verification modes 'light' and 'adaptive' have been removed");
-  } finally {
-    stderr.mockRestore();
-  }
-});
-
-test('headless Strict blocks unverified browser requirement with exit 3', async () => {
-  const x = await setup();
-  const lines: string[] = [];
-  const output = spyOn(process.stdout, 'write').mockImplementation(value => {
-    lines.push(String(value));
-    return true;
-  });
-  try {
-    expect(
-      await runExec(x.app, {
-        prompt: 'Web page `https://example.test/shop` shows `Cart`.',
-        workspace: x.root,
-        json: true,
-        verify: 'strict',
-      }),
-    ).toBe(3);
-  } finally {
-    output.mockRestore();
-  }
-  const events = lines
-    .join('')
-    .trim()
-    .split('\n')
-    .map(line => JSON.parse(line));
-  expect(events.find(event => event.type === 'verification' && event.phase === 'completed')).toMatchObject({
-    contractVersion: '1.98',
-    verdict: {mode: 'strict', status: 'blocked'},
-  });
-});
-
 test('concurrent runExec --account and --model stay session-scoped without mutating global defaults', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fyn-headless-concurrent-'));
   const seen: Array<{url: string; model: string}> = [];
@@ -770,4 +701,31 @@ test('concurrent runExec --account and --model stay session-scoped without mutat
   const after = app.settings.read();
   expect(after.activeAccountId).toBe(accA.id);
   expect(after.selection).toEqual({accountId: accA.id, modelId: 'model-a'});
+});
+
+test('execCli --json stays non-interactive and denies unapproved tools immediately even if stdin.isTTY is true', async () => {
+  const {root, fetchFixture, set} = await setup();
+  set({tool: 'web_fetch', toolInput: {url: 'https://example.com'}});
+  const previousHome = process.env.COSMEW_HOME;
+  process.env.COSMEW_HOME = join(root, 'state');
+  const provider = spyOn(globalThis, 'fetch').mockImplementation(fetchFixture);
+  const stdout = spyOn(process.stdout, 'write').mockReturnValue(true);
+  const stderr = spyOn(process.stderr, 'write').mockReturnValue(true);
+  const origStdinTty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  Object.defineProperty(process.stdin, 'isTTY', {value: true, configurable: true});
+  try {
+    const start = Date.now();
+    expect(await execCli(['--json', '--cd', root, 'Fetch example.com'])).toBe(0);
+    expect(Date.now() - start).toBeLessThan(10_000);
+    const stderrText = stderr.mock.calls.map(([chunk]) => String(chunk)).join('');
+    expect(stderrText).not.toContain('Allow once? [y/N]');
+  } finally {
+    if (origStdinTty) Object.defineProperty(process.stdin, 'isTTY', origStdinTty);
+    else delete (process.stdin as {isTTY?: boolean}).isTTY;
+    stderr.mockRestore();
+    stdout.mockRestore();
+    provider.mockRestore();
+    if (previousHome === undefined) delete process.env.COSMEW_HOME;
+    else process.env.COSMEW_HOME = previousHome;
+  }
 });

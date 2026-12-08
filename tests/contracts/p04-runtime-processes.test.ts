@@ -5,8 +5,7 @@ import {join} from 'node:path';
 import {JsonRpcConnection, LspManager, type ServerSpec} from '@cosmew/code-intel';
 import type {ServiceProcess} from '@cosmew/contracts';
 import {McpHub, type McpServerSpec} from '@cosmew/mcp';
-import * as childProcess from 'node:child_process';
-import {createWorkspaceFingerprint, WorkspaceRoot} from '@cosmew/workspace';
+import {WorkspaceRoot} from '@cosmew/workspace';
 
 const until = async (condition: () => boolean) => {
   for (let i = 0; i < 200; i++) {
@@ -205,45 +204,6 @@ test.skipIf(process.platform === 'win32')(
           process.kill(Number(readFileSync(childPid, 'utf8')), 'SIGKILL');
         } catch {}
       }
-      rmSync(root, {recursive: true, force: true});
-    }
-  },
-);
-
-test.skipIf(process.platform === 'win32')(
-  'concurrent same-tick fingerprints share Git while fresh boundaries still sample edits',
-  async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'p04-fingerprint-')));
-    const runGit = (...args: string[]) => {
-      const result = Bun.spawnSync(['/usr/bin/git', ...args], {cwd: root});
-      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-    };
-    try {
-      runGit('init', '-q');
-      writeFileSync(join(root, 'first.txt'), 'before');
-      const spawn = spyOn(childProcess, 'execFile');
-      try {
-        const port = createWorkspaceFingerprint(root);
-        const signal = new AbortController().signal;
-        const readOracle = async () => undefined;
-        spawn.mockClear();
-        const [a, b] = await Promise.all([port.capture([], readOracle, signal), port.capture([], readOracle, signal)]);
-        expect(a).toMatchObject({coverage: 'complete', digest: b.digest});
-        expect(spawn).toHaveBeenCalledTimes(3);
-
-        const abort = new AbortController();
-        const cancelled = port.capture([], readOracle, abort.signal);
-        const peer = port.capture([], readOracle, signal);
-        abort.abort();
-        expect((await cancelled).coverage).toBe('unavailable');
-        expect((await peer).coverage).toBe('complete');
-
-        writeFileSync(join(root, 'first.txt'), 'updated');
-        expect((await port.capture([], readOracle, signal)).digest).not.toBe(a.digest);
-      } finally {
-        spawn.mockRestore();
-      }
-    } finally {
       rmSync(root, {recursive: true, force: true});
     }
   },

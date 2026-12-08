@@ -3,7 +3,7 @@ import {basename} from 'node:path';
 import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import type {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {FutrynError, readOptimizationFlags, uiProbeTool, type Attachment} from '@cosmew/contracts';
+import {FutrynError, readOptimizationFlags, type Attachment} from '@cosmew/contracts';
 import {
   McpClient,
   abortable,
@@ -38,9 +38,7 @@ import {ProcessGroupStdioTransport, killMcpProcessGroups} from './stdio-process-
 import {MissingMcpValue} from './config-values';
 import {qualifiedMcpName, type McpServerSpec} from './config';
 
-export type McpToolCallResult =
-  | string
-  | {text: string; isError?: boolean; attachments?: Attachment[]; report?: {text: string; structuredContent: unknown}};
+export type McpToolCallResult = string | {text: string; isError?: boolean; attachments?: Attachment[]};
 
 /** What `cosmew mcp` and `/mcp` may show. No command, arguments, environment, URL or headers. */
 export interface McpServerStatus {
@@ -644,8 +642,7 @@ async function connectHttp(
       },
       tools,
       prompts,
-      call: async (tool, args, callSignal) =>
-        textOf(await client.call(tool, args, mergeSignal(callSignal)), spec.name, tool),
+      call: async (tool, args, callSignal) => textOf(await client.call(tool, args, mergeSignal(callSignal))),
       listResources: async callSignal =>
         (await client.listResources(mergeSignal(callSignal))).map(item => ({server: spec.name, ...item})),
       listResourceTemplates: async callSignal =>
@@ -826,7 +823,6 @@ async function connectStdio(
       call: (tool, args, callSignal) =>
         callRemote(
           client,
-          spec.name,
           tool,
           args,
           options.redact,
@@ -895,7 +891,6 @@ async function connectStdio(
 
 async function callRemote(
   client: Client,
-  server: string,
   name: string,
   args: Record<string, unknown>,
   redact: (text: string) => string,
@@ -904,7 +899,7 @@ async function callRemote(
 ): Promise<McpToolCallResult> {
   try {
     const result = await client.callTool({name, arguments: args}, toolResultSchema, {timeout, signal});
-    return textOf(normalizeResult(result, redact), server, name);
+    return textOf(normalizeResult(result, redact));
   } catch (error) {
     if (signal.aborted) throw new FutrynError('CANCELLED');
     if (error instanceof FutrynError) throw error;
@@ -977,19 +972,12 @@ function schemaOf(schema: Record<string, unknown> | undefined): Record<string, u
   }
 }
 
-function textOf(result: McpTextResult, server: string, tool: string): McpToolCallResult {
+function textOf(result: McpTextResult): McpToolCallResult {
   const structured = result.structuredContent ? '\n' + JSON.stringify(result.structuredContent) : '';
   const safe = clip(result.text + structured, MAX_MCP_OUTPUT_BYTES);
-  const report =
-    structured &&
-    Buffer.byteLength(structured) <= MAX_MCP_OUTPUT_BYTES &&
-    uiProbeTool(qualifiedMcpName(server, tool) ?? '')
-      ? {text: clip(result.text, MAX_MCP_OUTPUT_BYTES), structuredContent: result.structuredContent}
-      : undefined;
-  if (!result.isError && !result.attachments?.length && !report) return safe;
+  if (!result.isError && !result.attachments?.length) return safe;
   return {
     text: safe,
-    ...(report ? {report} : {}),
     ...(result.isError ? {isError: true} : {}),
     ...(result.attachments?.length ? {attachments: result.attachments} : {}),
   };

@@ -116,18 +116,13 @@ export type HeadlessEvent = {
     | '1.107'
     | '1.108'
     | '1.109'
+    | '1.110'
+    | '1.111'
     | typeof import('./models').CONTRACT_VERSION;
   seq: number;
 } & (
   | import('./models').ModelEvent
   | InteractionEvent
-  | {
-      type: 'verification';
-      phase: 'started' | 'updated' | 'completed' | 'restored';
-      freshness?: import('./verification').VerificationFreshness;
-      verdict: import('./verification').VerificationVerdict;
-      continuing?: true;
-    }
   | {type: 'turn.completed'}
   | {type: 'goal'; event: import('./goals').GoalEvent}
   | {type: 'turn.failed'; error: {code: ErrorCode; message: string}}

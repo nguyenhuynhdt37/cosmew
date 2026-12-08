@@ -420,57 +420,6 @@ test.each(['on', 'off'] as const)(
   },
 );
 
-test.each(['on', 'off'] as const)('authorization reporting blocks calls with optimization %s', async mode => {
-  process.env.COSMEW_OPT_MODE = mode;
-  const invoked: string[] = [];
-  const h = harness(
-    round =>
-      round === 0
-        ? toolRound(call('denied', 'verify_terminal', {cmd: 'bun menu.ts'}))
-        : [{type: 'toolCallComplete', call: call('refused')}, ...answer('This check was declined.')],
-    {verification: () => ({mode: 'strict'})},
-    {
-      descriptors: () => [read],
-      verificationProbes: () => [{...read, name: 'verify_terminal', capability: 'process.execute'}],
-      async invoke(tool) {
-        invoked.push(tool.id);
-        return {
-          callId: tool.id,
-          name: tool.name,
-          status: 'denied',
-          code: 'DENIED',
-          content: 'This check was declined.',
-          verification: {
-            probe: {
-              kind: 'terminal',
-              authorizationDenied: 'declined by you',
-              digest: 'a'.repeat(64),
-              excerpt: '',
-              target: {command: 'bun menu.ts', cwd: '.'},
-              observation: {screen: '', rows: 0, cols: 0, cursorRow: 0},
-              assertions: [],
-            },
-          },
-        };
-      },
-    },
-  );
-  const conversation = h.create();
-  await send(conversation, 'TUI `bun menu.ts` after pressing `x` shows `Selected`.');
-  expect(invoked).toEqual(['denied']);
-  const [first, report] = h.requests;
-  expect(h.requests).toHaveLength(2);
-  if (mode === 'on') {
-    expect(report?.tools).toEqual(first?.tools);
-    expect(report?.instructions).toBe(first?.instructions);
-    expect(report?.toolChoice).toBe('none');
-    expect(conversation.cacheTelemetry()[1]).toMatchObject({invalidationReason: 'stable_append', prefixChanged: false});
-  } else {
-    expect(report?.tools).toEqual([]);
-    expect(report?.toolChoice).toBeUndefined();
-  }
-});
-
 test('deferred MCP descriptions stay fixed and session activations append in selection order', async () => {
   const older = Array.from({length: 17}, (_, i) => `mcp__older__item_${i}`);
   let names = older;

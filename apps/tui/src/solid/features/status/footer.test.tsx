@@ -225,7 +225,7 @@ test('context warning requires current measured usage, ignores estimates/stale/i
     measuredCurrentHistory: true,
     lastMeasured: {
       source: 'provider' as const,
-      usedTokens: 7650,
+      usedTokens: 7200,
       limitTokens: 10000,
       measuredAt: '2026-11-19T00:00:00.000Z',
     },
@@ -236,7 +236,7 @@ test('context warning requires current measured usage, ignores estimates/stale/i
   expect(contextLeft({...context, autoCompact: fixture.client.context().autoCompact})).toBeNull();
   expect(contextLeft({...context, measuredCurrentHistory: false})).toBeNull();
   expect(contextLeft({...context, lastMeasured: {...context.lastMeasured, source: 'estimate'}})).toBeNull();
-  expect(contextLeft({...context, lastMeasured: {...context.lastMeasured, usedTokens: 6800}})).toBeNull();
+  expect(contextLeft({...context, lastMeasured: {...context.lastMeasured, usedTokens: 6400}})).toBeNull();
   expect(contextLeft({...context, lastMeasured: {...context.lastMeasured, usedTokens: 10000}})).toBe(0);
   expect(contextLeft({...context, lastMeasured: {...context.lastMeasured, limitTokens: null}})).toBeNull();
   expect(contextLeft({...context, lastMeasured: {...context.lastMeasured, usedTokens: NaN}})).toBeNull();
@@ -338,7 +338,6 @@ test('ComposerFooter chips, SandboxBanner and SessionModeBanner dispatch primary
     showHelp: true,
     shells: 2,
     transcriptHint: '↑/↓ focus',
-    verificationChip: '✓ verified',
     onAction: action => actions.push(action),
   });
 
@@ -366,7 +365,6 @@ test('ComposerFooter chips, SandboxBanner and SessionModeBanner dispatch primary
     await clickText(view, '? help');
     await clickText(view, '2 shells');
     await clickText(view, '↑/↓ focus');
-    await clickText(view, '✓ verified');
     await clickText(view, 'shift+tab to cycle');
     expect(actions).toEqual([
       'mode',
@@ -380,7 +378,6 @@ test('ComposerFooter chips, SandboxBanner and SessionModeBanner dispatch primary
       'help',
       'tasks',
       'transcript',
-      'verification',
       'cycleMode',
     ]);
 

@@ -83,7 +83,6 @@ test('targeted search and forced range reads preserve the policy evidence while 
     for (const wideFirst of [true, false]) {
       await fixture(task.files, async ({client, provider, workspace}) => {
         client.setPermissionMode('acceptEdits');
-        client.setVerificationMode('off', 'run');
         const ranges: string[] = [];
         provider.set({
           script: view => {

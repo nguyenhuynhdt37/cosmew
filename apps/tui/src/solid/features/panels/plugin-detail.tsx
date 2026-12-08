@@ -1,1207 +1,680 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, For, Show} from 'solid-js';
-import type {InstalledPluginView, PluginManagementAction, PluginManagementResult} from '@cosmew/contracts';
-import {useTerminalSize} from '../../contexts/terminal-size';
-import {useTheme} from '../../contexts/theme';
+import type {InstalledPluginView, PluginDoctorCheck, PluginDoctorReport} from '@cosmew/contracts';
 import {
-  Box,
-  BreadcrumbBar,
-  ClickableFooterBar,
-  InspectorActions,
-  MasterDetailPane,
-  SearchBox,
-  StudioEmptyState,
-  StudioMetaGrid,
-  StudioOverview,
-  StudioProblemCard,
-  StudioSection,
+  OpenDialogConfirm,
+  OpenDialogErrorDetails,
+  OpenDialogPrompt,
+  OpenDialogSelect,
   Text,
-  TextLine,
   safeText,
-  useDialogFullScreen,
-  useDialogRows,
   useUiTheme,
   wrapText,
-  type FilterableListWindow,
-  type FooterActionItem,
-  type InspectorActionItem,
-  type MasterDetailFocusController,
-  type StudioMetaRow,
-  type StudioOverviewSegment,
+  type OpenDialogErrorAction,
+  type OpenDialogErrorLine,
+  type OpenDialogSelectOption,
+  type OpenDialogStatusNotice,
+  type UiThemeToken,
 } from '../../ui';
-import {OptionList} from '../../ui/option-list';
-import {TextEntry} from '../../ui/picker-dialog';
 
-export type PluginFeedback = {text: string; tone: 'success' | 'error' | 'warning' | 'info'};
+export type PluginFeedback = OpenDialogStatusNotice;
 
-export function pluginStatusTone(plugin: InstalledPluginView): 'success' | 'warning' | 'foregroundMuted' {
-  if (!plugin.enabled) return 'foregroundMuted';
-  return plugin.trustState === 'trusted' || plugin.trustState === 'no-exec' ? 'success' : 'warning';
-}
-
-export type PluginRootRow =
-  | {kind: 'plugin'; plugin: InstalledPluginView}
-  | {
-      kind: 'action';
-      id: string;
-      label: string;
-      action: 'browse' | 'marketplaces' | 'add_official' | 'add_marketplace' | 'install' | 'update_all';
-    };
-
-export interface PluginActionItem {
-  id: string;
-  label: string;
-  run: () => void;
-}
-
-export function buildPluginRootItems(opts: {
-  plugins: readonly InstalledPluginView[];
-  supported: boolean;
-  width: number;
-  marketplaceCount: number;
-  totalCatalogPlugins: number;
-}): PluginRootRow[] {
-  const rows: PluginRootRow[] = opts.plugins.map(plugin => ({kind: 'plugin', plugin}));
-  if (!opts.supported) return rows;
-  const compact = opts.width < 52;
-  if (opts.marketplaceCount > 0) {
-    rows.push({
-      kind: 'action',
-      id: 'action:browse',
-      label: compact
-        ? `Browse catalogs (${opts.totalCatalogPlugins})…`
-        : `Browse marketplaces (${opts.totalCatalogPlugins} plugins)…`,
-      action: 'browse',
-    });
-    rows.push({
-      kind: 'action',
-      id: 'action:marketplaces',
-      label: compact ? `Marketplaces (${opts.marketplaceCount})…` : `Manage marketplaces (${opts.marketplaceCount})…`,
-      action: 'marketplaces',
-    });
-  } else {
-    rows.push({
-      kind: 'action',
-      id: 'action:add_official',
-      label: compact ? 'Add Claude marketplace…' : 'Add official Claude marketplace…',
-      action: 'add_official',
-    });
-    rows.push({
-      kind: 'action',
-      id: 'action:add_marketplace',
-      label: compact ? 'Add marketplace…' : 'Add marketplace (GitHub or path)…',
-      action: 'add_marketplace',
-    });
-  }
-  rows.push({
-    kind: 'action',
-    id: 'action:install',
-    label: compact ? 'Install plugin…' : 'Install plugin (GitHub, URL, or path)…',
-    action: 'install',
-  });
-  if (opts.plugins.length > 0) {
-    rows.push({
-      kind: 'action',
-      id: 'action:update_all',
-      label: 'Update all plugins',
-      action: 'update_all',
-    });
-  }
-  return rows;
-}
-
-export function buildPluginActions(
-  sel: InstalledPluginView,
-  callbacks: {
-    onCloseActions: () => void;
-    onDoneAction?: () => void;
-    onRunAction: (action: PluginManagementAction, after?: (res: PluginManagementResult) => void) => void;
-    onRequestUninstall: () => void;
-  },
-): PluginActionItem[] {
-  const finish = () => {
-    (callbacks.onDoneAction ?? callbacks.onCloseActions)();
-  };
-  const items: PluginActionItem[] = [];
-  if (sel.contentHash && (sel.trustState === 'untrusted' || sel.trustState === 'trust-changed')) {
-    items.push({
-      id: 'trust',
-      label: 'Trust plugin (SHA-256)',
-      run: () =>
-        callbacks.onRunAction({type: 'trust', id: sel.id, hash: sel.contentHash!}, res => {
-          if (res.ok) finish();
-        }),
-    });
-  }
-  items.push({
-    id: 'toggle',
-    label: sel.enabled ? 'Disable plugin' : 'Enable plugin',
-    run: () =>
-      callbacks.onRunAction({type: sel.enabled ? 'disable' : 'enable', id: sel.id}, res => {
-        if (res.ok) finish();
-      }),
-  });
-  if (sel.trustState === 'trusted') {
-    items.push({
-      id: 'revoke',
-      label: 'Revoke SHA-256 trust',
-      run: () =>
-        callbacks.onRunAction({type: 'revoke', id: sel.id}, res => {
-          if (res.ok) finish();
-        }),
-    });
-  }
-  items.push({
-    id: 'update',
-    label: 'Update plugin',
-    run: () =>
-      callbacks.onRunAction({type: 'update', id: sel.id}, res => {
-        if (res.ok) finish();
-      }),
-  });
-  items.push({
-    id: 'uninstall',
-    label: 'Uninstall plugin…',
-    run: callbacks.onRequestUninstall,
-  });
-  items.push({
-    id: 'back',
-    label: 'Back to plugins',
-    run: callbacks.onCloseActions,
-  });
-  return items;
-}
-
-export function formatPluginRowLabel(plugin: InstalledPluginView): string {
-  const glyph = !plugin.enabled ? '◯' : plugin.trustState === 'trusted' || plugin.trustState === 'no-exec' ? '●' : '⚠';
-  const stateText =
-    plugin.trustState === 'trust-changed'
-      ? 'Trust changed'
-      : plugin.trustState === 'untrusted'
-        ? 'Needs trust'
-        : plugin.enabled
-          ? 'Enabled'
-          : 'Disabled';
-  const counts = [
-    plugin.counts.skills ? `${plugin.counts.skills} skills` : '',
-    plugin.counts.commands ? `${plugin.counts.commands} cmds` : '',
-    plugin.counts.agents ? `${plugin.counts.agents} agents` : '',
-    plugin.counts.hooks ? `${plugin.counts.hooks} hooks` : '',
-    plugin.counts.mcpServers ? `${plugin.counts.mcpServers} mcp` : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
-  return safeText(`${glyph} ${plugin.id} v${plugin.version} · ${stateText}${counts ? ` (${counts})` : ''}`);
-}
-
-function describePluginAction(action: Extract<PluginRootRow, {kind: 'action'}>['action']): {
-  title: string;
-  body: string;
-} {
-  switch (action) {
-    case 'browse':
-      return {
-        title: 'Browse marketplaces',
-        body: 'Search curated plugin packs across your configured marketplaces and install with a single click.',
-      };
-    case 'marketplaces':
-      return {
-        title: 'Manage marketplaces',
-        body: 'View registered marketplaces, refresh plugin indexes, add new sources, or remove unused catalogs.',
-      };
-    case 'add_official':
-      return {
-        title: 'Add official Claude marketplace',
-        body: 'Register the official anthropics/claude-plugins-official catalog to discover verified plugins.',
-      };
-    case 'add_marketplace':
-      return {
-        title: 'Add custom marketplace',
-        body: 'Connect any plugin marketplace via GitHub repository (owner/repo), HTTPS Git URL, or local directory.',
-      };
-    case 'install':
-      return {
-        title: 'Install a plugin',
-        body: 'Install directly from GitHub, name@marketplace, Git URL, or local directory path.',
-      };
-    case 'update_all':
-      return {
-        title: 'Update all plugins',
-        body: 'Fetch the latest version of every installed plugin. Modified executables will require SHA-256 review.',
-      };
-  }
-}
-
-function formatPluginSource(plugin: InstalledPluginView): string {
+export function formatPluginSource(plugin: InstalledPluginView): string {
   const src = plugin.source;
   if (!src) return 'local';
   if (src.kind === 'marketplace') return `${safeText(src.pluginName)}@${safeText(src.marketplace)}`;
-  if (src.kind === 'git') return 'git';
-  return 'local';
+  if (src.kind === 'npm') return `npm:${safeText(src.packageName)}@${safeText(src.version)}`;
+  if (src.kind === 'git') return src.url ? safeText(src.url) : 'git';
+  return src.path ? safeText(src.path) : 'local';
 }
 
-function formatPluginIncludes(plugin: InstalledPluginView): string {
+export function formatPluginAssets(plugin: InstalledPluginView): string {
   const c = plugin.counts;
   return [
-    c.skills ? `${c.skills} skill${c.skills === 1 ? '' : 's'}` : '',
-    c.commands ? `${c.commands} cmd${c.commands === 1 ? '' : 's'}` : '',
-    c.agents ? `${c.agents} agent${c.agents === 1 ? '' : 's'}` : '',
-    c.hooks ? `${c.hooks} hook${c.hooks === 1 ? '' : 's'}` : '',
-    c.mcpServers ? `${c.mcpServers} mcp` : '',
+    c.mcpServers ? `${c.mcpServers} MCP` : '',
+    c.hooks ? `${c.hooks} ${c.hooks === 1 ? 'hook' : 'hooks'}` : '',
+    c.skills ? `${c.skills} ${c.skills === 1 ? 'skill' : 'skills'}` : '',
+    c.commands ? `${c.commands} ${c.commands === 1 ? 'cmd' : 'cmds'}` : '',
+    c.agents ? `${c.agents} ${c.agents === 1 ? 'agent' : 'agents'}` : '',
+    c.lspServers ? `${c.lspServers} LSP` : '',
   ]
     .filter(Boolean)
     .join(', ');
 }
 
-function describePluginProblem(plugin: InstalledPluginView):
-  | {
-      title: string;
-      explanation: string;
-      tone: 'warning' | 'error';
-      canQuickTrust: boolean;
-    }
-  | undefined {
-  if (plugin.trustState === 'untrusted') {
-    return {
-      title: 'SHA-256 approval needed',
-      explanation:
-        plugin.diagnostics[0] ??
-        'Review the SHA-256 hash and pending grants below before allowing hooks or MCP servers to run.',
-      tone: 'warning',
-      canQuickTrust: Boolean(plugin.contentHash),
-    };
-  }
+export function pluginNeedsTrust(plugin: InstalledPluginView): boolean {
+  return plugin.trustState === 'untrusted' || plugin.trustState === 'trust-changed';
+}
+
+export function pluginRowStatus(plugin: InstalledPluginView): {
+  footer: string;
+  footerTone: UiThemeToken;
+  current: boolean;
+} {
   if (plugin.trustState === 'trust-changed') {
-    return {
-      title: 'Plugin files changed on disk',
-      explanation:
-        plugin.diagnostics[0] ??
-        'This plugin changed after its last SHA-256 approval. Review grants and re-approve before scripts run.',
-      tone: 'warning',
-      canQuickTrust: Boolean(plugin.contentHash),
-    };
+    return {footer: 'Trust changed ⚠', footerTone: 'warning', current: false};
+  }
+  if (plugin.trustState === 'untrusted') {
+    return {footer: 'Trust required ⚠', footerTone: 'warning', current: false};
   }
   if (plugin.diagnostics.length > 0) {
-    return {
-      title: 'Plugin diagnostic',
-      explanation: plugin.diagnostics[0]!,
-      tone: 'error',
-      canQuickTrust: false,
-    };
+    return {footer: 'Error !', footerTone: 'error', current: false};
   }
-  return undefined;
+  if (!plugin.enabled) {
+    return {footer: 'Disabled ○', footerTone: 'dim', current: false};
+  }
+  return {footer: 'Enabled ✓', footerTone: 'success', current: true};
 }
 
-function formatPluginTrustLabel(trustState: InstalledPluginView['trustState']): string {
-  switch (trustState) {
-    case 'trusted':
-      return 'Trusted (SHA-256 verified)';
-    case 'no-exec':
-      return 'No executable hooks/MCP';
-    case 'trust-changed':
-      return 'Changed on disk — review SHA-256 trust';
-    default:
-      return 'Needs SHA-256 approval before scripts run';
+export function buildInstalledDetailLines(plugin: InstalledPluginView): readonly string[] {
+  const lines: string[] = [];
+  if (plugin.description) {
+    lines.push(safeText(plugin.description));
   }
-}
-
-function maxVisiblePluginGrants(availableRows: number, hasProblem: boolean): number {
-  if (availableRows >= 38) return hasProblem ? 8 : 10;
-  if (availableRows >= 32) return hasProblem ? 6 : 8;
-  if (availableRows >= 26) return 4;
-  return 2;
-}
-
-function computeVisiblePluginGrants(opts: {
-  availableRows: number;
-  metaRowCount: number;
-  descriptionLines: number;
-  hasProblem: boolean;
-  hasExtraDiag: boolean;
-  actionCount: number;
-  totalGrants: number;
-}): number {
-  if (opts.totalGrants <= 0) return 0;
-  if (opts.availableRows < 26) return Math.min(opts.totalGrants, 2);
-  const inspectorInnerRows = Math.max(10, opts.availableRows - 9);
-  const fixedRows =
-    2 +
-    (3 + opts.metaRowCount) +
-    (opts.descriptionLines > 0 ? 1 + opts.descriptionLines : 0) +
-    (opts.hasProblem ? 4 : 0) +
-    (opts.hasExtraDiag ? 1 : 0) +
-    (opts.actionCount > 0 ? 2 + opts.actionCount : 0) +
-    2;
-  const room = Math.max(2, inspectorInnerRows - fixedRows);
-  const cap = opts.availableRows >= 36 ? 10 : opts.availableRows >= 30 ? 8 : 4;
-  const maxShow = Math.min(cap, room);
-  if (opts.totalGrants <= maxShow) return opts.totalGrants;
-  return Math.max(2, Math.min(cap, room - 1));
-}
-
-function buildPluginMetaRows(
-  sel: InstalledPluginView,
-  opts: {includeStatus: boolean; includeTrustedHash: boolean},
-): StudioMetaRow[] {
-  const rows: StudioMetaRow[] = [];
-  if (opts.includeStatus) {
-    rows.push({
-      label: 'Status',
-      value: `${sel.enabled ? 'Enabled' : 'Disabled'} · ${formatPluginTrustLabel(sel.trustState)}`,
-      tone: pluginStatusTone(sel),
-    });
+  const sha = plugin.contentHash ? plugin.contentHash.slice(0, 16) : 'invalid';
+  const metaParts = [`v${safeText(plugin.version)}`, `SHA-256 ${sha}`, formatPluginSource(plugin)];
+  if (plugin.grants.length > 0) {
+    metaParts.push(`${plugin.grants.length} ${plugin.grants.length === 1 ? 'grant' : 'grants'}`);
   }
-  rows.push({
-    label: 'Source',
-    value: `${formatPluginSource(sel)}${sel.format ? ` · ${sel.format}` : ''}`,
-  });
-  if (opts.includeTrustedHash && sel.trustedHash && sel.trustedHash !== sel.contentHash) {
-    rows.push({
-      label: 'Trusted hash',
-      value: sel.trustedHash.slice(0, 16),
-      tone: 'warning',
-    });
-  }
-  const includes = formatPluginIncludes(sel);
-  if (includes) {
-    rows.push({label: 'Provides', value: includes});
-  }
-  if (sel.author) {
-    rows.push({label: 'Author', value: sel.author});
-  }
-  return rows;
-}
-
-const INSTALL_SOURCE_ROWS: readonly StudioMetaRow[] = [
-  {label: 'Marketplace', value: 'name@marketplace'},
-  {label: 'GitHub', value: 'owner/repo'},
-  {label: 'Git URL', value: 'https://host/org/repo.git'},
-  {label: 'Local path', value: '/local/path or ~/my-pack'},
-];
-
-export function buildPluginsMainFooterItems(opts: {
-  width: number;
-  detailFocused: boolean;
-  onFocusMaster?: () => void;
-  onOpenCatalog?: () => void;
-  onOpenInstall?: () => void;
-  onReload?: () => void;
-  onClose?: () => void;
-}): readonly FooterActionItem[] {
-  if (opts.detailFocused) {
-    return [
-      {id: 'move', keys: '↑/↓', label: 'action'},
-      {id: 'run', keys: 'Enter', label: 'run'},
-      {id: 'back', keys: '←/Esc', label: 'back to plugins', onTrigger: opts.onFocusMaster},
-    ];
-  }
-  const narrow = opts.width < 52;
-  const items: FooterActionItem[] = [];
-  if (opts.width >= 72) {
-    items.push({id: 'select', keys: 'Enter', label: 'select'});
-  }
-  items.push({
-    id: 'catalog',
-    label: narrow ? 'Catalog(2)' : 'Catalog (2)',
-    onTrigger: opts.onOpenCatalog,
-  });
-  items.push({
-    id: 'install',
-    label: narrow ? 'Install(3)' : 'Install (3)',
-    onTrigger: opts.onOpenInstall,
-  });
-  if (!narrow) {
-    items.push({
-      id: 'reload',
-      label: 'Reload (r)',
-      onTrigger: opts.onReload,
-    });
-  }
-  items.push({
-    id: 'close',
-    keys: 'Esc',
-    label: 'close',
-    onTrigger: opts.onClose,
-  });
-  return items;
-}
-
-export function PluginsMainView(props: {
-  embedded?: boolean;
-  showFooter?: boolean;
-  width: number;
-  availableRows: number;
-  supported: boolean;
-  untrustedCount: number;
-  pluginCount: number;
-  marketplaceCount: number;
-  overviewSegments?: readonly StudioOverviewSegment[];
-  feedback: PluginFeedback | null;
-  filtering: boolean;
-  query: string;
-  filteredCount: number;
-  windowed: FilterableListWindow<PluginRootRow>;
-  cursor: number;
-  selected: InstalledPluginView | undefined;
-  highlightedRow: PluginRootRow | undefined;
-  focus?: MasterDetailFocusController;
-  inspectorActions?: readonly InspectorActionItem[];
-  busy: boolean;
-  cancelling?: boolean;
-  onMove: (delta: number) => void;
-  onCursorChange: (index: number) => void;
-  onQuickTrust?: (plugin: InstalledPluginView) => void;
-  onOpenCatalog?: () => void;
-  onOpenInstall?: () => void;
-  onReload?: () => void;
-  onClose?: () => void;
-}) {
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const muted = () => theme.color('foregroundMuted');
-  const warn = () => theme.color('warning');
-  const detailFocused = () => Boolean(props.focus?.detailFocused());
-
-  const optionItems = createMemo(() =>
-    props.windowed.items.map(row =>
-      row.kind === 'action'
-        ? {id: row.id, label: row.label, numbered: false}
-        : {
-            id: row.plugin.id,
-            label: formatPluginRowLabel(row.plugin),
-            content: () => {
-              const plugin = row.plugin;
-              const tone = pluginStatusTone(plugin);
-              const glyph = !plugin.enabled
-                ? '◯'
-                : plugin.trustState === 'trusted' || plugin.trustState === 'no-exec'
-                  ? '●'
-                  : '⚠';
-              const stateText =
-                plugin.trustState === 'trust-changed'
-                  ? 'Trust changed'
-                  : plugin.trustState === 'untrusted'
-                    ? 'Needs trust'
-                    : plugin.enabled
-                      ? 'Enabled'
-                      : 'Disabled';
-              const counts = [
-                plugin.counts.skills ? `${plugin.counts.skills} skills` : '',
-                plugin.counts.commands ? `${plugin.counts.commands} cmds` : '',
-                plugin.counts.agents ? `${plugin.counts.agents} agents` : '',
-                plugin.counts.hooks ? `${plugin.counts.hooks} hooks` : '',
-                plugin.counts.mcpServers ? `${plugin.counts.mcpServers} mcp` : '',
-              ]
-                .filter(Boolean)
-                .join(', ');
-              return (
-                <Text wrap="wrap">
-                  <Text color={theme.color(tone)}>{glyph}</Text>
-                  {safeText(` ${plugin.id} v${plugin.version} · `)}
-                  <Text color={theme.color(tone)}>{stateText}</Text>
-                  {counts ? safeText(` (${counts})`) : ''}
-                </Text>
-              );
-            },
-            numbered: false,
-          },
-    ),
-  );
-
-  const emptyOverviewSegments = createMemo<readonly StudioOverviewSegment[]>(() =>
-    props.marketplaceCount > 0
-      ? [
-          {
-            label: `${props.marketplaceCount} marketplace${props.marketplaceCount === 1 ? '' : 's'}`,
-            tone: 'foregroundMuted',
-          },
-        ]
-      : [],
-  );
-
-  const footerItems = createMemo<readonly FooterActionItem[]>(() =>
-    buildPluginsMainFooterItems({
-      width: props.width,
-      detailFocused: detailFocused(),
-      onFocusMaster: () => props.focus?.focusMaster(),
-      onOpenCatalog: props.onOpenCatalog,
-      onOpenInstall: props.onOpenInstall,
-      onReload: props.onReload,
-      onClose: props.onClose,
-    }),
-  );
-
-  const selectedMetaRows = createMemo<readonly StudioMetaRow[]>(() => {
-    const sel = props.selected;
-    if (!sel) return [];
-    return buildPluginMetaRows(sel, {includeStatus: true, includeTrustedHash: true});
-  });
-
-  const renderInspector = (detailWidth: number) => {
-    const sel = props.selected;
-    if (sel) {
-      const innerWidth = Math.max(16, detailWidth - 1);
-      const problem = describePluginProblem(sel);
-      const extraDiagnostics = problem ? sel.diagnostics.slice(1) : sel.diagnostics;
-      const descriptionLines = sel.description ? wrapText(safeText(sel.description), Math.max(16, innerWidth - 1)) : [];
-      const grantLimit = computeVisiblePluginGrants({
-        availableRows: props.availableRows,
-        metaRowCount: selectedMetaRows().length,
-        descriptionLines: descriptionLines.length,
-        hasProblem: Boolean(problem),
-        hasExtraDiag: extraDiagnostics.length > 0,
-        actionCount: props.inspectorActions?.length ?? 0,
-        totalGrants: sel.grants.length,
-      });
-      return (
-        <Box flexDirection="column" width={innerWidth} minWidth={0}>
-          <Text bold color={ui.color('rule')} wrap="truncate-end">
-            {`${safeText(sel.id)} v${safeText(sel.version)}`}
-          </Text>
-          <TextLine color={muted()}>
-            {`SHA-256: ${sel.contentHash ? sel.contentHash.slice(0, 12) : 'invalid'} · ${sel.trustState}`}
-          </TextLine>
-          <StudioSection title="Details" divider width={innerWidth} marginTop={1}>
-            <StudioMetaGrid width={innerWidth} rows={selectedMetaRows()} />
-          </StudioSection>
-          <Show when={descriptionLines.length > 0}>
-            <Box marginTop={1} flexDirection="column" minWidth={0}>
-              <For each={descriptionLines}>{line => <TextLine>{line}</TextLine>}</For>
-            </Box>
-          </Show>
-          <Show when={problem}>
-            {card => (
-              <Box marginTop={1} flexDirection="column" minWidth={0}>
-                <StudioProblemCard
-                  title={card().title}
-                  explanation={card().explanation}
-                  tone={card().tone}
-                  quickFixKey={card().canQuickTrust ? 't' : undefined}
-                  quickFixLabel={card().canQuickTrust ? 'Trust plugin' : undefined}
-                  onQuickFix={card().canQuickTrust && props.onQuickTrust ? () => props.onQuickTrust?.(sel) : undefined}
-                  isActive={!props.busy}
-                  width={Math.max(16, innerWidth - 1)}
-                />
-              </Box>
-            )}
-          </Show>
-          <Show when={extraDiagnostics.length > 0}>
-            <TextLine color={warn()}>{safeText(extraDiagnostics[0]!)}</TextLine>
-          </Show>
-          <Show when={sel.grants.length > 0}>
-            <StudioSection
-              title={
-                sel.trustState === 'trusted'
-                  ? `Approved execution grants (${sel.grants.length})`
-                  : `Pending execution grants (${sel.grants.length})`
-              }
-              tone={sel.trustState === 'trusted' ? 'foregroundMuted' : 'warning'}
-              width={innerWidth}
-              marginTop={1}
-            >
-              <For each={sel.grants.slice(0, grantLimit)}>
-                {grant => (
-                  <TextLine color={muted()} width={innerWidth} wrap="truncate">
-                    {`  [${grant.kind}] ${safeText(grant.summary)}`}
-                  </TextLine>
-                )}
-              </For>
-              <Show when={sel.grants.length > grantLimit}>
-                <TextLine color={muted()}>{`  … +${sel.grants.length - grantLimit} more`}</TextLine>
-              </Show>
-            </StudioSection>
-          </Show>
-          <Show when={props.focus && props.inspectorActions}>
-            <InspectorActions
-              actions={props.inspectorActions!}
-              focused={detailFocused()}
-              cursor={props.focus!.actionCursor()}
-              onInvoke={idx => props.focus!.invokeAction(idx)}
-            />
-          </Show>
-        </Box>
-      );
-    }
-    const row = props.highlightedRow;
-    if (row?.kind === 'action') {
-      const info = describePluginAction(row.action);
-      return (
-        <Box flexDirection="column" width={detailWidth} minWidth={0}>
-          <Text bold color={ui.color('rule')} wrap="truncate-end">
-            {info.title}
-          </Text>
-          <Box marginTop={1} flexDirection="column" minWidth={0}>
-            <For each={wrapText(info.body, Math.max(16, detailWidth - 2))}>
-              {line => <TextLine color={muted()}>{line}</TextLine>}
-            </For>
-          </Box>
-          <Show when={props.focus && props.inspectorActions}>
-            <InspectorActions
-              actions={props.inspectorActions!}
-              focused={detailFocused()}
-              cursor={props.focus!.actionCursor()}
-              onInvoke={idx => props.focus!.invokeAction(idx)}
-            />
-          </Show>
-        </Box>
-      );
-    }
-    return (
-      <TextLine color={muted()}>
-        Select a plugin or marketplace action to view details and run quick operations.
-      </TextLine>
+  if ((plugin.rollbackCount ?? 0) > 0) {
+    metaParts.push(
+      plugin.previousVersion
+        ? `${plugin.rollbackCount} rollback (prev v${safeText(plugin.previousVersion)})`
+        : `${plugin.rollbackCount} rollback`,
     );
-  };
+  }
+  lines.push(metaParts.join(' · '));
 
-  return (
-    <>
-      <Show when={!props.embedded && props.showFooter !== false && !props.supported}>
-        <Text bold color={ui.color('rule')}>
-          Plugins
-        </Text>
-      </Show>
-      <Show when={props.supported} fallback={<TextLine>Not implemented</TextLine>}>
-        <Show
-          when={props.pluginCount > 0}
-          fallback={
-            <>
-              <StudioOverview total="No plugins installed" segments={emptyOverviewSegments()} width={props.width} />
-              <StudioEmptyState
-                intro="Extend Cosmew with curated skills, slash commands, hooks, and MCP packs."
-                width={props.width}
-              />
-            </>
-          }
-        >
-          <StudioOverview
-            total={`${props.pluginCount} installed ${props.pluginCount === 1 ? 'plugin' : 'plugins'}`}
-            segments={props.overviewSegments}
-            width={props.width}
-          />
-        </Show>
-      </Show>
-      <Show when={props.feedback}>
-        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
-      </Show>
-      <Show when={props.filtering || props.query}>
-        <SearchBox
-          value={props.query}
-          placeholder="Filter plugins…"
-          width={props.width - 4}
-          focused={props.filtering}
-        />
-      </Show>
-      <Show when={props.query && props.filteredCount === 0}>
-        <TextLine color={warn()}>No matching plugins. Press Esc to clear filter.</TextLine>
-      </Show>
-      <MasterDetailPane
-        width={Math.max(20, props.width - 4)}
-        rows={props.availableRows}
-        minSplitWidth={92}
-        masterRatio={0.54}
-        masterMin={50}
-        masterMax={62}
-        focus={props.focus}
-        actions={props.inspectorActions}
-        master={masterWidth => (
-          <Show when={props.windowed.items.length > 0}>
-            <Box
-              flexDirection="column"
-              onMouseScroll={event => {
-                if (props.filteredCount > 0 && event.scroll) {
-                  props.onMove(event.scroll.direction === 'up' ? -1 : 1);
-                }
-              }}
-            >
-              <OptionList
-                width={masterWidth}
-                isActive={!props.busy && !detailFocused()}
-                cursor={props.cursor - props.windowed.start}
-                onCursorChange={index => props.onCursorChange(props.windowed.start + index)}
-                items={optionItems()}
-              />
-            </Box>
-          </Show>
-        )}
-        detail={renderInspector}
-        compactDetail={() => (
-          <>
-            <Show when={props.selected}>
-              {sel => {
-                const srcLabel = () => {
-                  const src = sel().source;
-                  return src?.kind === 'marketplace'
-                    ? ` · @${safeText(src.marketplace)}`
-                    : src?.kind === 'git'
-                      ? ' · git'
-                      : '';
-                };
-                const problem = () => describePluginProblem(sel());
-                return (
-                  <>
-                    <TextLine color={muted()}>
-                      {`SHA-256: ${sel().contentHash ? sel().contentHash.slice(0, 12) : 'invalid'} · ${sel().trustState}${srcLabel()}${sel().grants.length ? ` · ${sel().grants.length} grant(s)` : ''}`}
-                    </TextLine>
-                    <Show when={props.availableRows >= 16 ? problem() : undefined}>
-                      {card => (
-                        <StudioProblemCard
-                          title={card().title}
-                          explanation={props.availableRows >= 20 ? card().explanation : undefined}
-                          tone={card().tone}
-                          quickFixKey={card().canQuickTrust ? 't' : undefined}
-                          quickFixLabel={card().canQuickTrust ? 'Trust plugin' : undefined}
-                          onQuickFix={
-                            card().canQuickTrust && props.onQuickTrust ? () => props.onQuickTrust?.(sel()) : undefined
-                          }
-                          isActive={!props.busy}
-                          width={Math.max(16, props.width - 4)}
-                        />
-                      )}
-                    </Show>
-                  </>
-                );
-              }}
-            </Show>
-            <Show
-              when={
-                props.availableRows >= 18 && props.selected && props.selected.grants.length > 0
-                  ? props.selected
-                  : undefined
-              }
-            >
-              {sel => (
-                <Box flexDirection="column">
-                  <TextLine color={sel().trustState === 'trusted' ? muted() : warn()}>
-                    {sel().trustState === 'trusted'
-                      ? 'Approved execution grants:'
-                      : 'Pending execution grants (press t to trust):'}
-                  </TextLine>
-                  <For each={sel().grants.slice(0, 3)}>
-                    {grant => <TextLine color={muted()}>{`  [${grant.kind}] ${safeText(grant.summary)}`}</TextLine>}
-                  </For>
-                </Box>
-              )}
-            </Show>
-          </>
-        )}
-      />
-      <Show when={props.showFooter !== false}>
-        <Show
-          when={props.supported && !props.busy && !props.filtering}
-          fallback={
-            <TextLine color={muted()}>
-              {props.busy
-                ? props.cancelling
-                  ? 'Cancelling…'
-                  : 'Working on plugins… · Esc cancel'
-                : props.filtering
-                  ? 'Type to filter · Enter finish · Esc clear'
-                  : props.width < 64
-                    ? 'Esc close'
-                    : '↑/↓ navigate · Esc close'}
-            </TextLine>
-          }
-        >
-          <ClickableFooterBar isActive={!props.busy} items={footerItems()} />
-        </Show>
-      </Show>
-    </>
-  );
+  if (plugin.diagnostics.length > 0) {
+    lines.push(`⚠ ${safeText(plugin.diagnostics[0]!)}`);
+  } else if (pluginNeedsTrust(plugin)) {
+    const grantSummary = plugin.grants
+      .slice(0, 2)
+      .map(g => `[${g.kind}] ${safeText(g.summary)}`)
+      .join(' · ');
+    lines.push(
+      grantSummary
+        ? `Paused pending SHA-256 approval: ${grantSummary}`
+        : 'Paused until you review grants and approve SHA-256 trust (Space or Enter).',
+    );
+  } else if (plugin.mcpServerNames && plugin.mcpServerNames.length > 0) {
+    lines.push(`MCP servers: ${plugin.mcpServerNames.map(safeText).join(', ')} · Press Enter to configure`);
+  }
+  return lines;
 }
 
-function PluginDetailCard(props: {
+export function buildInstalledPluginOptions(plugins: readonly InstalledPluginView[]): {
+  options: OpenDialogSelectOption<string>[];
+  byId: Map<string, InstalledPluginView>;
+} {
+  const byId = new Map<string, InstalledPluginView>();
+  const options: OpenDialogSelectOption<string>[] = [];
+
+  for (const plugin of plugins) {
+    byId.set(plugin.id, plugin);
+    const status = pluginRowStatus(plugin);
+    const assets = formatPluginAssets(plugin);
+    const description = assets ? `v${safeText(plugin.version)} · ${assets}` : `v${safeText(plugin.version)}`;
+    const searchText = [
+      plugin.id,
+      plugin.name,
+      plugin.description,
+      plugin.trustState,
+      plugin.enabled ? 'enabled' : 'disabled',
+      formatPluginSource(plugin),
+      ...(plugin.mcpServerNames ?? []),
+      ...(plugin.lspServers ?? []),
+      ...(plugin.tags ?? []),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    options.push({
+      id: `installed:${plugin.id}`,
+      value: plugin.id,
+      title: plugin.id,
+      description,
+      footer: status.footer,
+      footerTone: status.footerTone,
+      current: status.current,
+      searchText,
+      detail: buildInstalledDetailLines(plugin),
+    });
+  }
+
+  return {options, byId};
+}
+
+export function formatDoctorQuickFixLabel(check: PluginDoctorCheck, plugin: InstalledPluginView): string | undefined {
+  const server = check.targetServer ?? plugin.mcpServerNames?.[0];
+  switch (check.quickFix) {
+    case 'trust':
+      return 'Approve SHA-256 trust';
+    case 'mcp-env':
+      return server ? `Configure MCP (${server})` : 'Configure MCP env';
+    case 'mcp-auth':
+      return server ? `Sign in MCP (${server})` : 'Sign in MCP';
+    case 'enable':
+      return 'Enable plugin';
+    case 'reinstall':
+      return 'Update / Reinstall';
+    default:
+      return undefined;
+  }
+}
+
+export function doctorStatusGlyph(status: PluginDoctorCheck['status']): string {
+  if (status === 'ok') return '✓';
+  if (status === 'warn') return '⚠';
+  return '✖';
+}
+
+export function doctorStatusTone(status: PluginDoctorCheck['status']): UiThemeToken {
+  if (status === 'ok') return 'success';
+  if (status === 'warn') return 'warning';
+  return 'error';
+}
+
+export type PluginActionKind =
+  'approve-trust' | 'configure-mcp' | 'doctor' | 'update' | 'rollback' | 'toggle-enable' | 'revoke-trust' | 'uninstall';
+
+export function PluginActionsDialog(props: {
   plugin: InstalledPluginView;
-  width: number;
-  availableRows?: number;
-  showAllGrants?: boolean;
-  warningNote?: string;
-}) {
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const muted = () => theme.color('foregroundMuted');
-  const warn = () => theme.color('warning');
-  const sel = () => props.plugin;
-  const innerWidth = () => Math.max(16, props.width - 1);
-  const wrapWidth = () => Math.max(16, innerWidth() - 1);
-
-  const metaRows = createMemo<readonly StudioMetaRow[]>(() =>
-    buildPluginMetaRows(sel(), {includeStatus: false, includeTrustedHash: false}),
-  );
-
-  const grantLimit = () =>
-    props.showAllGrants ? sel().grants.length : maxVisiblePluginGrants(props.availableRows ?? 24, false);
-  const grantsToShow = () => sel().grants.slice(0, grantLimit());
-
-  return (
-    <Box flexDirection="column" width={innerWidth()} minWidth={0}>
-      <Text bold color={ui.color('rule')} wrap="truncate-end">
-        {`${safeText(sel().id)} v${safeText(sel().version)}`}
-      </Text>
-      <TextLine color={theme.color(pluginStatusTone(sel()))}>
-        {`${sel().enabled ? 'Enabled' : 'Disabled'} · ${formatPluginTrustLabel(sel().trustState)}`}
-      </TextLine>
-      <TextLine color={muted()}>
-        {`SHA-256: ${sel().contentHash ? sel().contentHash!.slice(0, 12) : 'invalid'} · ${sel().trustState}`}
-      </TextLine>
-      <Show when={sel().trustedHash && sel().trustedHash !== sel().contentHash ? sel().trustedHash : undefined}>
-        {trusted => <TextLine color={warn()}>{`Trusted hash: ${trusted().slice(0, 16)}`}</TextLine>}
-      </Show>
-      <StudioSection title="Details" divider width={innerWidth()} marginTop={1}>
-        <StudioMetaGrid width={innerWidth()} rows={metaRows()} />
-      </StudioSection>
-      <Show when={sel().description}>
-        <Box marginTop={1} flexDirection="column" minWidth={0}>
-          <For each={wrapText(safeText(sel().description), wrapWidth())}>{line => <TextLine>{line}</TextLine>}</For>
-        </Box>
-      </Show>
-      <Show when={props.warningNote}>
-        {note => (
-          <Box marginTop={1} flexDirection="column" minWidth={0}>
-            <For each={wrapText(safeText(note()), wrapWidth())}>
-              {line => <TextLine color={warn()}>{line}</TextLine>}
-            </For>
-          </Box>
-        )}
-      </Show>
-      <Show when={grantsToShow().length > 0}>
-        <StudioSection
-          title={
-            sel().trustState === 'trusted'
-              ? `Approved execution grants (${sel().grants.length}):`
-              : `Pending execution grants (${sel().grants.length}):`
-          }
-          tone={sel().trustState === 'trusted' ? 'foregroundMuted' : 'warning'}
-          divider
-          width={innerWidth()}
-          marginTop={1}
-        >
-          <For each={grantsToShow()}>
-            {grant => (
-              <TextLine color={muted()} width={innerWidth()} wrap="truncate">
-                {`  [${grant.kind}] ${safeText(grant.summary)}`}
-              </TextLine>
-            )}
-          </For>
-          <Show when={sel().grants.length > grantsToShow().length}>
-            <TextLine color={muted()}>{`  … +${sel().grants.length - grantsToShow().length} more`}</TextLine>
-          </Show>
-        </StudioSection>
-      </Show>
-      <Show when={sel().diagnostics.length > 0}>
-        <StudioSection
-          title={`Diagnostics (${sel().diagnostics.length}):`}
-          tone="warning"
-          divider
-          width={innerWidth()}
-          marginTop={1}
-        >
-          <For each={sel().diagnostics}>{diag => <TextLine color={warn()}>{`  ⚠ ${safeText(diag)}`}</TextLine>}</For>
-        </StudioSection>
-      </Show>
-    </Box>
-  );
-}
-
-export function InstallPluginView(props: {
-  width: number;
-  availableRows?: number;
-  showFooter?: boolean;
-  feedback?: PluginFeedback | null;
+  canOpenMcp: boolean;
+  notice?: OpenDialogStatusNotice;
   busy?: boolean;
-  cancelling?: boolean;
-  onBack?: () => void;
-  onCancel: () => void;
-  onSubmit: (path: string) => void;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onAction: (action: PluginActionKind) => void;
+  onClose: () => void;
 }) {
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const dialogRows = useDialogRows();
-  const fullScreen = useDialogFullScreen();
-  const terminal = useTerminalSize();
-  const muted = () => theme.color('foregroundMuted');
-  const rows = () => props.availableRows ?? dialogRows() ?? terminal().rows ?? 24;
-  const fillHeight = () => Boolean(fullScreen() && dialogRows());
-  const handleBack = () => {
-    if (props.onBack) props.onBack();
-    else props.onCancel();
+  const options = createMemo<OpenDialogSelectOption<PluginActionKind>[]>(() => {
+    const p = props.plugin;
+    const list: OpenDialogSelectOption<PluginActionKind>[] = [];
+
+    if (p.contentHash && pluginNeedsTrust(p)) {
+      list.push({
+        id: 'action:approve-trust',
+        value: 'approve-trust',
+        title: 'Approve / Review SHA-256 Trust',
+        description: `Review ${p.grants.length} grant(s) & SHA-256 ${p.contentHash.slice(0, 12)}`,
+        footer: 'Required ⚠',
+        footerTone: 'warning',
+      });
+    }
+
+    if (props.canOpenMcp && p.mcpServerNames && p.mcpServerNames.length > 0) {
+      const servers = p.mcpServerNames.map(safeText).join(', ');
+      list.push({
+        id: 'action:configure-mcp',
+        value: 'configure-mcp',
+        title: 'Configure Plugin MCP',
+        description: `Open MCP vault & auth for ${servers}`,
+        footer: 'MCP →',
+        footerTone: 'path',
+      });
+    }
+
+    list.push({
+      id: 'action:doctor',
+      value: 'doctor',
+      title: 'Run Doctor',
+      description: 'Check manifest, SHA-256 trust, hooks, MCP & LSP health',
+      footer: 'Check',
+    });
+
+    list.push({
+      id: 'action:update',
+      value: 'update',
+      title: 'Update plugin',
+      description: `Fetch latest version from ${formatPluginSource(p)}`,
+      footer: 'Update',
+    });
+
+    if ((p.rollbackCount ?? 0) > 0) {
+      const count = p.rollbackCount ?? 0;
+      list.push({
+        id: 'action:rollback',
+        value: 'rollback',
+        title: 'Rollback version',
+        description: p.previousVersion
+          ? `Restore v${safeText(p.previousVersion)} (${count} snapshot${count === 1 ? '' : 's'} saved)`
+          : `Choose from ${count} saved rollback snapshot${count === 1 ? '' : 's'}`,
+        footer: 'History',
+        footerTone: 'warning',
+      });
+    }
+
+    list.push({
+      id: 'action:toggle-enable',
+      value: 'toggle-enable',
+      title: p.enabled ? 'Disable plugin' : 'Enable plugin',
+      description: p.enabled ? 'Pause skills, commands, hooks & MCP without uninstalling' : 'Re-enable this plugin',
+      footer: p.enabled ? 'Disable' : 'Enable',
+    });
+
+    if (p.trustState === 'trusted') {
+      list.push({
+        id: 'action:revoke-trust',
+        value: 'revoke-trust',
+        title: 'Revoke SHA-256 Trust',
+        description: 'Pause executable hooks & MCP servers until re-approved',
+        footer: 'Revoke',
+        footerTone: 'warning',
+      });
+    }
+
+    list.push({
+      id: 'action:uninstall',
+      value: 'uninstall',
+      title: 'Uninstall plugin',
+      description: 'Permanently remove plugin files, hooks, commands & MCP entries',
+      footer: 'Remove',
+      footerTone: 'error',
+    });
+
+    return list;
+  });
+
+  const subtitle = () => {
+    const status = pluginRowStatus(props.plugin);
+    return `v${safeText(props.plugin.version)} · ${status.footer}`;
   };
+
   return (
-    <Box
-      flexDirection="column"
-      width="100%"
-      minWidth={0}
-      flexGrow={fillHeight() ? 1 : undefined}
-      minHeight={fillHeight() ? 0 : undefined}
-    >
-      <BreadcrumbBar
-        backLabel="Plugins"
-        current="Install plugin"
-        onBack={handleBack}
-        isActive={!props.busy}
-        compact={props.width < 52}
-      />
-      <Text bold color={ui.color('rule')}>
-        Install plugin
-      </Text>
-      <MasterDetailPane
-        width={Math.max(20, props.width - 4)}
-        rows={rows()}
-        minSplitWidth={92}
-        minSplitRows={18}
-        masterRatio={0.54}
-        masterMin={44}
-        arrowFocus={false}
-        master={masterWidth => (
-          <>
-            <TextEntry
-              multiline
-              width={masterWidth}
-              isActive={!props.busy}
-              label="Plugin source (owner/repo, name@marketplace, URL, or path)"
-              examples="Examples: security-guidance@claude-plugins-official, obra/superpowers, ~/my-pack"
-              onCancel={props.onCancel}
-              onSubmit={value => {
-                if (!props.busy) props.onSubmit(value);
-              }}
-            />
-            <Show when={props.feedback}>
-              {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
-            </Show>
-            <Show when={props.busy && props.showFooter !== false}>
-              <TextLine color={theme.color('info')}>
-                {props.cancelling ? 'Cancelling…' : 'Installing plugin… · Esc cancel'}
-              </TextLine>
-            </Show>
-          </>
-        )}
-        detail={detailWidth => {
-          const innerWidth = Math.max(16, detailWidth - 1);
-          return (
-            <Box flexDirection="column" width={innerWidth} minWidth={0}>
-              <StudioSection title="Supported plugin sources" tone="accent" divider width={innerWidth}>
-                <StudioMetaGrid width={innerWidth} rows={INSTALL_SOURCE_ROWS} />
-              </StudioSection>
-              <StudioSection title="SHA-256 security gate" tone="warning" divider width={innerWidth} marginTop={1}>
-                <For
-                  each={wrapText(
-                    'Plugins with executable hooks or MCP servers stay paused after install until you review their grants and approve the SHA-256 content hash.',
-                    Math.max(16, innerWidth - 1),
-                  )}
-                >
-                  {line => <TextLine color={muted()}>{line}</TextLine>}
-                </For>
-              </StudioSection>
-            </Box>
-          );
-        }}
-      />
-    </Box>
+    <OpenDialogSelect<PluginActionKind>
+      title={props.plugin.id}
+      subtitle={subtitle()}
+      filterable={false}
+      options={options()}
+      detailLines={() => buildInstalledDetailLines(props.plugin)}
+      notice={props.notice}
+      selectLabel="run"
+      closeLabel="esc back"
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive !== false && !props.busy}
+      onSelect={opt => props.onAction(opt.value)}
+      onClose={props.onClose}
+    />
   );
 }
 
+export function PluginTrustConfirmDialog(props: {
+  plugin: InstalledPluginView;
+  error?: string;
+  busy?: boolean;
+  busyText?: string;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const ui = useUiTheme();
+  const isChanged = () => props.plugin.trustState === 'trust-changed';
+  const details = createMemo<readonly string[]>(() => {
+    const p = props.plugin;
+    const lines: string[] = [`SHA-256: ${p.contentHash || 'missing'}`];
+    if (p.trustedHash && p.trustedHash !== p.contentHash) {
+      lines.push(`Previous trusted SHA-256: ${p.trustedHash}`);
+    }
+    lines.push(`Source: ${formatPluginSource(p)}`);
+    if (p.grants.length > 0) {
+      lines.push(`Executable grants (${p.grants.length}):`);
+      for (const grant of p.grants.slice(0, 8)) {
+        lines.push(`  • [${grant.kind}] ${safeText(grant.summary)}`);
+      }
+      if (p.grants.length > 8) {
+        lines.push(`  … +${p.grants.length - 8} more grant(s)`);
+      }
+    } else {
+      lines.push('Executable grants: plugin manifest requires explicit SHA-256 approval');
+    }
+    for (const diag of p.diagnostics.slice(0, 2)) {
+      lines.push(`⚠ ${safeText(diag)}`);
+    }
+    return lines;
+  });
+
+  return (
+    <OpenDialogConfirm
+      title="Approve SHA-256 Trust"
+      subtitle={`${safeText(props.plugin.id)} v${safeText(props.plugin.version)}`}
+      message={
+        isChanged()
+          ? 'Plugin files changed on disk since previous approval. Review the updated SHA-256 hash and execution grants before re-enabling executables.'
+          : 'This plugin declares executable hooks, MCP servers, or LSP servers. They remain paused until you review the grants below and explicitly approve this SHA-256 hash.'
+      }
+      details={details()}
+      confirmLabel="Approve Trust"
+      cancelLabel="Keep Paused"
+      confirmTone="warning"
+      defaultFocus="confirm"
+      busy={props.busy}
+      busyText={props.busyText ?? 'Approving SHA-256 trust…'}
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive}
+      onConfirm={props.onConfirm}
+      onCancel={props.onCancel}
+    >
+      <Show when={props.error}>
+        {err => (
+          <For each={wrapText(safeText(err()), Math.max(16, props.width - 8))}>
+            {line => <Text color={ui.color('error')}>{line}</Text>}
+          </For>
+        )}
+      </Show>
+    </OpenDialogConfirm>
+  );
+}
+
+export function PluginDoctorDialog(props: {
+  plugin: InstalledPluginView;
+  report: PluginDoctorReport;
+  notice?: OpenDialogStatusNotice;
+  busy?: boolean;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onQuickFix: (check: PluginDoctorCheck) => void;
+  onRerun: () => void;
+  onClose: () => void;
+}) {
+  const issueCount = createMemo(() => props.report.checks.filter(c => c.status !== 'ok').length);
+
+  const summary = createMemo(() => {
+    const issues = issueCount();
+    if (issues === 0) {
+      return `All ${props.report.checks.length} health checks passed for ${safeText(props.plugin.id)} v${safeText(props.plugin.version)}.`;
+    }
+    return `${issues} ${issues === 1 ? 'issue' : 'issues'} detected for ${safeText(props.plugin.id)} v${safeText(props.plugin.version)} (${props.report.status}).`;
+  });
+
+  const summaryTone = (): UiThemeToken =>
+    props.report.status === 'healthy' ? 'success' : props.report.status === 'warning' ? 'warning' : 'error';
+
+  const quickFixEntries = createMemo(() => {
+    const out: Array<{check: PluginDoctorCheck; label: string; chord: string}> = [];
+    const seen = new Set<string>();
+    for (const check of props.report.checks) {
+      if (!check.quickFix) continue;
+      const label = formatDoctorQuickFixLabel(check, props.plugin);
+      if (!label) continue;
+      const key = `${check.quickFix}:${check.targetServer ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const chord = out.length === 0 ? 'ctrl+f' : `alt+${out.length + 1}`;
+      out.push({check, label, chord});
+    }
+    return out;
+  });
+
+  const lines = createMemo<readonly OpenDialogErrorLine[]>(() => {
+    const out: OpenDialogErrorLine[] = [];
+    const fixByKey = new Map(
+      quickFixEntries().map(entry => [`${entry.check.quickFix}:${entry.check.targetServer ?? ''}`, entry]),
+    );
+    if (props.notice?.text) {
+      const tone: UiThemeToken =
+        props.notice.tone === 'error'
+          ? 'error'
+          : props.notice.tone === 'warning'
+            ? 'warning'
+            : props.notice.tone === 'success'
+              ? 'success'
+              : 'accent';
+      out.push({text: `${props.notice.busy ? '… ' : ''}${safeText(props.notice.text)}`, tone, bold: true});
+      out.push({text: ''});
+    }
+    for (const check of props.report.checks) {
+      out.push({
+        text: `${doctorStatusGlyph(check.status)} [${check.kind}] ${safeText(check.summary)}`,
+        tone: doctorStatusTone(check.status),
+        bold: check.status !== 'ok',
+      });
+      if (check.detail) {
+        out.push({text: `   ${safeText(check.detail)}`});
+      }
+      if (check.quickFix) {
+        const entry = fixByKey.get(`${check.quickFix}:${check.targetServer ?? ''}`);
+        if (entry) {
+          out.push({text: `   → Quick-fix ready in footer (${entry.chord})`, tone: 'accent'});
+        }
+      }
+    }
+    if (props.report.checks.length === 0) {
+      out.push({text: 'No diagnostic checks reported.'});
+    }
+    return out;
+  });
+
+  const actions = createMemo<readonly OpenDialogErrorAction[]>(() => {
+    const list: OpenDialogErrorAction[] = quickFixEntries().map(entry => ({
+      id: `fix:${entry.check.id}`,
+      title: entry.label,
+      keybind: entry.chord,
+      chord: entry.chord,
+      tone: entry.check.status === 'error' ? 'error' : 'accent',
+      disabled: Boolean(props.busy),
+      onTrigger: () => props.onQuickFix(entry.check),
+    }));
+    list.push({
+      id: 'rerun',
+      title: 're-run',
+      keybind: 'ctrl+r',
+      chord: 'ctrl+r',
+      disabled: Boolean(props.busy),
+      onTrigger: props.onRerun,
+    });
+    return list;
+  });
+
+  return (
+    <OpenDialogErrorDetails
+      title={`Doctor · ${safeText(props.plugin.id)}`}
+      subtitle={`Status: ${props.report.status} (${props.report.checks.length} checks)`}
+      summary={summary()}
+      summaryTone={summaryTone()}
+      lines={lines()}
+      actions={actions()}
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive !== false && !props.busy}
+      onClose={props.onClose}
+    />
+  );
+}
+
+export function PluginRollbackDialog(props: {
+  plugin: InstalledPluginView;
+  notice?: OpenDialogStatusNotice;
+  busy?: boolean;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onRollback: () => void;
+  onClose: () => void;
+}) {
+  const count = () => Math.max(0, Math.min(5, props.plugin.rollbackCount ?? 0));
+
+  const options = createMemo<OpenDialogSelectOption<string>[]>(() => {
+    const total = count();
+    if (total === 0) return [];
+    const list: OpenDialogSelectOption<string>[] = [
+      {
+        id: 'rollback:latest',
+        value: 'latest',
+        title: props.plugin.previousVersion
+          ? `v${safeText(props.plugin.previousVersion)} (latest snapshot)`
+          : 'Latest saved snapshot',
+        description: `Restore previous version from v${safeText(props.plugin.version)} (1 of ${total} saved)`,
+        footer: 'Restore',
+        footerTone: 'warning',
+      },
+    ];
+    for (let i = 2; i <= total; i++) {
+      list.push({
+        id: `rollback:slot-${i}`,
+        value: `slot-${i}`,
+        title: `History snapshot #${i}`,
+        description: 'Restore latest snapshot first to step further back in history',
+        footer: 'Earlier',
+        disabled: true,
+      });
+    }
+    return list;
+  });
+
+  return (
+    <OpenDialogSelect
+      title={`Rollback · ${safeText(props.plugin.id)}`}
+      subtitle={`Current v${safeText(props.plugin.version)} · ${count()} snapshot${count() === 1 ? '' : 's'} saved`}
+      filterable={false}
+      options={options()}
+      emptyText="No rollback history snapshots available for this plugin."
+      detailLines={() => [
+        'Cosmew retains up to 5 rollback snapshots per installed plugin.',
+        'If rolled-back executables differ from your approved SHA-256 hash, Cosmew prompts for re-approval.',
+      ]}
+      notice={props.notice}
+      selectLabel="restore"
+      closeLabel="esc back"
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive !== false && !props.busy}
+      onSelect={opt => {
+        if (opt.value === 'latest') props.onRollback();
+      }}
+      onClose={props.onClose}
+    />
+  );
+}
+
+export function PluginInstallPromptDialog(props: {
+  initialValue?: string;
+  error?: string;
+  busy?: boolean;
+  busyText?: string;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onChange?: (value: string) => void;
+  onConfirm: (spec: string) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <OpenDialogPrompt
+      title="Install Plugin"
+      subtitle="Catalog · GitHub · npm · Git URL · Local path"
+      description={[
+        'Install from plugin@marketplace, owner/repo, npm:<pkg>[@version], HTTPS Git URL, or local directory path.',
+        'Security: hooks & MCP servers stay paused after install until you review grants and approve SHA-256 trust.',
+      ]}
+      placeholder="owner/repo, npm:pkg, plugin@claude-plugins-official, Git URL, or /path"
+      initialValue={props.initialValue}
+      submitLabel="Install"
+      error={props.error}
+      busy={props.busy}
+      busyText={props.busyText ?? 'Installing plugin…'}
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive}
+      onChange={props.onChange}
+      onConfirm={props.onConfirm}
+      onCancel={props.onCancel}
+    />
+  );
+}
+
+export function PluginUninstallConfirmDialog(props: {
+  plugin: InstalledPluginView;
+  error?: string;
+  busy?: boolean;
+  busyText?: string;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const ui = useUiTheme();
+  const details = createMemo<readonly string[]>(() => {
+    const p = props.plugin;
+    const lines: string[] = [
+      `Source: ${formatPluginSource(p)}`,
+      `SHA-256: ${p.contentHash ? p.contentHash.slice(0, 16) : 'invalid'}`,
+    ];
+    const assets = formatPluginAssets(p);
+    if (assets) lines.push(`Provides: ${assets}`);
+    for (const grant of p.grants.slice(0, 4)) {
+      lines.push(`  • [${grant.kind}] ${safeText(grant.summary)}`);
+    }
+    for (const diag of p.diagnostics.slice(0, 2)) {
+      lines.push(`⚠ ${safeText(diag)}`);
+    }
+    return lines;
+  });
+
+  return (
+    <OpenDialogConfirm
+      title={`Uninstall ${safeText(props.plugin.id)}?`}
+      subtitle={`v${safeText(props.plugin.version)}`}
+      message={`Remove plugin files, registered hooks, commands, agents, and MCP server entries for ${safeText(props.plugin.id)}.`}
+      details={details()}
+      confirmLabel="Uninstall"
+      cancelLabel="Cancel"
+      confirmTone="error"
+      defaultFocus="cancel"
+      busy={props.busy}
+      busyText={props.busyText ?? 'Uninstalling plugin…'}
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive}
+      onConfirm={props.onConfirm}
+      onCancel={props.onCancel}
+    >
+      <Show when={props.error}>
+        {err => (
+          <For each={wrapText(safeText(err()), Math.max(16, props.width - 8))}>
+            {line => <Text color={ui.color('error')}>{line}</Text>}
+          </For>
+        )}
+      </Show>
+    </OpenDialogConfirm>
+  );
+}
+
+/** Backwards-compatible wrapper using OpenDialogConfirm so external test imports keep compiling cleanly. */
 export function PluginUninstallConfirmView(props: {
   plugin: InstalledPluginView;
   width: number;
   availableRows?: number;
   showFooter?: boolean;
-  cursor: number;
+  cursor?: number;
   feedback?: PluginFeedback | null;
   busy?: boolean;
   cancelling?: boolean;
   onBack?: () => void;
   onCancel?: () => void;
-  onCursorChange: (index: number) => void;
+  onConfirm?: () => void;
+  onCursorChange?: (index: number) => void;
 }) {
-  const theme = useTheme();
-  const dialogRows = useDialogRows();
-  const fullScreen = useDialogFullScreen();
-  const terminal = useTerminalSize();
-  const muted = () => theme.color('foregroundMuted');
-  const warn = () => theme.color('warning');
-  const rows = () => props.availableRows ?? dialogRows() ?? terminal().rows ?? 24;
-  const fillHeight = () => Boolean(fullScreen() && dialogRows());
-  const backHandler = () => props.onBack ?? props.onCancel;
-
-  return (
-    <Box
-      flexDirection="column"
-      width="100%"
-      minWidth={0}
-      flexGrow={fillHeight() ? 1 : undefined}
-      minHeight={fillHeight() ? 0 : undefined}
-    >
-      <Show when={backHandler()}>
-        {onBack => (
-          <BreadcrumbBar
-            backLabel="Plugins"
-            current={`Uninstall ${safeText(props.plugin.id)}`}
-            onBack={() => onBack()()}
-            isActive={!props.busy}
-            compact={props.width < 52}
-          />
-        )}
-      </Show>
-      <Text bold color={warn()}>
-        {`Uninstall ${safeText(props.plugin.id)}?`}
-      </Text>
-      <TextLine color={muted()}>
-        Plugin files, hooks, commands and MCP entries from this plugin will be removed.
-      </TextLine>
-      <Show when={props.feedback}>
-        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
-      </Show>
-      <Show when={props.busy && props.showFooter !== false}>
-        <TextLine color={theme.color('info')}>
-          {props.cancelling ? 'Cancelling…' : 'Uninstalling plugin… · Esc cancel'}
-        </TextLine>
-      </Show>
-      <MasterDetailPane
-        width={Math.max(20, props.width - 4)}
-        rows={rows()}
-        minSplitWidth={92}
-        minSplitRows={18}
-        masterRatio={0.44}
-        masterMin={36}
-        masterMax={48}
-        arrowFocus={false}
-        master={masterWidth => (
-          <OptionList
-            width={masterWidth}
-            isActive={!props.busy}
-            cursor={props.cursor}
-            onCursorChange={props.onCursorChange}
-            items={[
-              {id: 'keep', label: 'Keep plugin', numbered: false},
-              {id: 'uninstall', label: `Uninstall ${safeText(props.plugin.id)}`, numbered: false},
-            ]}
-          />
-        )}
-        detail={detailWidth => (
-          <PluginDetailCard
-            plugin={props.plugin}
-            width={detailWidth}
-            availableRows={rows()}
-            showAllGrants
-            warningNote="Uninstalling removes plugin files, registered hooks, commands, and MCP entries."
-          />
-        )}
-      />
-      <Show when={props.showFooter !== false}>
-        <TextLine color={muted()}>Enter confirm · Esc back</TextLine>
-      </Show>
-    </Box>
-  );
-}
-
-export function PluginActionsView(props: {
-  plugin: InstalledPluginView;
-  width: number;
-  availableRows: number;
-  showFooter?: boolean;
-  cursor: number;
-  actions: readonly PluginActionItem[];
-  feedback?: PluginFeedback | null;
-  busy?: boolean;
-  cancelling?: boolean;
-  onBack?: () => void;
-  onCursorChange: (index: number) => void;
-}) {
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const dialogRows = useDialogRows();
-  const fullScreen = useDialogFullScreen();
-  const muted = () => theme.color('foregroundMuted');
-  const fillHeight = () => Boolean(fullScreen() && dialogRows());
-  const trustTone = () =>
-    props.plugin.trustState === 'trusted' || props.plugin.trustState === 'no-exec' ? 'success' : 'warning';
-  const hasBack = () => Boolean(props.onBack || props.actions.some(item => item.id === 'back'));
-  const handleBack = () => {
-    if (props.onBack) {
-      props.onBack();
-      return;
-    }
-    props.actions.find(item => item.id === 'back')?.run();
+  const handleCancel = () => {
+    if (props.onBack) props.onBack();
+    else props.onCancel?.();
   };
-
   return (
-    <Box
-      flexDirection="column"
-      width="100%"
-      minWidth={0}
-      flexGrow={fillHeight() ? 1 : undefined}
-      minHeight={fillHeight() ? 0 : undefined}
-    >
-      <Show when={hasBack()}>
-        <BreadcrumbBar
-          backLabel="Plugins"
-          current={`${safeText(props.plugin.id)} · Actions`}
-          onBack={handleBack}
-          isActive={!props.busy}
-          compact={props.width < 52}
-        />
-      </Show>
-      <Text bold color={ui.color('rule')}>
-        {`${safeText(props.plugin.id)} v${safeText(props.plugin.version)} · Actions`}
-      </Text>
-      <Show when={props.feedback}>
-        {fb => <TextLine color={theme.color(fb().tone)}>{safeText(fb().text)}</TextLine>}
-      </Show>
-      <Show when={props.busy && props.showFooter !== false}>
-        <TextLine color={theme.color('info')}>
-          {props.cancelling ? 'Cancelling…' : 'Applying plugin action… · Esc cancel'}
-        </TextLine>
-      </Show>
-      <MasterDetailPane
-        width={Math.max(20, props.width - 4)}
-        rows={props.availableRows}
-        minSplitWidth={92}
-        minSplitRows={18}
-        masterRatio={0.44}
-        masterMin={36}
-        masterMax={48}
-        arrowFocus={false}
-        master={(masterWidth, split) => (
-          <>
-            <Show when={!split}>
-              <Text wrap="wrap">
-                <Text color={muted()}>
-                  {`SHA-256: ${props.plugin.contentHash ? props.plugin.contentHash.slice(0, 12) : 'invalid'} · `}
-                </Text>
-                <Text color={theme.color(trustTone())}>{props.plugin.trustState}</Text>
-              </Text>
-              <Show when={props.plugin.grants.length > 0}>
-                <Box flexDirection="column">
-                  <For each={props.plugin.grants.slice(0, props.availableRows < 18 ? 2 : 5)}>
-                    {grant => (
-                      <TextLine color={muted()} width={masterWidth} wrap="truncate">
-                        {`  [${grant.kind}] ${safeText(grant.summary)}`}
-                      </TextLine>
-                    )}
-                  </For>
-                </Box>
-              </Show>
-            </Show>
-            <OptionList
-              width={masterWidth}
-              isActive={!props.busy}
-              cursor={props.cursor}
-              onCursorChange={props.onCursorChange}
-              items={props.actions.map(item => ({id: item.id, label: item.label, numbered: false}))}
-            />
-          </>
-        )}
-        detail={detailWidth => (
-          <PluginDetailCard
-            plugin={props.plugin}
-            width={detailWidth}
-            availableRows={props.availableRows}
-            showAllGrants
-          />
-        )}
-      />
-      <Show when={props.showFooter !== false}>
-        <TextLine color={muted()}>Enter select · Esc back</TextLine>
-      </Show>
-    </Box>
+    <PluginUninstallConfirmDialog
+      plugin={props.plugin}
+      error={props.feedback?.tone === 'error' ? props.feedback.text : undefined}
+      busy={props.busy}
+      busyText={props.cancelling ? 'Cancelling…' : 'Uninstalling plugin…'}
+      width={props.width}
+      onConfirm={() => props.onConfirm?.()}
+      onCancel={handleCancel}
+    />
   );
 }

@@ -38,7 +38,7 @@ const descriptor = {
       },
       yield_time_ms: {
         type: 'integer',
-        description: `Default ms: write ${EXEC_LIMITS.stdinDefaultYieldMs}, poll ${EXEC_LIMITS.pollDefaultYieldMs} (${EXEC_LIMITS.minYieldMs}-${EXEC_LIMITS.maxYieldMs}).`,
+        description: `Wait ms (write ${EXEC_LIMITS.stdinDefaultYieldMs}, poll ${EXEC_LIMITS.pollDefaultYieldMs}). Omit or use >=10000 when polling empty chars; avoid 1s loops.`,
       },
       signal: {type: 'string', enum: ['SIGINT', 'SIGTERM']},
     },

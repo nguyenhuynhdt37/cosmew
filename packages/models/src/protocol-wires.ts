@@ -690,6 +690,7 @@ export interface WireConfiguration {
   directOpenAIResponses: boolean;
   directOpenAIChat: boolean;
   useChatCacheKey: boolean;
+  useChatSessionHeaders: boolean;
   useDefaultReasoningSummary: boolean;
   textVerbositySent: boolean;
   resolvedCacheKey?: string;
@@ -777,8 +778,14 @@ export function resolveWireConfiguration(params: {
     (reasoningSupport === 'supported' || Boolean(supportedEfforts?.length));
   const directOpenAIChat = isChatWire(p) && p.id === 'openai' && p.baseURL === 'https://api.openai.com/v1';
   const useChatCacheKey = providerCacheEnabled && directOpenAIChat;
+  // OpenAI-compatible gateways/routers (e.g. 9Router, LiteLLM, OpenRouter, vLLM/SGLang) rely on
+  // sticky-session HTTP headers for shard/account KV-cache affinity across `--resume` invocations
+  // without altering the strict Chat Completions JSON body schema (ADR 0183).
+  const useChatSessionHeaders = providerCacheEnabled && isChatWire(p) && !directOpenAIChat;
   const resolvedCacheKey =
-    (isResponsesWire(p) || useChatCacheKey) && request.cacheKey ? resolveCacheKey(request.cacheKey) : undefined;
+    (isResponsesWire(p) || useChatCacheKey || useChatSessionHeaders) && request.cacheKey
+      ? resolveCacheKey(request.cacheKey)
+      : undefined;
 
   // A fork may use a different effort without changing the role of the cached system prompt.
   const inheritedReasoning =
@@ -861,6 +868,7 @@ export function resolveWireConfiguration(params: {
     directOpenAIResponses,
     directOpenAIChat,
     useChatCacheKey,
+    useChatSessionHeaders,
     useDefaultReasoningSummary,
     textVerbositySent,
     resolvedCacheKey,
@@ -906,6 +914,17 @@ export function createWireLanguageModel(params: {
       (providerCacheEnabled || !headers.has('session_id'))
     ) {
       headers.set('session_id', wire.resolvedCacheKey);
+    }
+    if (wire.useChatSessionHeaders && wire.resolvedCacheKey) {
+      const configuredHeader = (target: string) =>
+        Object.keys(p.httpHeaders ?? {}).some(name => name.toLowerCase() === target) ||
+        Object.keys(p.envHttpHeaders ?? {}).some(name => name.toLowerCase() === target);
+      if (!headers.has('x-session-id') && !configuredHeader('x-session-id')) {
+        headers.set('x-session-id', wire.resolvedCacheKey);
+      }
+      if (!headers.has('x-session-affinity') && !configuredHeader('x-session-affinity')) {
+        headers.set('x-session-affinity', wire.resolvedCacheKey);
+      }
     }
     if (typeof init?.body === 'string' && init.body.includes('"prompt_cache_retention"')) {
       onPromptCacheRetentionSent?.();

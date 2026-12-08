@@ -275,13 +275,13 @@ test('quickConnectProvider one-line setup discovers full 1M/200k limits, keeps k
   expect(pinned.contextLimit).toBe(1_048_576);
   expect(pinned.outputLimit).toBe(65_536);
 
-  // Verify /context reports 1,048,576 (never falls back to 128k) and auto-compaction threshold matches 85% of 1M.
+  // Verify /context reports 1,048,576 (never falls back to 128k) and auto-compaction threshold matches 80% of 1M.
   const ctx = client.context();
   expect(ctx.limitTokens).toBe(1_048_576);
   expect(ctx.outputLimit).toBe(65_536);
-  expect(Math.floor(ctx.limitTokens! * CONTEXT_COMPACTION_FRACTION)).toBe(Math.floor(1_048_576 * 0.85));
+  expect(Math.floor(ctx.limitTokens! * CONTEXT_COMPACTION_FRACTION)).toBe(Math.floor(1_048_576 * 0.8));
 
-  // Send a real turn over the configured gateway and confirm no premature auto-compaction at 150k tokens (>128k, <85% of 1M).
+  // Send a real turn over the configured gateway and confirm no premature auto-compaction at 150k tokens (>128k, <80% of 1M).
   let answer = '';
   const events: string[] = [];
   for await (const event of client.sendMessage('Say hello')) {

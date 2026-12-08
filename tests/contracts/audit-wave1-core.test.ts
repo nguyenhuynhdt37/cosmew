@@ -9,6 +9,7 @@ import {
   type HookOutcome,
   type HookPort,
   type HooksSnapshot,
+  type LessonsPort,
   type Message,
   type ModelEvent,
   type ModelPort,
@@ -16,7 +17,6 @@ import {
   type RecoveredConversation,
   type ScheduledJobEvent,
   type SkillsPort,
-  type ToolCall,
   type ToolPort,
   type ToolResult,
   type Usage,
@@ -26,7 +26,6 @@ import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {extractTranscriptSteps} from '../../packages/agents/src/transcript-format';
 import {ProgressQueue} from '../../packages/core/src/agent/progress-queue';
 import {TurnTools} from '../../packages/core/src/agent/turn-tools';
-import {VerificationTurn, verificationStatusLine} from '../../packages/core/src/agent/verification';
 import {deriveContinuationLedger, hideSuperseded} from '../../packages/core/src/context/continuation-ledger';
 import {summarizeWithModel} from '../../packages/core/src/context/model-compaction';
 import {type GoalTurnResult} from '../../packages/core/src/automation/goal-runner';
@@ -417,10 +416,29 @@ test('TurnTools records EXECUTION_UNKNOWN write in appliedSteps and TurnRun.clea
   expect(savedTask?.failures).toContain('cancelled');
 });
 
-test('resolveProvisional merges trailing assistant text step with hostSuffix so extractTranscriptSteps preserves answer', async () => {
+test('complete merges trailing assistant text step with lesson suffix so extractTranscriptSteps preserves answer', async () => {
   const {store} = createDbStore();
   const cmd = 'bun test tests/sample.test.ts';
   let round = 0;
+  const now = new Date().toISOString();
+
+  const lessons: LessonsPort = {
+    list: () => [
+      {
+        id: crypto.randomUUID(),
+        kind: 'requireSuccessfulCheckBeforeDone',
+        scope: {kind: 'path', glob: 'src/**'},
+        checkCommand: {key: '0'.repeat(64), label: cmd},
+        level: 'check',
+        stats: {detections: 1, triggers: 1, complied: 0, violated: 1, lastSeen: now},
+        evidenceRefs: ['ref:1'],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    detect: () => undefined,
+    observe: () => undefined,
+  };
 
   const model: ModelPort = {
     generate: async () => {
@@ -429,36 +447,36 @@ test('resolveProvisional merges trailing assistant text step with hostSuffix so 
     async *stream(): AsyncGenerator<ModelEvent> {
       round++;
       if (round === 1) {
-        yield {type: 'toolCallComplete', call: {id: 'check-1', name: 'exec_command', input: {cmd}}};
+        yield {
+          type: 'toolCallComplete',
+          call: {id: 'write-1', name: 'write', input: {path: 'src/app.ts', content: '1'}},
+        };
         yield {type: 'completed', finishReason: 'tool_calls', usage};
         return;
       }
-      yield {type: 'textDelta', text: 'Implemented the change and summarized the findings.'};
+      yield {type: 'textDelta', text: 'Done. Implemented the change and summarized the findings.'};
       yield {type: 'completed', finishReason: 'stop', usage};
     },
   };
 
   const tools: ToolPort = {
-    descriptors: () => [
-      {name: 'exec_command', description: 'Run', capability: 'process.execute', inputSchema: {type: 'object'}},
-    ],
+    descriptors: () => [{name: 'write', description: 'Write', capability: 'fs.write', inputSchema: {type: 'object'}}],
     async invoke(call): Promise<ToolResult> {
       return {
         callId: call.id,
         name: call.name,
         status: 'ok',
-        exitCode: 1,
-        content: 'Exit code: 1\nOutput:\nFAIL',
-        verification: {rootCommand: true},
+        content: '{"changes":[{"path":"src/app.ts"}]}',
+        lessonEvidence: {changedPaths: ['src/app.ts']},
       };
     },
   };
 
   const conv = new Conversation(selection, model, store, undefined, tools, undefined, undefined, {
-    verification: () => ({mode: 'strict', budget: {maxSteps: 1}}),
+    lessons: () => lessons,
     budget: () => ({maxSteps: 2}),
   });
-  await Array.fromAsync(conv.send(`Run \`${cmd}\`.`));
+  await Array.fromAsync(conv.send('Update src/app.ts.'));
 
   const saved = store.recover(conv.id).messages;
   const trailingAssistants = saved.slice(-2);
@@ -635,101 +653,6 @@ test('TurnProjector in-turn compaction does not duplicate initial user message w
     m => m.role === 'user' && m.content.includes(initialPrompt),
   );
   expect(initialOccurrences).toHaveLength(1);
-});
-
-test('VerificationTurn handles env setup rerun without permanent flaky flag, catches pass->fail, normalizes runner variants, and hides raw user:N ids', async () => {
-  const {store} = createDbStore();
-  let calls: ToolCall[] = [];
-  let results: Array<{call: ToolCall; result: ToolResult}> = [];
-
-  const runScenario = async (
-    prompt: string,
-    sequence: Array<{cmd: string; exitCode: number; status?: ToolResult['status']; output?: string}>,
-  ) => {
-    const convId = store.create(selection);
-    const turnId = crypto.randomUUID();
-    const receipt = {
-      requestId: turnId,
-      ...selection,
-      startedAt: new Date().toISOString(),
-      finishedAt: null,
-      outcome: 'pending' as const,
-      usage: null,
-      context: null,
-    };
-    const rev = store.beginExecution(convId, {role: 'user', content: prompt}, receipt);
-    for (let i = 0; i < sequence.length; i++) {
-      const entry = sequence[i]!;
-      const call: ToolCall = {id: `c-${i}`, name: 'exec_command', input: {cmd: entry.cmd}};
-      const res: ToolResult = {
-        callId: call.id,
-        name: 'exec_command',
-        status: entry.status ?? 'ok',
-        exitCode: entry.exitCode,
-        content: entry.output ?? `Exit code: ${entry.exitCode}\nOutput:\n${entry.exitCode === 0 ? '1 pass' : '1 fail'}`,
-        verification: {rootCommand: true},
-      };
-      store.recordExecution(convId, turnId, {type: 'tool.call', call});
-      store.recordExecution(convId, turnId, {type: 'tool.result', result: res});
-      calls.push(call);
-      results.push({call, result: res});
-    }
-    store.complete(
-      convId,
-      rev,
-      {role: 'assistant', content: 'Done.'},
-      {...receipt, outcome: 'completed', finishedAt: new Date().toISOString()},
-    );
-
-    const verification = new VerificationTurn(
-      'strict',
-      {},
-      turnId,
-      {
-        descriptors: () => [],
-        invoke: async call => ({callId: call.id, name: call.name, status: 'ok', content: ''}),
-        verificationOracle: async path => ({path, canonicalPath: path, status: 'pinned', digest: `digest:${path}`}),
-      },
-      () => deriveContinuationLedger(store.recover(convId), Infinity, new Set(), true),
-      () => {},
-      t => t,
-    );
-    verification.configure({}, 8_000, 0);
-    await verification.sync(deriveContinuationLedger(store.recover(convId), Infinity, new Set(), true));
-    return verification.verdict('reported');
-  };
-
-  // 1. Environment failure -> setup exec_command -> rerun pass should PASS and NOT be marked flaky.
-  const recoveredEnvVerdict = await runScenario('Run `bun test tests/cart.test.ts`.', [
-    {cmd: 'bun test tests/cart.test.ts', exitCode: 1},
-    {cmd: 'bun install', exitCode: 0},
-    {cmd: 'bun test tests/cart.test.ts', exitCode: 0},
-  ]);
-  expect(recoveredEnvVerdict.status).toBe('pass');
-  expect(recoveredEnvVerdict.criteria[0]?.flaky).toBeUndefined();
-
-  // 2. pass -> fail fluctuation in the same epoch MUST still be flagged flaky.
-  const fluctuatedVerdict = await runScenario('Run `bun test tests/cart.test.ts`.', [
-    {cmd: 'bun test tests/cart.test.ts', exitCode: 0},
-    {cmd: 'bun test tests/cart.test.ts', exitCode: 1},
-  ]);
-  expect(fluctuatedVerdict.status).toBe('fail');
-  expect(fluctuatedVerdict.criteria[0]?.flaky).toBe(true);
-
-  // 3. Safe command variant normalization across vitest/go test/pytest -q.
-  const vitestVerdict = await runScenario('Run `vitest run`.', [{cmd: 'vitest', exitCode: 0}]);
-  expect(vitestVerdict.status).toBe('pass');
-  const goVerdict = await runScenario('Run `go test ./...`.', [{cmd: 'go test', exitCode: 0}]);
-  expect(goVerdict.status).toBe('pass');
-  const pytestVerdict = await runScenario('Run `pytest -q`.', [{cmd: 'pytest', exitCode: 0}]);
-  expect(pytestVerdict.status).toBe('pass');
-  const pytestReverse = await runScenario('Run `pytest`.', [{cmd: 'pytest -q', exitCode: 0}]);
-  expect(pytestReverse.status).toBe('pass');
-
-  // 4. verificationStatusLine must not leak raw internal `user:N` identifiers.
-  const line = verificationStatusLine(fluctuatedVerdict);
-  expect(line).not.toMatch(/\buser:\d+\b/);
-  expect(line).toContain('bun test tests/cart.test.ts');
 });
 
 test('GoalRunner stagnation guard catches repeated open failures across repeated file edits, honors duration timeout, and saves cost on pause', async () => {

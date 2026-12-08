@@ -1,6 +1,5 @@
 import {z} from 'zod';
 import type {CommandOutputChunk} from './command-runtime';
-import {verificationObservationSchema, type VerificationDispatch, type VerificationOracle} from './verification';
 import {lessonToolEvidenceSchema} from './lessons';
 import type {ToolCall} from './models';
 
@@ -155,7 +154,6 @@ export const attachmentSchema = z.strictObject({
 export type Attachment = z.infer<typeof attachmentSchema>;
 
 export const toolResultSchema = z.strictObject({
-  verification: verificationObservationSchema.optional(),
   lessonEvidence: lessonToolEvidenceSchema.optional(),
   /** Host-only canonical redacted producer evidence, before host clipping/archive references (ADR 0083). */
   evidenceDigest: z
@@ -232,23 +230,10 @@ export interface ToolPort {
   hiddenToolNames?(): readonly string[];
   /** Whether a retained archive can be referenced in this context. Does not grant retrieval. */
   outputArchiveAvailable?(outputId: string): boolean;
-  verificationPlan?(): ToolDescriptor | undefined;
-  verificationProbes?(): ToolDescriptor[];
-  verificationHasBackgroundTask?(): boolean;
-  verificationLiveServerUrls?(): readonly string[];
-  verificationBrowserTools?(): string[];
-  verificationMcpDescriptors?(): ToolDescriptor[];
-  verificationDesktopTools?(): string[];
-  verificationMobileTools?(): string[];
-  verificationSurface?(): Promise<import('./verification').ProductSurfaceProfile | undefined>;
-  verificationChangedPaths?(): Promise<readonly string[]> | readonly string[];
-  verificationWorkspace?(dispatch: VerificationDispatch): Promise<void>;
-  verificationOracle?(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined>;
   invoke(
     call: ToolCall,
     signal?: AbortSignal,
     onOutput?: (chunk: CommandOutputChunk) => void,
     onEvent?: (event: import('./subagents').SubagentEvent | import('./hooks').HookRanEvent) => void,
-    verification?: VerificationDispatch,
   ): Promise<ToolResult>;
 }

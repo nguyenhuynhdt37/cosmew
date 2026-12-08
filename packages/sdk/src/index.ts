@@ -7,16 +7,37 @@ export * from './limits';
 
 export {parseMemoryCitations} from './memory-citations';
 
-export type {VerificationSnapshot, VerificationVerdict, VerificationMode, VerificationEvent} from '@cosmew/contracts';
 export type {PlanProposal, PlanApprovalResolution, PlanApprovalOutcome} from '@cosmew/contracts';
 
 export type {
   BackgroundTask,
   BackgroundTaskEvent,
   BackgroundTaskStopOptions,
+  HookImportCandidate,
+  HookImportSource,
+  HookImportSourceId,
+  HookManagementAction,
+  HookManagementResult,
   HookRanEvent,
+  HookSettingsScope,
+  HooksManagerSnapshot,
   HooksSnapshot,
+  HookTemplate,
+  HookTemplateCategory,
+  HookTestResult,
+  HookValidationIssue,
+  ManagedHookLocator,
+  ManagedHookStatus,
+  ManagedHookView,
   McpServersSnapshot,
+  PluginCatalogItem,
+  PluginCatalogSourceKind,
+  PluginDoctorCheck,
+  PluginDoctorReport,
+  PluginImportCandidate,
+  PluginImportMarketplaceCandidate,
+  PluginImportSource,
+  PluginImportSourceId,
 } from '@cosmew/contracts';
 
 export type {

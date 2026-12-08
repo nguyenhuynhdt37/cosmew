@@ -314,9 +314,9 @@ test('recent session title resumes the SDK session and replaces the hero with it
 test('the hero opens the model picker from the Quick Start row', async () => {
   const {client} = dialogFixture();
   const view = await renderSessionView(() => <SolidShell />, {client, width: 120, rows: 36});
-  await show(view, 'QUICK START');
-  await clickText(view, 'Switch model & effort');
-  expect(await show(view, 'Select model')).not.toContain('QUICK START');
+  await show(view, '/model model');
+  await clickText(view, '/model model');
+  expect(await show(view, 'Select model')).not.toContain('┃ ❯');
 });
 
 test('the hero opens the session picker from the recent sessions header link', async () => {

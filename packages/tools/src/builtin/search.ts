@@ -123,17 +123,14 @@ export function formatGrep(
   input: z.infer<typeof grepInput>,
   base: string,
   notes: string[],
-  qaReadPaths?: true,
-): {status: 'ok'; content: string; target: string; truncated?: true; readPaths?: string[]} {
+): {status: 'ok'; content: string; target: string; truncated?: true} {
   const mode = input.output_mode ?? 'content';
   const entries: string[] = [];
-  const paths = qaReadPaths ? new Map<number, string>() : undefined;
   const offset = input.offset ?? 0;
   const limit = input.head_limit ?? LIMITS.results;
   let lineClipped = false;
   for (const hit of hits) {
     if (mode === 'files_with_matches' || mode === 'count') {
-      paths?.set(entries.length, hit.path);
       entries.push(mode === 'count' ? `${hit.path}:${hit.count}` : hit.path);
     } else {
       let previous = -1;
@@ -143,7 +140,6 @@ export function formatGrep(
         const {text, clipped} = clipLineAroundMatch(entry.text, LIMITS.lineChars, entry.submatch);
         if (clipped && entries.length >= offset && entries.length < offset + limit) lineClipped = true;
         const marker = entry.match ? ':' : '-';
-        paths?.set(entries.length, hit.path);
         entries.push(`${hit.path}${marker}${entry.line}${marker}${text}${clipped ? ' [line truncated]' : ''}`);
         previous = entry.line;
       }
@@ -179,15 +175,6 @@ export function formatGrep(
     status: 'ok',
     content: body + (all.length ? `\n\n[${all.join('; ')}]` : ''),
     target: base,
-    ...(paths
-      ? {
-          readPaths: [
-            ...new Set(
-              [...paths].flatMap(([index, path]) => (index >= offset && index < offset + shown ? [path] : [])),
-            ),
-          ].slice(0, 64),
-        }
-      : {}),
     ...(more || lineClipped || notes.some(n => n.includes('cut short')) ? {truncated: true as const} : {}),
   };
 }

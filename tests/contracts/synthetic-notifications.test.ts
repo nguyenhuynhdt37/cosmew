@@ -226,7 +226,7 @@ test('compactSubagentResultForModel and compactModelVisibleHistory strip Activit
   expect(messages[1]!.content).toBe(withActivity);
 });
 
-test('a legacy long command is synthetic when a session resumes with verification enabled', async () => {
+test('a legacy long command is synthetic when a session resumes', async () => {
   const {store} = createStore();
   const description = 'bun test ' + 'packages/a-long-path.test.ts '.repeat(16) + 'tests/final.test.ts';
   const notification = buildTaskNotification({
@@ -253,9 +253,7 @@ test('a legacy long command is synthetic when a session resumes with verificatio
       yield {type: 'completed', finishReason: 'stop', usage};
     },
   };
-  const conv = new Conversation(selection, model, store, {id, messages: []}, undefined, undefined, undefined, {
-    verification: () => ({mode: 'strict', maxCorrectionRounds: 0}),
-  });
+  const conv = new Conversation(selection, model, store, {id, messages: []});
   for await (const _ of conv.send(notification)) void _;
 
   const summary = notification.split('\n')[1]!;
@@ -264,8 +262,6 @@ test('a legacy long command is synthetic when a session resumes with verificatio
   expect(parseSyntheticSystemNotification(notification)?.summary).toBe(summary.slice(0, 239) + '…');
   expect(seen?.messages.at(-1)?.content).toContain(JSON.stringify(description));
   expect(store.recover(id).task).toBeUndefined();
-  const verdict = conv.verification();
-  expect(verdict?.criteria.map(criterion => criterion.text)).toEqual([userRequirement]);
 });
 
 test('compactTaskNotificationForModel unpacks 8 KB JSON outputTail to <=4 KB without double-escaping and reduces size by >50%', () => {

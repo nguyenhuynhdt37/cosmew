@@ -18,9 +18,7 @@ import {
   COSMEW_CLIENT_SURFACE,
   CosmewIpcHost,
   RemoteCosmewClient,
-  SLASH_COMMANDS,
   buildRemoteSnapshot,
-  parseSlashCommand,
   type RemoteBackendMessage,
   type RemoteClientMessage,
 } from '@cosmew/sdk';
@@ -668,12 +666,5 @@ describe('4. remote host/surface/client, notifications and commands', () => {
       await remote.shutdown();
       await host.dispose();
     }
-  });
-
-  test('/verify is defined once in SLASH_COMMANDS and not duplicated in unavailable commands', () => {
-    const matches = SLASH_COMMANDS.filter(cmd => cmd.command === '/verify');
-    expect(matches).toHaveLength(1);
-    expect(matches[0]!.handler).toBe('verify');
-    expect(parseSlashCommand('/verify').definition?.handler).toBe('verify');
   });
 });

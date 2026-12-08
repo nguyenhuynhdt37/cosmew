@@ -48,7 +48,7 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
       if (client.pendingPlanApproval()) return 'Plan review needed';
     });
     const terminalTitle = createMemo(() =>
-      ['🐱 Cosmew', attention(), workspace(), sessionTitle()].filter(Boolean).join(' · '),
+      ['Cosmew', attention(), workspace(), sessionTitle()].filter(Boolean).join(' · '),
     );
     createEffect(() => options.setTerminalTitle?.(terminalTitle()));
   }
@@ -185,7 +185,7 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
       const sessions = read(() => client.listSessions?.()) ?? [];
       const servers = read(() => client.mcpServers?.()?.servers) ?? [];
       return {
-        recentSessions: selectRecentSessions(sessions, activeSessionId, workspace),
+        recentSessions: selectRecentSessions(sessions, activeSessionId, workspace, 6),
         skillCount: read(() => client.skills?.()?.skills.length) ?? 0,
         mcpConnected: servers.filter(server => server.status === 'connected').length,
         mcpTotal: servers.length,

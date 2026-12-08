@@ -8,7 +8,6 @@ import {workspaceHandlers} from './commands/workspace-commands';
 
 export type {CommandChoice, CommandHost} from './commands/types';
 export {compactionNotice} from './commands/session-commands';
-export {VERIFY_USAGE} from './commands/workspace-commands';
 
 const handlers: Record<CommandHandler, CommandAction> = {
   ...sessionHandlers,

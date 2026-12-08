@@ -1,14 +1,15 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {spawn} from 'node:child_process';
 import {lookup} from 'node:dns/promises';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, statSync} from 'node:fs';
 import {request as httpRequest} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 import {isIP} from 'node:net';
-import {join} from 'node:path';
+import {isAbsolute, join} from 'node:path';
 import {
   domainAllowed,
   FutrynError,
+  HOOK_EVENTS_WITH_MATCHERS,
   HOOK_NO_MCP_EVENTS,
   HOOK_NO_MODEL_EVAL_EVENTS,
   HOOK_SHORT_TIMEOUT_EVENTS,
@@ -28,11 +29,14 @@ import {
   type HookPromptPort,
   type HookRanEvent,
   type HooksSnapshot,
+  type HookTestResult,
+  type HookValidationIssue,
   type PermissionMode,
   type PermissionSettingsSnapshot,
 } from '@cosmew/contracts';
 import {MAX_COMMAND_CHARS, matchesHookEventMatcher} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, type SandboxConfig} from '../context';
+import {findExecutable} from '../exec/native-sandbox-env';
 import {clipBytes} from '../limits';
 import {filterPublicResolvedAddresses, isPublicAddress, pinnedLookup, type ResolvedAddress} from '../ssrf-guard';
 
@@ -461,6 +465,343 @@ function parseHookJsonOutput(rawStdout: string): {
   };
 }
 
+const HOOK_MATCHER_EVENTS = new Set<string>(HOOK_EVENTS_WITH_MATCHERS);
+const SHELL_BUILTINS_AND_KEYWORDS = new Set([
+  'if',
+  'then',
+  'elif',
+  'else',
+  'fi',
+  'for',
+  'while',
+  'until',
+  'do',
+  'done',
+  'case',
+  'esac',
+  'in',
+  'function',
+  'select',
+  '!',
+  '{',
+  '}',
+  '(',
+  ')',
+  '[',
+  '[[',
+  'test',
+  'true',
+  'false',
+  ':',
+  '.',
+  'source',
+  'cd',
+  'pwd',
+  'echo',
+  'printf',
+  'read',
+  'exit',
+  'return',
+  'set',
+  'unset',
+  'export',
+  'local',
+  'readonly',
+  'shift',
+  'trap',
+  'umask',
+  'ulimit',
+  'eval',
+  'builtin',
+  'type',
+  'hash',
+  'alias',
+  'unalias',
+  'wait',
+  'kill',
+  'jobs',
+  'bg',
+  'fg',
+  'times',
+  'getopts',
+  'break',
+  'continue',
+  'shopt',
+]);
+
+interface CommandWord {
+  value: string;
+  hasExpansion: boolean;
+}
+
+/**
+ * Pure static tokenizer for the leading simple command of a shell string (never executes anything).
+ * Returns the executable name/path to look up, or `undefined` for builtins, assignments, or dynamic expansions.
+ */
+function extractFirstCommandToken(command: string): string | undefined {
+  const words: CommandWord[] = [];
+  let i = 0;
+  const len = command.length;
+  const skipCmdSub = () => {
+    let depth = 1;
+    let quote: "'" | '"' | null = null;
+    while (i < len && depth > 0) {
+      const ch = command[i]!;
+      if (quote === "'") {
+        if (ch === "'") quote = null;
+        i++;
+        continue;
+      }
+      if (ch === '\\' && i + 1 < len) {
+        i += 2;
+        continue;
+      }
+      if (quote === '"') {
+        if (ch === '"') quote = null;
+        else if (ch === '$' && command[i + 1] === '(') {
+          depth++;
+          i += 2;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        i++;
+        continue;
+      }
+      if (ch === '$' && command[i + 1] === '(') {
+        depth++;
+        i += 2;
+        continue;
+      }
+      if (ch === '(') {
+        depth++;
+        i++;
+        continue;
+      }
+      if (ch === ')') {
+        depth--;
+        i++;
+        continue;
+      }
+      i++;
+    }
+  };
+
+  while (i < len && words.length < 16) {
+    while (i < len && (command[i] === ' ' || command[i] === '\t')) i++;
+    if (i >= len) break;
+    const ch = command[i]!;
+    if (
+      ch === ';' ||
+      ch === '\n' ||
+      ch === '\r' ||
+      ch === '|' ||
+      ch === '&' ||
+      ch === '>' ||
+      ch === '<' ||
+      ch === '#'
+    ) {
+      break;
+    }
+    if (ch === '(' || ch === '{') return undefined;
+    let value = '';
+    let hasExpansion = false;
+    while (i < len) {
+      const c = command[i]!;
+      if (
+        c === ' ' ||
+        c === '\t' ||
+        c === ';' ||
+        c === '\n' ||
+        c === '\r' ||
+        c === '|' ||
+        c === '&' ||
+        c === '>' ||
+        c === '<'
+      ) {
+        break;
+      }
+      if (c === "'") {
+        i++;
+        while (i < len && command[i] !== "'") {
+          value += command[i]!;
+          i++;
+        }
+        if (i < len && command[i] === "'") i++;
+        continue;
+      }
+      if (c === '"') {
+        i++;
+        while (i < len && command[i] !== '"') {
+          if (command[i] === '\\' && i + 1 < len) {
+            value += command[i + 1]!;
+            i += 2;
+            continue;
+          }
+          if (command[i] === '$' && command[i + 1] === '(') {
+            hasExpansion = true;
+            i += 2;
+            skipCmdSub();
+            continue;
+          }
+          if (command[i] === '$' || command[i] === '`') hasExpansion = true;
+          value += command[i]!;
+          i++;
+        }
+        if (i < len && command[i] === '"') i++;
+        continue;
+      }
+      if (c === '\\' && i + 1 < len) {
+        value += command[i + 1]!;
+        i += 2;
+        continue;
+      }
+      if (c === '$' && command[i + 1] === '(') {
+        hasExpansion = true;
+        i += 2;
+        skipCmdSub();
+        continue;
+      }
+      if (c === '$' || c === '`') hasExpansion = true;
+      value += c;
+      i++;
+    }
+    if (value) words.push({value, hasExpansion});
+  }
+
+  let idx = 0;
+  const isEnvAssign = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
+  while (idx < words.length) {
+    const current = words[idx]!;
+    if (isEnvAssign(current.value)) {
+      idx++;
+      continue;
+    }
+    if (current.value === 'exec' || current.value === 'nohup' || current.value === 'time') {
+      idx++;
+      while (idx < words.length && words[idx]!.value.startsWith('-')) idx++;
+      continue;
+    }
+    if (current.value === 'env') {
+      idx++;
+      while (idx < words.length) {
+        const next = words[idx]!.value;
+        if (next === '-u' || next === '-C' || next === '--unset' || next === '--chdir') {
+          idx += 2;
+          continue;
+        }
+        if (next.startsWith('-') || isEnvAssign(next)) {
+          idx++;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+    if (current.value === 'nice') {
+      idx++;
+      if (idx < words.length && words[idx]!.value === '-n') idx += 2;
+      else if (idx < words.length && /^-\d+$/.test(words[idx]!.value)) idx++;
+      continue;
+    }
+    if (current.value === 'command') {
+      idx++;
+      while (idx < words.length && words[idx]!.value.startsWith('-')) {
+        if (words[idx]!.value.includes('v') || words[idx]!.value.includes('V')) return undefined;
+        idx++;
+      }
+      continue;
+    }
+    if (current.hasExpansion || current.value.startsWith('~') || SHELL_BUILTINS_AND_KEYWORDS.has(current.value)) {
+      return undefined;
+    }
+    return current.value;
+  }
+  return undefined;
+}
+
+function checkExecutableExists(token: string, workspace: string, sourceEnv: NodeJS.ProcessEnv): boolean {
+  if (token.includes('/') || token.includes('\\')) {
+    const candidate = isAbsolute(token) ? token : join(workspace, token);
+    try {
+      return statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  }
+  const searchPath = sourceEnv.PATH ?? '';
+  if (!searchPath) return false;
+  if (typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
+    return Bun.which(token, {PATH: searchPath}) !== null;
+  }
+  return findExecutable(token, searchPath, process.platform) !== undefined;
+}
+
+function findDisallowedHeaderEnvVars(
+  headers: Record<string, string> | undefined,
+  allowedEnvVars: readonly string[] | undefined,
+): Array<{header: string; varName: string}> {
+  if (!headers) return [];
+  const allowSet = new Set(allowedEnvVars ?? []);
+  const findings: Array<{header: string; varName: string}> = [];
+  const seen = new Set<string>();
+  for (const [header, template] of Object.entries(headers)) {
+    const pattern = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(template)) !== null) {
+      const varName = (match[1] ?? match[2])!;
+      if (allowSet.has(varName)) continue;
+      const key = `${header}:${varName}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      findings.push({header, varName});
+    }
+  }
+  return findings;
+}
+
+function describeMatcherEvaluation(hook: ConfiguredHook, input: HookInput): {matched: boolean; matchReason: string} {
+  if (hook.event !== input.event) {
+    return {
+      matched: false,
+      matchReason: `Event mismatch: hook listens on ${hook.event}, sample input is ${input.event}.`,
+    };
+  }
+  const target = matcherTargetForInput(input);
+  const trimmedMatcher = hook.matcher?.trim();
+  const supportsMatcher = HOOK_MATCHER_EVENTS.has(hook.event);
+  if (!supportsMatcher) {
+    return {
+      matched: true,
+      matchReason: trimmedMatcher
+        ? `Event ${hook.event} ignores matcher "${trimmedMatcher}" and triggers for all occurrences.`
+        : `Event ${hook.event} triggers for all occurrences (no matcher filter).`,
+    };
+  }
+  if (!trimmedMatcher || trimmedMatcher === '*' || trimmedMatcher === '.*' || trimmedMatcher === '^.*$') {
+    return {
+      matched: true,
+      matchReason: `Matcher "${trimmedMatcher || '*'}" matches all ${hook.event} events.`,
+    };
+  }
+  const matched = matchesHookEventMatcher(hook.event, hook.matcher, target);
+  if (matched) {
+    return {
+      matched: true,
+      matchReason: `Matcher "${trimmedMatcher}" matched target "${target ?? ''}" on ${hook.event}.`,
+    };
+  }
+  return {
+    matched: false,
+    matchReason: target
+      ? `Matcher "${trimmedMatcher}" did not match target "${target}" on ${hook.event}.`
+      : `Matcher "${trimmedMatcher}" did not match because sample input has no matcher target for ${hook.event}.`,
+  };
+}
+
 function expandHttpHeaderEnvVars(
   template: string,
   allowedEnvVars: ReadonlySet<string>,
@@ -584,18 +925,21 @@ export class HookExecutor implements HookPort {
     const mode = this.options.getPermissionMode();
     const enabled = mode !== 'plan';
     const combinedHooks = [...(settings.hooks ?? []), ...(this.options.extraHooks?.() ?? [])];
-    const hooks = combinedHooks.map(hook => ({
-      scope: hook.scope,
-      ...(hook.pluginId ? {pluginId: hook.pluginId} : {}),
-      event: hook.event,
-      ...(hook.matcher ? {matcher: hook.matcher} : {}),
-      ...(hook.handlerType ? {handlerType: hook.handlerType} : {}),
-      command: this.options.redact(hook.command),
-      ...(hook.async ? {async: true} : {}),
-      ...(hook.statusMessage ? {statusMessage: this.options.redact(hook.statusMessage)} : {}),
-      ...(hook.onFailure ? {onFailure: hook.onFailure} : {}),
-      timeoutMs: hook.timeoutMs,
-    }));
+    const hooks = combinedHooks
+      .filter(hook => hook.enabled !== false)
+      .map(hook => ({
+        scope: hook.scope,
+        ...(hook.pluginId ? {pluginId: hook.pluginId} : {}),
+        event: hook.event,
+        ...(hook.matcher ? {matcher: hook.matcher} : {}),
+        ...(hook.handlerType ? {handlerType: hook.handlerType} : {}),
+        ...(hook.enabled !== undefined ? {enabled: hook.enabled} : {}),
+        command: this.options.redact(hook.command),
+        ...(hook.async ? {async: true} : {}),
+        ...(hook.statusMessage ? {statusMessage: this.options.redact(hook.statusMessage)} : {}),
+        ...(hook.onFailure ? {onFailure: hook.onFailure} : {}),
+        timeoutMs: hook.timeoutMs,
+      }));
     const untrustedRepoCount = settings.untrustedHooksCount ?? 0;
     const untrustedPluginCount = this.options.extraUntrustedHooksCount?.() ?? 0;
     const installedCounts: Partial<Record<HookEventName, number>> = {};
@@ -652,6 +996,7 @@ export class HookExecutor implements HookPort {
       if (!hooks?.length) return;
       for (let i = 0; i < hooks.length; i++) {
         const hook = hooks[i]!;
+        if (hook.enabled === false) continue;
         if (hook.event !== input.event) continue;
         if (!hasMatcherTarget) {
           matcherTarget = matcherTargetForInput(input);
@@ -943,6 +1288,341 @@ export class HookExecutor implements HookPort {
       ...(combined ? {additionalContext: combined} : {}),
       ...(latestUpdatedInput ? {updatedInput: latestUpdatedInput} : {}),
       events,
+    };
+  }
+
+  /**
+   * Validates and optionally live-tests a single configured hook in isolation.
+   * - Dry-run (`live !== true`) never executes commands, HTTP requests, MCP calls, or LLM evaluators.
+   * - Live mode respects `plan` mode (refuses to execute), enforces `sandbox.enabled` without fallback,
+   *   and redacts all outputs before returning.
+   */
+  async testHook(
+    hook: ConfiguredHook,
+    input: HookInput,
+    options?: {live?: boolean; signal?: AbortSignal},
+  ): Promise<HookTestResult> {
+    const signal = options?.signal;
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
+
+    const settings = this.options.getSettings();
+    const handlerType = hook.handlerType ?? 'command';
+    const pluginDataDir =
+      hook.scope === 'plugin' ? pluginDataDirectory(this.options.stateDirectory, hook.pluginId) : undefined;
+    const {matched, matchReason} = describeMatcherEvaluation(hook, input);
+    const issues: HookValidationIssue[] = [];
+    const pushIssue = (severity: HookValidationIssue['severity'], message: string) => {
+      if (!issues.some(existing => existing.severity === severity && existing.message === message)) {
+        issues.push({severity, message});
+      }
+    };
+
+    if (hook.enabled === false) {
+      pushIssue('warning', 'Hook is currently disabled (enabled: false) and will not run automatically during turns.');
+    }
+    if (hook.onFailure === 'block' && HOOK_UNBLOCKABLE_EVENTS.has(hook.event)) {
+      pushIssue('error', `onFailure: "block" is not supported on unblockable event ${hook.event}.`);
+    }
+    if (hook.onFailure === 'block' && hook.async) {
+      pushIssue('error', 'onFailure: "block" cannot be combined with async: true.');
+    }
+    if (hook.matcher?.trim() && !HOOK_MATCHER_EVENTS.has(hook.event)) {
+      pushIssue('warning', `Event ${hook.event} does not filter by matcher; "${hook.matcher.trim()}" is ignored.`);
+    }
+
+    const rawCommand = process.platform === 'win32' && hook.commandWindows ? hook.commandWindows : hook.command;
+    const effectiveCommandPreview = expandPluginDataPlaceholders(rawCommand, pluginDataDir);
+
+    if (handlerType === 'http') {
+      const rawUrl = expandPluginDataPlaceholders(hook.httpUrl ?? hook.command, pluginDataDir).trim();
+      const urlCheck = validateHookHttpUrl(rawUrl);
+      if (!urlCheck.ok) {
+        pushIssue('error', `Invalid HTTP hook URL: ${urlCheck.reason}.`);
+      } else {
+        const cleanHost = urlCheck.url.hostname
+          .replace(/^\[|\]$/g, '')
+          .toLowerCase()
+          .replace(/\.+$/, '');
+        if (
+          settings.sandbox.enabled &&
+          !urlCheck.loopback &&
+          !domainAllowed(cleanHost, settings.sandbox.allowedDomains)
+        ) {
+          pushIssue('error', `Host "${cleanHost}" is not in sandbox.network.allowedDomains while sandbox is enabled.`);
+        }
+      }
+      for (const {header, varName} of findDisallowedHeaderEnvVars(hook.httpHeaders, hook.allowedEnvVars)) {
+        pushIssue(
+          'warning',
+          `Header "${header}" references $${varName} which is not listed in allowedEnvVars and will expand to empty.`,
+        );
+      }
+    } else if (handlerType === 'mcp_tool') {
+      if (HOOK_NO_MCP_EVENTS.has(hook.event)) {
+        pushIssue('error', `mcp_tool hooks are not allowed on ${hook.event}.`);
+      }
+      if (!hook.mcpServer || !hook.mcpTool) {
+        pushIssue('error', 'mcp_tool hook requires both server and tool names.');
+      } else {
+        const qualified = `mcp__${hook.mcpServer}__${hook.mcpTool}`;
+        if (this.options.isMcpToolDenied?.(qualified)) {
+          pushIssue('error', `${qualified} is denied by permission rules.`);
+        }
+      }
+      if (!this.options.mcp) {
+        pushIssue('warning', 'MCP hook runtime is unavailable in this session.');
+      }
+    } else if (handlerType === 'prompt' || handlerType === 'agent') {
+      if (HOOK_NO_MODEL_EVAL_EVENTS.has(hook.event)) {
+        pushIssue('error', `${handlerType} hooks are not allowed on ${hook.event}.`);
+      }
+      const promptText = (hook.promptTemplate ?? hook.command).trim();
+      if (!promptText) {
+        pushIssue('error', `${handlerType} hook prompt is empty.`);
+      }
+      const evaluator = handlerType === 'prompt' ? this.options.promptEvaluator : this.options.agentEvaluator;
+      if (!evaluator) {
+        pushIssue('warning', `${handlerType} hook evaluator is unavailable in this session.`);
+      }
+    } else {
+      if (!effectiveCommandPreview.trim()) {
+        pushIssue('error', 'Command hook has an empty command.');
+      } else if (effectiveCommandPreview.includes('\u0000')) {
+        pushIssue('error', 'Command hook contains an invalid NUL byte.');
+      } else if (effectiveCommandPreview.length > MAX_COMMAND_CHARS) {
+        pushIssue('error', `Command hook exceeds maximum length of ${MAX_COMMAND_CHARS} characters.`);
+      } else {
+        const firstToken = extractFirstCommandToken(effectiveCommandPreview);
+        if (firstToken && !checkExecutableExists(firstToken, this.options.workspace, this.options.env ?? process.env)) {
+          pushIssue('warning', `Executable "${firstToken}" was not found in PATH.`);
+        }
+      }
+      if (settings.sandbox.enabled) {
+        const runtime = typeof this.options.commands === 'function' ? this.options.commands() : this.options.commands;
+        if (!runtime) {
+          pushIssue('error', 'Sandbox is enabled but no sandbox runtime is available.');
+        } else {
+          const availability = runtime.availability();
+          if (!availability.ok) {
+            pushIssue('error', `Sandbox runtime is unavailable (${availability.reason}).`);
+          }
+        }
+      }
+    }
+
+    const redactIssues = (list: readonly HookValidationIssue[]): HookValidationIssue[] =>
+      list.map(issue => ({...issue, message: this.options.redact(issue.message)}));
+    const safeStatusMessage = hook.statusMessage ? this.options.redact(hook.statusMessage) : undefined;
+    const safeMatchReason = this.options.redact(matchReason);
+
+    if (options?.live !== true) {
+      return {
+        mode: 'dry-run',
+        matched,
+        matchReason: safeMatchReason,
+        valid: issues.every(issue => issue.severity !== 'error'),
+        issues: redactIssues(issues),
+        executed: false,
+        ...(safeStatusMessage ? {statusMessage: safeStatusMessage} : {}),
+        sampleInput: input,
+      };
+    }
+
+    if (this.options.getPermissionMode?.() === 'plan') {
+      pushIssue('error', 'Live hook tests are disabled in plan mode.');
+      return {
+        mode: 'live',
+        matched,
+        matchReason: safeMatchReason,
+        valid: false,
+        issues: redactIssues(issues),
+        executed: false,
+        ...(safeStatusMessage ? {statusMessage: safeStatusMessage} : {}),
+        sampleInput: input,
+      };
+    }
+
+    if (!matched) {
+      return {
+        mode: 'live',
+        matched: false,
+        matchReason: safeMatchReason,
+        valid: issues.every(issue => issue.severity !== 'error'),
+        issues: redactIssues(issues),
+        executed: false,
+        ...(safeStatusMessage ? {statusMessage: safeStatusMessage} : {}),
+        sampleInput: input,
+      };
+    }
+
+    const cannotExecute =
+      (handlerType === 'mcp_tool' && HOOK_NO_MCP_EVENTS.has(hook.event)) ||
+      ((handlerType === 'prompt' || handlerType === 'agent') && HOOK_NO_MODEL_EVAL_EVENTS.has(hook.event)) ||
+      (handlerType === 'command' &&
+        (!effectiveCommandPreview.trim() ||
+          effectiveCommandPreview.includes('\u0000') ||
+          effectiveCommandPreview.length > MAX_COMMAND_CHARS));
+
+    if (cannotExecute) {
+      return {
+        mode: 'live',
+        matched,
+        matchReason: safeMatchReason,
+        valid: false,
+        issues: redactIssues(issues),
+        executed: false,
+        ...(safeStatusMessage ? {statusMessage: safeStatusMessage} : {}),
+        sampleInput: input,
+      };
+    }
+
+    if (hook.async) {
+      pushIssue('warning', 'Hook is configured with async: true; awaited inline during live test.');
+    }
+
+    const effectiveTimeoutMs = HOOK_SHORT_TIMEOUT_EVENTS.has(input.event)
+      ? Math.min(hook.timeoutMs, MAX_SHORT_EVENT_TIMEOUT_MS)
+      : hook.timeoutMs;
+    const payloadJson = buildHookPayloadJson(this.options.workspace, input, this.options.redact);
+    const getPayloadJson = () => payloadJson;
+    const startedAt = Date.now();
+    let sandboxed: boolean | undefined;
+    let raw: RawHookRun;
+
+    if (handlerType === 'mcp_tool') {
+      raw = await this.runMcpHook(hook, getPayloadJson, effectiveTimeoutMs, pluginDataDir, signal);
+    } else if (handlerType === 'http') {
+      sandboxed = settings.sandbox.enabled;
+      const effectiveHook = effectiveTimeoutMs === hook.timeoutMs ? hook : {...hook, timeoutMs: effectiveTimeoutMs};
+      raw = await this.runHttpHook(
+        effectiveHook,
+        getPayloadJson,
+        effectiveTimeoutMs,
+        pluginDataDir,
+        settings.sandbox,
+        signal,
+      );
+    } else if (handlerType === 'prompt' || handlerType === 'agent') {
+      const effectiveHook = effectiveTimeoutMs === hook.timeoutMs ? hook : {...hook, timeoutMs: effectiveTimeoutMs};
+      raw = await this.runModelEvalHook(
+        handlerType,
+        effectiveHook,
+        getPayloadJson,
+        effectiveTimeoutMs,
+        pluginDataDir,
+        signal,
+      );
+    } else {
+      const preparedDataDir = ensurePluginDataDirectory(pluginDataDir);
+      const effectiveCommand = expandPluginDataPlaceholders(rawCommand, preparedDataDir);
+      const effectiveHook =
+        effectiveCommand === hook.command && effectiveTimeoutMs === hook.timeoutMs
+          ? hook
+          : {...hook, command: effectiveCommand, timeoutMs: effectiveTimeoutMs};
+      sandboxed = settings.sandbox.enabled;
+      this.options.beforeCommand?.();
+      raw = settings.sandbox.enabled
+        ? await this.runSandboxed(effectiveHook, getPayloadJson, signal)
+        : await this.runDirect(effectiveHook, input, payloadJson, preparedDataDir, signal);
+    }
+
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    const safeStdout = this.options.redact(raw.stdout);
+    const safeStderr = this.options.redact(raw.stderr);
+    const canBlock = !HOOK_UNBLOCKABLE_EVENTS.has(input.event);
+
+    let executed = true;
+    let blocked = false;
+    let reason: string | undefined;
+    let additionalContext: string | undefined;
+    let updatedInput: unknown;
+
+    if (raw.errorSummary) {
+      const clipped = clipBytes(this.options.redact(raw.errorSummary), MAX_HOOK_REASON_BYTES).text;
+      reason = clipped;
+      blocked = canBlock && hook.onFailure === 'block';
+      if (
+        raw.errorSummary.startsWith('Skipped') ||
+        raw.errorSummary.startsWith('Blocked HTTP hook') ||
+        raw.errorSummary.startsWith('Failed to start') ||
+        raw.errorSummary.startsWith('Hook command exceeds')
+      ) {
+        executed = false;
+      }
+      pushIssue('error', clipped);
+    } else if (raw.timedOut) {
+      const seconds = Math.max(1, Math.round(effectiveTimeoutMs / 1000));
+      reason = `Timed out after ${seconds}s`;
+      blocked = canBlock && hook.onFailure === 'block';
+      pushIssue('error', reason);
+    } else if (raw.exitCode === 2) {
+      const parsed = parseHookJsonOutput(safeStdout);
+      reason = clipBytes(
+        parsed?.reason || safeStderr.trim() || safeStdout.trim() || `Blocked by ${input.event} hook.`,
+        MAX_HOOK_REASON_BYTES,
+      ).text;
+      blocked = canBlock;
+    } else if (raw.exitCode === 0) {
+      const trimmedStdout = safeStdout.trim();
+      const parsed = parseHookJsonOutput(safeStdout);
+      const isLeadingJsonPlusText =
+        parsed === null && PLAIN_TEXT_CONTEXT_EVENTS.has(input.event) && isPlainTextWithLeadingJson(trimmedStdout);
+      if (parsed?.blocked && canBlock) {
+        blocked = true;
+        reason = clipBytes(parsed.reason || `Blocked by ${input.event} hook.`, MAX_HOOK_REASON_BYTES).text;
+      } else {
+        const rawAdded =
+          parsed?.additionalContext ??
+          (parsed === null &&
+          trimmedStdout &&
+          PLAIN_TEXT_CONTEXT_EVENTS.has(input.event) &&
+          (!trimmedStdout.startsWith('{') || isLeadingJsonPlusText)
+            ? trimmedStdout
+            : undefined);
+        const perHookLimit = Math.min(
+          MAX_HOOK_CONTEXT_BYTES,
+          hook.additionalContextLimit ?? DEFAULT_HOOK_CONTEXT_BYTES,
+        );
+        additionalContext = rawAdded ? clipBytes(rawAdded, perHookLimit).text : undefined;
+        if (parsed?.updatedInput && input.event === 'PreToolUse') {
+          updatedInput = redactPayloadValue(parsed.updatedInput, this.options.redact);
+        }
+        if (parsed?.blocked && parsed.reason) {
+          reason = clipBytes(parsed.reason, MAX_HOOK_REASON_BYTES).text;
+        }
+      }
+    } else {
+      const detail = safeStderr.trim() || safeStdout.trim();
+      reason = clipBytes(
+        `Exited with code ${raw.exitCode ?? 'unknown'}${detail ? `: ${detail}` : ''}`,
+        MAX_HOOK_REASON_BYTES,
+      ).text;
+      blocked = canBlock && hook.onFailure === 'block';
+      pushIssue('warning', reason);
+    }
+
+    const safeReason = reason ? this.options.redact(reason) : undefined;
+    const safeAdditionalContext = additionalContext ? this.options.redact(additionalContext) : undefined;
+
+    return {
+      mode: 'live',
+      matched,
+      matchReason: safeMatchReason,
+      valid: issues.every(issue => issue.severity !== 'error'),
+      issues: redactIssues(issues),
+      executed,
+      ...(sandboxed !== undefined ? {sandboxed} : {}),
+      blocked,
+      ...(safeReason ? {reason: safeReason} : {}),
+      exitCode: raw.exitCode,
+      durationMs,
+      stdout: safeStdout,
+      stderr: safeStderr,
+      ...(safeAdditionalContext ? {additionalContext: safeAdditionalContext} : {}),
+      ...(updatedInput !== undefined ? {updatedInput} : {}),
+      ...(safeStatusMessage ? {statusMessage: safeStatusMessage} : {}),
+      sampleInput: input,
     };
   }
 
@@ -1648,7 +2328,7 @@ export class HookExecutor implements HookPort {
         proc = spawn(argv[0]!, argv.slice(1), {
           cwd: this.options.workspace,
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: sanitizeHookEnv(this.options.workspace, input, hook, pluginDataDir),
+          env: sanitizeHookEnv(this.options.workspace, input, hook, pluginDataDir, this.options.env),
           detached: posix,
         });
       } catch {

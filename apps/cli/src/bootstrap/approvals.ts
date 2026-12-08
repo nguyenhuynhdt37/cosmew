@@ -164,39 +164,6 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       ...offer(rule),
     });
   }
-  if (request.reason.startsWith('verification-loopback')) {
-    const namedAsk = request.reason === 'verification-loopback-named-ask';
-    return withSubagent({
-      capability: 'network.connect',
-      kind: 'network',
-      ruleTool: namedAsk ? 'Tool' : 'WebFetch',
-      ruleTarget: namedAsk ? 'verify_http' : request.target,
-      requiresApproval: true,
-      ignoreAllowRules: true,
-      action: 'Verify a local HTTP endpoint',
-      target: request.target,
-      reason: 'Connects to an HTTP listener owned by a background task in this session.',
-      scopeKey: request.scopeKey,
-      riskLevel: 'medium',
-      ...offer(null),
-    });
-  }
-  if (request.reason.startsWith('verification-terminal-keys')) {
-    const namedAsk = request.reason === 'verification-terminal-keys-ask';
-    return withSubagent({
-      capability: 'process.execute',
-      kind: request.reason === 'verification-terminal-keys-sandboxed' ? 'sandboxed-command' : 'command',
-      ruleTool: 'Bash',
-      ruleTarget: 'stdin terminal probe: ' + request.review?.arguments,
-      ...(namedAsk ? {requiresApproval: true, ignoreAllowRules: true} : {}),
-      action: 'Send scripted keys to the terminal probe',
-      target: request.target,
-      reason: 'Sends the displayed keys to the newly launched terminal under its launch sandbox.',
-      scopeKey: request.scopeKey,
-      riskLevel: 'medium',
-      ...offer(null),
-    });
-  }
   if (request.capability === 'network.search')
     return withSubagent({
       capability: 'network.search',
@@ -295,7 +262,6 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
       ruleTarget: request.target,
       ...(outsideCwd || request.unsandboxed ? {ignoreAllowRules: true} : {}),
       ...(forceReview ? {requiresApproval: true, ignoreAllowRules: true} : {}),
-      ...(request.reason === 'verification-terminal-command' ? {requiresApproval: true, ignoreAllowRules: true} : {}),
       action: outsideCwd
         ? `Run in ${displayDir} (outside the working directories)`
         : request.unsandboxed

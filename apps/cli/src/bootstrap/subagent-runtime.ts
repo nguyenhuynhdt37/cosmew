@@ -80,7 +80,6 @@ export interface ConversationWiring {
   lessons?: () => import('@cosmew/contracts').LessonsPort | undefined;
   contextNotes?: () => string[];
   budget?: () => import('@cosmew/contracts').TurnBudget | undefined;
-  verification?: () => import('@cosmew/contracts').VerificationSettings | undefined;
   analysisOnly?: () => boolean;
   hooks?: HookPort;
   sessionStartSource?: import('@cosmew/contracts').HookSessionStartSource;
@@ -322,8 +321,7 @@ export function createHooksAndAutomationRuntime(deps: {
         const raw = await deps.userMcp.call(qualified, input, signal);
         if (typeof raw === 'string') return {text: raw};
         return {
-          text: raw.report?.text ?? raw.text,
-          ...(raw.report?.structuredContent !== undefined ? {structuredContent: raw.report.structuredContent} : {}),
+          text: raw.text,
           ...(raw.isError ? {isError: true} : {}),
         };
       },

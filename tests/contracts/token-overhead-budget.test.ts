@@ -140,7 +140,7 @@ test('built-in tool descriptors stay within wire byte budgets', () => {
   expect(full23GuidanceBytes).toBeLessThanOrEqual(9_600);
   expect(full23Bytes + full23GuidanceBytes).toBeLessThanOrEqual(21_600);
   for (const modelId of ['gpt-5.4', 'claude-sonnet-4-6', 'gemini-2.5-pro', 'deepseek-v3']) {
-    const familyGuidanceBytes = Buffer.byteLength(explorationGuidance(full23Names, {}, undefined, modelId), 'utf8');
+    const familyGuidanceBytes = Buffer.byteLength(explorationGuidance(full23Names, {}, modelId), 'utf8');
     expect(familyGuidanceBytes).toBeLessThanOrEqual(9_600);
     expect(full23Bytes + familyGuidanceBytes).toBeLessThanOrEqual(21_600);
   }

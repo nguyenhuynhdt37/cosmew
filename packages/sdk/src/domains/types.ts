@@ -18,7 +18,10 @@ import type {
   GoalHostEvidence,
   GoalStartSpec,
   GoalView,
+  HookManagementAction,
+  HookManagementResult,
   HookNotificationType,
+  HooksManagerSnapshot,
   HooksSnapshot,
   Integration,
   Lesson,
@@ -77,14 +80,6 @@ import type {
   UndoRedoOutcome,
   Usage,
   UsageBreakdown,
-  VerificationBrowserConfigResult,
-  VerificationBrowserServer,
-  VerificationCoverage,
-  VerificationFreshness,
-  VerificationMode,
-  VerificationQaBrowser,
-  VerificationSettings,
-  VerificationVerdict,
   WorkspaceDiffOptions,
   WorkspaceDiffReport,
 } from '@cosmew/contracts';
@@ -285,11 +280,6 @@ export interface UserPreferences {
 export interface UserPreferencesStore {
   readPreferences(): UserPreferences;
   writePreferences(patch: Partial<UserPreferences>): void;
-  readVerification?(): VerificationSettings;
-  writeVerificationMode?(mode: VerificationMode): void;
-  writeVerification?(settings: VerificationSettings): void;
-  readSessionVerificationModes?(): Record<string, VerificationMode>;
-  writeSessionVerificationMode?(sessionId: string, mode?: VerificationMode): void;
 }
 
 export interface GoalTurnExecutionResult {
@@ -302,21 +292,6 @@ export interface GoalTurnExecutionResult {
 export interface CosmewBackendPorts {
   /** User-only preferences; embeddings without a store apply changes in memory. */
   userPreferencesStore?: UserPreferencesStore;
-  /** The Cosmew host accepts mechanical verification options and reads historical QA verdicts. */
-  mechanicalVerificationOnly?: true;
-  checkVerificationFreshness?(
-    input: {
-      workspaceDigest: string;
-      pinnedOracles: string[];
-      coverage?: VerificationCoverage;
-      hasRuntimeEvidence?: boolean;
-    },
-    signal: AbortSignal,
-  ): Promise<VerificationFreshness>;
-  recheckVerification?(
-    input: {sessionId: string; verdict: VerificationVerdict; criterionId?: string},
-    signal?: AbortSignal,
-  ): Promise<{verdict: VerificationVerdict; ran: number; skippedReason?: string; freshness?: VerificationFreshness}>;
   redactText?(text: string): string;
   /** Host-owned user appearance storage; absent ports retain legacy embedding behavior. */
   appearanceStore?: AppearanceStore;
@@ -341,6 +316,10 @@ export interface CosmewBackendPorts {
   saveSkillOverrides?(changes: Readonly<Record<string, SkillVisibility>>): void;
   /** Inspect configured lifecycle hooks (ADR 0120). */
   hooks?(): HooksSnapshot;
+  /** Full managed lifecycle hooks snapshot across user/project/local/plugin sources (ADR 0184). */
+  hooksManagerSnapshot?(): Promise<HooksManagerSnapshot> | HooksManagerSnapshot;
+  /** Executes a lifecycle hook management, template, import, or test action on backend (ADR 0184). */
+  manageHooks?(action: HookManagementAction, signal?: AbortSignal): Promise<HookManagementResult>;
   /** Dispatches `Notification` lifecycle hooks whenever a host status notification is created. */
   onNotificationHook?(event: {
     notificationType: HookNotificationType;
@@ -401,11 +380,6 @@ export interface CosmewBackendPorts {
    * Absent means the integration is not wired, which status reports as `not-implemented`.
    */
   mcpStatus?(): McpStatusReport;
-  listVerificationBrowserServers?(): VerificationBrowserServer[];
-  applyVerificationBrowserConfig?(
-    config: VerificationQaBrowser,
-    server?: string,
-  ): Promise<Omit<VerificationBrowserConfigResult, 'snapshot'>>;
   mcpManagerSnapshot?(): Promise<McpManagerSnapshot>;
   manageMcp?(action: McpManagementAction, signal?: AbortSignal): Promise<McpManagementResult>;
   searchMcpStatus?(): McpServersSnapshot['servers'];

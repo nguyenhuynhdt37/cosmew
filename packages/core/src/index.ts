@@ -21,9 +21,13 @@ export {
 export {compactHistory, useContextSnapshot, DeterministicCompactor, type ContextCompactor} from './context/compaction';
 export {
   AUTO_COMPACT_FRACTION,
+  AUTO_COMPACT_MAX_FRACTION,
+  AUTO_COMPACT_MIN_FRACTION,
+  COMPACT_RECENT_ROUND_MAX_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   COMPACTION_PROMPT,
   SUMMARY_PREFIX,
+  autoCompactThreshold,
 } from './context/model-compaction';
 
 export {summarizeCheckpointSpan} from './context/rewind-summary';

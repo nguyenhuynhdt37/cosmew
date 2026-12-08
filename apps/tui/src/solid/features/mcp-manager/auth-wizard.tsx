@@ -1,12 +1,10 @@
 /** @jsxImportSource @opentui/solid */
-import {createSignal, Match, onCleanup, Show, Switch} from 'solid-js';
+import {createMemo, createSignal, Match, onCleanup, Switch} from 'solid-js';
 import {MCP_OAUTH_ISSUES} from '@cosmew/contracts';
 import {McpManagementError, type McpManagedServer, type McpManagerSnapshot} from '@cosmew/sdk';
 import {useClient} from '../../contexts/client';
-import {useTheme} from '../../contexts/theme';
-import {TextLine} from '../../ui';
-import {maskSecretValue} from '../picker';
-import {SetupFrame, SetupMenu, setupError, useMcpInput, useSetupMenu, useSetupTask, type MenuRow} from './setup-ui';
+import {OpenDialogPrompt, OpenDialogSelect, type OpenDialogSelectOption, type OpenDialogStatusNotice} from '../../ui';
+import {setupError, useSetupTask} from './setup-ui';
 
 const UNSUPPORTED_OAUTH_MESSAGES = [
   MCP_OAUTH_ISSUES['metadata-unavailable'],
@@ -27,16 +25,17 @@ type AuthStage = 'choose' | 'browser' | 'token';
 export interface AuthWizardProps {
   server: McpManagedServer;
   width: number;
+  embedded?: boolean;
   autoTriggered?: boolean;
+  readClipboard?: () => Promise<string | undefined>;
   onSnapshot: (snapshot: McpManagerSnapshot) => void;
   onDone: (message?: string) => void;
   onBack: () => void;
 }
 
-/** Unified sign-in flow: opens browser OAuth when supported and smoothly falls back to API key / token. */
+/** Unified OpenCode sign-in flow: browser OAuth when supported with seamless masked API key / PAT fallback. */
 export function AuthWizard(props: AuthWizardProps) {
   const client = useClient();
-  const theme = useTheme();
   const task = useSetupTask();
   const browserSupported = () => supportsBrowserSignIn(props.server);
   const [stage, setStage] = createSignal<AuthStage>(browserSupported() ? 'choose' : 'token');
@@ -44,7 +43,6 @@ export function AuthWizard(props: AuthWizardProps) {
   const [token, setToken] = createSignal('');
   const [notice, setNotice] = createSignal('');
   const [noticeTone, setNoticeTone] = createSignal<'info' | 'warning' | 'error'>('info');
-  const [cursor, setCursor] = createSignal(0);
 
   let mounted = true;
   let browserAbort: AbortController | undefined;
@@ -67,7 +65,6 @@ export function AuthWizard(props: AuthWizardProps) {
     cancelReason = undefined;
     setNotice('');
     setNoticeTone('info');
-    setCursor(0);
     setStage('browser');
 
     const controller = new AbortController();
@@ -88,7 +85,6 @@ export function AuthWizard(props: AuthWizardProps) {
           if (cancelReason === 'user-cancel') {
             setNotice('Browser sign-in cancelled. Choose another option or try again.');
             setNoticeTone('info');
-            setCursor(0);
             setStage('choose');
           }
           return;
@@ -113,7 +109,6 @@ export function AuthWizard(props: AuthWizardProps) {
         }
         setNoticeTone('error');
         setNotice(message);
-        setCursor(0);
         setStage('choose');
       });
   };
@@ -125,8 +120,16 @@ export function AuthWizard(props: AuthWizardProps) {
     setStage('token');
   };
 
-  const submitToken = () => {
-    const trimmed = token().trim();
+  const cancelBrowserWait = () => {
+    stopBrowserWait('user-cancel');
+    setNotice('Browser sign-in cancelled.');
+    setNoticeTone('info');
+    setStage('choose');
+  };
+
+  const submitToken = (raw: string) => {
+    const trimmed = raw.trim();
+    setToken(raw);
     if (!trimmed) {
       setNoticeTone('error');
       setNotice('Paste an API key or access token first.');
@@ -175,142 +178,144 @@ export function AuthWizard(props: AuthWizardProps) {
     });
   };
 
-  const chooseRows: MenuRow[] = [
-    {id: 'browser', label: 'Sign in with browser (recommended)', choose: startBrowserLogin},
-    {id: 'token', label: 'Enter an API key or token…', choose: () => openTokenStage(false)},
-    {id: 'later', label: 'Later', choose: props.onBack},
-  ];
-  useSetupMenu(
-    () => chooseRows,
-    cursor,
-    setCursor,
-    props.onBack,
-    () => stage() === 'choose',
-  );
-
-  const browserRows: MenuRow[] = [
-    {id: 'use-token', label: 'Use an API key or token instead', choose: () => openTokenStage(true)},
+  const chooseOptions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
     {
-      id: 'cancel-browser',
-      label: 'Cancel sign-in',
-      choose: () => {
-        stopBrowserWait('user-cancel');
-        setNotice('Browser sign-in cancelled.');
-        setNoticeTone('info');
-        setCursor(0);
-        setStage('choose');
-      },
+      value: 'browser',
+      title: 'Sign in with browser (recommended)',
+      description: 'Open OAuth authorization in your web browser',
+      footer: 'OAuth',
+      footerTone: 'accent',
+      onSelect: startBrowserLogin,
     },
-  ];
-  useSetupMenu(
-    () => browserRows,
-    cursor,
-    setCursor,
-    () => {
-      stopBrowserWait('user-cancel');
-      setNotice('Browser sign-in cancelled.');
-      setNoticeTone('info');
-      setCursor(0);
-      setStage('choose');
+    {
+      value: 'token',
+      title: 'Enter an API key or token…',
+      description: 'Masked input locked in your OS keychain',
+      footer: 'Keychain',
+      footerTone: 'dim',
+      onSelect: () => openTokenStage(false),
     },
-    () => stage() === 'browser',
-  );
+    {
+      value: 'later',
+      title: 'Later',
+      description: 'Return to MCP servers without signing in',
+      onSelect: props.onBack,
+    },
+  ]);
 
-  useMcpInput({
-    value: token,
-    onInput: value => {
-      setToken(value);
-      setNotice('');
+  const browserOptions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
+    {
+      value: 'use-token',
+      title: 'Use an API key or token instead',
+      description: 'Stop browser wait and paste a token securely',
+      onSelect: () => openTokenStage(true),
     },
-    submit: submitToken,
-    back: () => {
-      if (canReturnToChoose()) {
-        setNotice('');
-        setCursor(0);
-        setStage('choose');
-      } else {
-        props.onBack();
-      }
+    {
+      value: 'cancel-browser',
+      title: 'Cancel sign-in',
+      description: 'Return to sign-in methods',
+      onSelect: cancelBrowserWait,
     },
-    active: () => stage() === 'token' && !task.busy(),
+  ]);
+
+  const chooseNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
+    if (notice()) return {text: notice(), tone: noticeTone()};
+    if (props.autoTriggered) {
+      return {
+        text: `Added ${props.server.name}! Finish signing in below to turn on its tools.`,
+        tone: 'success',
+      };
+    }
+    return undefined;
+  });
+
+  const tokenDescription = createMemo<string[]>(() => {
+    const lines: string[] = [];
+    if (notice() && noticeTone() !== 'error') {
+      lines.push(notice());
+    } else if (props.autoTriggered) {
+      lines.push(`Added ${props.server.name}! Paste your key below to finish connecting.`);
+    }
+    lines.push(
+      props.server.auth.method === 'github-pat'
+        ? 'Paste a GitHub personal access token (PAT). Cosmew masks it and locks it in your system keychain.'
+        : 'Paste the API key or access token from this service. Cosmew masks it and saves it in your system keychain.',
+    );
+    return lines;
   });
 
   return (
     <Switch>
       <Match when={stage() === 'choose'}>
-        <SetupFrame
+        <OpenDialogSelect
           width={props.width}
+          embedded={props.embedded}
+          filterable={false}
           title={`Sign in to ${props.server.name}`}
-          body={
-            <>
-              <Show when={props.autoTriggered}>
-                <TextLine color={theme.color('success')}>
-                  {`Added ${props.server.name}! Finish signing in below to turn on its tools.`}
-                </TextLine>
-              </Show>
-              <TextLine>
-                {props.server.endpoint
-                  ? `${props.server.name} (${props.server.endpoint}) needs your account permission.`
-                  : `${props.server.name} needs your account permission before Cosmew can use it.`}
-              </TextLine>
-              <Show when={notice()}>
-                <TextLine color={theme.color(noticeTone())}>{notice()}</TextLine>
-              </Show>
-            </>
-          }
-          options={<SetupMenu rows={chooseRows} cursor={cursor()} setCursor={setCursor} width={props.width} />}
+          subtitle={props.server.endpoint}
+          closeLabel="esc back"
+          options={chooseOptions()}
+          notice={chooseNotice()}
+          detailLines={() => [
+            props.server.endpoint
+              ? `${props.server.name} (${props.server.endpoint}) needs your account permission.`
+              : `${props.server.name} needs your account permission before Cosmew can use it.`,
+          ]}
+          onClose={props.onBack}
         />
       </Match>
       <Match when={stage() === 'browser'}>
-        <SetupFrame
+        <OpenDialogSelect
           width={props.width}
+          embedded={props.embedded}
+          filterable={false}
           title={`Signing in to ${props.server.name}`}
-          hint="Enter select · Esc cancel"
-          body={
-            <>
-              <TextLine
-                color={theme.color('info')}
-              >{`◌ Waiting for browser sign-in to ${props.server.name}…`}</TextLine>
-              <TextLine>
-                Finish signing in inside the web browser window that just opened, or switch to pasting an API key below.
-              </TextLine>
-            </>
-          }
-          options={<SetupMenu rows={browserRows} cursor={cursor()} setCursor={setCursor} width={props.width} />}
+          subtitle={props.server.endpoint}
+          closeLabel="esc cancel"
+          options={browserOptions()}
+          notice={{text: `Waiting for browser sign-in to ${props.server.name}…`, tone: 'info', busy: true}}
+          detailLines={() => [
+            'Finish signing in inside the web browser window that just opened, or switch to pasting an API key below.',
+          ]}
+          onClose={cancelBrowserWait}
         />
       </Match>
       <Match when={stage() === 'token'}>
-        <SetupFrame
+        <OpenDialogPrompt
           width={props.width}
+          embedded={props.embedded}
           title={
             props.server.auth.method === 'github-pat'
               ? `GitHub access token for ${props.server.name}`
               : `API key or token for ${props.server.name}`
           }
-          hint={task.busy() ? 'Saving… · Esc cancel' : 'Enter save & connect · Ctrl+U clear · Esc back'}
-          body={
-            <>
-              <Show when={props.autoTriggered && !notice()}>
-                <TextLine color={theme.color('success')}>
-                  {`Added ${props.server.name}! Paste your key below to finish connecting.`}
-                </TextLine>
-              </Show>
-              <TextLine>
-                {props.server.auth.method === 'github-pat'
-                  ? 'Paste a GitHub personal access token (PAT). Cosmew masks it and locks it in your system keychain.'
-                  : 'Paste the API key or access token from this service. Cosmew masks it and saves it in your system keychain.'}
-              </TextLine>
-              <TextLine>{`❯ ${token() ? maskSecretValue(token()) : ''}▏`}</TextLine>
-              <Show when={notice()}>
-                <TextLine color={theme.color(noticeTone())}>{notice()}</TextLine>
-              </Show>
-              <Show when={task.busy()}>
-                <TextLine color={theme.color('info')}>
-                  {task.cancelling() ? '◌ Cancelling…' : '◌ Saving API key and connecting…'}
-                </TextLine>
-              </Show>
-            </>
+          subtitle={props.server.endpoint}
+          description={tokenDescription()}
+          placeholder={
+            props.server.auth.method === 'github-pat'
+              ? 'Paste GitHub personal access token…'
+              : 'Paste API key or access token…'
           }
+          initialValue={token()}
+          masked
+          submitLabel="Save & connect"
+          error={noticeTone() === 'error' ? notice() : undefined}
+          busy={task.busy()}
+          busyText={task.cancelling() ? 'Cancelling…' : 'Saving API key and connecting…'}
+          readClipboard={props.readClipboard}
+          onChange={next => {
+            setToken(next);
+            if (noticeTone() === 'error') setNotice('');
+          }}
+          onConfirm={submitToken}
+          onCancel={() => {
+            if (canReturnToChoose()) {
+              setNotice('');
+              setStage('choose');
+            } else {
+              props.onBack();
+            }
+          }}
         />
       </Match>
     </Switch>

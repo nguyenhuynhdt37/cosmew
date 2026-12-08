@@ -284,23 +284,11 @@ export function createProviderRuntime(deps: {
         cachedModel(account, modelId)?.capabilities.tools === 'unsupported'
           ? []
           : (tools.hiddenToolNames?.() ?? []).filter(name => withPatch || name !== 'apply_patch'),
-      invoke: (call, signal, onOutput, onEvent, verification) =>
+      invoke: (call, signal, onOutput, onEvent) =>
         timings?.inTurn
-          ? timings.tool(() => tools.invoke(call, signal, onOutput, onEvent, verification))
-          : tools.invoke(call, signal, onOutput, onEvent, verification),
+          ? timings.tool(() => tools.invoke(call, signal, onOutput, onEvent))
+          : tools.invoke(call, signal, onOutput, onEvent),
       outputArchiveAvailable: outputId => tools.outputArchiveAvailable?.(outputId) === true,
-      verificationSurface: () => tools.verificationSurface?.() ?? Promise.resolve(undefined),
-      verificationChangedPaths: () => tools.verificationChangedPaths?.() ?? [],
-      verificationLiveServerUrls: () => tools.verificationLiveServerUrls?.() ?? [],
-      verificationWorkspace: dispatch => tools.verificationWorkspace?.(dispatch) ?? Promise.resolve(),
-      verificationOracle: (path, signal) => tools.verificationOracle?.(path, signal) ?? Promise.resolve(undefined),
-      verificationPlan: () => tools.verificationPlan?.(),
-      verificationProbes: () => tools.verificationProbes?.() ?? [],
-      verificationHasBackgroundTask: () => tools.verificationHasBackgroundTask?.() ?? false,
-      verificationBrowserTools: () => tools.verificationBrowserTools?.() ?? [],
-      verificationMcpDescriptors: () => tools.verificationMcpDescriptors?.() ?? [],
-      verificationDesktopTools: () => tools.verificationDesktopTools?.() ?? [],
-      verificationMobileTools: () => tools.verificationMobileTools?.() ?? [],
     };
   };
 

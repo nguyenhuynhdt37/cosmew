@@ -15,10 +15,6 @@ export interface SessionSummary {
   messageCount: number;
   lastState: 'idle' | 'pending' | 'committed' | 'interrupted';
   preview: string;
-  verification?: Pick<
-    import('./verification').VerificationVerdict,
-    'mode' | 'status' | 'passed' | 'required' | 'stopReason'
-  >;
 }
 
 export interface SessionRecord extends SessionSummary {

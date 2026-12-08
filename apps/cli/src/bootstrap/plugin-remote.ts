@@ -1,20 +1,41 @@
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {lookup} from 'node:dns/promises';
-import {chmodSync, existsSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import {isIP} from 'node:net';
-import {isAbsolute, join, resolve} from 'node:path';
+import {isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {FutrynError, PLUGIN_ID_PATTERN} from '@cosmew/contracts';
 
 const DEFAULT_CLONE_TIMEOUT_MS = 45_000;
+const REDIRECT_PREFLIGHT_TIMEOUT_MS = 5_000;
+const MAX_HTTPS_REDIRECT_HOPS = 3;
+const NPM_METADATA_TIMEOUT_MS = 15_000;
+const NPM_TARBALL_TIMEOUT_MS = 30_000;
+const MAX_NPM_METADATA_BYTES = 4 * 1024 * 1024;
+const MAX_NPM_TARBALL_BYTES = 32 * 1024 * 1024;
 const MAX_GIT_OUTPUT_BYTES = 16 * 1024;
 const GIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const GITHUB_SEGMENT_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/-]{1,128}$/;
+const NPM_PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const NPM_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const NPM_REGISTRY_ORIGIN = 'https://registry.npmjs.org';
 
 export type ParsedPluginInstallSpec =
   | {kind: 'local'; path: string; subpath?: string}
   | {kind: 'git'; url: string; subpath?: string; ref?: string}
+  | {kind: 'npm'; packageName: string; version?: string}
   | {kind: 'at-selector'; pluginName: string; target: string; ref?: string; subpath?: string};
 
 export type ParsedMarketplaceSourceSpec = {kind: 'local'; path: string} | {kind: 'git'; url: string; ref?: string};
@@ -25,11 +46,20 @@ export interface ClonedGitRepository {
   cleanup: () => void;
 }
 
+export interface DownloadedNpmPlugin {
+  dir: string;
+  packageName: string;
+  version: string;
+  integrity?: string;
+  cleanup: () => void;
+}
+
 export interface RemoteGitOptions {
   ref?: string;
   sha?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  fetcher?: typeof fetch;
   /** Test-only seam allowing local repository paths / bare repos without network. Disabled by default. */
   allowLocalGitPaths?: boolean;
 }
@@ -271,9 +301,46 @@ function parseGithubTreeUrl(url: URL): {repoUrl: string; ref?: string; subpath?:
   return undefined;
 }
 
+function parseNpmPackageSpec(rawBody: string): {packageName: string; version?: string} {
+  const body = rawBody.trim();
+  if (!body || /[\u0000-\u001f\u007f\s]/.test(body) || body.includes('..')) {
+    fail('INVALID_INPUT', `Invalid npm package spec "npm:${rawBody}".`);
+  }
+  let pkgRaw = body;
+  let verRaw: string | undefined;
+  if (body.startsWith('@')) {
+    const slashIdx = body.indexOf('/');
+    if (slashIdx <= 1) {
+      fail('INVALID_INPUT', `Invalid scoped npm package spec "npm:${rawBody}".`);
+    }
+    const atIdx = body.indexOf('@', slashIdx + 1);
+    if (atIdx > 0) {
+      pkgRaw = body.slice(0, atIdx);
+      verRaw = body.slice(atIdx + 1);
+    }
+  } else {
+    const atIdx = body.indexOf('@');
+    if (atIdx > 0) {
+      pkgRaw = body.slice(0, atIdx);
+      verRaw = body.slice(atIdx + 1);
+    }
+  }
+  if (!pkgRaw || pkgRaw.length > 214 || !NPM_PACKAGE_NAME_PATTERN.test(pkgRaw) || pkgRaw.includes('..')) {
+    fail('INVALID_INPUT', `Invalid npm package name "${pkgRaw}".`);
+  }
+  if (verRaw !== undefined) {
+    if (!verRaw || !NPM_VERSION_PATTERN.test(verRaw) || verRaw.includes('..')) {
+      fail('INVALID_INPUT', `Invalid npm version "${verRaw}" for package "${pkgRaw}".`);
+    }
+    return {packageName: pkgRaw, version: verRaw};
+  }
+  return {packageName: pkgRaw};
+}
+
 /**
- * Parses a unified plugin install spec across local paths, `plugin@marketplace` / `plugin@owner/repo`,
- * GitHub shorthands (`owner/repo`, `github:owner/repo/subpath#ref`), and HTTPS Git URLs.
+ * Parses a unified plugin install spec across local paths, `npm:<pkg>[@version]`,
+ * `plugin@marketplace` / `plugin@owner/repo`, GitHub shorthands (`owner/repo`, `github:owner/repo/subpath#ref`),
+ * and HTTPS Git URLs.
  */
 export function parsePluginInstallSpec(
   rawSpec: string,
@@ -301,6 +368,11 @@ export function parsePluginInstallSpec(
       };
     }
     return {kind: 'local', path: resolved, ...(explicitSubpath ? {subpath: explicitSubpath} : {})};
+  }
+
+  if (trimmed.startsWith('npm:')) {
+    const npm = parseNpmPackageSpec(trimmed.slice('npm:'.length));
+    return {kind: 'npm', packageName: npm.packageName, ...(npm.version ? {version: npm.version} : {})};
   }
 
   if (
@@ -579,10 +651,60 @@ async function runGitCommand(
   });
 }
 
-async function assertPublicRemoteGitDns(validatedUrl: string, signal?: AbortSignal): Promise<void> {
+/** Reads an HTTP response body into a Buffer with a strict byte ceiling to prevent memory exhaustion. */
+export async function readBoundedResponseBytes(
+  response: Response,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<Buffer> {
+  const contentLengthHeader = response.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel?.().catch(() => {});
+      fail('POLICY', `Remote response exceeds maximum allowed size (${maxBytes} bytes).`);
+    }
+  }
+  if (!response.body) {
+    const arr = await response.arrayBuffer();
+    if (arr.byteLength > maxBytes) {
+      fail('POLICY', `Remote response exceeds maximum allowed size (${maxBytes} bytes).`);
+    }
+    return Buffer.from(arr);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        fail('CANCELLED', 'Remote download aborted.');
+      }
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        fail('POLICY', `Remote response exceeds maximum allowed size (${maxBytes} bytes).`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
+/** Verifies via DNS that a public HTTPS host does not resolve to private, loopback, or metadata IP addresses. */
+export async function assertPublicRemoteGitDns(validatedUrl: string, signal?: AbortSignal): Promise<void> {
   if (!validatedUrl.startsWith('https://')) return;
   const parsed = new URL(validatedUrl);
   const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (isBlockedHostname(host)) {
+    fail('POLICY', `Refused remote host "${host}": private, loopback, or metadata hosts are blocked.`);
+  }
   if (isIP(host) !== 0) return;
   let resolved: {address: string; family: number}[];
   try {
@@ -597,6 +719,81 @@ async function assertPublicRemoteGitDns(validatedUrl: string, signal?: AbortSign
 }
 
 /**
+ * Pre-flight HTTPS redirect resolver (max 3 hops, 5s timeout per hop).
+ * Re-validates every redirect Location target with `validateRemoteGitUrl` + `assertPublicRemoteGitDns`
+ * so renamed GitHub repositories still work while `git clone` keeps `http.followRedirects=false`.
+ */
+export async function resolveSafeHttpsRedirectUrl(
+  rawUrl: string,
+  signal?: AbortSignal,
+  fetcher?: typeof fetch,
+): Promise<string> {
+  if (!rawUrl.startsWith('https://')) return rawUrl;
+  let currentUrl = validateRemoteGitUrl(rawUrl);
+  const effectiveFetch = fetcher ?? fetch;
+  const isCustomFetcher = Boolean(fetcher && fetcher !== fetch);
+
+  for (let hop = 0; hop <= MAX_HTTPS_REDIRECT_HOPS; hop++) {
+    if (signal?.aborted) {
+      fail('CANCELLED', 'HTTPS redirect pre-flight aborted.');
+    }
+    const hopSignal = AbortSignal.any([
+      AbortSignal.timeout(REDIRECT_PREFLIGHT_TIMEOUT_MS),
+      ...(signal ? [signal] : []),
+    ]);
+    let response: Response;
+    try {
+      response = await effectiveFetch(currentUrl, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: hopSignal,
+        headers: {'User-Agent': 'cosmew-cli'},
+      });
+    } catch (error) {
+      if (signal?.aborted) {
+        fail('CANCELLED', 'HTTPS redirect pre-flight aborted.');
+      }
+      // If HEAD is unsupported, blocked, or fails at the transport layer, fall back to the verified URL
+      // so git itself executes the clone and reports canonical errors.
+      void error;
+      return currentUrl;
+    }
+
+    void response.body?.cancel?.().catch(() => {});
+    const isRedirect =
+      response.status === 301 || response.status === 302 || response.status === 307 || response.status === 308;
+    if (!isRedirect) {
+      return currentUrl;
+    }
+    const location = response.headers.get('location')?.trim();
+    if (!location) {
+      return currentUrl;
+    }
+    if (hop >= MAX_HTTPS_REDIRECT_HOPS) {
+      fail('POLICY', `Too many HTTPS redirects (maximum ${MAX_HTTPS_REDIRECT_HOPS} hops).`);
+    }
+
+    let resolvedNext: string;
+    try {
+      resolvedNext = new URL(location, currentUrl).href;
+    } catch {
+      fail('POLICY', 'Invalid redirect Location header from remote Git host.');
+    }
+    // Never pass allowLocalGitPaths here: HTTPS must never redirect to file:// or local paths.
+    const validatedNext = validateRemoteGitUrl(resolvedNext);
+    if (!isCustomFetcher) {
+      await assertPublicRemoteGitDns(validatedNext, signal);
+    }
+    if (validatedNext === currentUrl) {
+      return currentUrl;
+    }
+    currentUrl = validatedNext;
+  }
+
+  return currentUrl;
+}
+
+/**
  * Shallow-clones a public HTTPS Git repository (or local bare test repo when `allowLocalGitPaths` is set)
  * with hooks, fsmonitor, symlinks, LFS filters, and non-HTTPS protocols disabled, then removes `.git/`
  * before returning the directory so untrusted Git state never reaches plugin scanners.
@@ -605,12 +802,20 @@ export async function cloneGitRepositoryHardened(
   rawUrl: string,
   options?: RemoteGitOptions,
 ): Promise<ClonedGitRepository> {
-  const validatedUrl = validateRemoteGitUrl(rawUrl, {allowLocalGitPaths: options?.allowLocalGitPaths});
-  await assertPublicRemoteGitDns(validatedUrl, options?.signal);
+  let validatedUrl = validateRemoteGitUrl(rawUrl, {allowLocalGitPaths: options?.allowLocalGitPaths});
   const ref = validateGitRef(options?.ref);
   const rawSha = options?.sha?.trim().toLowerCase();
   if (rawSha && !GIT_SHA_PATTERN.test(rawSha)) {
     fail('INVALID_INPUT', `Invalid Git commit SHA "${options?.sha}".`);
+  }
+  const isCustomFetcher = Boolean(options?.fetcher && options.fetcher !== fetch);
+  if (validatedUrl.startsWith('https://')) {
+    if (!isCustomFetcher) {
+      await assertPublicRemoteGitDns(validatedUrl, options?.signal);
+    }
+    if (!options?.allowLocalGitPaths) {
+      validatedUrl = await resolveSafeHttpsRedirectUrl(validatedUrl, options?.signal, options?.fetcher);
+    }
   }
   const timeoutMs = Math.max(2_000, Math.min(120_000, options?.timeoutMs ?? DEFAULT_CLONE_TIMEOUT_MS));
 
@@ -729,6 +934,389 @@ export async function cloneGitRepositoryHardened(
     return {
       dir: realpathSync(repoDir),
       commitSha,
+      cleanup,
+    };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isInsideCanonicalRoot(canonicalRoot: string, candidate: string): boolean {
+  const rel = relative(canonicalRoot, candidate);
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
+}
+
+async function runProcessBounded(
+  command: string,
+  args: string[],
+  options: {
+    cwd: string;
+    env: Record<string, string>;
+    timeoutMs: number;
+    maxOutputBytes?: number;
+    signal?: AbortSignal;
+  },
+): Promise<{exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; truncated: boolean}> {
+  const maxBytes = options.maxOutputBytes ?? MAX_GIT_OUTPUT_BYTES;
+  return new Promise((resolveRun, rejectRun) => {
+    const posix = process.platform !== 'win32';
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: posix,
+    });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let truncated = false;
+    let settled = false;
+    let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const killGroup = (sig: NodeJS.Signals) => {
+      if (posix && child.pid) {
+        try {
+          process.kill(-child.pid, sig);
+          return;
+        } catch {
+          /* fall back to direct child kill */
+        }
+      }
+      try {
+        child.kill(sig);
+      } catch {
+        /* already exited */
+      }
+    };
+
+    const terminateTree = () => {
+      killGroup('SIGTERM');
+      if (forceKillTimer) return;
+      forceKillTimer = setTimeout(() => {
+        killGroup('SIGKILL');
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 500);
+      forceKillTimer.unref?.();
+    };
+
+    const appendBounded = (buf: string, chunk: Buffer) => {
+      if (buf.length >= maxBytes) {
+        truncated = true;
+        return buf;
+      }
+      const next = buf + chunk.toString('utf8');
+      if (next.length > maxBytes) {
+        truncated = true;
+        return next.slice(0, maxBytes);
+      }
+      return next;
+    };
+
+    child.stdout?.on('data', chunk => {
+      stdout = appendBounded(stdout, chunk as Buffer);
+    });
+    child.stderr?.on('data', chunk => {
+      stderr = appendBounded(stderr, chunk as Buffer);
+    });
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminateTree();
+    }, options.timeoutMs);
+
+    const onAbort = () => terminateTree();
+    if (options.signal?.aborted) onAbort();
+    else options.signal?.addEventListener('abort', onAbort, {once: true});
+
+    const cleanupListeners = () => {
+      clearTimeout(timer);
+      clearTimeout(forceKillTimer);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+
+    child.on('error', err => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      rejectRun(err);
+    });
+
+    child.on('close', exitCode => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      resolveRun({exitCode, stdout, stderr, timedOut, truncated});
+    });
+  });
+}
+
+function validateTarArchiveEntries(listing: string): void {
+  const lines = listing.split(/\r?\n/).filter(line => line.length > 0);
+  if (lines.length === 0) {
+    fail('INVALID_INPUT', 'npm tarball archive is empty.');
+  }
+  if (lines.length > 5000) {
+    fail('POLICY', 'npm tarball archive exceeds maximum allowed entry count (5000).');
+  }
+  for (const rawLine of lines) {
+    const entry = rawLine.replace(/\\/g, '/');
+    if (entry.includes('\0') || entry.startsWith('/') || /^[A-Za-z]:/.test(entry)) {
+      fail('POLICY', `Refused unsafe absolute path inside npm tarball: "${entry.slice(0, 120)}".`);
+    }
+    const segments = entry.split('/');
+    if (segments.some(seg => seg === '..')) {
+      fail('POLICY', `Refused path traversal entry inside npm tarball: "${entry.slice(0, 120)}".`);
+    }
+  }
+}
+
+/**
+ * Downloads an npm plugin package directly from `https://registry.npmjs.org` without invoking `npm`
+ * or executing any lifecycle scripts, verifies SHA-512 integrity when present, checks archive paths
+ * against traversal, and extracts safely into a private temporary directory.
+ */
+export async function downloadNpmPluginHardened(
+  rawPackageName: string,
+  rawVersion?: string,
+  options?: {fetcher?: typeof fetch; signal?: AbortSignal},
+): Promise<DownloadedNpmPlugin> {
+  const specStr = rawVersion ? `${rawPackageName.trim()}@${rawVersion.trim()}` : rawPackageName.trim();
+  const {packageName, version: requestedVersion} = parseNpmPackageSpec(specStr);
+  const effectiveFetch = options?.fetcher ?? fetch;
+  const isCustomFetcher = Boolean(options?.fetcher && options.fetcher !== fetch);
+
+  const metadataUrl = `${NPM_REGISTRY_ORIGIN}/${encodeURIComponent(packageName)}`;
+  validateRemoteGitUrl(metadataUrl);
+  if (!isCustomFetcher) {
+    await assertPublicRemoteGitDns(metadataUrl, options?.signal);
+  }
+
+  const metaSignal = AbortSignal.any([
+    AbortSignal.timeout(NPM_METADATA_TIMEOUT_MS),
+    ...(options?.signal ? [options.signal] : []),
+  ]);
+
+  let metaResponse: Response;
+  try {
+    metaResponse = await effectiveFetch(metadataUrl, {
+      method: 'GET',
+      redirect: 'error',
+      signal: metaSignal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'cosmew-cli',
+      },
+    });
+  } catch (error) {
+    if (options?.signal?.aborted) fail('CANCELLED', 'npm package metadata download aborted.');
+    const msg = error instanceof Error ? error.message : 'network error';
+    fail('TRANSPORT', `Failed to fetch npm metadata for "${packageName}": ${msg.slice(0, 200)}`);
+  }
+
+  if (!metaResponse.ok) {
+    void metaResponse.body?.cancel?.().catch(() => {});
+    if (metaResponse.status === 404) {
+      fail('NOT_FOUND', `npm package "${packageName}" not found on registry.npmjs.org.`);
+    }
+    fail('TRANSPORT', `npm registry returned HTTP ${metaResponse.status} for "${packageName}".`);
+  }
+
+  const metaBytes = await readBoundedResponseBytes(metaResponse, MAX_NPM_METADATA_BYTES, metaSignal);
+  let metadata: unknown;
+  try {
+    metadata = JSON.parse(metaBytes.toString('utf8'));
+  } catch {
+    fail('TRANSPORT', `Invalid JSON metadata received from npm registry for "${packageName}".`);
+  }
+  if (!isPlainObject(metadata)) {
+    fail('TRANSPORT', `Malformed npm registry metadata for "${packageName}".`);
+  }
+
+  const versions = isPlainObject(metadata.versions) ? metadata.versions : {};
+  const distTags = isPlainObject(metadata['dist-tags']) ? metadata['dist-tags'] : {};
+
+  let resolvedVersion: string | undefined;
+  if (requestedVersion) {
+    if (isPlainObject(versions[requestedVersion])) {
+      resolvedVersion = requestedVersion;
+    } else if (
+      typeof distTags[requestedVersion] === 'string' &&
+      isPlainObject(versions[distTags[requestedVersion] as string])
+    ) {
+      resolvedVersion = distTags[requestedVersion] as string;
+    } else {
+      fail('NOT_FOUND', `Version "${requestedVersion}" not found for npm package "${packageName}".`);
+    }
+  } else {
+    const latest = typeof distTags.latest === 'string' ? distTags.latest.trim() : undefined;
+    if (!latest || !isPlainObject(versions[latest])) {
+      fail('NOT_FOUND', `No latest release found for npm package "${packageName}".`);
+    }
+    resolvedVersion = latest;
+  }
+
+  const versionMeta = versions[resolvedVersion];
+  if (!isPlainObject(versionMeta) || !isPlainObject(versionMeta.dist)) {
+    fail('TRANSPORT', `npm metadata for "${packageName}@${resolvedVersion}" is missing distribution info.`);
+  }
+  const dist = versionMeta.dist;
+  const rawTarballUrl = typeof dist.tarball === 'string' ? dist.tarball.trim() : '';
+  let parsedTarball: URL;
+  try {
+    parsedTarball = new URL(rawTarballUrl);
+  } catch {
+    fail('POLICY', `Invalid tarball URL in npm metadata for "${packageName}@${resolvedVersion}".`);
+  }
+  if (
+    parsedTarball.protocol !== 'https:' ||
+    parsedTarball.origin !== NPM_REGISTRY_ORIGIN ||
+    parsedTarball.username ||
+    parsedTarball.password
+  ) {
+    fail('POLICY', `Refused npm tarball URL outside ${NPM_REGISTRY_ORIGIN} for "${packageName}@${resolvedVersion}".`);
+  }
+  if (!isCustomFetcher) {
+    await assertPublicRemoteGitDns(parsedTarball.href, options?.signal);
+  }
+
+  const tarballSignal = AbortSignal.any([
+    AbortSignal.timeout(NPM_TARBALL_TIMEOUT_MS),
+    ...(options?.signal ? [options.signal] : []),
+  ]);
+
+  let tarballResponse: Response;
+  try {
+    tarballResponse = await effectiveFetch(parsedTarball.href, {
+      method: 'GET',
+      redirect: 'error',
+      signal: tarballSignal,
+      headers: {'User-Agent': 'cosmew-cli'},
+    });
+  } catch (error) {
+    if (options?.signal?.aborted) fail('CANCELLED', 'npm tarball download aborted.');
+    const msg = error instanceof Error ? error.message : 'network error';
+    fail('TRANSPORT', `Failed to download npm tarball for "${packageName}@${resolvedVersion}": ${msg.slice(0, 200)}`);
+  }
+
+  if (!tarballResponse.ok) {
+    void tarballResponse.body?.cancel?.().catch(() => {});
+    fail('TRANSPORT', `Failed to download npm tarball (HTTP ${tarballResponse.status}).`);
+  }
+
+  const tarballBuf = await readBoundedResponseBytes(tarballResponse, MAX_NPM_TARBALL_BYTES, tarballSignal);
+
+  let verifiedIntegrity: string | undefined;
+  const declaredIntegrity = typeof dist.integrity === 'string' ? dist.integrity.trim() : undefined;
+  if (declaredIntegrity && declaredIntegrity.startsWith('sha512-')) {
+    const computed = `sha512-${createHash('sha512').update(tarballBuf).digest('base64')}`;
+    if (computed !== declaredIntegrity) {
+      fail('POLICY', `SHA-512 integrity check failed for npm package "${packageName}@${resolvedVersion}".`);
+    }
+    verifiedIntegrity = declaredIntegrity;
+  }
+
+  const tempRoot = mkdtempSync(join(tmpdir(), 'cosmew-plugin-npm-'));
+  try {
+    chmodSync(tempRoot, 0o700);
+  } catch {
+    /* platform best effort */
+  }
+  const cleanup = () => {
+    try {
+      rmSync(tempRoot, {recursive: true, force: true});
+    } catch {
+      /* best effort cleanup */
+    }
+  };
+
+  try {
+    const tgzPath = join(tempRoot, 'package.tgz');
+    const extractDir = join(tempRoot, 'extract');
+    mkdirSync(extractDir, {recursive: true, mode: 0o700});
+    writeFileSync(tgzPath, tarballBuf, {mode: 0o600});
+
+    const tarEnv: Record<string, string> = {
+      PATH: process.env.PATH ?? '',
+      HOME: tempRoot,
+      LC_ALL: 'C',
+    };
+
+    // Inspect archive paths before extraction to reject absolute paths or `..` traversal.
+    const listRes = await runProcessBounded('tar', ['-tzf', tgzPath], {
+      cwd: tempRoot,
+      env: tarEnv,
+      timeoutMs: 15_000,
+      maxOutputBytes: 2 * 1024 * 1024,
+      signal: options?.signal,
+    });
+    if (options?.signal?.aborted) fail('CANCELLED', 'npm tarball extraction aborted.');
+    if (listRes.timedOut || listRes.exitCode !== 0 || listRes.truncated) {
+      const reason = listRes.stderr.trim() || 'failed to inspect tarball archive';
+      fail('INVALID_INPUT', `Invalid npm tarball for "${packageName}@${resolvedVersion}": ${reason.slice(0, 200)}`);
+    }
+    validateTarArchiveEntries(listRes.stdout);
+
+    const extractArgs =
+      process.platform === 'win32'
+        ? ['-xzf', tgzPath, '-C', extractDir]
+        : ['-xzf', tgzPath, '-C', extractDir, '--no-same-owner'];
+    const extractRes = await runProcessBounded('tar', extractArgs, {
+      cwd: tempRoot,
+      env: tarEnv,
+      timeoutMs: 20_000,
+      signal: options?.signal,
+    });
+    if (options?.signal?.aborted) fail('CANCELLED', 'npm tarball extraction aborted.');
+    if (extractRes.timedOut || extractRes.exitCode !== 0) {
+      const reason = extractRes.stderr.trim() || `tar exited with code ${extractRes.exitCode}`;
+      fail(
+        'TRANSPORT',
+        `Failed to extract npm tarball for "${packageName}@${resolvedVersion}": ${reason.slice(0, 200)}`,
+      );
+    }
+
+    try {
+      rmSync(tgzPath, {force: true});
+    } catch {
+      /* best effort */
+    }
+
+    const canonicalExtract = realpathSync(extractDir);
+    let packageDir = join(canonicalExtract, 'package');
+    if (!existsSync(packageDir)) {
+      const children = readdirSync(canonicalExtract, {withFileTypes: true}).filter(
+        entry => !entry.name.startsWith('.') && entry.isDirectory(),
+      );
+      if (children.length === 1) {
+        packageDir = join(canonicalExtract, children[0]!.name);
+      } else {
+        fail(
+          'INVALID_INPUT',
+          `Extracted npm package "${packageName}@${resolvedVersion}" is missing a package/ directory.`,
+        );
+      }
+    }
+
+    const pkgStat = lstatSync(packageDir);
+    if (pkgStat.isSymbolicLink() || !pkgStat.isDirectory()) {
+      fail('POLICY', `Extracted npm package root for "${packageName}@${resolvedVersion}" must be a real directory.`);
+    }
+    const canonicalPkg = realpathSync(packageDir);
+    if (!isInsideCanonicalRoot(canonicalExtract, canonicalPkg)) {
+      fail('POLICY', `Extracted npm package root escapes extraction boundary.`);
+    }
+
+    return {
+      dir: canonicalPkg,
+      packageName,
+      version: resolvedVersion,
+      ...(verifiedIntegrity ? {integrity: verifiedIntegrity} : {}),
       cleanup,
     };
   } catch (error) {

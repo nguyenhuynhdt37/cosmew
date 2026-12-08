@@ -24,7 +24,15 @@ import {
 import {Autocomplete} from '../autocomplete';
 import {History} from '../history';
 import {editorName, isBashDraft, visualRows} from '../../../core/features/composer/logic';
-import {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft, type ComposerFooterAction} from './status';
+import {
+  ComposerFooter,
+  SandboxBanner,
+  SessionModeBanner,
+  UpdateBanner,
+  contextLeft,
+  type ComposerFooterAction,
+  type UpdateBannerState,
+} from './status';
 import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
 
 export {useComposer, type ComposerController, type ComposerOptions, type SubmitAcceptance} from './use-composer';
@@ -36,7 +44,15 @@ export {
   insertText,
   verticalMove,
 } from '../../../core/features/composer/logic';
-export {ComposerFooter, SandboxBanner, SessionModeBanner, contextLeft, type ComposerFooterAction} from './status';
+export {
+  ComposerFooter,
+  SandboxBanner,
+  SessionModeBanner,
+  UpdateBanner,
+  contextLeft,
+  type ComposerFooterAction,
+  type UpdateBannerState,
+} from './status';
 
 /** Keep a compact preview of queued messages so it cannot displace the active prompt. */
 export function QueuedMessages(props: {messages: readonly string[]; width: number}) {
@@ -172,6 +188,8 @@ export interface ComposerViewProps {
   showHints?: boolean;
   /** Use the fullscreen bottom block. */
   fullscreen?: boolean;
+  /** Centered home stage card presentation (OpenCode/Codex style focused composer). */
+  heroStage?: boolean;
   /** Active display mode shown as an interactive status chip when room allows. */
   displayMode?: DisplayMode;
   /** Activity row directly above the composer. */
@@ -179,13 +197,15 @@ export interface ComposerViewProps {
   /** Warning line between the lower rule and the footer. */
   warning?: string;
   transcriptHint?: string;
-  verificationChip?: string;
   goalChip?: {label: string; active: boolean};
+  updateBanner?: UpdateBannerState | null;
   toastInTranscript?: boolean;
   onFooterAction?: (action: ComposerFooterAction) => void;
   onSandboxClick?: () => void;
   onSessionModeClick?: () => void;
   onWarningClick?: () => void;
+  onUpdateClick?: () => void;
+  onUpdateDismiss?: () => void;
 }
 
 function isPrimaryClick(event: MouseEvent): boolean {
@@ -210,9 +230,11 @@ export function ComposerView(props: ComposerViewProps) {
   const maxRows = () => Math.max(1, props.maxRows ?? 6);
   const showHints = () => props.showHints !== false;
   const fullscreen = () => !!props.fullscreen;
+  const heroStage = () => !!props.heroStage;
   const compactExit = () => !!props.controller.exitKey && terminal().rows <= 10;
   const outerWidth = () => Math.max(1, props.width ?? terminal().columns ?? 80);
-  const innerWidth = () => Math.max(1, outerWidth() - 2);
+  const gutterCells = () => (heroStage() ? 4 : 2);
+  const innerWidth = () => Math.max(1, outerWidth() - gutterCells());
   const taskRows = () => ((terminal().rows ?? 24) < 24 ? 1 : 3);
   const taskStart = () =>
     Math.max(0, props.controller.tasks.findIndex(task => task.id === props.controller.selectedTask) - taskRows() + 1);
@@ -235,6 +257,7 @@ export function ComposerView(props: ComposerViewProps) {
   const promptColor = () =>
     mode() === 'bash' ? ui.color('bashMode') : theme.color(props.controller.busy ? 'foregroundMuted' : 'foreground');
   const ruleColor = () => (mode() === 'bash' ? ui.color('bashMode') : undefined);
+  const accentBarColor = () => (mode() === 'bash' ? ui.color('bashMode') : ui.color('accent'));
   const displayValue = () =>
     mode() === 'prompt' ? props.controller.draft.value : props.controller.draft.value.slice(1);
   const slashCommand = createMemo(() => (mode() === 'prompt' ? leadingSlashCommand(displayValue()) : null));
@@ -290,7 +313,7 @@ export function ComposerView(props: ComposerViewProps) {
     outerWidth() >= 6 && inputEnabled() && !props.controller.search && !props.controller.shortcuts;
   const imeCaret = createMemo(() => {
     if (!imeActive()) return null;
-    const prefixCells = textWidth(marker());
+    const prefixCells = textWidth(heroStage() ? `┃ ${marker()}` : marker());
     if (!displayValue()) {
       return {row: 0, col: Math.min(Math.max(0, outerWidth() - 1), prefixCells)};
     }
@@ -462,10 +485,16 @@ export function ComposerView(props: ComposerViewProps) {
               when={displayValue()}
               fallback={
                 <Text wrap="truncate-end">
+                  <Show when={heroStage()}>
+                    <Text color={accentBarColor()}>{'┃ '}</Text>
+                  </Show>
                   <Text color={promptColor()}>{marker()}</Text>
                   <Text color={theme.color('foregroundSubtle')}>
                     <Text inverse={isActive()}>{placeholder().first}</Text>
-                    {truncateText(placeholder().rest, Math.max(1, outerWidth() - 2 - textWidth(placeholder().first)))}
+                    {truncateText(
+                      placeholder().rest,
+                      Math.max(1, outerWidth() - gutterCells() - textWidth(placeholder().first)),
+                    )}
                   </Text>
                 </Text>
               }
@@ -512,6 +541,9 @@ export function ComposerView(props: ComposerViewProps) {
                   });
                   return (
                     <Box minWidth={0}>
+                      <Show when={heroStage()}>
+                        <Text color={accentBarColor()}>{'┃ '}</Text>
+                      </Show>
                       <Text color={promptColor()}>{rowIndex() === 0 ? marker() : '  '}</Text>
                       <Text wrap="truncate-end" color={theme.color('foreground')}>
                         <For each={segments()}>
@@ -536,127 +568,287 @@ export function ComposerView(props: ComposerViewProps) {
               </For>
             </Show>
           </Box>
-          <Rule width={outerWidth()} color={ruleColor()} />
-          <Show when={!compactExit() && fullscreen() && props.warning}>
-            <Box paddingLeft={2} width={outerWidth()}>
-              <TextLine
-                width={Math.max(1, outerWidth() - 2)}
-                color={theme.color('warning')}
-                onMouseDown={
-                  props.onWarningClick
-                    ? event => {
-                        if (!inputEnabled() || !isPrimaryClick(event)) return;
-                        event.stopPropagation();
-                        props.onWarningClick?.();
+          <Show when={heroStage()}>
+            <Box width={outerWidth()} height={1} flexShrink={0}>
+              <Text color={accentBarColor()}>{'┃'}</Text>
+            </Box>
+            <Box width={outerWidth()} height={1} flexDirection="row" justifyContent="space-between" flexShrink={0}>
+              <Box flexDirection="row" flexWrap="no-wrap" overflow="hidden" flexShrink={1} minWidth={0}>
+                <Text flexShrink={0} color={accentBarColor()}>
+                  {'┃ '}
+                </Text>
+                <Show
+                  when={props.controller.vimMode}
+                  fallback={
+                    <>
+                      <Text
+                        flexShrink={1}
+                        wrap="truncate-end"
+                        color={
+                          props.controller.status.selection?.modelId ? theme.color('foreground') : ui.color('warning')
+                        }
+                        onMouseDown={
+                          props.onFooterAction
+                            ? event => {
+                                if (!inputEnabled() || !isPrimaryClick(event)) return;
+                                event.stopPropagation();
+                                props.onFooterAction?.('model');
+                              }
+                            : undefined
+                        }
+                      >
+                        {safeText(props.controller.status.selection?.modelId ?? 'No model selected')}
+                      </Text>
+                      <Show when={effort()}>
+                        {level => (
+                          <>
+                            <Text flexShrink={0} color={ui.color('dim')}>
+                              {' · '}
+                            </Text>
+                            <Text
+                              flexShrink={0}
+                              color={ui.color('thinking')}
+                              onMouseDown={
+                                props.onFooterAction
+                                  ? event => {
+                                      if (!inputEnabled() || !isPrimaryClick(event)) return;
+                                      event.stopPropagation();
+                                      props.onFooterAction?.('effort');
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {`◐ ${level()}`}
+                            </Text>
+                          </>
+                        )}
+                      </Show>
+                      <Show when={props.controller.status.fastMode}>
+                        <Text flexShrink={0} color={ui.color('dim')}>
+                          {' · '}
+                        </Text>
+                        <Text
+                          flexShrink={0}
+                          color={theme.color('warning')}
+                          onMouseDown={
+                            props.onFooterAction
+                              ? event => {
+                                  if (!inputEnabled() || !isPrimaryClick(event)) return;
+                                  event.stopPropagation();
+                                  props.onFooterAction?.('fast');
+                                }
+                              : undefined
+                          }
+                        >
+                          ⚡ fast
+                        </Text>
+                      </Show>
+                    </>
+                  }
+                >
+                  {vim => (
+                    <Text flexShrink={0} color={ui.color('dim')}>
+                      {`-- ${vim()} --${props.controller.vimPending ? ` ${props.controller.vimPending}` : ''}`}
+                    </Text>
+                  )}
+                </Show>
+              </Box>
+              <Box flexDirection="row" flexWrap="no-wrap" flexShrink={0} marginLeft={2}>
+                <Show
+                  when={props.controller.items.length > 0}
+                  fallback={
+                    <>
+                      <Show when={props.controller.startupSuggestion && !displayValue()}>
+                        <Text flexShrink={0} color={ui.color('dim')}>
+                          <KeyHint keys="Tab" label="accept" />
+                          {' · '}
+                        </Text>
+                      </Show>
+                      <Text flexShrink={0} color={ui.color('dim')}>
+                        <KeyHint keys="Enter" label={mode() === 'bash' ? 'run' : 'send'} />
+                        {' · '}
+                      </Text>
+                      <Text
+                        flexShrink={0}
+                        color={ui.color('dim')}
+                        onMouseDown={
+                          props.onFooterAction
+                            ? event => {
+                                if (!inputEnabled() || !isPrimaryClick(event)) return;
+                                event.stopPropagation();
+                                props.onFooterAction?.('cycleMode');
+                              }
+                            : undefined
+                        }
+                      >
+                        <KeyHint keys="Shift+Tab" label="mode" />
+                      </Text>
+                    </>
+                  }
+                >
+                  <Text flexShrink={0} color={ui.color('dim')}>
+                    <KeyHint
+                      keys="enter"
+                      label={
+                        props.controller.selected < 0
+                          ? 'send as typed'
+                          : props.controller.completionRunsCommand
+                            ? 'run'
+                            : 'insert'
                       }
-                    : undefined
-                }
-              >
-                {`⚠ ${props.warning}`}
-              </TextLine>
+                    />
+                    {' · '}
+                    <KeyHint keys="tab" label="complete" />
+                    {' · '}
+                    <KeyHint keys="↑/↓" label="select" />
+                    {' · '}
+                    <KeyHint keys="esc" label="dismiss" />
+                  </Text>
+                </Show>
+              </Box>
             </Box>
           </Show>
-          <Show
-            when={
-              !compactExit() &&
-              !props.controller.shortcuts &&
-              isActive() &&
-              showHints() &&
-              (!props.controller.vimMode || props.controller.vimMode === 'INSERT')
-            }
-            fallback={
-              <Show
-                when={!compactExit() && !props.controller.shortcuts && props.controller.vimMode}
-                fallback={
-                  <Show when={!compactExit() && fullscreen() && !props.controller.shortcuts}>
-                    <Text> </Text>
-                  </Show>
-                }
-              >
-                <Box width={outerWidth()} paddingX={2} justifyContent="space-between" minWidth={0}>
-                  <Text color={ui.color('dim')}>{`-- ${props.controller.vimMode} --`}</Text>
-                  <Show when={props.controller.vimPending}>
-                    {pending => <Text color={ui.color('dim')}>{pending()}</Text>}
-                  </Show>
-                </Box>
-              </Show>
-            }
-          >
-            <ComposerHint controller={props.controller} width={outerWidth()} bash={mode() === 'bash'} />
+          <Rule width={outerWidth()} color={ruleColor()} />
+          <Show when={heroStage()}>
+            <UpdateBanner
+              banner={compactExit() ? undefined : props.updateBanner}
+              width={outerWidth()}
+              inset={0}
+              isActive={isActive()}
+              onUpdate={props.onUpdateClick}
+              onDismiss={props.onUpdateDismiss}
+            />
           </Show>
-          <SandboxBanner
-            enabled={!compactExit() && props.controller.status.sandbox.enabled}
-            count={props.controller.status.sandboxBlockedOperations}
-            isActive={isActive()}
-            onClick={props.onSandboxClick}
-          />
-          <SessionModeBanner
-            mode={compactExit() ? 'chat' : props.controller.status.mode}
-            width={outerWidth()}
-            isActive={isActive()}
-            onClick={props.onSessionModeClick}
-          />
-          <Show when={!compactExit() && !props.controller.shortcuts && props.controller.tasks.length > 0}>
-            <Box flexDirection="column" width={outerWidth()} paddingLeft={2} minWidth={0}>
-              <Text wrap="truncate-end" color={ui.color('dim')}>
-                {`Tasks · ${manageKey()} to manage`}
-              </Text>
-              <For each={props.controller.tasks.slice(taskStart(), taskStart() + taskRows())}>
-                {(task, index) => (
+          <Show when={!heroStage()}>
+            <Show when={!compactExit() && fullscreen() && props.warning}>
+              <Box paddingLeft={2} width={outerWidth()}>
+                <TextLine
+                  width={Math.max(1, outerWidth() - 2)}
+                  color={theme.color('warning')}
+                  onMouseDown={
+                    props.onWarningClick
+                      ? event => {
+                          if (!inputEnabled() || !isPrimaryClick(event)) return;
+                          event.stopPropagation();
+                          props.onWarningClick?.();
+                        }
+                      : undefined
+                  }
+                >
+                  {`⚠ ${props.warning}`}
+                </TextLine>
+              </Box>
+            </Show>
+            <Show
+              when={
+                !compactExit() &&
+                !props.controller.shortcuts &&
+                isActive() &&
+                showHints() &&
+                (!props.controller.vimMode || props.controller.vimMode === 'INSERT')
+              }
+              fallback={
+                <Show
+                  when={!compactExit() && !props.controller.shortcuts && props.controller.vimMode}
+                  fallback={
+                    <Show when={!compactExit() && fullscreen() && !props.controller.shortcuts}>
+                      <Text> </Text>
+                    </Show>
+                  }
+                >
+                  <Box width={outerWidth()} paddingX={2} justifyContent="space-between" minWidth={0}>
+                    <Text color={ui.color('dim')}>{`-- ${props.controller.vimMode} --`}</Text>
+                    <Show when={props.controller.vimPending}>
+                      {pending => <Text color={ui.color('dim')}>{pending()}</Text>}
+                    </Show>
+                  </Box>
+                </Show>
+              }
+            >
+              <ComposerHint controller={props.controller} width={outerWidth()} bash={mode() === 'bash'} />
+            </Show>
+            <SandboxBanner
+              enabled={!compactExit() && props.controller.status.sandbox.enabled}
+              count={props.controller.status.sandboxBlockedOperations}
+              isActive={isActive()}
+              onClick={props.onSandboxClick}
+            />
+            <SessionModeBanner
+              mode={compactExit() ? 'chat' : props.controller.status.mode}
+              width={outerWidth()}
+              isActive={isActive()}
+              onClick={props.onSessionModeClick}
+            />
+            <UpdateBanner
+              banner={compactExit() ? undefined : props.updateBanner}
+              width={outerWidth()}
+              isActive={isActive()}
+              onUpdate={props.onUpdateClick}
+              onDismiss={props.onUpdateDismiss}
+            />
+            <Show when={!compactExit() && !props.controller.shortcuts && props.controller.tasks.length > 0}>
+              <Box flexDirection="column" width={outerWidth()} paddingLeft={2} minWidth={0}>
+                <Text wrap="truncate-end" color={ui.color('dim')}>
+                  {`Tasks · ${manageKey()} to manage`}
+                </Text>
+                <For each={props.controller.tasks.slice(taskStart(), taskStart() + taskRows())}>
+                  {(task, index) => (
+                    <Text
+                      wrap="truncate-end"
+                      inverse={task.id === props.controller.selectedTask}
+                      color={theme.color('foreground')}
+                    >
+                      {`${task.id === props.controller.selectedTask ? '❯' : '·'} ${
+                        task.kind === 'shell'
+                          ? `Shell task ${taskStart() + index() + 1}`
+                          : truncateText(safeText(task.description).replace(/\s+/g, ' '), 54)
+                      }`}
+                    </Text>
+                  )}
+                </For>
+                <Show when={props.controller.tasks.length > taskRows()}>
                   <Text
                     wrap="truncate-end"
-                    inverse={task.id === props.controller.selectedTask}
-                    color={theme.color('foreground')}
-                  >
-                    {`${task.id === props.controller.selectedTask ? '❯' : '·'} ${
-                      task.kind === 'shell'
-                        ? `Shell task ${taskStart() + index() + 1}`
-                        : truncateText(safeText(task.description).replace(/\s+/g, ' '), 54)
-                    }`}
-                  </Text>
-                )}
-              </For>
-              <Show when={props.controller.tasks.length > taskRows()}>
-                <Text
-                  wrap="truncate-end"
-                  dimColor
-                >{`${props.controller.tasks.length} tasks · ←/→ select after ↓`}</Text>
-              </Show>
-            </Box>
+                    dimColor
+                  >{`${props.controller.tasks.length} tasks · ←/→ select after ↓`}</Text>
+                </Show>
+              </Box>
+            </Show>
+            <ComposerFooter
+              mode={props.controller.status.permissionMode}
+              bash={mode() === 'bash'}
+              busy={props.controller.busy}
+              interruptKey={interruptKey()}
+              model={props.controller.status.selection?.modelId}
+              effort={effort()}
+              fastMode={props.controller.status.fastMode}
+              costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
+              showHelp={
+                isActive() &&
+                !props.controller.draft.value &&
+                (!props.controller.vimMode || props.controller.vimMode === 'NORMAL')
+              }
+              agents={0}
+              shells={props.controller.tasks.length ? 0 : props.controller.backgroundShells}
+              width={outerWidth()}
+              shortcuts={props.controller.shortcuts ? props.controller.shortcutColumns : undefined}
+              exitKey={props.controller.exitKey}
+              message={
+                (props.toastInTranscript && props.controller.notice === props.controller.toast
+                  ? undefined
+                  : props.controller.notice) || props.controller.completionError
+              }
+              remaining={contextLeft(props.controller.context)}
+              context={
+                (props.usage ? props.usage.context : props.controller.status.usage?.responseContext) ?? undefined
+              }
+              transcriptHint={props.transcriptHint}
+              goalChip={props.goalChip}
+              displayMode={props.displayMode}
+              isActive={isActive()}
+              onAction={props.onFooterAction}
+            />
           </Show>
-          <ComposerFooter
-            mode={props.controller.status.permissionMode}
-            bash={mode() === 'bash'}
-            busy={props.controller.busy}
-            interruptKey={interruptKey()}
-            model={props.controller.status.selection?.modelId}
-            effort={effort()}
-            fastMode={props.controller.status.fastMode}
-            costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
-            showHelp={
-              isActive() &&
-              !props.controller.draft.value &&
-              (!props.controller.vimMode || props.controller.vimMode === 'NORMAL')
-            }
-            agents={0}
-            shells={props.controller.tasks.length ? 0 : props.controller.backgroundShells}
-            width={outerWidth()}
-            shortcuts={props.controller.shortcuts ? props.controller.shortcutColumns : undefined}
-            exitKey={props.controller.exitKey}
-            message={
-              (props.toastInTranscript && props.controller.notice === props.controller.toast
-                ? undefined
-                : props.controller.notice) || props.controller.completionError
-            }
-            remaining={contextLeft(props.controller.context)}
-            context={(props.usage ? props.usage.context : props.controller.status.usage?.responseContext) ?? undefined}
-            transcriptHint={props.transcriptHint}
-            verificationChip={props.verificationChip}
-            goalChip={props.goalChip}
-            displayMode={props.displayMode}
-            isActive={isActive()}
-            onAction={props.onFooterAction}
-          />
         </Box>
       </Show>
     </Show>

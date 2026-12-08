@@ -13,12 +13,16 @@ import {
   hostReleaseAssetName,
   isAllowedRegistryUrl,
   isNewerVersion,
+  isProductionRuntime,
+  MAX_PEEK_CACHE_AGE_MS,
   packageManagerUpgradeCommand,
   parseSemver,
   parseSha256Sums,
+  peekCachedUpdate,
   readUpdateCache,
   readUserUpdatePreferences,
   runSelfUpdate,
+  writeUpdateCache,
 } from '../../apps/cli/src/updater';
 
 function withTempDir<T>(fn: (dir: string) => T | Promise<T>): Promise<T> {
@@ -118,6 +122,75 @@ describe('SemVer parsing and install method detection', () => {
     ).toBe('source');
   });
 
+  test('identifies production builds strictly from compiled binary or npm wrapper while excluding dev/source/test', () => {
+    const id = (p: string) => p;
+    expect(
+      isProductionRuntime({
+        env: {NODE_ENV: 'production'},
+        execPath: '/usr/local/bin/cosmew',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }),
+    ).toBe(true);
+
+    expect(
+      isProductionRuntime({
+        env: {NODE_ENV: 'production'},
+        execPath: 'C:\\Tools\\cosmew-windows-x64.exe',
+        modulePath: 'B:\\~BUN\\root\\apps\\cli\\src\\updater\\detect.ts',
+        realpath: id,
+      }),
+    ).toBe(true);
+
+    expect(
+      isProductionRuntime({
+        env: {NODE_ENV: 'production', COSMEW_WRAPPER_PATH: '/usr/local/lib/node_modules/cosmew/bin/cosmew.cjs'},
+        execPath: '/usr/local/lib/node_modules/cosmew-darwin-arm64/bin/cosmew-darwin-arm64',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }),
+    ).toBe(true);
+
+    // Running from source with ~/.bun/bin/bun must not be treated as a production build.
+    expect(
+      isProductionRuntime({
+        env: {NODE_ENV: 'production'},
+        execPath: '/Users/dev/.bun/bin/bun',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }),
+    ).toBe(false);
+
+    // Test and development environments always disable production startup checks even with compiled paths or override.
+    expect(
+      isProductionRuntime({
+        env: {NODE_ENV: 'test', COSMEW_FORCE_UPDATE_CHECK: '1'},
+        execPath: '/usr/local/bin/cosmew',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }),
+    ).toBe(false);
+
+    expect(
+      isProductionRuntime({
+        env: {NODE_ENV: 'development'},
+        execPath: '/usr/local/bin/cosmew',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }),
+    ).toBe(false);
+
+    // Explicit host verification override works on production NODE_ENV.
+    expect(
+      isProductionRuntime({
+        env: {NODE_ENV: 'production', COSMEW_FORCE_UPDATE_CHECK: '1'},
+        execPath: '/Users/dev/.bun/bin/bun',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        realpath: id,
+      }),
+    ).toBe(true);
+  });
+
   test('validates registry URLs (HTTPS or loopback HTTP only)', () => {
     expect(isAllowedRegistryUrl('https://registry.npmjs.org')).toBe(true);
     expect(isAllowedRegistryUrl('http://127.0.0.1:4873')).toBe(true);
@@ -206,12 +279,125 @@ describe('update check caching and user preferences', () => {
 
       const quietError = await checkForUpdateQuietly({
         stateDirectory: join(dir, 'clean2'),
-        env: {},
+        env: {NODE_ENV: 'production'},
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
         fetcher: async () => {
           throw new Error('network unreachable');
         },
       });
       expect(quietError).toBeNull();
+    });
+  });
+
+  test('gates quiet startup checks and cache peeks to production builds while preserving forced checks', async () => {
+    await withTempDir(async dir => {
+      let fetchHits = 0;
+      const fetcher = async () => {
+        fetchHits++;
+        return Response.json({name: 'cosmew', version: '0.4.0'});
+      };
+
+      // Source checkout: quiet check is skipped with zero network calls.
+      const devQuiet = await checkForUpdateQuietly({
+        currentVersion: '0.3.0',
+        stateDirectory: dir,
+        env: {NODE_ENV: 'production'},
+        execPath: '/Users/dev/.bun/bin/bun',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        fetcher,
+      });
+      expect(devQuiet).toBeNull();
+      expect(fetchHits).toBe(0);
+
+      // Compiled production binary: quiet check runs and populates cache.
+      const prodQuiet = await checkForUpdateQuietly({
+        currentVersion: '0.3.0',
+        stateDirectory: dir,
+        env: {NODE_ENV: 'production'},
+        execPath: '/usr/local/bin/cosmew',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        now: () => 2_000_000,
+        fetcher,
+      });
+      expect(prodQuiet).toMatchObject({
+        currentVersion: '0.3.0',
+        latestVersion: '0.4.0',
+        updateAvailable: true,
+        fromCache: false,
+      });
+      expect(fetchHits).toBe(1);
+
+      // Instant cache peek succeeds in production and returns null in source checkout or when already up to date.
+      const peekProd = peekCachedUpdate({
+        currentVersion: '0.3.0',
+        stateDirectory: dir,
+        env: {NODE_ENV: 'production'},
+        execPath: '/usr/local/bin/cosmew',
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        now: () => 2_000_000 + 24 * 60 * 60 * 1000, // beyond 12h refresh TTL, within 7-day display window
+      });
+      expect(peekProd).toMatchObject({
+        currentVersion: '0.3.0',
+        latestVersion: '0.4.0',
+        updateAvailable: true,
+        fromCache: true,
+      });
+
+      const peekSource = peekCachedUpdate({
+        currentVersion: '0.3.0',
+        stateDirectory: dir,
+        env: {NODE_ENV: 'production'},
+        execPath: '/Users/dev/.bun/bin/bun',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        now: () => 2_001_000,
+      });
+      expect(peekSource).toBeNull();
+
+      const peekUpToDate = peekCachedUpdate({
+        currentVersion: '0.4.0',
+        stateDirectory: dir,
+        env: {NODE_ENV: 'production'},
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        now: () => 2_001_000,
+      });
+      expect(peekUpToDate).toBeNull();
+
+      const peekExpired = peekCachedUpdate({
+        currentVersion: '0.3.0',
+        stateDirectory: dir,
+        env: {NODE_ENV: 'production'},
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        now: () => 2_000_000 + MAX_PEEK_CACHE_AGE_MS + 1,
+      });
+      expect(peekExpired).toBeNull();
+
+      const peekDisabled = peekCachedUpdate({
+        currentVersion: '0.3.0',
+        stateDirectory: dir,
+        env: {NODE_ENV: 'production', COSMEW_NO_UPDATE_CHECK: '1'},
+        modulePath: '/$bunfs/root/apps/cli/src/updater/detect.ts',
+        now: () => 2_001_000,
+      });
+      expect(peekDisabled).toBeNull();
+
+      // Explicit forced check (e.g. /update check) still runs in source checkouts.
+      writeUpdateCache(dir, {
+        checkedAt: 2_000_000,
+        channel: 'latest',
+        latestVersion: '0.4.0',
+        registry: 'https://registry.npmjs.org',
+      });
+      const forcedInSource = await checkForUpdateQuietly({
+        currentVersion: '0.3.0',
+        stateDirectory: dir,
+        force: true,
+        env: {NODE_ENV: 'production'},
+        execPath: '/Users/dev/.bun/bin/bun',
+        modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
+        fetcher,
+      });
+      expect(forcedInSource?.updateAvailable).toBe(true);
+      expect(fetchHits).toBe(2);
     });
   });
 });

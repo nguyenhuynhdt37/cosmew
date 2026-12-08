@@ -1,6 +1,6 @@
 import {afterEach, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {FutrynError, type Message, type SessionRecord} from '@cosmew/contracts';
@@ -81,71 +81,6 @@ function makeMultiModelServices(
     },
   };
 }
-
-test('R01 preserves criteria and oracle pins across a model switch and recalculates the review reserve', async () => {
-  const home = makeTempDir('cosmew-switch-r01-');
-  const workspace = makeTempDir('cosmew-switch-r01-workspace-');
-  mkdirSync(join(workspace, 'tests'), {recursive: true});
-  writeFileSync(join(workspace, 'tests/cart.test.ts'), 'import {test} from "bun:test"; test("cart", () => {});');
-  writeFileSync(
-    join(home, 'settings.json'),
-    JSON.stringify({
-      verification: {mode: 'strict', budget: {maxSteps: 1}},
-    }),
-  );
-  const mock = makeMultiModelServices(
-    {'provider-a.example.test': ['model-a'], 'provider-b.example.test': ['model-b']},
-    undefined,
-    {'model-a': 128000, 'model-b': 16000},
-  );
-  const app = startup(home, mock.services);
-  cleanups.push(async () => {
-    await app.shutdownCommands();
-    app.db.close();
-  });
-  for (const id of ['provider-a', 'provider-b'])
-    app.registry.add({
-      id,
-      name: id,
-      baseURL: `https://${id}.example.test/v1`,
-      protocol: 'chat',
-      auth: 'none',
-      catalog: 'openai',
-      metadataVersion: 1,
-      streamUsage: true,
-    });
-  const accountA = await app.accounts.add('provider-a', 'r01-a', {kind: 'none'});
-  const accountB = await app.accounts.add('provider-b', 'r01-b', {kind: 'none'});
-  const client = app.createFutrynClient(workspace);
-  await client.discoverModels({accountId: accountA.id});
-  client.selectModel('model-a', {accountId: accountA.id});
-  client.setToolsEnabled(true);
-  client.updateUserPreferences({autoCompact: false});
-  await drain(client, 'Fix packages/security/cart.ts and run bun test tests/cart.test.ts.');
-  const before = client.verification().verdict!;
-  const sessionId = client.activeSession()!.id;
-  expect(before.criteria[0]?.oracles).toMatchObject([{path: 'tests/cart.test.ts', status: 'pinned'}]);
-  expect(before.budget.limits.maxTokens).toBe(256000);
-
-  await client.switchAccount(accountB.id, true, 'model-b');
-  client.setToolsEnabled(true);
-  expect(client.activeSession()?.id).toBe(sessionId);
-  await drain(client, 'Continue.');
-  const after = client.verification().verdict!;
-  expect(after.budget.limits.maxTokens).toBe(64000);
-  expect(after.criteria[0]?.id).toBe(before.criteria[0]?.id);
-  expect(after.criteria[0]?.oracles).toEqual(before.criteria[0]?.oracles);
-  const distinctMainRoutes: [string, string][] = [];
-  for (const {url, body} of mock.wire) {
-    const pair: [string, string] = [new URL(url).hostname, body.model];
-    const prev = distinctMainRoutes.at(-1);
-    if (!prev || prev[0] !== pair[0] || prev[1] !== pair[1]) distinctMainRoutes.push(pair);
-  }
-  expect(distinctMainRoutes).toEqual([
-    ['provider-a.example.test', 'model-a'],
-    ['provider-b.example.test', 'model-b'],
-  ]);
-});
 
 async function drain(client: ReturnType<ReturnType<typeof startup>['createFutrynClient']>, text: string) {
   for await (const _event of client.sendMessage(text)) {

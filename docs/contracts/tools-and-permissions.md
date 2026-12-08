@@ -197,15 +197,6 @@ Contract 1.79 adds user-scoped MCP import and vault-backed env/header values. Th
 `edit`, `multiedit`, `write` và `apply_patch` có thể format nội dung qua stdin/stdout trước khi duyệt diff. Quyền `process.execute` áp dụng riêng cho formatter. Với sandbox bật, filter chạy chỉ đọc và offline. Receipt có thể có trường `format` với thông báo ngắn. Entry đã đổi qua formatter dùng `additions` và `deletions` thay cho diff trong receipt. Các hash, mode và checkpoint phản ánh nội dung cuối cùng. `autoFormat` trong settings người dùng mặc định true. Cấu hình `[formatter]` của người dùng có thể tắt hoặc thay preset. [ADR 0143](../adr/0143-auto-format-edited-files.md).
 
 
-## Host verification proposals and receipts (introduced in 1.86)
+## Host verification proposals and receipts (introduced in 1.86; removed in 1.112)
 
-When verification is enabled, eligible model tool lists include `verification_plan`.
-Its input is `{sourceId, text, command?, oracles?}`. The host checks that the source is an active R05 user
-requirement. The dispatcher validates arguments and applies tool policy. Oracle reads are workspace-relative,
-audited and honor current read policy. They return a digest only to the host and never prompt for access.
-Proposals grant no authority and do not change binding criteria.
-
-Optional `ToolResult.verification` is dispatcher metadata for scoped commands, read-only collection,
-applied paths and LSP new errors. The model sees the existing result content. An enablement context must come
-from the host. Off exposes no verification tool and produces no verification receipt.
-[ADR 0147](../adr/0147-host-verification.md)
+Removed in contract `1.112` ([ADR 0186](../adr/0186-remove-verification-feature.md)). The host verification tools (`verification_plan`, `verify_http`, `verify_terminal`, `verify_qa`) and `ToolResult.verification` metadata have been removed from the active tool surface; historical journal rows carrying `result.verification` are stripped passively during replay. Historical design: [ADR 0147](../adr/0147-host-verification.md).

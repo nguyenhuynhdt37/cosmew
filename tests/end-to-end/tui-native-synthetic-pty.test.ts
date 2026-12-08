@@ -58,12 +58,12 @@ test.skipIf(process.platform === 'win32')(
       await send('\r');
       await wait('manual mode on');
       await wait('Read 1 file'); // replayed history merges tool calls into one summary line
-      expect(output).toMatch(/\x1b\][02];🐱 Cosmew · fixture · Native fixture(?:\x07|\x1b\\)/);
+      expect(output).toMatch(/\x1b\][02];Cosmew · fixture · Native fixture(?:\x07|\x1b\\)/);
       expect(output).not.toContain('\x1b]0;Injected');
       await send('/rename PTY title');
       await send('\r');
       await wait('Session renamed to PTY title');
-      expect(output).toMatch(/\x1b\][02];🐱 Cosmew · fixture · PTY title(?:\x07|\x1b\\)/);
+      expect(output).toMatch(/\x1b\][02];Cosmew · fixture · PTY title(?:\x07|\x1b\\)/);
       const typingStart = output.length;
       await send('native paint probe');
       await wait('native paint probe');
@@ -109,11 +109,11 @@ test.skipIf(process.platform === 'win32')(
       await send('inspect');
       await send('\r');
       await wait('3. No');
-      expect(output).toMatch(/\x1b\][02];🐱 Cosmew · Approval needed · fixture · PTY title(?:\x07|\x1b\\)/);
+      expect(output).toMatch(/\x1b\][02];Cosmew · Approval needed · fixture · PTY title(?:\x07|\x1b\\)/);
       const awaitingApprovalEnd = output.length;
       await send('2');
       await wait('NATIVE_STREAM_READY');
-      expect(output.slice(awaitingApprovalEnd)).toMatch(/\x1b\][02];🐱 Cosmew · fixture · PTY title(?:\x07|\x1b\\)/);
+      expect(output.slice(awaitingApprovalEnd)).toMatch(/\x1b\][02];Cosmew · fixture · PTY title(?:\x07|\x1b\\)/);
       await wait('NATIVE_LIVE_TODO');
       await send('\x14');
       screen.resize(36, 24);

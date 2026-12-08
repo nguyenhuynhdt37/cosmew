@@ -20,7 +20,7 @@ import type {
 import {isMcpServerUnconditionallyDenied, isToolUnconditionallyDenied} from '@cosmew/contracts';
 import {evaluateRead, type SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
-import type {SkillCatalog, WorkspaceFingerprintPort, WorkspaceRoot} from '@cosmew/workspace';
+import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
 import type {FormatterConfig} from './runtimes/formatters';
 import type {ReadVisibilityPort} from './read-visibility';
 
@@ -93,8 +93,6 @@ export interface CheckpointRestore {
 }
 
 export interface ToolDispatcherOptions {
-  verificationSurface?: NonNullable<import('@cosmew/contracts').ToolPort['verificationSurface']>;
-  verificationChangedPaths?: NonNullable<import('@cosmew/contracts').ToolPort['verificationChangedPaths']>;
   /** Produces redacted host receipts for the optional lesson learner. */
   lessonsEnabled?: () => boolean;
   /** Only safe, bounded host projections. Never supplies a raw settings document. */
@@ -109,7 +107,6 @@ export interface ToolDispatcherOptions {
     untrackedEffect?(): void;
   };
   workspace: WorkspaceRoot;
-  workspaceFingerprint?: WorkspaceFingerprintPort;
   outputArchive?: {
     store: ToolOutputArchive;
     scope(): OutputArchiveScope;
@@ -141,16 +138,12 @@ export interface ToolDispatcherOptions {
   readPolicy?(relative: string, absolute: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Current Edit rule, including canonical external targets; hard path restrictions remain. */
   writePolicy?(relative: string, absolute: string): 'allow' | 'ask' | 'deny' | undefined;
-  /** Current WebFetch rule for a verification origin. */
-  networkPolicy?(origin: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Current named-tool rule, rechecked after agent_message approval. */
   toolPolicy?(tool: string): 'allow' | 'ask' | 'deny' | undefined;
   /** Effective merged permission rules for unconditional discovery filtering. */
   permissionRules?(): PermissionRuleSet | undefined;
   /** Live Bash rule decision for dispatcher-managed command authorization. */
   commandPolicy?(request: PermissionRuleRequest): 'allow' | 'ask' | 'deny' | undefined;
-  /** Matched user-settings rule for a verification authorization request. */
-  verificationDenyRule?(request: PermissionRuleRequest): string | undefined;
   /** Search deadline; defaults to 30 s. */
   searchDeadlineMs?: number;
   /**
@@ -201,7 +194,6 @@ export interface ToolDispatcherOptions {
           text: string;
           isError?: boolean;
           attachments?: Attachment[];
-          report?: {text: string; structuredContent: unknown};
         }
     >;
     servers?(): readonly {name: string; identity: string}[];
@@ -319,22 +311,16 @@ export function commandGrantTarget(
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
   /** Core may replace the full read page with a notice if the archive write succeeds. */
   archiveReadProjection?: true;
-  /** Native Read only. Verification and cursor publication happen at the final result boundary. */
+  /** Native Read only. Cursor validation and publication happen at the final result boundary. */
   readCursor?: import('./read-cursor').ReadCursorReceipt;
-  readPaths?: string[];
   /** Internal paths from a prepared handler that stopped before producing a plan. */
   lessonPaths?: string[];
-  /** Separate MCP text and structured content for internal verification only. */
-  mcpReport?: {text: string; structuredContent: unknown};
-  /** Private to the dispatcher. The raw streams cannot pass the public ToolResult schema. */
-  verificationProbe?: import('@cosmew/contracts').VerificationProbe;
   commandObservation?: {
     output: string;
     stdout?: string;
     stderr?: string;
     orphanWarning?: string;
     truncated: boolean;
-    identity?: import('@cosmew/contracts').CommandOutcome['verificationIdentity'];
   };
   commandCapture?: NonNullable<import('@cosmew/contracts').CommandOutcome['capturedOutput']> & {incomplete: boolean};
 };

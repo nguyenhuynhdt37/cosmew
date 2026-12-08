@@ -80,7 +80,6 @@ export class PermissionService implements PermissionGateway {
     if (decision.effect === 'deny')
       return {
         gate: {status: 'denied', code: 'DENIED', content: deniedByPolicy, target},
-        denialReason: `denied by policy (${decision.reason})`,
         viaSession: false,
         scopeHash,
       };
@@ -97,16 +96,12 @@ export class PermissionService implements PermissionGateway {
         viaSession: false,
         scopeHash,
       };
-    let promptUnavailable = false;
-    const {answer, blockedReason} = await this.requestUserApproval(request, signal, () => {
-      promptUnavailable = true;
-    });
+    const {answer, blockedReason} = await this.requestUserApproval(request, signal);
     signal?.throwIfAborted();
     if (blockedReason !== undefined) {
       audit({target, phase: 'decided', decision: 'deny', reason: 'hook-blocked', scopeHash});
       return {
         gate: {status: 'denied', code: 'HOOK_BLOCKED', content: blockedReason, target},
-        denialReason: 'blocked by a PermissionRequest hook',
         viaSession: false,
         scopeHash,
       };
@@ -130,7 +125,6 @@ export class PermissionService implements PermissionGateway {
     if (answer !== 'once' && answer !== 'session' && answer !== 'always')
       return {
         gate: {status: 'denied', code: 'DENIED', content: deniedByUser, target},
-        denialReason: promptUnavailable ? 'no one to ask in non-interactive mode' : 'declined by you',
         viaSession: false,
         scopeHash,
       };

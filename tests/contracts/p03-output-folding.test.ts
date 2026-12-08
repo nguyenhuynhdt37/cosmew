@@ -63,7 +63,7 @@ function fixture(commands?: CommandRuntime, failArchive = false) {
 
 const call = (name: string, input: unknown) => ({id: crypto.randomUUID(), name, input});
 
-test('P03 preserves R01 counts and digests while folding passing logs and redacting before archiving', async () => {
+test('P03 preserves evidence digests while folding passing logs and redacting before archiving', async () => {
   const pass = Array.from({length: 300}, (_, i) => `(pass) behavior ${i} [0.02ms]`).join('\n') + '\n';
   const diagnostics = 'warning: stale fixture\nerror: expected stable fixture\n    at test.ts:17:25\n';
   const summary = ' 300 pass\n 1 fail\n 301 expect() calls\nRan 301 tests across 1 file. [99ms]\n';
@@ -94,8 +94,6 @@ test('P03 preserves R01 counts and digests while folding passing logs and redact
       output: 'bun test v1.4.4\n[… omitted …]\n' + summary,
       omittedBytes: Buffer.byteLength(raw) - 110,
       capturedOutput: request.captureOutput ? {stdout: raw, stderr: '', omittedBytes: 0} : undefined,
-      // A deterministic host fixture lets us compare the two verification digests.
-      verificationIdentity: {processSessionId: '6d962f74-767a-4ad1-8383-2d7cbcccea78', startedAt: 10},
       durationMs: 99,
     }),
   };
@@ -105,18 +103,11 @@ test('P03 preserves R01 counts and digests while folding passing logs and redact
     const optimized = f.dispatcher(true);
     const legacy = f.dispatcher(false);
     const input = {cmd: 'bun test', max_output_tokens: 200};
-    const verification = {propose: async () => false};
-    const run = (d: ToolDispatcher) =>
-      d.invoke(call('exec_command', input), undefined, undefined, undefined, verification);
+    const run = (d: ToolDispatcher) => d.invoke(call('exec_command', input));
     const result = await run(optimized);
     const before = await run(legacy);
     expect(result.exitCode).toBe(1);
-    expect(result.verification).toEqual(before.verification);
     expect(result.evidenceDigest).toBe(before.evidenceDigest);
-    expect(result.verification?.probe).toMatchObject({
-      kind: 'command',
-      observation: {tests: {runner: 'bun', passed: 300, failed: 1, skipped: 0}, assertions: 301},
-    });
     expect(result.content).toContain(diagnostics);
     expect(result.content).toContain(summary);
     expect(result.content).toContain('Progress 100%');

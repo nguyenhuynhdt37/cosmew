@@ -17,66 +17,59 @@ async function clickFrameText(view: Awaited<ReturnType<typeof renderSolid>>, nee
   await view.flush();
 }
 
-test('Hooks Studio switches tabs via StudioTabs click, 1/2 keys, v alias, and Tab/Shift+Tab without stealing filter digits', async () => {
+test('HooksDialog OpenCode fallback switches tabs via Tab/Shift+Tab and 1-click, supports always-on search and Esc 2-step', async () => {
   const fixture = dialogFixture({
     hooks: () => ({
       supported: true,
       enabled: true,
-      hooks: [{scope: 'user', event: 'PreToolUse', matcher: 'Bash', command: 'echo check', timeoutMs: 10000}],
+      hooks: [
+        {scope: 'user', event: 'PreToolUse', matcher: 'Bash', command: 'echo check', timeoutMs: 10000},
+        {scope: 'project', event: 'Stop', command: 'bun test', timeoutMs: 30000},
+      ],
     }),
   });
-  const view = await renderSolid(() => <HooksDialog width={116} />, {
-    client: fixture.client,
-    width: 116,
-    rows: 30,
-  });
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={30} fullScreen>
+        <HooksDialog width={116} />
+      </LiveDialog>
+    ),
+    {client: fixture.client, width: 116, rows: 30},
+  );
   try {
-    // Auto view picks Active Hooks when configured hooks > 0
-    expect(view.frame()).toContain('[Active Hooks (1)]');
-    expect(view.frame()).toContain('Lifecycle Events (20)');
-    expect(view.frame()).toContain('1 active hook on 1/20 events · active');
-    expect(view.frame()).toContain('[user] PreToolUse (Bash)');
+    expect(view.frame()).toContain('[Hooks (2)]');
+    expect(view.frame()).toContain('Events (20)');
+    expect(view.frame()).toContain('USER');
+    expect(view.frame()).toContain('PreToolUse · Bash');
+    expect(view.frame()).toContain('Enabled ✓');
 
-    // Key '2' switches to Lifecycle Events
-    await view.press('2');
-    expect(view.frame()).toContain('[Lifecycle Events (20)]');
+    // Tab / Shift+Tab switches between Hooks and Events.
+    await view.press('\t');
+    expect(view.frame()).toContain('[Events (20)]');
     expect(view.frame()).toContain('PostToolBatch');
 
-    // Key '1' switches back to Active Hooks
-    await view.press('1');
-    expect(view.frame()).toContain('[Active Hooks (1)]');
-    expect(view.frame()).toContain('[user] PreToolUse (Bash)');
-
-    // Click StudioTabs switches directly
-    await clickFrameText(view, 'Lifecycle Events (20)');
-    expect(view.frame()).toContain('[Lifecycle Events (20)]');
-    await clickFrameText(view, 'Active Hooks (1)');
-    expect(view.frame()).toContain('[Active Hooks (1)]');
-
-    // Standalone Tab / Shift+Tab rotate tabs
-    await view.press('\t');
-    expect(view.frame()).toContain('[Lifecycle Events (20)]');
     await view.press('\x1b[Z');
-    expect(view.frame()).toContain('[Active Hooks (1)]');
+    expect(view.frame()).toContain('[Hooks (2)]');
 
-    // 'v' remains a compatible alias
-    await view.press('v');
-    expect(view.frame()).toContain('[Lifecycle Events (20)]');
-    await view.press('v');
-    expect(view.frame()).toContain('[Active Hooks (1)]');
+    // Click OpenDialogTabs switches directly.
+    await clickFrameText(view, 'Events (20)');
+    expect(view.frame()).toContain('[Events (20)]');
+    await clickFrameText(view, 'Hooks (2)');
+    expect(view.frame()).toContain('[Hooks (2)]');
 
-    // Typing digits while filtering does not steal '1'/'2' for tab switching
-    await view.press('/2');
-    expect(view.frame()).toContain('[Active Hooks (1)]');
-    expect(view.frame()).toContain('No matching hooks.');
+    // Always-on search filters immediately without pressing '/', Esc clears search.
+    await view.mockInput.typeText('bun test');
+    await view.flush();
+    expect(view.frame()).toContain('> Stop');
+    expect(view.frame()).not.toContain('PreToolUse · Bash');
     await view.press('\x1b');
-    expect(view.frame()).toContain('[user] PreToolUse (Bash)');
+    expect(view.frame()).toContain('PreToolUse · Bash');
   } finally {
     await view.unmount();
   }
 });
 
-test('Hooks Studio renders StudioProblemCard quick fixes in 2-column Inspector and handles 1-click b/p callbacks', async () => {
+test('HooksDialog smart defaults to Events when 0 active hooks, surfaces untrusted warnings, and triggers permissions/plugins callbacks', async () => {
   let openedPlugins = 0;
   let openedPermissions = 0;
   const fixture = dialogFixture({
@@ -86,50 +79,46 @@ test('Hooks Studio renders StudioProblemCard quick fixes in 2-column Inspector a
       untrustedPendingCount: 3,
       untrustedPluginCount: 2,
       untrustedRepoCount: 1,
-      hooks: [{scope: 'user', event: 'PreToolUse', matcher: 'Bash', command: 'echo check', timeoutMs: 10000}],
+      hooks: [],
     }),
   });
   const view = await renderSolid(
     () => (
-      <HooksDialog width={120} onOpenPlugins={() => openedPlugins++} onOpenPermissions={() => openedPermissions++} />
+      <LiveDialog rows={32} fullScreen>
+        <HooksDialog width={120} onOpenPlugins={() => openedPlugins++} onOpenPermissions={() => openedPermissions++} />
+      </LiveDialog>
     ),
     {client: fixture.client, width: 120, rows: 32},
   );
   try {
     const frame = view.frame();
-    expect(frame).toContain('[Active Hooks (1) !]');
-    expect(frame).toContain('1 active hook on 1/20 events · active · 3 untrusted');
-    expect(frame).toContain('⚠ 2 untrusted plugin hooks');
-    expect(frame).toContain('Quick fix: press b (Review in Plugins)');
-    expect(frame).toContain('⚠ 1 untrusted repository hook');
-    expect(frame).toContain('Quick fix: press p (Open Permissions)');
+    // 0 active hooks -> lands straight on Events (20) rather than empty screen.
+    expect(frame).toContain('[Events (20)]');
+    expect(frame).toContain('1 untrusted repo & 2 untrusted plugin hook(s) awaiting SHA-256 trust.');
+    expect(frame).toContain('permissions ctrl+g');
+    expect(frame).toContain('plugins ctrl+b');
 
-    await clickFrameText(view, 'Quick fix: press b (Review in Plugins)');
-    expect(openedPlugins).toBe(1);
-
-    await clickFrameText(view, 'Quick fix: press p (Open Permissions)');
+    await clickFrameText(view, 'permissions');
     expect(openedPermissions).toBe(1);
 
-    // Quick-fix cards remain accessible in Lifecycle Events inspector as well
-    await view.press('2');
-    expect(view.frame()).toContain('Quick fix: press b (Review in Plugins)');
-    await clickFrameText(view, 'Quick fix: press b (Review in Plugins)');
+    await clickFrameText(view, 'plugins');
+    expect(openedPlugins).toBe(1);
+
+    // Ctrl+G and Ctrl+B keyboard shortcuts also invoke callbacks.
+    await view.press('\x07');
+    expect(openedPermissions).toBe(2);
+    await view.press('\x02');
     expect(openedPlugins).toBe(2);
   } finally {
     await view.unmount();
   }
 });
 
-test('Hooks Studio full-width ClickableFooterBar triggers filter, plugins, permissions, and close on mouse click', async () => {
-  let openedPlugins = 0;
-  let openedPermissions = 0;
+test('HooksDialog header esc click closes overlay cleanly', async () => {
   const fixture = dialogFixture({
     hooks: () => ({
       supported: true,
       enabled: true,
-      untrustedPendingCount: 2,
-      untrustedPluginCount: 1,
-      untrustedRepoCount: 1,
       hooks: [{scope: 'user', event: 'Stop', command: 'echo done', timeoutMs: 5000}],
     }),
   });
@@ -137,9 +126,7 @@ test('Hooks Studio full-width ClickableFooterBar triggers filter, plugins, permi
   function OverlayHost() {
     const overlay = useOverlay();
     onMount(() => {
-      overlay.open('hooks', () => (
-        <HooksDialog width={116} onOpenPlugins={() => openedPlugins++} onOpenPermissions={() => openedPermissions++} />
-      ));
+      overlay.open('hooks', () => <HooksDialog width={116} />);
     });
     return (
       <Show when={overlay.active}>
@@ -157,29 +144,15 @@ test('Hooks Studio full-width ClickableFooterBar triggers filter, plugins, permi
     rows: 30,
   });
   try {
-    expect(view.frame()).toContain('/ filter · b plugins · p permissions · Esc close');
-
-    await clickFrameText(view, '/ filter');
-    expect(view.frame()).toContain('Filter hooks…');
-    expect(view.frame()).toContain('Esc clear');
-
-    await clickFrameText(view, 'Esc clear');
-    expect(view.frame()).not.toContain('Filter hooks…');
-
-    await clickFrameText(view, 'b plugins');
-    expect(openedPlugins).toBe(1);
-
-    await clickFrameText(view, 'p permissions');
-    expect(openedPermissions).toBe(1);
-
-    await clickFrameText(view, 'Esc close');
+    expect(view.frame()).toContain('Stop');
+    await clickFrameText(view, 'esc');
     expect(view.frame()).toBe('');
   } finally {
     await view.unmount();
   }
 });
 
-test('Hooks Studio registers zero idle timers and compacts cleanly at 40x15', async () => {
+test('HooksDialog registers zero idle timers and stays compact within 40x15 viewport', async () => {
   const intervalSpy = spyOn(globalThis, 'setInterval');
   const fixture = dialogFixture({
     hooks: () => ({
@@ -198,15 +171,19 @@ test('Hooks Studio registers zero idle timers and compacts cleanly at 40x15', as
   );
   try {
     const frame = view.frame();
-    expect(frame).toContain('[Hooks(1)] Events(20)');
-    expect(frame).toContain('v events · Esc close');
+    expect(frame).toContain('[Hooks (1)]');
+    expect(frame).toContain('Events (20)');
     expect(frame.split('\n').length).toBeLessThanOrEqual(15);
+    for (const line of frame.split('\n')) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40);
+    }
 
-    await view.press('2');
-    expect(view.frame()).toContain('Hooks(1) [Events(20)]');
+    await view.press('\t');
+    expect(view.frame()).toContain('[Events (20)]');
     expect(view.frame().split('\n').length).toBeLessThanOrEqual(15);
 
     await view.press('\r');
+    expect(view.frame()).toContain('Event · PreToolUse');
     expect(view.frame()).toContain('Installed: 1 · Active: 1');
     await view.press('\x1b');
 
@@ -217,12 +194,13 @@ test('Hooks Studio registers zero idle timers and compacts cleanly at 40x15', as
   }
 });
 
-test('Hooks Studio fills full-screen 120x40 viewport with ✕ Esc, footerDivider, Rich Inspector StudioMetaGrid, and full event list', async () => {
+test('HooksDialog fills 120x40 full-screen viewport, opens Hook Details & Event Guide in OpenDialogErrorDetails, and handles plan mode', async () => {
   let closed = 0;
   const fixture = dialogFixture({
     hooks: () => ({
       supported: true,
-      enabled: true,
+      enabled: false,
+      disabledReason: 'Hooks are disabled in plan mode (read-only).',
       hooks: [
         {
           scope: 'user',
@@ -256,95 +234,34 @@ test('Hooks Studio fills full-screen 120x40 viewport with ✕ Esc, footerDivider
     const frame = view.frame();
     const lines = frame.split('\n');
     expect(lines).toHaveLength(40);
-    expect(lines[1]).toContain('Hooks');
-    expect(lines[1]).toContain('✕ Esc');
-    expect(lines[38]).toContain('─'.repeat(116));
-    expect(lines[39]).toContain('Esc close');
-    // Inspector border stretches down to the rows immediately above footerDivider.
-    expect(lines[36]).toContain('│');
-    expect(lines[37]).toMatch(/[│└]/);
+    expect(frame).toContain('Hooks are disabled in plan mode');
+    expect(frame).toContain('Paused ⚠');
+    expect(frame).toContain('URL: https://hooks.example.com/v1/pre-tool-audit-check');
 
-    // Rich Inspector on Active Hooks renders StudioSection + StudioMetaGrid + wrapped Handler.
-    expect(frame).toContain('Hook details');
-    expect(frame).toMatch(/Event\s+PreToolUse/);
-    expect(frame).toMatch(/Type\s+http \(async\)/);
-    expect(frame).toMatch(/Source\s+user \(~\/\.cosmew\/settings\.json\)/);
-    expect(frame).toMatch(/Matcher\s+Bash/);
-    expect(frame).toMatch(/Status\s+Active/);
-    expect(frame).toContain('Handler');
-    expect(frame).toContain('URL:');
-    expect(frame).toContain('hooks.example.com');
-    expect(frame).toContain('Timeout: 15s · Audit webhook');
+    // Enter on hook opens OpenDialogErrorDetails with full details.
+    await view.press('\r');
+    expect(view.frame().split('\n')).toHaveLength(40);
+    expect(view.frame()).toContain('Paused in plan mode');
+    expect(view.frame()).toContain('http (async)');
+    expect(view.frame()).toContain('Audit webhook');
+    await view.press('\x1b');
 
-    // Switch to Lifecycle Events -> utilizes 40-row height to show all 20 events + Rich Event Inspector.
-    await view.press('2');
+    // Switch to Events -> shows all 20 events -> Enter opens Event Guide with config example.
+    await view.press('\t');
     const eventsFrame = view.frame();
     expect(eventsFrame).toContain(HOOK_EVENTS[0]!);
     expect(eventsFrame).toContain(HOOK_EVENTS[HOOK_EVENTS.length - 1]!);
-    expect(eventsFrame).toContain('Installed: 1 · Active: 1');
-    expect(eventsFrame).toMatch(/Event\s+PreToolUse/);
-    expect(eventsFrame).toMatch(/Installed\s+1/);
-    expect(eventsFrame).toMatch(/Active\s+1/);
-    expect(eventsFrame).toMatch(/Status\s+Active/);
-    expect(eventsFrame).toContain('Example configuration');
-    expect(eventsFrame).toContain('"matcher": "Bash"');
 
-    // Open Event Detail sub-view -> remains full-height with pinned footer and Rich Event Guide.
     await view.press('\r');
-    const detailLines = view.frame().split('\n');
-    expect(detailLines).toHaveLength(40);
-    expect(detailLines[38]).toContain('─'.repeat(116));
-    expect(detailLines[39]).toContain('Esc back');
-    expect(view.frame()).toContain('Installed: 1 · Active: 1');
-    expect(view.frame()).toContain('Example configuration');
+    expect(view.frame()).toContain('Event · PreToolUse');
+    expect(view.frame()).toContain('Example configuration (~/.cosmew/settings.json)');
+    expect(view.frame()).toContain('"matcher": "Bash"');
 
-    // Clicking top-right ✕ Esc triggers props.onClose.
-    await clickFrameText(view, '✕ Esc');
+    // Esc back from Event Guide -> click 'esc' closes dialog via onClose.
+    await view.press('\x1b');
+    await clickFrameText(view, 'esc');
     expect(closed).toBe(1);
   } finally {
     await view.unmount();
-  }
-});
-
-test('Hooks Studio shows Paused in plan mode status and stays safe at 40x15 full-screen', async () => {
-  const fixture = dialogFixture({
-    hooks: () => ({
-      supported: true,
-      enabled: false,
-      disabledReason: 'Hooks are disabled in plan mode (read-only).',
-      hooks: [{scope: 'user', event: 'PreToolUse', matcher: 'Bash', command: 'echo check', timeoutMs: 10000}],
-    }),
-  });
-  const wide = await renderSolid(
-    () => (
-      <LiveDialog rows={40} fullScreen>
-        <HooksDialog width={120} />
-      </LiveDialog>
-    ),
-    {client: fixture.client, width: 120, rows: 40},
-  );
-  try {
-    expect(wide.frame()).toMatch(/Status\s+Paused in plan mode/);
-  } finally {
-    await wide.unmount();
-  }
-
-  const narrow = await renderSolid(
-    () => (
-      <LiveDialog rows={15} fullScreen>
-        <HooksDialog width={40} />
-      </LiveDialog>
-    ),
-    {client: fixture.client, width: 40, rows: 15},
-  );
-  try {
-    const lines = narrow.frame().split('\n');
-    expect(lines.length).toBeLessThanOrEqual(15);
-    expect(narrow.frame()).not.toContain('✕ Esc');
-    expect(lines[13]?.trim()).not.toBe('─'.repeat(36));
-    expect(lines[14]).toContain('Esc close');
-    expect(narrow.frame()).toContain('[Hooks(1)] Events(20)');
-  } finally {
-    await narrow.unmount();
   }
 });

@@ -66,6 +66,7 @@ export {
   computePluginDirectoryHash,
   copyPluginDirectorySafe,
   parseMarketplaceDirectory,
+  parseMarketplaceManifestJson,
   parsePluginDirectory,
   resolveSafePluginSubpath,
   MAX_INSTALLED_PLUGINS,
@@ -74,17 +75,12 @@ export {
   MAX_PLUGIN_FILES,
   MAX_PLUGIN_FILE_BYTES,
   MAX_PLUGIN_TOTAL_BYTES,
+  type CopyPluginDirectoryOptions,
+  type MarketplacePluginOverlay,
   type MarketplacePluginSourceSpec,
+  type ParsePluginDirectoryOptions,
   type ParsedMarketplaceCatalog,
   type ParsedMarketplacePluginEntry,
   type ParsedPluginPackage,
+  type PluginOverlayManifest,
 } from './plugins';
-export {
-  createWorkspaceFingerprint,
-  isVerificationScratchPath,
-  workspaceFingerprintDigest,
-  type WorkspaceFingerprintPort,
-  type WorkspaceFingerprint,
-} from './verification-fingerprint';
-
-export {detectProductSurface} from './product-surface';

@@ -1,11 +1,4 @@
-import {
-  browserProbeTool,
-  FutrynError,
-  readOptimizationFlags,
-  uiProbeTool,
-  type ToolDescriptor,
-  type UiProbePlatform,
-} from '@cosmew/contracts';
+import {FutrynError, readOptimizationFlags, type ToolDescriptor} from '@cosmew/contracts';
 import {isSensitiveConfigKey} from '@cosmew/security';
 import {clonePlainJson, isToolDiscoveryDenied, type ToolDispatcherOptions} from '../context';
 import {compileMcpSchema} from './mcp-schema';
@@ -21,8 +14,6 @@ export const MCP_DEFER_TOOL_THRESHOLD = 16;
 export const MCP_DEFER_SCHEMA_BYTES = 12_288;
 const MAX_DEFERRED_SESSIONS = 32;
 const MAX_ACTIVATED_PER_SESSION = 64;
-const UI_TOOL_ORDER = {focus: 0, snapshot: 1, interact: 2, screenshot: 3, logs: 4};
-const BROWSER_TOOL_ORDER = {navigate: 0, snapshot: 1, interact: 2, telemetry: 3, screenshot: 4};
 
 export interface McpSearchMatch {
   name: string;
@@ -43,57 +34,16 @@ export interface McpSearchMatch {
 export class McpToolSource {
   private readonly handlers = new Map<
     string,
-    {handler: ToolHandler; signature: string; schemaBytes: number; valid: boolean; plugin: boolean}
+    {handler: ToolHandler; signature: string; schemaBytes: number; valid: boolean}
   >();
   private readonly activatedBySession = new Map<string, Set<string>>();
   private lastVersion: string | undefined;
   private cachedValid: {handler: ToolHandler; schemaBytes: number}[] = [];
-  private cachedBrowser: string[] = [];
-  private cachedUi: {name: string; tool: NonNullable<ReturnType<typeof uiProbeTool>>}[] = [];
   constructor(private readonly options: ToolDispatcherOptions) {}
 
   resolve(name: string): ToolHandler | undefined {
     this.sync();
     return this.handlers.get(name)?.handler;
-  }
-
-  verificationBrowserTools(): string[] {
-    this.sync();
-    const candidates = this.cachedBrowser
-      .filter(name => !isToolDiscoveryDenied(this.options, name))
-      .map(name => ({name, ...browserProbeTool(name)!}));
-    const navigators = new Set(candidates.filter(tool => tool.action === 'navigate').map(tool => tool.server));
-    const observers = new Set(
-      candidates
-        .filter(tool => tool.action === 'snapshot' || tool.action === 'screenshot' || tool.action === 'telemetry')
-        .map(tool => tool.server),
-    );
-    return candidates
-      .filter(tool => navigators.has(tool.server) && observers.has(tool.server))
-      .sort((a, b) => BROWSER_TOOL_ORDER[a.action] - BROWSER_TOOL_ORDER[b.action] || (a.name < b.name ? -1 : 1))
-      .map(tool => tool.name);
-  }
-
-  verificationDesktopTools(): string[] {
-    return this.verificationUiTools('desktop');
-  }
-
-  verificationMobileTools(): string[] {
-    return this.verificationUiTools('mobile');
-  }
-
-  private verificationUiTools(platform: UiProbePlatform): string[] {
-    this.sync();
-    const candidates = this.cachedUi.filter(
-      ({name, tool}) => tool.platform === platform && !isToolDiscoveryDenied(this.options, name),
-    );
-    const observers = new Set(
-      candidates.flatMap(({tool}) => (['snapshot', 'screenshot', 'logs'].includes(tool.action) ? [tool.server] : [])),
-    );
-    return candidates
-      .filter(({tool}) => observers.has(tool.server))
-      .sort((a, b) => UI_TOOL_ORDER[a.tool.action] - UI_TOOL_ORDER[b.tool.action] || (a.name < b.name ? -1 : 1))
-      .map(({name}) => name);
   }
 
   isDeferred(): boolean {
@@ -291,7 +241,6 @@ export class McpToolSource {
           valid: built.valid,
           signature,
           schemaBytes,
-          plugin: spec.configurationOrigin === 'plugin',
         };
         this.handlers.set(spec.name, entry);
       }
@@ -303,13 +252,6 @@ export class McpToolSource {
       if (!entry.valid) continue;
       valid.push({handler: entry.handler, schemaBytes: entry.schemaBytes});
     }
-    this.cachedBrowser = [...this.handlers].flatMap(([name, entry]) =>
-      entry.valid && !entry.plugin && browserProbeTool(name) ? [name] : [],
-    );
-    this.cachedUi = [...this.handlers].flatMap(([name, entry]) => {
-      const tool = entry.valid && !entry.plugin && uiProbeTool(name);
-      return tool ? [{name, tool}] : [];
-    });
     this.cachedValid = valid;
     this.lastVersion = version;
   }
@@ -353,7 +295,6 @@ function mcpHandler(
   isLive: () => boolean,
 ): {handler: ToolHandler; valid: boolean} {
   const compiled = compileMcpSchema(spec.inputSchema);
-  const ui = uiProbeTool(spec.name);
   const validate = compiled?.validate;
   const rawDescription = compiled
     ? spec.description
@@ -399,9 +340,7 @@ function mcpHandler(
       }
       if (Buffer.byteLength(encoded) > 65536)
         return {status: 'error', code: 'INVALID_INPUT', content: 'MCP tool arguments exceed 64 KiB.'};
-      // Review, validate and execute the same selector values even if the caller's object changes during approval.
-      const callArgs = ui ? (JSON.parse(encoded) as Record<string, unknown>) : args;
-      if (!validate(callArgs))
+      if (!validate(args))
         return {
           status: 'error',
           code: 'INVALID_INPUT',
@@ -411,15 +350,13 @@ function mcpHandler(
         kind: 'mcp' as const,
         target: spec.name,
         identity: spec.identity,
-        reviewArguments: mcpReviewArguments(callArgs, options.redact),
-        ...(ui ? {uiInput: callArgs} : {}),
+        reviewArguments: mcpReviewArguments(args, options.redact),
         async execute(signal) {
           try {
             signal?.throwIfAborted();
-            const result = await options.mcp!.call(spec.name, callArgs, signal);
+            const result = await options.mcp!.call(spec.name, args, signal);
             const content = typeof result === 'string' ? result : result.text;
             const attachments = typeof result === 'string' ? undefined : result.attachments;
-            const report = typeof result === 'string' ? undefined : result.report;
             signal?.throwIfAborted();
             return typeof result !== 'string' && result.isError
               ? {
@@ -433,7 +370,6 @@ function mcpHandler(
                   content,
                   target: spec.name,
                   ...(attachments?.length ? {attachments} : {}),
-                  ...(report && ui ? {mcpReport: report} : {}),
                 };
           } catch (error) {
             if (signal?.aborted) throw new FutrynError('CANCELLED');

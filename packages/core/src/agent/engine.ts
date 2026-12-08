@@ -1,7 +1,6 @@
 import {
   FutrynError,
   messageSchema,
-  recoveredVerification,
   type CompactionOutcome,
   type ContextSnapshot,
   type RetractQueuedOptions,
@@ -108,10 +107,6 @@ export class Conversation {
     this.state.task = recovery?.task;
     this.state.snapshot = recovery?.compaction;
     this.state.pendingInput = recovery?.pendingInput ?? [];
-  }
-
-  verification() {
-    return recoveredVerification(this.store.recover?.(this.id));
   }
 
   history(): readonly Message[] {

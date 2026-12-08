@@ -215,22 +215,6 @@ test('collects byte and projection counters without giving elisions edit authori
   expect(runtime.ledger.readCounters().bytesSaved).toBeGreaterThan(1000);
 });
 
-test('a QA attestation still returns the real page and the structured path', async () => {
-  const f = fixture();
-  f.write(story());
-  const first = await f.read();
-  f.show(first);
-  const qa = await f.dispatcher.invoke(
-    {id: 'qa-read', name: 'read', input: {path: 'story.txt'}},
-    undefined,
-    undefined,
-    undefined,
-    {propose: async () => false, qaReadPaths: true},
-  );
-  expect(qa.content).toBe(first.content);
-  expect(qa.verification?.readPaths).toEqual(['story.txt']);
-});
-
 test('redacted text, clipped lines and notebook or PDF evidence fall back to a regular read', async () => {
   let hide = false;
   const f = fixture({redact: s => (hide ? s.replaceAll('secret-value', '[REDACTED]') : s)});

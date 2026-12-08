@@ -1,4 +1,3 @@
-import {formatResumeVerificationNotice} from '@cosmew/contracts';
 import {parseMemoryCitations} from '@cosmew/sdk';
 import {callClient} from '../../../client-call';
 import {safeText} from '../../ui/text-layout';
@@ -202,8 +201,6 @@ export const sessionHandlers = {
     else {
       await callClient(host.client, 'resumeSession', args);
       host.reset();
-      const resumed = formatResumeVerificationNotice(host.client.verification());
-      if (resumed) host.notice(resumed);
     }
   },
   fork: async ({host, args}) => {

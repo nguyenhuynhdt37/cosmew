@@ -150,13 +150,16 @@ for (const [columns, rows, layout, hasRecent] of [
       return;
     }
 
-    const panelWidth = Math.min(columns - (columns >= 6 ? 2 : 0), layout === 'full' ? 92 : 74);
+    const padX = columns >= 12 ? 2 : columns >= 6 ? 1 : 0;
+    const panelWidth = columns - padX * 2;
     const rule = '─'.repeat(panelWidth);
     const top = lines.findIndex(line => line.trim() === rule);
     expect(top).toBeGreaterThanOrEqual(0);
     const panel = lines.slice(top);
-    expect(panel[0]!.indexOf('─')).toBe(columns >= 6 ? 1 : 0);
-    expect(panel.at(-1)?.trim()).toBe(rule);
+    const closingRuleIndex = panel.findLastIndex(line => line.trim() === rule);
+    expect(panel[0]!.indexOf('─')).toBe(padX);
+    expect(closingRuleIndex).toBeGreaterThan(0);
+    expect(panel[closingRuleIndex]!.indexOf('─')).toBe(padX);
     expect(frame).not.toContain('╭');
     expect(frame).not.toContain('╯');
     expect(frame).toContain('sandbox off');
@@ -234,45 +237,43 @@ test('fullscreen shell keeps the hero while drafting, collapses on a turn, and r
   });
   const view = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 36});
   try {
-    const home = await waitForFrame({lastFrame: view.frame}, frame => frame.includes('QUICK START'));
-    expect(home).toContain('WORKSPACE');
+    const home = await waitForFrame({lastFrame: view.frame}, frame => frame.includes('RECENT SESSIONS'));
+    expect(home).toContain('┃ ❯');
     expect(home).toContain(session.title);
 
     await view.press('?');
     const shortcuts = await waitForFrame({lastFrame: view.frame}, frame => frame.includes('! for shell mode'));
-    expect(shortcuts).not.toContain('QUICK START');
+    expect(shortcuts).not.toContain('RECENT SESSIONS');
     await view.press('\x1b');
-    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('QUICK START'));
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('RECENT SESSIONS'));
 
     await view.press('\x0f');
     const detailed = await waitForFrame({lastFrame: view.frame}, frame =>
       frame.includes('Showing detailed transcript'),
     );
-    expect(detailed).not.toContain('QUICK START');
+    expect(detailed).not.toContain('RECENT SESSIONS');
     await view.press('q');
-    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('QUICK START'));
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('RECENT SESSIONS'));
 
     const readsBeforeTyping = sessionReads;
     await view.press('Design the welcome card');
     expect(view.frame()).toContain('Design the welcome card');
-    expect(view.frame()).toContain('QUICK START');
+    expect(view.frame()).toContain('RECENT SESSIONS');
     expect(sessionReads).toBe(readsBeforeTyping);
 
     await view.press('\r');
     const reply = await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Hero test reply'));
     expect(reply).toContain('Cosmew v');
-    expect(reply).not.toContain('QUICK START');
-    expect(reply).not.toContain('WORKSPACE');
+    expect(reply).not.toContain('RECENT SESSIONS');
+    expect(reply).not.toContain('┃ ❯');
 
     await view.press('/clear');
     await view.press('\r');
     const restored = await waitForFrame({lastFrame: view.frame}, frame =>
       frame.includes('Started a fresh conversation. Previous sessions remain in /resume.'),
     );
-    expect(restored).toContain('QUICK START');
-    expect(restored).toContain('WORKSPACE');
-    expect(restored.indexOf('Started a fresh conversation')).toBeGreaterThan(restored.indexOf('QUICK START'));
-    expect(restored.indexOf('Started a fresh conversation')).toBeLessThan(restored.lastIndexOf('❯'));
+    expect(restored).toContain('RECENT SESSIONS');
+    expect(restored).toContain('┃ ❯');
     expect(restored).not.toContain('Hero test reply');
   } finally {
     await view.unmount();
@@ -383,7 +384,7 @@ test('hero mouse clicks trigger commands, @file prefill, and Shift+Tab mode cycl
   });
   const shellView = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 40});
   try {
-    await waitForFrame({lastFrame: shellView.frame}, frame => frame.includes('QUICK START'));
+    await waitForFrame({lastFrame: shellView.frame}, frame => frame.includes('┃ ❯'));
     await clickText(shellView, '@file');
     await waitForFrame({lastFrame: shellView.frame}, frame => frame.includes('src/alpha.ts'));
     await shellView.press('\x1b');
@@ -398,17 +399,17 @@ test('hero mouse clicks trigger commands, @file prefill, and Shift+Tab mode cycl
   }
 });
 
-test('typing / or @ at 120×40 keeps WelcomeHero mounted above autocomplete without collapsing or overflowing', async () => {
+test('typing / or @ at 120×40 keeps centered home stage mounted with autocomplete without overflowing', async () => {
   const {client} = dialogFixture({
     listWorkspaceFiles: () => ['src/alpha.ts', 'src/beta.ts'],
   });
   const view = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 40});
   try {
-    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('QUICK START'));
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('┃ ❯'));
     await view.press('/mo');
     await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Commands · 2 matches'));
-    expect(view.frame()).toContain('QUICK START');
-    expect(view.frame()).toContain('WORKSPACE');
+    expect(view.frame()).toContain('┃ ❯');
+    expect(view.frame()).toContain('Cosmew v');
     expect(view.frame().split('\n').length).toBeLessThanOrEqual(40);
   } finally {
     await view.unmount();
@@ -573,5 +574,105 @@ test('WelcomeHero WORKSPACE fields trigger /model, /login, mode cycle, /sandbox 
     expect(commands).toEqual([]);
   } finally {
     await inactiveView.unmount();
+  }
+});
+
+test('ultrawide full-screen expands full-width with 3 balanced columns, header shortcuts, and optical vertical centering', async () => {
+  const sixSessions: HeroSessionSummary[] = [
+    ...recentSessions,
+    {id: 'fifth', title: 'Audit auth flow', messageCount: 6},
+    {id: 'sixth', title: 'Tune inline scrollback', messageCount: 9},
+    {id: 'seventh', title: 'Seventh overflow session', messageCount: 3},
+  ];
+  const frame = await renderHero(210, 50, {recentSessions: sixSessions});
+  const lines = frame.trimEnd().split('\n');
+  expect(lines.length).toBeLessThanOrEqual(50);
+  for (const line of lines) expect(Bun.stringWidth(line), line).toBeLessThanOrEqual(210);
+
+  const rule = '─'.repeat(206);
+  const top = lines.findIndex(line => line.trim() === rule);
+  const bottom = lines.findLastIndex(line => line.trim() === rule);
+  expect(top).toBeGreaterThan(3); // Optical vertical centering instead of top-left clamping
+  expect(lines[top]!.indexOf('─')).toBe(2);
+  expect(bottom).toBeGreaterThan(top);
+  expect(lines[bottom]!.indexOf('─')).toBe(2);
+  expect(frame).toMatch(/WORKSPACE\s+│\s+QUICK START\s+│\s+RECENT SESSIONS/);
+  expect(frame).toContain('◈ giao-diện');
+  expect(frame).toContain('/help');
+  expect(frame).toContain('/config');
+  expect(frame).toContain('/usage');
+  expect(frame).toContain('Tune inline scrollback');
+  expect(frame).not.toContain('Seventh overflow session');
+
+  // Inline ultrawide keeps full-width styling without leading blank lines.
+  const inlineFrame = await renderHero(210, 50, {inline: true, displayMode: 'inline', recentSessions: sixSessions});
+  const inlineLines = inlineFrame.trimEnd().split('\n');
+  expect(inlineLines[0]?.trim()).toBe(rule);
+  expect(inlineLines.at(-1)?.trim()).toBe(rule);
+
+  // Without recent sessions, column 3 displays clickable MORE COMMANDS, and header shortcuts remain clickable.
+  const commands: string[] = [];
+  const resumed: string[] = [];
+  const view = await renderSolid(
+    () => (
+      <WelcomeHero
+        status={status}
+        width={160}
+        availableRows={42}
+        recentSessions={[]}
+        animate={false}
+        onCommand={cmd => commands.push(cmd)}
+        onResumeSession={id => resumed.push(id)}
+      />
+    ),
+    {width: 160, rows: 48},
+  );
+  try {
+    expect(view.frame()).toMatch(/WORKSPACE\s+│\s+QUICK START\s+│\s+MORE COMMANDS/);
+    const clickText = async (needle: string) => {
+      const rows = view.frame().split('\n');
+      const row = rows.findIndex(line => line.includes(needle));
+      expect(row, needle).toBeGreaterThanOrEqual(0);
+      const col = Bun.stringWidth(rows[row]!.slice(0, rows[row]!.indexOf(needle)));
+      await view.mockMouse.click(col + 1, row);
+      await view.flush();
+    };
+    await clickText('/help');
+    await clickText('/config');
+    await clickText('/diff');
+    await clickText('/theme');
+    expect(commands).toEqual(['/help', '/config', '/diff', '/theme']);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('fullscreen SolidShell renders Centered Focus Stage cleanly at 200×52 with centered composer, top/bottom bars, and clickable starters', async () => {
+  const {client} = dialogFixture();
+  const view = await renderSolid(() => <SolidShell />, {client, width: 200, rows: 52});
+  try {
+    const frame = await waitForFrame({lastFrame: view.frame}, text => text.includes('TRY ASKING'));
+    const lines = frame.split('\n');
+    expect(lines.length).toBeLessThanOrEqual(52);
+    for (const line of lines) expect(Bun.stringWidth(line), line).toBeLessThanOrEqual(200);
+    // Top bar on row 0, bottom bar on last row, centered composer box near vertical midpoint.
+    expect(lines[0]).toContain('Cosmew v');
+    expect(lines[0]).toContain('/help');
+    expect(lines.at(-1)).toContain('manual mode on');
+    const composerRow = lines.findIndex(line => line.includes('┃ ❯'));
+    expect(composerRow).toBeGreaterThan(14);
+    expect(composerRow).toBeLessThan(34);
+    const composerIndent = lines[composerRow]!.indexOf('┃');
+    expect(composerIndent).toBeGreaterThan(40); // Centered around 92-col stage inside 200-col viewport
+    expect(frame).toContain('/model model · /resume sessions · /view view · /sandbox · @file files · Shift+Tab mode');
+
+    // Clicking a starter prompt prefills the centered composer directly.
+    const starterRow = lines.findIndex(line => line.includes('Explain this codebase architecture'));
+    expect(starterRow).toBeGreaterThan(composerRow);
+    const starterCol = Bun.stringWidth(lines[starterRow]!.slice(0, lines[starterRow]!.indexOf('Explain')));
+    await view.mockMouse.click(starterCol + 2, starterRow);
+    await waitForFrame({lastFrame: view.frame}, text => text.includes('┃ ❯ Explain this codebase architecture'));
+  } finally {
+    await view.unmount();
   }
 });

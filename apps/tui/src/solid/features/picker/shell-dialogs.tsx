@@ -19,7 +19,6 @@ import {SessionsDialog} from '../sessions';
 import {BackgroundTasksDialog} from '../background-tasks';
 import {AgentsDialog} from '../agents';
 import {SkillsDialog} from '../skills';
-import {VerificationDialog} from '../verification';
 import {MemoryDialog} from '../memory';
 import {HooksDialog, McpDialog, PluginsDialog, RewindDialog} from '../panels';
 import {UndoDialog} from '../undo';
@@ -143,12 +142,50 @@ export function useFeatureDialogs(options: {
           />
         ));
       }
-      case 'plugins':
-        return show(route, () => <PluginsDialog width={options.width()} onClose={options.closePanel} />);
-      case 'hooks':
+      case 'plugins': {
+        const trimmed = args?.trim() ?? '';
+        const [first = '', ...rest] = trimmed.split(/\s+/);
+        const sub = first.toLowerCase();
+        const initialTab =
+          sub === 'browse' || sub === 'search'
+            ? 'Browse'
+            : sub === 'install' || sub === 'add'
+              ? 'Install'
+              : sub === 'import'
+                ? 'Import'
+                : sub === 'marketplaces' || sub === 'marketplace'
+                  ? 'Marketplaces'
+                  : 'Installed';
+        const initialBrowseQuery =
+          (sub === 'browse' || sub === 'search') && rest.length > 0 ? rest.join(' ') : undefined;
+        return show(route, () => (
+          <PluginsDialog
+            width={options.width()}
+            initialTab={initialTab}
+            initialBrowseQuery={initialBrowseQuery}
+            onClose={options.closePanel}
+            onOpenMcp={() => {
+              void open('mcp');
+            }}
+          />
+        ));
+      }
+      case 'hooks': {
+        const sub = args?.trim().toLowerCase();
+        const initialTab =
+          sub === 'templates' || sub === 'browse' || sub === 'search'
+            ? 'Templates'
+            : sub === 'add'
+              ? 'Add'
+              : sub === 'import'
+                ? 'Import'
+                : sub === 'events'
+                  ? 'Events'
+                  : 'Configured';
         return show(route, () => (
           <HooksDialog
             width={options.width()}
+            initialTab={initialTab}
             onClose={options.closePanel}
             onOpenPermissions={() => {
               void open('permissions');
@@ -158,6 +195,7 @@ export function useFeatureDialogs(options: {
             }}
           />
         ));
+      }
       case 'skills':
         skillOverrides = {};
         return show(route, () => (
@@ -172,14 +210,6 @@ export function useFeatureDialogs(options: {
         ));
       case 'agents':
         return show(route, () => <AgentsDialog width={options.width()} onClose={options.closePanel} />);
-      case 'verification':
-        return show(route, () => (
-          <VerificationDialog
-            width={options.width()}
-            onClose={options.closePanel}
-            onRecheck={criterionId => options.command(criterionId ? `/verify check ${criterionId}` : '/verify check')}
-          />
-        ));
       case 'memory':
         return show(route, () => <MemoryDialog width={options.width()} />);
       case 'diff':

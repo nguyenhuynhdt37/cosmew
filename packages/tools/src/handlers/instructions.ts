@@ -1,15 +1,8 @@
-import {createHash} from 'node:crypto';
 import {homedir} from 'node:os';
 import {join, posix, win32} from 'node:path';
-import {
-  FutrynError,
-  verificationOraclePathSchema,
-  type VerificationOracle,
-  type ProjectInstructionKind,
-  type ProjectInstructionReadResult,
-} from '@cosmew/contracts';
+import {FutrynError, type ProjectInstructionKind, type ProjectInstructionReadResult} from '@cosmew/contracts';
 import {SENSITIVE_HOME_PATHS} from '@cosmew/security';
-import {MAX_PATCH_FILE_BYTES, MAX_PROJECT_RULE_DEPTH, WorkspaceDenied} from '@cosmew/workspace';
+import {MAX_PROJECT_RULE_DEPTH, WorkspaceDenied} from '@cosmew/workspace';
 import {readDecision, type ToolAuditRecord, type ToolDispatcherOptions} from '../context';
 import {ToolOrchestrator} from '../orchestrator';
 import {FileSystemRuntime} from '../runtimes/filesystem';
@@ -64,19 +57,6 @@ export class InstructionReader {
     private readonly orchestrator: ToolOrchestrator,
     private readonly filesystem: FileSystemRuntime,
   ) {}
-  async verificationOracle(path: string, signal?: AbortSignal): Promise<VerificationOracle | undefined> {
-    if (!verificationOraclePathSchema.safeParse(path).success || this.options.redact(path) !== path) return;
-    path = path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
-    if (this.options.redact(path) !== path) return;
-    const result = await this.read(path, MAX_PATCH_FILE_BYTES, signal, 'fingerprint');
-    if (
-      result.status === 'ok' &&
-      !result.truncated &&
-      this.options.redact(result.canonicalPath) === result.canonicalPath
-    )
-      return {path, canonicalPath: result.canonicalPath, digest: result.content, status: 'pinned'};
-  }
-
   /** Automatic instruction reads share policy/audit but never prompt for newly required access. */
   async readInstruction(
     path: string,
@@ -92,10 +72,9 @@ export class InstructionReader {
     path: string,
     maxBytes: number,
     signal: AbortSignal | undefined,
-    kind: ProjectInstructionKind | 'fingerprint',
+    kind: ProjectInstructionKind,
   ): Promise<ProjectInstructionReadResult> {
     signal?.throwIfAborted();
-    const fingerprint = kind === 'fingerprint';
     if (
       typeof path !== 'string' ||
       !path ||
@@ -107,7 +86,7 @@ export class InstructionReader {
       path.split('/').includes('..') ||
       !Number.isSafeInteger(maxBytes) ||
       maxBytes < 1 ||
-      maxBytes > (fingerprint ? MAX_PATCH_FILE_BYTES : 65536)
+      maxBytes > 65536
     )
       return {status: 'error', code: 'INVALID_INPUT'};
     path = posix.normalize(path);
@@ -149,28 +128,26 @@ export class InstructionReader {
       if (file.root !== workspace.root) return deny('outside-workspace');
       if (file.kind !== 'file') return finish({status: 'error', code: 'NOT_A_FILE'});
       const lexicalDecision = () => readDecision(this.options, path, join(workspace.root, path));
-      if (!fingerprint) {
-        if (
-          insideSensitiveHome(file.absolute) ||
-          protectedInstructionPath(path) ||
-          protectedInstructionPath(file.relative) ||
-          (kind === 'rule' && !RULE_PATH.test(file.relative))
-        )
-          return deny('protected-instruction-path');
-        if (path !== file.relative) {
-          const decision = lexicalDecision();
-          if (decision.effect !== 'allow')
-            return deny(decision.reason, decision.effect === 'ask' ? 'APPROVAL_REQUIRED' : 'DENIED');
-        }
+      if (
+        insideSensitiveHome(file.absolute) ||
+        protectedInstructionPath(path) ||
+        protectedInstructionPath(file.relative) ||
+        (kind === 'rule' && !RULE_PATH.test(file.relative))
+      )
+        return deny('protected-instruction-path');
+      if (path !== file.relative) {
+        const decision = lexicalDecision();
+        if (decision.effect !== 'allow')
+          return deny(decision.reason, decision.effect === 'ask' ? 'APPROVAL_REQUIRED' : 'DENIED');
       }
       const authorization = await this.orchestrator.authorizeRead('read', file, audit, signal, false);
       if (authorization.gate) return finish({status: 'denied', code: authorization.gate.code ?? 'DENIED'});
       const instructionGrant = kind === 'instruction' && authorization.viaSession;
-      if (!fingerprint && !instructionGrant && authorization.readDecision?.effect !== 'allow')
+      if (!instructionGrant && authorization.readDecision?.effect !== 'allow')
         return deny('automatic-read-requires-allow', 'APPROVAL_REQUIRED');
       const again = workspace.resolve(path);
       if (again.absolute !== file.absolute || again.kind !== file.kind) return deny('revalidation');
-      if (!fingerprint && path !== file.relative && lexicalDecision().effect !== 'allow') return deny('revalidation');
+      if (path !== file.relative && lexicalDecision().effect !== 'allow') return deny('revalidation');
       const gate = this.orchestrator.revalidateRead(
         file,
         authorization.viaSession,
@@ -182,16 +159,6 @@ export class InstructionReader {
       if (gate) return finish({status: 'denied', code: gate.code ?? 'DENIED'});
       signal?.throwIfAborted();
       const {bytes, size} = this.filesystem.instruction(file, maxBytes);
-      if (fingerprint) {
-        signal?.throwIfAborted();
-        return finish({
-          status: 'ok',
-          content: createHash('sha256').update(bytes).digest('hex'),
-          canonicalPath: file.relative,
-          fileBytes: size,
-          truncated: size > bytes.byteLength,
-        });
-      }
       if (bytes.includes(0)) return finish({status: 'error', code: 'BINARY_FILE'});
       const truncated = size > bytes.byteLength;
       let text: string;

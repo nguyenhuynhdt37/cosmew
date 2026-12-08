@@ -123,6 +123,8 @@ export interface HookCommandDefinition {
   type: 'command';
   command: string;
   commandWindows?: string;
+  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  enabled?: boolean;
   /** Per-hook timeout in seconds (1..60, defaults to 10; SessionEnd/Interrupt clamped to 1..5, defaults to 3). */
   timeout?: number;
   /** Run command in background without blocking the turn (incompatible with `onFailure: 'block'`). */
@@ -140,6 +142,8 @@ export interface HookMcpToolDefinition {
   server: string;
   tool: string;
   input?: Record<string, unknown>;
+  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  enabled?: boolean;
   /** Per-hook timeout in seconds (1..60, defaults to 10). */
   timeout?: number;
   statusMessage?: string;
@@ -153,6 +157,8 @@ export interface HookHttpDefinition {
   headers?: Record<string, string>;
   /** Environment variable names explicitly allowed for `$VAR` / `${VAR}` interpolation in headers. */
   allowedEnvVars?: string[];
+  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  enabled?: boolean;
   /** Per-hook timeout in seconds (1..60, defaults to 10; SessionEnd/Interrupt clamped to 1..5, defaults to 3). */
   timeout?: number;
   /** Run webhook in background without blocking the turn (incompatible with `onFailure: 'block'`). */
@@ -166,6 +172,8 @@ export interface HookPromptDefinition {
   type: 'prompt';
   prompt: string;
   model?: string;
+  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  enabled?: boolean;
   /** Per-hook timeout in seconds (1..60, defaults to 30). */
   timeout?: number;
   statusMessage?: string;
@@ -177,6 +185,8 @@ export interface HookAgentDefinition {
   type: 'agent';
   prompt: string;
   model?: string;
+  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  enabled?: boolean;
   /** Per-hook timeout in seconds (1..120, defaults to 60). */
   timeout?: number;
   statusMessage?: string;
@@ -201,6 +211,8 @@ export interface ConfiguredHook {
   event: HookEventName;
   matcher?: string;
   handlerType?: HookHandlerType;
+  /** Whether this hook executes when matched (`false` keeps config disabled). */
+  enabled?: boolean;
   command: string;
   commandWindows?: string;
   mcpServer?: string;
@@ -224,6 +236,7 @@ export interface HookSummaryView {
   event: HookEventName;
   matcher?: string;
   handlerType?: HookHandlerType;
+  enabled?: boolean;
   command: string;
   async?: boolean;
   statusMessage?: string;
@@ -549,6 +562,7 @@ function hookTimeoutBounds(event: HookEventName, type: HookHandlerType) {
 }
 
 function pickSharedHookFields(v: {
+  enabled?: boolean;
   timeout?: number;
   async?: boolean;
   statusMessage?: string;
@@ -556,6 +570,7 @@ function pickSharedHookFields(v: {
   additionalContextLimit?: number;
 }) {
   return {
+    ...(v.enabled === false ? {enabled: false} : {}),
     ...(v.timeout !== undefined ? {timeout: v.timeout} : {}),
     ...(v.async ? {async: true} : {}),
     ...(v.statusMessage ? {statusMessage: v.statusMessage} : {}),
@@ -626,6 +641,7 @@ function createHookHandlerSchema(options: ParseHookHandlerOptions) {
     const bounds = hookTimeoutBounds(event, type);
     const timeoutMsg = `ignored hook with invalid timeout (must be 1..${bounds.rejectMaxSec} seconds)`;
     return {
+      enabled: z.boolean({error: 'ignored hook with non-boolean enabled'}).optional(),
       async: z
         .boolean({error: 'ignored hook with non-boolean async'})
         .refine(v => type === 'command' || type === 'http' || !v, {error: `ignored ${type} hook with async: true`})
@@ -865,6 +881,7 @@ export function hookDefinitionToConfigured(
     ...(pluginRoot ? {pluginRoot} : {}),
     event,
     ...(matcher ? {matcher} : {}),
+    ...(hook.enabled === false ? {enabled: false} : {}),
     ...(hook.statusMessage ? {statusMessage: hook.statusMessage} : {}),
     ...(hook.onFailure ? {onFailure: hook.onFailure} : {}),
     ...(hook.additionalContextLimit !== undefined ? {additionalContextLimit: hook.additionalContextLimit} : {}),

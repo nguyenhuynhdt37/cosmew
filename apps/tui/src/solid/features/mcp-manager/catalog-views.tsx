@@ -1,253 +1,316 @@
 /** @jsxImportSource @opentui/solid */
-import {Show} from 'solid-js';
+import {createMemo, createSignal, Show} from 'solid-js';
 import type {McpCatalogItem, McpCatalogRecipe, McpManagedServer, McpManagementAction} from '@cosmew/sdk';
-import {useTheme} from '../../contexts/theme';
-import {Box, Text, TextLine, safeText} from '../../ui';
-
-const clipText = (text: string, max: number) => (text.length <= max ? text : text.slice(0, Math.max(1, max - 1)) + '…');
+import {setupNameError} from '../../../core/features/mcp-manager/setup';
+import {
+  OpenDialogPrompt,
+  OpenDialogSelect,
+  scoreOpenDialogOption,
+  type OpenDialogSelectOption,
+  type OpenDialogStatusNotice,
+} from '../../ui';
 import {catalogInstalledServer, suggestedServerName} from './presentation';
-import type {McpChoice} from './server-detail';
-import type {McpForm} from './server-form';
 
-export function buildCatalogChoices(opts: {
-  catalog: McpCatalogItem | undefined;
+export type BrowseOptionValue =
+  | {kind: 'entry'; entry: McpCatalogItem}
+  | {kind: 'search'; query: string}
+  | {kind: 'next-page'}
+  | {kind: 'reset-popular'};
+
+function recipeSummary(recipe: McpCatalogRecipe | undefined): string {
+  if (!recipe) return '';
+  if (recipe.kind === 'remote') return `Connects online: ${recipe.url}`;
+  if (recipe.kind === 'npm') return `Runs locally via npm: ${recipe.packageName}@${recipe.version}`;
+  return recipe.suggestedSnippet ? `Runs command: ${recipe.suggestedSnippet}` : recipe.reason;
+}
+
+function recipeTransportTag(recipe: McpCatalogRecipe | undefined): string {
+  if (!recipe) return '';
+  if (recipe.kind === 'remote') return 'HTTP';
+  if (recipe.kind === 'npm') return 'npm';
+  return 'stdio';
+}
+
+export function catalogDetailLines(
+  entry: McpCatalogItem,
+  installed: McpManagedServer | undefined,
+  existingNames: readonly string[],
+): string[] {
+  const recipe = entry.recipes[0];
+  const origin = entry.registryListed
+    ? entry.version
+      ? `Official Registry · v${entry.version}`
+      : 'Official Registry'
+    : 'Popular catalog';
+  const line1 = [
+    entry.name,
+    origin,
+    installed ? `Installed as '${installed.name}'` : `Install as '${suggestedServerName(entry.id, existingNames)}'`,
+  ].join(' · ');
+  const line2 = entry.description || recipeSummary(recipe);
+  const line3 = [recipeSummary(recipe), entry.sourceUrl ? `Website: ${entry.sourceUrl}` : '']
+    .filter(Boolean)
+    .join(' · ');
+  return [line1, line2, line3].filter(Boolean);
+}
+
+/** Build Browse tab options with instant local fuzzy filtering + explicit backend Registry search. */
+export function buildBrowseOptions(opts: {
   entries: readonly McpCatalogItem[];
   servers: readonly McpManagedServer[];
+  query: string;
   lastQuery: string;
   nextCursor: string | undefined;
-  width: number;
-  existingNames: () => string[];
-  openForm: (
-    labels: string[],
-    finish: McpForm['finish'],
-    secret?: boolean,
-    initial?: string[],
-    guidance?: Pick<McpForm, 'hints' | 'validate' | 'suggestName'>,
-  ) => void;
-  ask: (action: McpManagementAction, summary: string) => void;
-  run: (action: McpManagementAction) => void;
-  setCatalog: (item: McpCatalogItem | undefined) => void;
-  setCursor: (index: number) => void;
-  onOpenInstalled: (server: McpManagedServer) => void;
-  onOpenSnippet: (snippet: string) => void;
-  onResetPopular: () => void;
-  onChooseRecipe: (item: McpCatalogItem, recipe: McpCatalogRecipe, defaultName: string) => void;
-}): McpChoice[] {
-  const chooseRecipe = (cat: McpCatalogItem, recipe: McpCatalogRecipe) => {
-    if (recipe.kind === 'manual') {
-      if (recipe.suggestedSnippet) opts.onOpenSnippet(recipe.suggestedSnippet);
-      else opts.onOpenSnippet('');
-      return;
-    }
-    const defaultName = suggestedServerName(cat.id, opts.existingNames());
-    opts.onChooseRecipe(cat, recipe, defaultName);
-  };
+  existingNames: readonly string[];
+}): OpenDialogSelectOption<BrowseOptionValue>[] {
+  const rawEntries: OpenDialogSelectOption<BrowseOptionValue>[] = opts.entries.map(entry => {
+    const existing = catalogInstalledServer(entry, opts.servers);
+    const primary = entry.recipes[0];
+    const tag = recipeTransportTag(primary);
+    const desc = [tag, entry.description].filter(Boolean).join(' · ');
+    return {
+      id: `catalog:${entry.id}`,
+      value: {kind: 'entry', entry},
+      title: entry.name,
+      description: desc,
+      current: Boolean(existing),
+      category: opts.lastQuery ? `Results for "${opts.lastQuery}"` : 'Popular MCP servers',
+      footer: existing ? 'Installed ✓' : entry.registryListed ? 'Registry' : 'Popular',
+      footerTone: existing ? 'success' : 'dim',
+      searchText: `${entry.id} ${entry.name} ${entry.description} ${tag} ${entry.sourceUrl ?? ''}`,
+      detail: catalogDetailLines(entry, existing, opts.existingNames),
+    };
+  });
 
-  const cat = opts.catalog;
-  if (cat) {
-    return cat.recipes.map((recipe, index) => ({
+  const trimmed = opts.query.trim();
+  const matched = trimmed
+    ? rawEntries
+        .map((option, order) => ({option, score: scoreOpenDialogOption(option, trimmed), order}))
+        .filter(item => item.score > 0)
+        .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.order - b.order))
+        .map(item => item.option)
+    : rawEntries;
+
+  const result: OpenDialogSelectOption<BrowseOptionValue>[] = [...matched];
+
+  if (trimmed && trimmed !== opts.lastQuery) {
+    const searchOpt: OpenDialogSelectOption<BrowseOptionValue> = {
+      id: `search-registry:${trimmed}`,
+      value: {kind: 'search', query: trimmed},
+      title: `Search MCP registry for "${trimmed}"`,
+      description: 'Query official registry directory online',
+      category: 'Registry search',
+      footer: 'Search →',
+      footerTone: 'accent',
+      detail: [`Press Enter or Ctrl+S to search the MCP registry for "${trimmed}".`],
+    };
+    if (matched.length === 0) result.unshift(searchOpt);
+    else result.push(searchOpt);
+  }
+
+  if (opts.nextCursor && !trimmed) {
+    result.push({
+      id: 'next-page',
+      value: {kind: 'next-page'},
+      title: 'Load more MCPs…',
+      description: 'Fetch next page of registry results',
+      category: 'Navigation',
+      footer: 'More ↓',
+      footerTone: 'accent',
+      detail: ['Load additional results from the MCP registry.'],
+    });
+  }
+
+  if (opts.lastQuery && !trimmed) {
+    result.push({
+      id: 'reset-popular',
+      value: {kind: 'reset-popular'},
+      title: 'Back to popular MCPs',
+      description: 'Clear registry search and show recommended servers',
+      category: 'Navigation',
+      footer: 'Reset',
+      footerTone: 'dim',
+      detail: ['Return to the curated list of popular MCP servers.'],
+    });
+  }
+
+  return result;
+}
+
+/** Full-viewport picker when a catalog entry provides multiple installation recipes. */
+export function McpCatalogRecipesView(props: {
+  catalog: McpCatalogItem;
+  installedServer?: McpManagedServer;
+  existingNames: () => string[];
+  width: number;
+  embedded?: boolean;
+  onChooseRecipe: (recipe: McpCatalogRecipe) => void;
+  onClose: () => void;
+}) {
+  const options = createMemo<readonly OpenDialogSelectOption<number>[]>(() =>
+    props.catalog.recipes.map((recipe, index) => ({
       id: `recipe:${index}`,
-      label:
+      value: index,
+      title:
         recipe.kind === 'npm'
           ? `Install local tool (${recipe.packageName}@${recipe.version})`
           : recipe.kind === 'remote'
             ? `Connect online (${recipe.url})`
             : `Set up manually (${recipe.reason})`,
-      choose: () => chooseRecipe(cat, recipe),
-    }));
-  }
+      description: recipeSummary(recipe),
+      footer: recipeTransportTag(recipe),
+      footerTone: recipe.kind === 'manual' ? 'dim' : 'accent',
+      onSelect: () => props.onChooseRecipe(recipe),
+    })),
+  );
 
-  const maxLine = Math.max(24, (opts.width >= 84 ? Math.floor(opts.width * 0.44) : opts.width) - 8);
-  return [
-    ...opts.entries.map(entry => {
-      const existing = catalogInstalledServer(entry, opts.servers);
-      const glyph = existing ? '✔' : '+';
-      const badge = existing ? 'Installed' : entry.registryListed ? 'Registry' : 'Popular';
-      const plainLabel = `${glyph} ${entry.name} · ${badge}`;
-      return {
-        id: `catalog:${entry.id}`,
-        label: clipText(plainLabel, maxLine),
-        content: () => (
-          <CatalogEntryLabel entry={entry} installed={Boolean(existing)} badge={badge} maxWidth={maxLine} />
-        ),
-        choose: () => {
-          if (existing) {
-            opts.onOpenInstalled(existing);
-            return;
-          }
-          if (entry.recipes.length === 1) {
-            chooseRecipe(entry, entry.recipes[0]!);
-            return;
-          }
-          opts.setCatalog(entry);
-          opts.setCursor(0);
-        },
-      };
-    }),
-    ...(opts.nextCursor
-      ? [
-          {
-            id: 'next-page',
-            label: '↓ Load more MCPs…',
-            choose: () => opts.run({type: 'search', query: opts.lastQuery, cursor: opts.nextCursor}),
-          },
-        ]
-      : []),
-    ...(opts.lastQuery
-      ? [
-          {
-            id: 'reset-popular',
-            label: '← Back to popular MCPs',
-            choose: opts.onResetPopular,
-          },
-        ]
-      : []),
-  ];
-}
-
-function CatalogEntryLabel(props: {entry: McpCatalogItem; installed: boolean; badge: string; maxWidth: number}) {
-  const theme = useTheme();
-  const glyph = () => (props.installed ? '✔' : '+');
-  const title = () => safeText(props.entry.name);
-  const tail = () => ` · ${props.badge}`;
   return (
-    <Text wrap="truncate-end">
-      <Text color={theme.color(props.installed ? 'success' : 'accent')}>{glyph()}</Text>
-      <Text
-        bold
-        color={props.installed ? theme.color('success') : undefined}
-      >{` ${clipText(title(), Math.max(12, props.maxWidth - tail().length - 2))}`}</Text>
-      <Text color={props.installed ? theme.color('success') : theme.color('foregroundMuted')}>{tail()}</Text>
-    </Text>
+    <OpenDialogSelect
+      width={props.width}
+      embedded={props.embedded}
+      filterable={false}
+      title={props.catalog.name}
+      subtitle="Choose setup method"
+      closeLabel="esc back"
+      options={options()}
+      detailLines={() => catalogDetailLines(props.catalog, props.installedServer, props.existingNames())}
+      onClose={props.onClose}
+    />
   );
 }
 
-export function McpCatalogDetails(props: {
+/** Full-viewport install confirmation with inline display-name customization via OpenDialogPrompt. */
+export function McpCatalogInstallView(props: {
   catalog: McpCatalogItem;
-  installedServer?: McpManagedServer;
-  previewName?: string;
-}) {
-  const theme = useTheme();
-  const primaryRecipe = () => props.catalog.recipes[0];
-  return (
-    <Box flexDirection="column" minWidth={0}>
-      <Text wrap="wrap">
-        <Text bold color={theme.color('accent')}>
-          {safeText(props.catalog.name)}
-        </Text>
-        <Text color={theme.color(props.installedServer ? 'success' : 'foregroundMuted')}>
-          {props.installedServer
-            ? ` · ✔ Already installed (${props.installedServer.name})`
-            : props.catalog.registryListed
-              ? ' · Official Registry'
-              : ' · Popular'}
-        </Text>
-      </Text>
-      <Show when={props.catalog.description}>{desc => <TextLine>{safeText(desc())}</TextLine>}</Show>
-      <Show when={primaryRecipe()}>
-        {recipe => {
-          const item = recipe();
-          const line =
-            item.kind === 'remote'
-              ? `Connects online: ${item.url}`
-              : item.kind === 'npm'
-                ? `Runs locally via npm: ${item.packageName}@${item.version}`
-                : item.suggestedSnippet
-                  ? `Runs command: ${item.suggestedSnippet}`
-                  : item.reason;
-          return <TextLine color={theme.color('foregroundMuted')}>{line}</TextLine>;
-        }}
-      </Show>
-      <Show when={props.catalog.sourceUrl}>
-        {src => <TextLine color={theme.color('foregroundMuted')}>{`Website: ${safeText(src())}`}</TextLine>}
-      </Show>
-      <Show when={!props.installedServer && props.previewName}>
-        <TextLine color={theme.color('info')}>{`Press Enter to add & connect as '${props.previewName}'`}</TextLine>
-      </Show>
-      <Show when={props.installedServer}>
-        <TextLine color={theme.color('success')}>Press Enter to view & manage this MCP in Installed</TextLine>
-      </Show>
-    </Box>
-  );
-}
-
-export function buildCatalogRecipeChoices(opts: {
-  catalog: McpCatalogItem;
-  recipe: McpCatalogRecipe;
-  defaultName: string;
+  recipe: Exclude<McpCatalogRecipe, {kind: 'manual'}>;
+  name: string;
   existingNames: () => string[];
-  openForm: (
-    labels: string[],
-    finish: McpForm['finish'],
-    secret?: boolean,
-    initial?: string[],
-    guidance?: Pick<McpForm, 'hints' | 'validate' | 'suggestName'>,
-  ) => void;
-  run: (action: McpManagementAction) => void;
-  onCancel: () => void;
+  width: number;
+  embedded?: boolean;
+  busy: boolean;
+  notice?: OpenDialogStatusNotice;
+  readClipboard?: () => Promise<string | undefined>;
   onUpdateName: (name: string) => void;
-}): McpChoice[] {
-  const {catalog, recipe, defaultName} = opts;
-  if (recipe.kind === 'manual') return [];
-  const source = catalog.registryListed ? ('registry' as const) : ('recommended' as const);
+  onRun: (action: McpManagementAction) => void;
+  onClose: () => void;
+}) {
+  const [renaming, setRenaming] = createSignal(false);
+  const [renameError, setRenameError] = createSignal('');
+
+  const source = () => (props.catalog.registryListed ? ('registry' as const) : ('recommended' as const));
 
   const installAction = (name: string, connect: boolean): McpManagementAction =>
-    recipe.kind === 'remote'
+    props.recipe.kind === 'remote'
       ? {
           type: 'add',
           name,
-          config: {transport: 'http', url: recipe.url, enabled: connect},
-          source,
-          catalogId: catalog.id,
+          config: {transport: 'http', url: props.recipe.url, enabled: connect},
+          source: source(),
+          catalogId: props.catalog.id,
         }
       : {
           type: 'install',
           name,
-          packageName: recipe.packageName,
-          version: recipe.version,
-          ...(recipe.integrity ? {integrity: recipe.integrity} : {}),
-          ...(recipe.bin ? {bin: recipe.bin} : {}),
-          catalogId: catalog.id,
+          packageName: props.recipe.packageName,
+          version: props.recipe.version,
+          ...(props.recipe.integrity ? {integrity: props.recipe.integrity} : {}),
+          ...(props.recipe.bin ? {bin: props.recipe.bin} : {}),
+          catalogId: props.catalog.id,
         };
 
-  return [
+  const options = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
     {
-      id: 'add-connect',
-      label: `Add & Connect as '${defaultName}'`,
-      choose: () => opts.run(installAction(defaultName, true)),
+      value: 'add-connect',
+      title: `Add & Connect as '${props.name}'`,
+      description: recipeSummary(props.recipe),
+      footer: 'Install',
+      footerTone: 'success',
+      onSelect: () => props.onRun(installAction(props.name, true)),
     },
-    ...(recipe.kind === 'remote'
+    ...(props.recipe.kind === 'remote'
       ? [
           {
-            id: 'save-only',
-            label: 'Save without connecting',
-            choose: () => opts.run(installAction(defaultName, false)),
+            value: 'save-only',
+            title: 'Save without connecting',
+            description: 'Add configuration disabled until you enable it',
+            footer: 'Off',
+            footerTone: 'dim' as const,
+            onSelect: () => props.onRun(installAction(props.name, false)),
           },
         ]
       : []),
     {
-      id: 'rename',
-      label: `Change display name (${defaultName})…`,
-      choose: () =>
-        opts.openForm(
-          ['Display name'],
-          values => {
-            const trimmed = values[0]!.trim();
-            opts.onUpdateName(trimmed);
-          },
-          false,
-          [defaultName],
-          {
-            hints: ['Use 1–32 letters, digits, hyphens, or underscores.'],
-            validate: values => {
-              const name = (values[0] ?? '').trim();
-              if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name) || name.includes('__'))
-                return 'Use 1–32 letters, digits, underscores or hyphens.';
-              if (opts.existingNames().includes(name)) return 'This name is already used. Pick another.';
-            },
-          },
-        ),
+      value: 'rename',
+      title: `Change display name (${props.name})…`,
+      description: 'Customize how this MCP server is named in Cosmew',
+      footer: 'Edit',
+      footerTone: 'dim',
+      onSelect: () => {
+        setRenameError('');
+        setRenaming(true);
+      },
     },
-    {id: 'cancel', label: 'Cancel', choose: opts.onCancel},
-  ];
+    {
+      value: 'cancel',
+      title: 'Cancel',
+      description: 'Go back without installing',
+      onSelect: props.onClose,
+    },
+  ]);
+
+  const detailLines = createMemo(() => {
+    const lines = [recipeSummary(props.recipe)];
+    if (props.catalog.description) lines.push(props.catalog.description);
+    if (props.catalog.sourceUrl) lines.push(`Website: ${props.catalog.sourceUrl}`);
+    return lines;
+  });
+
+  return (
+    <Show
+      when={!renaming()}
+      fallback={
+        <OpenDialogPrompt
+          width={props.width}
+          embedded={props.embedded}
+          title="Display name"
+          subtitle={props.catalog.name}
+          description="Use 1–32 letters, digits, hyphens, or underscores."
+          initialValue={props.name}
+          submitLabel="Keep"
+          error={renameError() || undefined}
+          readClipboard={props.readClipboard}
+          onChange={() => setRenameError('')}
+          onConfirm={raw => {
+            const trimmed = raw.trim();
+            const err = setupNameError(trimmed, props.existingNames());
+            if (err) {
+              setRenameError(err);
+              return;
+            }
+            setRenameError('');
+            setRenaming(false);
+            props.onUpdateName(trimmed);
+          }}
+          onCancel={() => {
+            setRenameError('');
+            setRenaming(false);
+          }}
+        />
+      }
+    >
+      <OpenDialogSelect
+        width={props.width}
+        embedded={props.embedded}
+        filterable={false}
+        isActive={!props.busy}
+        title={`Add ${props.catalog.name}`}
+        subtitle={props.catalog.registryListed ? 'Official Registry' : 'Popular catalog'}
+        closeLabel="esc back"
+        options={options()}
+        notice={props.notice}
+        detailLines={() => detailLines()}
+        onClose={props.onClose}
+      />
+    </Show>
+  );
 }

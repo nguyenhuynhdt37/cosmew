@@ -25,7 +25,6 @@ import type {
   TurnStopReason,
   SkillsPort,
   Usage,
-  VerificationSettings,
   readOptimizationFlags,
 } from '@cosmew/contracts';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
@@ -64,8 +63,6 @@ export interface ConversationOptions {
   /** Main sessions only; S5 subagents must omit this injected context port. */
   memories?: {context(): string};
   lessons?: () => LessonsPort | undefined;
-  verification?: () => VerificationSettings | undefined;
-  redactVerification?: (text: string) => string;
   /**
    * Extra lower-trust context messages (custom agent catalog, a child's custom agent definition). They share the
    * repository-context trust boundary: user-role data, never `ModelRequest.instructions`.
@@ -203,7 +200,6 @@ export interface PreparedRequest {
   tools: ModelRequest['tools'];
   toolChoice?: ModelRequest['toolChoice'];
   offerTools: boolean;
-  reportAuthorizationBlock?: AbortSignal;
   instructions: string;
   additionalInstructions?: string;
   context: RequestContext;

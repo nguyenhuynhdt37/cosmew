@@ -33,13 +33,34 @@ export function Welcome(props: WelcomeProps) {
     return ['/help'] as const;
   };
   const resolvedVersion = () => props.version ?? process.env.COSMEW_TUI_VERSION_OVERRIDE ?? version;
+  const latestUpdate = () =>
+    safeText(props.updateAvailable?.latestVersion ?? '')
+      .replace(/^v/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
   return (
     <Box width={width()} marginBottom={spacing.inset}>
       <Box width={mascotWidth()} flexShrink={0} flexDirection="column" marginRight={gap()}>
         <CosmewMascot width={width()} animate={props.animate} animationTime={props.animationTime} />
       </Box>
       <Box width={textWidth()} flexDirection="column">
-        <SectionHeader title={`Cosmew v${resolvedVersion()}`} />
+        <SectionHeader
+          title={`Cosmew v${resolvedVersion()}`}
+          extra={
+            latestUpdate() ? (
+              <Text
+                color={ui.color('accent')}
+                bold
+                wrap="truncate-end"
+                onMouseDown={
+                  props.onCommand ? event => activateHeroAction(event, '/update', props.onCommand) : undefined
+                }
+              >
+                {`↑ v${latestUpdate()}`}
+              </Text>
+            ) : undefined
+          }
+        />
         <Text color={ui.color('dim')} wrap="truncate-end">
           {connected() ? account() : textWidth() < 20 ? 'No account' : 'No account connected'}
         </Text>
@@ -84,3 +105,4 @@ export function Welcome(props: WelcomeProps) {
 }
 
 export {WelcomeHero} from './hero';
+export {HomeStage, type HomeStageProps} from './home-stage';

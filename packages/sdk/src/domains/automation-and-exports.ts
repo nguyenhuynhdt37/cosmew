@@ -7,7 +7,6 @@ import {
   type ErrorCode,
   type GoalEvent,
   type GoalHostCheck,
-  type GoalHostEvidence,
   type GoalStartSpec,
   type GoalView,
   type McpPromptResolution,
@@ -179,7 +178,6 @@ export class AutomationAndExportsController {
     const modifiedFiles = new Set<string>();
     const commands = new Map<string, {cmd: string; workdir?: string}>();
     const failedChecks = new Map<string, GoalHostCheck>();
-    let verificationStatus: GoalHostEvidence['verificationStatus'] = 'unknown';
     let text = '';
     let errorCode: ErrorCode | undefined;
     try {
@@ -208,13 +206,6 @@ export class AutomationAndExportsController {
                 failedChecks.set(key, {command: this.host.ports.sanitizeText(command.cmd), exitCode: result.exitCode});
             }
           }
-        } else if (event.type === 'verification.completed') {
-          const {verdict} = event;
-          if (verdict.criteria.some(criterion => criterion.oracles.some(oracle => oracle.status === 'modified'))) {
-            verificationStatus = 'unverified_modified_oracle';
-          } else if (verdict.status === 'pass') verificationStatus = 'verified';
-          else if (verdict.status === 'fail' || verdict.status === 'blocked') verificationStatus = 'failed';
-          else verificationStatus = 'unknown';
         }
       }
     } catch (error) {
@@ -226,7 +217,7 @@ export class AutomationAndExportsController {
     return {
       text,
       costUSD: Math.max(0, (this.host.usage().costUSD ?? costBefore) - costBefore),
-      evidence: {modifiedFiles: [...modifiedFiles], openFailedChecks: [...failedChecks.values()], verificationStatus},
+      evidence: {modifiedFiles: [...modifiedFiles], openFailedChecks: [...failedChecks.values()]},
       ...(errorCode ? {errorCode} : {}),
     };
   }
@@ -402,9 +393,9 @@ export class AutomationAndExportsController {
 }
 
 function goalChangedPaths(result: ToolResult): string[] {
-  const observed = result.verification?.changedPaths ?? result.lessonEvidence?.changedPaths;
+  const observed = result.lessonEvidence?.changedPaths;
   if (observed?.length) return observed;
-  // The file tools share apply_patch's receipt, including when verification and lessons are off.
+  // The file tools share apply_patch's receipt, including when lessons are off.
   try {
     const receipt = JSON.parse(result.content) as {status?: unknown; changes?: unknown} | null;
     if (receipt?.status === 'applied' && Array.isArray(receipt.changes)) {

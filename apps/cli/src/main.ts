@@ -5,11 +5,8 @@ import {
   BYPASS_PERMISSIONS_WARNING,
   CONTRACT_VERSION,
   FutrynError,
-  formatResumeVerificationNotice,
-  projectVerificationCheckStatus,
   isCodingModel,
   parseGoalCommand,
-  verificationModeSchema,
   type Account,
   type GoalView,
   type ModelInfo,
@@ -32,14 +29,11 @@ import {CLI_HELP} from './help-text';
 import {extractSubcommand, resolveDisplayModeFlag} from './interactive-options';
 import {mcpCli} from './mcp-cli';
 import {pluginCli} from './plugin-cli';
+import {hooksCli} from './hooks-cli';
 import {runBackendHost} from './backend-host';
-import {
-  applyLaunchVerification,
-  runTuiWithBackendProcess as runRemoteTui,
-  type BackendTuiOptions,
-} from './interactive-entry';
+import {runTuiWithBackendProcess as runRemoteTui, type BackendTuiOptions} from './interactive-entry';
 import {installStdoutEpipeGuard, isBrokenPipeError, reportCliFailure} from './startup-error';
-import {checkForUpdateQuietly, runSelfUpdate} from './updater';
+import {checkForUpdateQuietly, peekCachedUpdate, runSelfUpdate} from './updater';
 
 // Suppress third-party raw warning output; diagnostics are normalized by Cosmew.
 (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
@@ -58,7 +52,6 @@ const stringOptions = [
   'method',
   'env',
   'model',
-  'verify',
   'timeout-ms',
   'capability',
   'max-output-tokens',
@@ -235,13 +228,12 @@ async function runTuiWithBackgroundMcp(
     if (latest) initialCommand = `/resume ${latest.id}`;
   }
   try {
-    if (options.verify !== undefined)
-      initialCommand = await applyLaunchVerification(client, options.verify, initialCommand);
     const {runInteractiveTui} = await import('@cosmew/tui');
     await runInteractiveTui({
       client,
       ...(options.displayMode ? {displayMode: options.displayMode} : {}),
       initialCommand,
+      initialUpdateCheck: peekCachedUpdate(),
       checkForUpdate: opts => checkForUpdateQuietly({force: opts?.force, signal: opts?.signal}),
       runUpdate: opts =>
         runSelfUpdate({
@@ -424,47 +416,15 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
   let conversationAccountId: string | undefined;
   let fastMode = false;
   let sessionClient: ReturnType<Application['createFutrynClient']> | undefined;
-  let replInput: ChatInput | undefined;
-  let legacyTurnSent = false;
   const telemetryClient = () => {
     if (!sessionClient || sessionClient.activeSession()?.id !== conversation?.id) {
       sessionClient = app.createFutrynClient(resolve('.'));
       if (conversation) sessionClient.resumeSession(conversation.id);
-      const launchMode = verificationModeSchema.safeParse(str(options, 'verify'));
-      if (launchMode.success) sessionClient.setVerificationMode(launchMode.data, 'run');
     }
     return sessionClient;
   };
-  const showResumeVerification = () => {
-    const notice = formatResumeVerificationNotice(telemetryClient().verification());
-    if (notice) output(app, notice);
-  };
-  const watchVerificationPermissions = (client: ReturnType<typeof telemetryClient>) => {
-    const interactive = Boolean(replInput && process.stdin.isTTY);
-    client.setPromptsAvailable(interactive);
-    client.setSettingsTrustPrompts(false);
-    return client.onInteractionEvent(event => {
-      if (event.type !== 'permission.requested') return;
-      const {request} = event;
-      void (async () => {
-        let allowed = false;
-        try {
-          const prompt = app.redactor.text(`${request.action} → ${request.target}. Allow once? [y/N]`);
-          allowed = Boolean(interactive && /^y(?:es)?$/i.test(await replInput!.ask(prompt)) && !signal.aborted);
-        } catch {
-          // EOF or cancellation denies the pending operation.
-        }
-        try {
-          client.resolvePermission(request.approvalId, request.scopeHash, allowed ? 'once' : 'deny');
-        } catch {
-          // The backend may already have closed an expired prompt.
-        }
-      })();
-    });
-  };
   const clearConversation = () => {
     sessionClient = undefined;
-    legacyTurnSent = false;
     conversation = undefined;
     conversationAccountId = undefined;
     fastMode = false;
@@ -510,60 +470,40 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     const streamRedactor = app.redactor.stream();
     const client = telemetryClient();
     const {reasoningEffort, fastModeSupported} = client.status();
-    const verificationEnabled = client.verification().mode !== 'off';
-    const unsubscribe = verificationEnabled ? watchVerificationPermissions(client) : undefined;
-    try {
-      if (verificationEnabled) {
-        if (legacyTurnSent) client.resumeSession(conversation.id);
-        legacyTurnSent = false;
-        if (client.workspaceTrusted()) client.setToolsEnabled(true);
-        if (fastModeSupported) client.setFastMode(fastMode);
-      }
-      const runStream = async () => {
-        const events = verificationEnabled
-          ? client.sendMessage(message, {signal, maxOutputTokens: maxOutput, maxEstimatedCostUSD: estimatedBudget})
-          : conversation!.send(
-              message,
-              signal,
-              maxOutput,
-              estimatedBudget,
-              reasoningEffort ?? undefined,
-              undefined,
-              undefined,
-              fastMode && fastModeSupported ? true : undefined,
-            );
-        for await (const event of events) {
-          if (event.type === 'started') responseStart = text.length;
-          if (event.type === 'textDelta') {
-            text += event.text;
-            if (!options.json) writeStdout(terminalText(streamRedactor.push(event.text)));
-          }
-          // Printed text cannot be unprinted: mark it void so it is never read as part of the answer (ADR 0033).
-          if (event.type === 'responseDiscarded') {
-            text = text.slice(0, responseStart);
-            if (!options.json)
-              writeStdout(
-                terminalText(streamRedactor.finish()) +
-                  `\n[${event.reason === 'retry' ? `Reconnecting... ${event.attempt ?? 1}/${event.maxRetries ?? '?'}; partial output above discarded` : 'preempted; partial output above discarded'}]\n`,
-              );
-          }
-          if (event.type === 'inputDeferred' && process.stderr.isTTY)
-            process.stderr.write(
-              `[${event.steerIds.length} accepted instruction(s) deferred to the next turn: ${event.reason}]\n`,
-            );
-          if (event.type === 'verification.updated' && event.verdict.qaActivity && !options.json) {
-            const check = projectVerificationCheckStatus(client.verification());
-            process.stderr.write(terminalText(app.redactor.text(check.shortLabel)) + '\n');
-          }
-          if (event.type === 'completed') final = event;
+    const runStream = async () => {
+      const events = conversation!.send(
+        message,
+        signal,
+        maxOutput,
+        estimatedBudget,
+        reasoningEffort ?? undefined,
+        undefined,
+        undefined,
+        fastMode && fastModeSupported ? true : undefined,
+      );
+      for await (const event of events) {
+        if (event.type === 'started') responseStart = text.length;
+        if (event.type === 'textDelta') {
+          text += event.text;
+          if (!options.json) writeStdout(terminalText(streamRedactor.push(event.text)));
         }
-      };
-      await runWithMcpClient(client, runStream);
-    } finally {
-      unsubscribe?.();
-    }
-    if (verificationEnabled) conversation = app.resumeConversation(conversation.id);
-    else legacyTurnSent = true;
+        // Printed text cannot be unprinted: mark it void so it is never read as part of the answer (ADR 0033).
+        if (event.type === 'responseDiscarded') {
+          text = text.slice(0, responseStart);
+          if (!options.json)
+            writeStdout(
+              terminalText(streamRedactor.finish()) +
+                `\n[${event.reason === 'retry' ? `Reconnecting... ${event.attempt ?? 1}/${event.maxRetries ?? '?'}; partial output above discarded` : 'preempted; partial output above discarded'}]\n`,
+            );
+        }
+        if (event.type === 'inputDeferred' && process.stderr.isTTY)
+          process.stderr.write(
+            `[${event.steerIds.length} accepted instruction(s) deferred to the next turn: ${event.reason}]\n`,
+          );
+        if (event.type === 'completed') final = event;
+      }
+    };
+    await runWithMcpClient(client, runStream);
     if (options.json) output(app, {conversationId: conversation.id, text, result: final}, true);
     else {
       writeStdout(terminalText(streamRedactor.finish()) + '\n');
@@ -576,13 +516,9 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
     await send(message.trim());
     return;
   }
-  output(
-    app,
-    'Cosmew · /login /logout /model /fast /theme /status /verify /goal /clear /exit. Ctrl-C cancels and exits.',
-  );
-  if (conversation && (resumeId || options.continue === true)) showResumeVerification();
+  output(app, 'Cosmew · /login /logout /model /fast /theme /status /goal /clear /exit. Ctrl-C cancels and exits.');
   if (!conversation) output(app, 'Chưa đăng nhập hoặc chưa chọn model. Gõ /login để bắt đầu.');
-  const input = (replInput = new ChatInput(signal));
+  const input = new ChatInput(signal);
   try {
     while (true) {
       const line = await input.line('cosmew> ');
@@ -632,49 +568,6 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
             fastMode = enabled;
           }
           output(app, {fastMode: fastMode && supported, supported});
-        } else if (parsedCommand?.definition?.handler === 'verify') {
-          const client = telemetryClient();
-          const [rawCommand = 'status', rawValue, ...extra] = parsedCommand.args.split(/\s+/).filter(Boolean);
-          const command = rawCommand.toLowerCase();
-          const value = rawValue?.toLowerCase();
-          if (extra.length) fail();
-          const mode = verificationModeSchema.safeParse(command);
-          if (mode.success && value === undefined) {
-            client.setVerificationMode(mode.data);
-          } else if ((command === 'light' || command === 'adaptive') && value === undefined) {
-            output(
-              app,
-              "Verification modes 'light' and 'adaptive' have been removed. Use /verify off or /verify strict.",
-            );
-            continue;
-          } else if (command === 'check' && value === undefined) {
-            const stopWatching = watchVerificationPermissions(client);
-            try {
-              if (client.verification().verdict) client.setToolsEnabled(true);
-              const snapshot = await client.recheckVerification(undefined, signal);
-              if (snapshot.recheck?.skippedReason) output(app, snapshot.recheck.skippedReason);
-            } finally {
-              stopWatching();
-            }
-          } else if (command === 'rounds' && value && /^[0-3]$/.test(value)) {
-            await client.setVerificationOptions({maxCorrectionRounds: Number(value)});
-          } else if (
-            ['qa', 'qa-model', 'qa-blocking', 'isolate-probes', 'exploratory', 'review', 'browser'].includes(command)
-          ) {
-            output(app, 'Automated QA has been removed. Use /verify check for mechanical checks.');
-            continue;
-          } else if (command === 'rerun' && value === undefined) {
-            if (client.verification().mode === 'off') {
-              output(app, 'Choose a verification mode with /verify before running verification.');
-              continue;
-            }
-            await send(
-              '<task-notification>\nVerification rerun requested\nRe-run verification for the current session requirements using fresh evidence.\n</task-notification>',
-            );
-          } else if (command !== 'status' || value !== undefined) fail();
-          const snapshot = client.verification();
-          const check = projectVerificationCheckStatus(snapshot);
-          output(app, `Verification (${snapshot.mode}) ${check.shortLabel}. ${check.detail}`);
         } else if (parsedCommand?.definition?.handler === 'goal') {
           const command = parseGoalCommand(parsedCommand.args);
           if (command.action === 'error') {
@@ -710,7 +603,6 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           conversationAccountId = app.conversations.get(conversation.id)?.selection.accountId;
           fastMode = false;
           output(app, 'Session resumed.');
-          showResumeVerification();
         } else if (text === '/login' || text.startsWith('/login ') || text === '/connect') {
           clearConversation();
           await loginWizard(
@@ -811,8 +703,17 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
         } else if (text === '/mcp' || text.startsWith('/mcp ')) {
           const report = await connectUserMcp(app, signal, true);
           if (report) output(app, mcpReportView(report));
-        } else if (['/plugin', '/plugins', '/compact'].some(c => text === c || text.startsWith(c + ' '))) {
-          output(app, `${text.split(' ')[0]}: Not implemented in PA1/TUI1. No backend operation was performed.`);
+        } else if (
+          text === '/plugin' ||
+          text.startsWith('/plugin ') ||
+          text === '/plugins' ||
+          text.startsWith('/plugins ')
+        ) {
+          output(app, telemetryClient().plugins());
+        } else if (text === '/hooks' || text.startsWith('/hooks ')) {
+          output(app, await telemetryClient().hooksManager());
+        } else if (text === '/compact' || text.startsWith('/compact ')) {
+          output(app, '/compact is available in the Cosmew TUI.');
         } else if (parsedCommand?.definition?.command === '/tasks') {
           output(
             app,
@@ -878,6 +779,10 @@ async function main() {
       await pluginCli(sub.args);
       return;
     }
+    if (sub?.name === 'hooks' || sub?.name === 'hook') {
+      await hooksCli(sub.args);
+      return;
+    }
     if (sub?.name === 'acp') {
       const {acpCli} = await import('./acp/cli');
       process.exitCode = await acpCli(sub.args);
@@ -914,7 +819,7 @@ async function main() {
       });
     } catch (error) {
       const invalid = new FutrynError('INVALID_INPUT');
-      if (error instanceof Error && /^Option '--(?:verify|view)(?: <value>)?' /.test(error.message))
+      if (error instanceof Error && /^Option '--view(?: <value>)?' /.test(error.message))
         return reportCliFailure(invalid, 64);
       throw invalid;
     }
@@ -935,14 +840,6 @@ async function main() {
       );
       return;
     }
-    const rawVerify = str(options, 'verify');
-    if (rawVerify === 'light' || rawVerify === 'adaptive') {
-      const err = new FutrynError('INVALID_INPUT');
-      err.message = "Verification modes 'light' and 'adaptive' have been removed. Use --verify off or --verify strict.";
-      return reportCliFailure(err, 64);
-    }
-    const verify = verificationModeSchema.optional().safeParse(rawVerify);
-    if (!verify.success) return reportCliFailure(new FutrynError('INVALID_INPUT'), 64);
     const display = resolveDisplayModeFlag(options);
     if (display.invalid) return reportCliFailure(new FutrynError('INVALID_INPUT'), 64);
     const launchPermissions = resolvePermissionFlags(options);
@@ -960,8 +857,6 @@ async function main() {
       !(group === 'login' && (str(options, 'provider') || (action && /^https?:\/\//i.test(action.trim()))));
     const isBareTui = !group && (options.continue === true || (process.stdin.isTTY && process.stdout.isTTY));
     const isExplicitTui = group === 'tui' || options.tui === true;
-    if (verify.data !== undefined && !(isTuiCommandGroup || isBareTui || isExplicitTui))
-      return reportCliFailure(new FutrynError('INVALID_INPUT'), 64);
     if (useBackendProcess && (isTuiCommandGroup || isBareTui || isExplicitTui)) {
       const initialCommand = isExplicitTui
         ? action
@@ -975,7 +870,6 @@ async function main() {
         account: str(options, 'account'),
         model: str(options, 'model'),
         ...(display.mode ? {displayMode: display.mode} : {}),
-        verify: verify.data,
         continueLatest: options.continue === true && !str(options, 'resume'),
       });
       return;
@@ -1108,7 +1002,6 @@ async function main() {
             initialCommand: group ? `/${group}${action ? ' ' + action : ''}` : undefined,
             account: str(options, 'account'),
             model: str(options, 'model'),
-            verify: verify.data,
             continueLatest: options.continue === true && !str(options, 'resume'),
           });
         } else if (group === 'exit') {
@@ -1336,7 +1229,6 @@ async function main() {
             account: str(options, 'account'),
             model: str(options, 'model'),
             ...(display.mode ? {displayMode: display.mode} : {}),
-            verify: verify.data,
             continueLatest: options.continue === true && !str(options, 'resume'),
           });
         } else if (!group || group === 'chat' || group === 'run') {

@@ -1,12 +1,39 @@
 # Agent events và commands
 
+## Gỡ bỏ Verification Engine (contract 1.112)
+
+[ADR 0186](../adr/0186-remove-verification-feature.md) gỡ bỏ hoàn toàn Verification Engine (`/verify`, `--verify`, các công cụ kiểm chứng host, `VerificationDialog`, `VerificationTurn`, `VerificationObserver`, `VerificationController` và bề mặt SDK/IPC kiểm chứng) và nâng `CONTRACT_VERSION` từ `'1.111'` lên `'1.112'` (giữ các phiên bản `'1.85'`..`'1.111'` trong union `HeadlessEvent['contractVersion']`).
+
+- **`HeadlessEvent` và `ModelEvent`:** Gỡ nhánh `{type: 'verification', ...}` khỏi `HeadlessEvent`; gỡ các sự kiện `verification.started`, `verification.updated`, `verification.completed` và `textDelta.source: 'host-verification'` khỏi `ModelEvent`. `cosmew exec --json` phát phong bì JSONL `'1.85'` cho lượt đơn và `'1.90'` cho `--goal` (không còn phong bì `'1.98'`).
+- **Tóm tắt phiên và biên nhận công cụ:** Gỡ `SessionSummary.verification` và `ToolResult.verification`.
+- **Tương thích ngược thụ động cho dữ liệu lịch sử:** 5 sự kiện journal SQLite cũ (`verification.started`, `verification.updated`, `verification.workspace`, `verification.qaProbe`, `verification.completed`) vẫn được giải mã dạng `passthrough` trong `executionEventDataSchema` và bỏ qua êm ái khi replay (`--resume`, trước hoặc sau `turn.finished`). Trường `result.verification` cũ trên `tool.result` và `inheritedContinuation` được lược bỏ êm ái khi nạp. Khóa `verification` trong `~/.cosmew/settings.json` và `sessionVerificationModes` trong bảng `settings` của SQLite cũ được bỏ qua êm ái khi đọc. Schema SQLite giữ nguyên.
+- **Cơ chế được bảo toàn:** `account_verifications` (`client.verifyAccount()`), xác thực tin cậy SHA-256 cho plugin và repository settings, `/goal` / `--goal`, hệ thống Learned Lessons (`lesson.completion`, `lesson.correction`, `textDelta {source: 'lesson-verification'}`), và nhóm mẫu hook `'verification'` không bị thay đổi.
+
+### Lịch sử phiên bản hợp đồng gần đây (1.86–1.112)
+
+| Contract    | Nội dung chính                                                                                                              | Trạng thái      | Tham chiếu                                                                |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
+| `1.112`     | Gỡ bỏ hoàn toàn Verification Engine; giữ giải mã thụ động cho journal và settings lịch sử                                   | Hiện hành       | [ADR 0186](../adr/0186-remove-verification-feature.md)                    |
+| `1.111`     | Plugin Studio & Hooks Studio parity (`hooksManager`, `manageHooks`, `PluginManagementAction` mở rộng, `enabled?` trên hook) | Hiện hành       | [ADR 0184](../adr/0184-plugin-and-hooks-studio-parity.md)                 |
+| `1.110`     | Giao diện MCP Studio 4 tab (`McpCatalogRecipe`, `add.previewOriginName`, `AuthWizard`)                                      | Hiện hành       | [ADR 0175](../adr/0175-mcp-studio-gui-ux.md)                              |
+| `1.109`     | Tinh gọn chế độ kiểm chứng về `off` / `strict` và dọn mã chết QA/adaptive                                                   | Đã gỡ ở `1.112` | [ADR 0174](../adr/0174-streamline-verification-modes.md)                  |
+| `1.108`     | Universal Multi-Harness Plugins & Remote Marketplaces (`PostToolBatch`, `HooksSnapshot` mở rộng)                            | Hiện hành       | [ADR 0167](../adr/0167-universal-plugin-format-and-remote-marketplace.md) |
+| `1.106`     | Đầy đủ 5 loại hook handler và 19 sự kiện vòng đời                                                                           | Hiện hành       | [ADR 0165](../adr/0165-complete-hook-handlers-and-events.md)              |
+| `1.103`     | Ngừng QA subagent và reviewer tự động; giữ dữ liệu QA lịch sử                                                               | Đã gỡ ở `1.112` | [ADR 0161](../adr/0161-retire-automated-verification-qa.md)               |
+| `1.102`     | `BackgroundTask.tty` và dọn terminal nền trong `cosmew exec`                                                                | Hiện hành       | [ADR 0088](../adr/0088-background-task-display.md)                        |
+| `1.101`     | `read` column continuation cho dòng dài                                                                                     | Hiện hành       | [ADR 0160](../adr/0160-read-column-continuation.md)                       |
+| `1.100`     | Ngân sách Explicit Interactive QA                                                                                           | Đã gỡ ở `1.112` | [ADR 0147](../adr/0147-host-verification.md)                              |
+| `1.99`      | Live cache diagnostics (`Conversation.cacheTelemetry()`)                                                                    | Hiện hành       | [ADR 0154](../adr/0154-cache-telemetry-and-instruction-reads.md)          |
+| `1.86–1.98` | Host Verification Engine (verdicts, runtime/browser/UI probes, freshness, QA subagent)                                      | Đã gỡ ở `1.112` | [ADR 0147](../adr/0147-host-verification.md)                              |
+| `1.86`      | Autonomous Goal Mode (`GoalEvent`, `observeGoal`, JSONL `'1.90'`)                                                           | Hiện hành       | [ADR 0149](../adr/0149-autonomous-goal-mode.md)                           |
+
+## Plugin Studio & Hooks Studio Parity (contract 1.111)
+
+[ADR 0184](../adr/0184-plugin-and-hooks-studio-parity.md) mở rộng hợp đồng plugin (`PluginCatalogItem`, `PluginImportSource`, `PluginDoctorReport`, nguồn cài `npm`, thông tin `lsp` và `rollback`, cùng 6 hành động mới `recommended`, `search`, `import-scan`, `import`, `doctor`, `rollback` trên `PluginManagementAction`), thêm cờ tùy chọn `enabled?: boolean` cho cả 5 loại hook handler, định nghĩa bề mặt quản trị hook (`HooksManagerSnapshot`, `HookTemplate`, `HookImportSource`, `HookTestResult`, `HookManagementAction`, `hooksManager()`, `manageHooks()`), và giữ nguyên bất biến Zero Auto-Trust / SHA-256. `CONTRACT_VERSION` nâng lên `'1.111'` (`'1.110'` giữ trong `HeadlessEvent`).
+
 ## Giao diện MCP Studio 4 tab theo phong cách GUI (contract 1.110)
 
 [ADR 0175](../adr/0175-mcp-studio-gui-ux.md) làm lại luồng UX/UI của `/mcp` thành cửa sổ **MCP Studio** độc lập với 4 tab (`Installed`, `Browse`, `Add`, `Import`), hỗ trợ click chuột và `Tab`/`Shift+Tab`, bố cục Master-Detail 2 cột (`width >= 84`), kho `Browse` kèm tìm kiếm trực tiếp và `Playwright` `suggestedSnippet` qua `McpCatalogRecipe`, bảo toàn tham chiếu bí mật preview khi đổi tên qua `McpManagementAction` `add.previewOriginName`, và luồng `AuthWizard` hợp nhất Browser OAuth với nhập API Key/Token. `CONTRACT_VERSION` nâng lên `'1.110'` (`'1.109'` giữ trong `HeadlessEvent`).
-
-## Tinh gọn chế độ kiểm chứng về `off` | `strict` (contract 1.109)
-
-[ADR 0174](../adr/0174-streamline-verification-modes.md) loại bỏ hai chế độ `light` và `adaptive` khỏi luồng sản phẩm, chỉ giữ `off` (mặc định) và `strict`. Cấu hình cũ lưu `light`/`adaptive` được chuẩn hóa êm về `off` qua `normalizeVerificationMode()`, còn lịch sử SQLite journal chứa verdict `light`/`adaptive` vẫn giải mã và khôi phục bình thường. CLI `--verify light|adaptive` trả mã thoát `64`, TUI/REPL `/verify light|adaptive` báo đã ngừng hỗ trợ. `ToolPort.verificationQa`, `VerificationDispatch.runQa`, `VerificationReviewerPort`, `VerificationReviewRequest` cùng mã chết QA/adaptive được gỡ bỏ. `CONTRACT_VERSION` nâng lên `'1.109'` (`'1.108'` giữ trong `HeadlessEvent`).
 
 ## Universal Multi-Harness Plugins & Remote Marketplaces (contract 1.108)
 
@@ -15,12 +42,6 @@
 ## Complete Hook Handlers & Lifecycle Events (contract 1.106)
 
 [ADR 0165](../adr/0165-complete-hook-handlers-and-events.md) expands Cosmew's hook system from 2 handler types / 13 events to all 5 handler types (`command`, `mcp_tool`, `http`, `prompt`, `agent`) and 19 lifecycle events (`PostToolUseFailure`, `PermissionRequest`, `Notification`, `ConfigChange`, `WorktreeCreate`, and `WorktreeRemove`). HTTP hooks enforce HTTPS (or explicit loopback HTTP), SSRF/DNS-pinning checks, `allowedEnvVars` scoping, and `sandbox.network.allowedDomains`; `PermissionRequest` hooks may deny or attach context but never auto-grant permissions. IPC v6, SQLite schemas, and existing `hook.ran` / `HeadlessEvent` shapes remain backward-compatible.
-
-## Kiểm chứng cơ học và dữ liệu QA lịch sử (contract 1.103)
-
-Cosmew gỡ QA subagent và reviewer tự động. `/verify` vẫn mở kiểm chứng host
-và `/verify check` vẫn chạy phép kiểm cơ học. SDK từ chối đặt tùy chọn QA trên
-host Cosmew. Dữ liệu QA lịch sử vẫn giải mã được. [ADR 0161](../adr/0161-retire-automated-verification-qa.md)
 
 ## Dọn terminal nền trong `cosmew exec` (contract 1.102)
 
@@ -37,14 +58,6 @@ The `read` schema adds an optional `column` for paging within one line of a plai
 Line offsets and event payloads keep their existing shapes. See the
 [tool contract](tools-and-permissions.md) and [ADR 0160](../adr/0160-read-column-continuation.md).
 
-## Explicit Interactive QA budgets (contract 1.100)
-
-Explicit Interactive QA uses configured verification and remaining turn limits.
-`VerificationReviewRequest.contextWindowTokens` carries the per-request model
-context limit independently from the total QA token budget. Progress uses
-`qaActivity.maxSteps: 0` when no step limit applies. IPC and JSONL envelope
-versions stay unchanged. [ADR 0147](../adr/0147-host-verification.md)
-
 ## Live cache diagnostics (contract 1.99)
 
 `Conversation.cacheTelemetry()` returns the latest 256 completed main model requests for the live
@@ -59,221 +72,12 @@ storage keep their existing shapes. [ADR 0154](../adr/0154-cache-telemetry-and-i
 optional `turn` and `message`. Event types are `goal.started`, `goal.turn.started`,
 `goal.evaluated`, `goal.paused`, `goal.resumed`, `goal.completed` and `goal.stopped`.
 `cosmew exec --goal <objective> --json` emits these as `HeadlessEvent` payloads
-`{type: 'goal', event}` with JSONL envelope 1.90 when host verification is Off and 1.98 when enabled. It exits with code 4 when
+`{type: 'goal', event}` with JSONL envelope 1.90. It exits with code 4 when
 the goal is `blocked` or `budget_limited`. [ADR 0149](../adr/0149-autonomous-goal-mode.md)
 
-## Host verification (contract 1.98)
-
-[ADR 0147](../adr/0147-host-verification.md) adds user-only verification settings, with modes
-`off`, `light`, `strict` and `adaptive`. Off is the default. The budget can lower the corrective-turn limits
-with `maxSteps`, `maxToolCalls`, `maxTokens`, `maxDurationMs` and `maxCostUSD`. Adaptive uses risk to
-select concrete requirements for deeper verification. The independent reviewer defaults to disabled. SDK
-`verification()` returns `{mode, settingsMode, verdict}`, and
-`setVerificationMode(mode, scope = 'session')` changes just the session or persists the selected mode and active options with
-`scope: 'user'`. The current turn captures its mode at start.
-
-`verification.started`, `verification.updated` and `verification.completed` carry `{verdict}` in the SDK stream
-and execution journal. An update with `continuing: true` marks the preceding answer provisional without
-discarding streamed text. The verdict identifies the turn, mode, tracked-write generation, per-criterion
-provenance/status/reason/evidence IDs, aggregate status, required/passed counts, stop reason and corrective
-budget limits/usage. A separate host status line uses `textDelta.source: 'host-verification'`.
-The journal retains verdicts across resume and context compaction. Off adds none of these events or fields.
-
-`cosmew exec --verify <mode> --json` maps SDK verification events to `{type: 'verification', phase, verdict}`
-with optional `continuing: true` on an update. A completed Strict run with unmet required criteria emits
-`turn.completed` and exits 3. Provider billing failure also uses 3 and emits `turn.failed`. Off retains JSONL
-envelope version 1.85 (1.90 for goal runs). Enabled runs advertise 1.98. Adaptive also exits 3 when a concrete binding
-criterion marked `requiresFreshEvidence` remains unmet.
-
-Contract 1.87 adds optional runtime targets to criteria and `evidence.probe` to verdicts. The tagged
-probe carries a target identity, a typed observation, assertions for HTTP/terminal, a SHA-256 digest
-and a bounded excerpt. Evidence retains its tracked-write generation and freshness. Trusted
-`tool.result.verification.probe` supplies observations to the ledger. Journal formats from 1.86
-remain readable because the new fields are optional. These snapshot fields fit the existing IPC envelope. The current transport uses IPC v6.
-
-Contract 1.88 adds optional `risk`, `riskReasons` and `probePriority` on Adaptive verdicts and criteria.
-Criteria can record compound command groups and requested write paths. Oracle status
-`authorized_edit` records an explicit path edit. Same-generation conflicting results can mark
-the criterion and evidence `flaky`. A bounded advisory `reviewer` finding can cite evidence IDs and
-carry a `disagreement` flag with a host explanation. Its request and usage count toward the existing
-verification budget. Older verdicts remain readable and the SQLite schema stays unchanged.
-
-Contract 1.89 accepts backslashes in validated relative oracle paths submitted to `verification_plan`.
-Oracle identities use workspace-relative forward slashes. Earlier paths and verdicts remain readable.
-The event payloads, IPC version and SQLite schema stay unchanged. [ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.90 adds optional `verdict.workspaceDigest` and `verdict.workspaceCoverage` with values `complete`, `partial`, `truncated`
-and `unavailable`. The host attaches an optional `verification.workspace` checkpoint to completed shell
-tool results. A changed fingerprint sets `verification.unscopedChange: true` and can supply redacted
-`verification.changedPaths`. The journal also records
-`verification.workspace {observation: {workspace, unscopedChange?, changedPaths?}}` outside tool receipts.
-The checkpoint contains coverage, an optional SHA-256 digest of the Git state and an optional
-`pathsIncomplete: true` flag. The ledger advances the write generation at the observation's own sequence
-when it records an unscoped change. The journal event is internal. The SDK and JSONL read coverage through
-the existing verdict events. Older journals remain readable. The IPC envelope and SQLite schema stay unchanged. Off keeps its 1.85 envelope and creates no workspace observations. [ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.91 adds an optional `ToolPort.verificationSurface()` profile. Enabled turns read a bounded
-set of workspace manifests once per turn. The profile lists detected web, API, TUI, CLI, desktop and
-mobile surfaces with untrusted signals and launch hints. Relevant hints appear in the runtime notice.
-Prose and runtime requests can gain HTTP or terminal probes when the host supports them. A plain
-mechanical test request with no background task gains zero probe schemas or hint tokens.
-
-Command observations can include `stdoutExcerpt`, `stderrExcerpt`, `runtimeErrors`, `changedPaths`
-and `orphanWarning`. Strict CLI evidence can fail on an unhandled runtime error even when the
-command exits zero. HTTP observations can include `authKind` and `serverLogs`, and targets may carry a
-`testAuthDigest`. The loopback probe accepts bounded custom headers and synthetic `test_auth` values.
-It keeps test credentials out of permission previews and probe evidence and correlates redacted server
-logs on HTTP errors, assertion failures and request errors. Off retains envelope 1.85 and adds no
-verification prompts, events, fingerprints or tools. The IPC envelope and SQLite schema stay unchanged.
-[ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.92 extends `verify_terminal` with up to 32 steps, including approved SGR mouse input
-and `waitStable`. A stability wait requires fresh PTY bytes after the last input or resize and a
-quiet interval with no screen or cursor changes. The Windows runtime uses native ConPTY when available. Screen assertions now cover cursor column,
-regular expressions over bounded redacted screen text, highlighted text, and redraw bursts.
-`no_flicker` defaults to zero bursts. A burst starts when six full redraws occur within 100 ms.
-Terminal observations can include `cursorCol`, `highlighted`, `renderHealth`, and a redacted
-`timeline` retaining the last 16 frames. Timeline entries use zero-based step indexes and record
-before and after text for changed rows. These fields are optional in persisted evidence from
-earlier contracts. Off retains its 1.85 envelope. [ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.93 recognizes browser `navigate`, `interact`, `snapshot`, `telemetry`, and `screenshot`
-actions. Browser probes can carry a redacted `actionTrail` of up to 16 actions, `consoleErrors`,
-`pageErrors`, `failedRequests`, `layoutIssues`, `serverLogs`, and `visual` evidence. The host ties
-observations to a browser server connection, session, navigation and workspace generation.
-Same-origin route changes can confirm the destination of a form or SPA workflow. Fresh,
-provenance-bound browser errors, server or network failures, and visual failures can fail a
-criterion even when a snapshot shows its expected text. Browser log correlation requires an owned
-running verification task associated with the affected loopback origin.
-Earlier browser probes remain readable. Off retains its 1.85 envelope, and the IPC envelope and SQLite schema stay unchanged. Tier 1 stores host visual facts.
-Tier 2 uses attested screenshot attachments in a vision-capable QA review. [ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.94 adds `desktop` and `mobile` criteria and MCP UI probes. The optional ToolPort discovery
-methods list user-configured adapters with at least one available observer. Focus, interaction,
-snapshot, screenshot and log evidence is bound to the server connection, Cosmew session, target
-and tracked-write generation. Target metadata comes from explicit report headers or structured
-MCP metadata. Snapshot text can establish visible content. Screenshot attachments can record
-blank-screen and pixel-diff facts, and crash logs and runtime errors can defeat matching snapshots.
-Missing adapters produce a blocked verdict with `/mcp` guidance. Off keeps JSONL 1.85 and emits no
-UI verification evidence. The IPC envelope and SQLite schema stay unchanged.
-[ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.95 adds optional `verification.maxCorrectionRounds` (0–3, default 2) and
-`verification.exploratory` (default off). Corrective rounds and review share the existing
-25% reserve and the remaining turn budget. An identical gap ends correction with
-`repeated_failure`, a flaky required check ends it with `flaky`, and reaching the reserve or
-round cap ends it with `budget`. Earlier verdicts may still use `round_limit`.
-
-Enabled verdicts may include `correctionRounds`, which counts corrective rounds started, and
-`diagnostic`, which includes observed symptoms, reproduction steps, redacted evidence snippets
-with optional evidence IDs, and workspace-relative candidate modules from stack frames and recent
-writes. Candidates are investigation leads. `diagnostic.regressedCriteria` identifies criteria
-that passed earlier in the turn and now fail or have stale evidence. `/verify` shows a bounded
-selection of diagnostics. The reviewer can receive the exploratory setting, the product surface,
-tracked changed paths and evidence IDs from its packet. A host with an exploratory implementation
-can return an advisory `exploratory` summary with scenario counts and evidence IDs. Host criteria
-still determine the verification status.
-[ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.96 reports the freshness of a recovered verdict as `pending`, `current`,
-`changed`, or `unavailable`. Resume is synchronous. The host checks the saved workspace
-fingerprint in the background. Runtime observations of a prior host process or server
-require a fresh check. An enabled headless resume with a verdict emits
-`{type: 'verification', phase: 'restored', verdict, freshness}` before the next turn.
-Plain output reports the recovered state on stderr. If headless drains multiple turns, the
-stderr verdict and verification exit code use the first verdict that failed the gate.
-
-`VerificationSnapshot` can include `freshness`, `resumedFromMode`, session `options` and
-up to eight `rounds` for the current or recovered turn. `SessionSummary.verification`
-provides mode, status, passed and required counts, and stop reason when a verdict exists.
-`projectVerificationCheckStatus` and `formatResumeVerificationNotice` share the same
-state across clients. Session mode overrides survive a restart and carry to forks.
-`checkVerificationFreshness`, `recheckVerification(criterionId?)` and
-`setVerificationOptions` use the existing IPC call mechanism on v6 hosts. A mechanical recheck
-uses ToolDispatcher authorization and spends zero provider tokens. Its optional `recheck` result reports the number of commands
-run and a reason when an eligible command was skipped. The refreshed verdict and fingerprint are
-persisted in the SQLite journal. Clients project Verified, Unmet, Needs recheck and Unchecked,
-with a transient Checking state while inspection runs.
-Off runs retain the 1.85 JSONL envelope. Off sessions without a historical verdict perform no
-verification freshness work. [ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.97 adds the optional session settings `qaSubagent` (`off`, `readonly`, or
-`interactive`), `qaBlocking`, `qaModel` ({`accountId?`, `modelId`}), and
-`isolateProbesToQa`. The existing `setVerificationOptions` RPC accepts these settings.
-Sending `qaModel: null` over JSON IPC clears the session model override.
-Without an explicit QA mode, `exploratory: true` continues to run the legacy advisory review.
-An explicitly enabled QA mode defaults to blocking findings. Interactive QA isolates runtime
-probes by default. Readonly QA keeps runtime probes on the main agent by default.
-
-Verdicts may carry `exploratory.mode`, `exploratory.blocking` and up to eight
-`exploratory.findings`. Each finding has a scenario, symptom and severity, with
-optional evidence ID, workspace-relative file, line and candidate module. The host
-accepts a blocking failure only in its tracked-write generation, supported by a file and
-line from a verified read or a fresh successful evidence ID. It can reopen correction
-even when every binding criterion passed. An identical gap terminates as `repeated_failure`. Headless runs
-with an unresolved blocking QA failure exit 3.
-
-Live `verification.updated` events may carry `verdict.qaActivity` with `phase`,
-`step`, `maxSteps` and optional `tool` and `detail`. These transient events have
-no `continuing` marker and are excluded from the execution journal. Authorized,
-typed runtime probe receipts can satisfy isolated runtime criteria. The private journal
-records these as `verification.qaProbe` with `callId` and `probe`. The bounded,
-policy-filtered Git excerpt and screenshot attachments remain in the QA request
-context. The transport uses IPC v6 and the SQLite schema stays unchanged.
-The verification Off JSONL envelope remains 1.85.
-[ADR 0147](../adr/0147-host-verification.md)
-
-Contract 1.98 adds optional `qaBrowser` settings to the verification snapshot and QA review request.
-Interactive QA receives configured browser targets and bounded loopback URLs from running workspace-owned
-tasks. Adapter selection limits browser tool descriptors while the ToolDispatcher continues to authorize
-each probe. Verification snapshots use the existing IPC v6 envelope.
-
-Whole-message continuation nudges such as `continue` and `tiếp` add no binding criterion. A prose-only
-criterion can pass when a successful QA review cites a host-attested runtime probe from the current
-tracked-write generation after the criterion was accepted. A later write requires fresh evidence, even if
-QA cites the earlier digest again. Mechanical requirements still need their matching observations.
-
-The TUI renders a sourced host verification warning once while retaining it in transcript text.
-[ADR 0147](../adr/0147-host-verification.md)
-
-Phase 9 exposes `verify_qa` to eligible Adaptive and Strict turns. It returns a redacted QA report
-as a tool result and uses the existing `verification.updated` and `verification.qaProbe` events for
-progress and evidence. The stop hook reuses same-generation findings and still blocks on unresolved
-defects. Further writes require fresh evidence. This behavior uses the existing contract 1.98 event
-shapes and envelopes. [ADR 0147](../adr/0147-host-verification.md)
-
-Phase 10 makes `/verify rerun [criterion]` available in enabled modes after a pass, an incomplete
-QA run, or before the first verdict. Reruns and proactive QA can recover scope from prior session
-writes or the policy-filtered uncommitted Git diff. Findings and transport failures can prompt one
-tool-free reply in the user's language via the existing `verification.updated` event with
-`continuing: true`. The saved verdict completes the turn if that request fails or exceeds its budget.
-[ADR 0147](../adr/0147-host-verification.md)
-
-### Live-run verification fixes from `18fc6221`
-
-Edit clauses accept bounded outcome qualifiers such as `cho đúng`, `correctly`, and
-`so the tests pass`. An ordinary requested source edit does not become an oracle.
-Test, fixture, or runner dependencies and explicitly protected paths can be pinned.
-A required test can record an authorized edit when its exact path is an explicit edit target.
-
-Informational command clauses can require an exact read-only command such as `git status`,
-`git log`, `git diff`, `git show`, `ls` or `cat`. A trusted receipt from the workspace root
-after the last tracked write satisfies that check. The receipt includes the observed exit code.
-Compound shell commands, redirection and write flags are outside this grammar.
-
-Optional `probe.authorizationDenied` on trusted dispatcher receipts and verdict evidence records
-a user decline, non-interactive decline, revoked approval, or policy denial. `probe.policyDenied`
-carries the redacted matched rule when available. The matching criterion stays `blocked`
-throughout the issuing turn, even if a later observation succeeds. A repeated probe returns
-the earlier denial and `Do not retry or work around it` without prompting again. The host allows
-at most one final model response with tools withheld. A later turn evaluates its own authorization.
-Older journals remain readable.
-
-The interactive `/verify` panel shows the verdict, criteria and drill-down evidence, and supports
-switching mode for the session or in user settings. Freshness, diagnostics, round history, QA
-progress and mechanical rechecks use the existing snapshot and RPCs. [ADR 0147](../adr/0147-host-verification.md)
-
 ## Earlier shared contracts
+
+Historical contracts **1.86–1.98**, **1.100**, **1.103**, and **1.109** ([ADR 0147](../adr/0147-host-verification.md), [ADR 0161](../adr/0161-retire-automated-verification-qa.md), [ADR 0174](../adr/0174-streamline-verification-modes.md)) previously defined and evolved the Host Verification Engine. All active verification events, tools, settings, and RPCs were removed in contract **1.112** ([ADR 0186](../adr/0186-remove-verification-feature.md)); historical SQLite journals containing `verification.*` records or `result.verification` fields and legacy settings keys remain passively decoded and ignored on replay/load.
 
 Shared contract **1.85** adds optional `ModelRequest.fastMode`, SDK status fields
 `fastMode` and `fastModeSupported`, and the session setter `setFastMode(enabled)`.

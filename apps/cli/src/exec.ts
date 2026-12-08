@@ -5,17 +5,10 @@ import {parseArgs} from 'node:util';
 import {
   BYPASS_PERMISSIONS_WARNING,
   FutrynError,
-  formatResumeVerificationNotice,
-  projectVerificationCheckStatus,
-  isBlockingVerificationQaFailure,
-  normalizeVerificationMode,
   GOAL_LIMITS,
   goalStartSpecSchema,
   parseDurationMs,
-  verificationModeSchema,
   type HeadlessEvent,
-  type VerificationMode,
-  type VerificationVerdict,
 } from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
 import {withApplication} from './bootstrap/app-lifecycle';
@@ -49,7 +42,6 @@ export interface ExecOptions {
   /** Claude Code launch flags (`--permission-mode`, `--dangerously-skip-permissions`, `--allowedTools`, `--disallowedTools`). */
   permissions?: LaunchPermissionFlags;
   json: boolean;
-  verify?: VerificationMode;
   verifyAccount?: boolean;
   account?: string;
   model?: string;
@@ -81,7 +73,7 @@ const HELP = `cosmew exec <prompt|-|--goal <objective>> [--cd|-C <dir>] [--json]
   [--allowedTools <rules>] [--disallowedTools <rules>]
   [--output-last-message|-o <file>] [--account <id-or-alias>] [--model <id>] [--fallback-model <id>]
   [--effort <level|default>] [--fast]
-  [--verify-account] [--verify off|strict]
+  [--verify-account]
   [--json-schema <json-or-@file>] [--max-turns <1..200>] [--max-budget-usd <usd>]
   [--max-time <1m..8h> (with --goal)]
   [--system-prompt <text>] [--append-system-prompt <text>]
@@ -93,7 +85,7 @@ prompt is denied (file edits in default mode, commands outside the sandbox, new 
 ~/.cosmew/settings.json and the project's .cosmew/settings.json / settings.local.json; repository settings that loosen
 anything are ignored here unless approved earlier in the TUI.
 --verify-account or COSMEW_EXEC_VERIFY_ACCOUNT=always checks provider access before the turn, even with a recent verification.
-Exit: 0 complete, 1 turn failure/cancelled/provider authentication, 2 no account or model selection/consent, 3 Strict verification criteria unmet or provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
+Exit: 0 complete, 1 turn failure/cancelled/provider authentication, 2 no account or model selection/consent, 3 provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
 `;
 
 function loadJsonSchemaArg(raw: string): string {
@@ -155,10 +147,7 @@ export async function execCli(args: string[]): Promise<number> {
         json: {type: 'boolean'},
         goal: {type: 'string'},
         'max-time': {type: 'string'},
-        verify: {type: 'string'},
         'verify-account': {type: 'boolean'},
-        'verify-qa': {type: 'string'},
-        'verify-qa-model': {type: 'string'},
         'output-last-message': {type: 'string', short: 'o'},
         account: {type: 'string'},
         model: {type: 'string'},
@@ -225,16 +214,6 @@ export async function execCli(args: string[]): Promise<number> {
     }
     const jsonSchema = values['json-schema'] !== undefined ? loadJsonSchemaArg(values['json-schema']) : undefined;
     if (jsonSchema !== undefined) compileOutputJsonSchema(jsonSchema);
-    if (values['verify-qa'] !== undefined || values['verify-qa-model'] !== undefined) {
-      process.stderr.write('Automated QA has been removed. Use --verify for mechanical checks.\n');
-      return 64;
-    }
-    if (values.verify === 'light' || values.verify === 'adaptive') {
-      process.stderr.write(
-        "Verification modes 'light' and 'adaptive' have been removed. Use --verify off or --verify strict.\n",
-      );
-      return 64;
-    }
     options = {
       prompt: positionals[0],
       goal: values.goal,
@@ -242,7 +221,6 @@ export async function execCli(args: string[]): Promise<number> {
       workspace,
       permissions: permissionFlags,
       json: values.json ?? false,
-      verify: values.verify === undefined ? undefined : verificationModeSchema.parse(values.verify),
       account: values.account,
       model: values.model,
       effort: values.effort,
@@ -265,7 +243,8 @@ export async function execCli(args: string[]): Promise<number> {
   }
   const timings = options.json && process.env.COSMEW_EXEC_TIMINGS === '1' ? new ExecTimings() : undefined;
   timings?.mark('cliParsedMs');
-  const interactive = !!process.stdin.isTTY && options.prompt !== '-';
+  // Never block on interactive [y/N] prompts in machine-readable --json mode or when stderr is redirected/piped.
+  const interactive = !!process.stdin.isTTY && !!process.stderr.isTTY && !options.json && options.prompt !== '-';
   const controller = new AbortController();
   const epipe = installStdoutEpipeGuard(controller);
   try {
@@ -381,8 +360,7 @@ export async function runExec(
   try {
     const runSignal = signal ? AbortSignal.any([signal, epipeController.signal]) : epipeController.signal;
     let seq = 0;
-    // Off retains the existing JSONL envelope for chat and goal execution.
-    let contractVersion: HeadlessEvent['contractVersion'] = options.goal === undefined ? '1.85' : '1.90';
+    const contractVersion: HeadlessEvent['contractVersion'] = options.goal === undefined ? '1.85' : '1.90';
     const redact = (text: string) => app.redactor.text(text);
     const writeStdout = (text: string) => {
       if (!epipe.broken) process.stdout.write(text);
@@ -452,8 +430,6 @@ export async function runExec(
     }
     try {
       applyExecSelection(client, options);
-      if (options.verify !== undefined) client.setVerificationMode(options.verify, 'run');
-      if (client.verification().mode !== 'off') contractVersion = '1.98';
     } catch (error) {
       const resolved = error instanceof FutrynError ? error : new FutrynError('AUTH');
       failed(resolved);
@@ -548,22 +524,6 @@ export async function runExec(
     } finally {
       timings?.mark('mcpSettledMs');
     }
-    if (client.verification().mode !== 'off' && (options.resume || options.continueLatest) && client.activeSession()) {
-      const recovered = await client.checkVerificationFreshness();
-      if (recovered.verdict) {
-        if (options.json)
-          emit({
-            type: 'verification',
-            phase: 'restored',
-            verdict: recovered.verdict,
-            freshness: recovered.freshness,
-          });
-        else {
-          const notice = formatResumeVerificationNotice(recovered);
-          if (notice) process.stderr.write(redact(notice) + '\n');
-        }
-      }
-    }
     let input: ChatInput | undefined;
     let approvals = Promise.resolve();
     const unsubscribe = client.onInteractionEvent(event => {
@@ -618,15 +578,12 @@ export async function runExec(
           stopGoalEvents();
         }
       }
-      let gatingVerdict: VerificationVerdict | undefined;
-      let latestVerdict: VerificationVerdict | undefined;
       const runTurn = async (message: string) => {
         let sawToolActivity = false;
         const execute = async () => {
           let text = '';
           let roundStart = 0;
           let roundHadTools = false;
-          let provisionalText = '';
           timings?.mark('turnSubmittedMs');
           await runWithMcpClient(client, async () => {
             for await (const event of client.sendMessage(message, {
@@ -640,10 +597,6 @@ export async function runExec(
                 roundStart = text.length;
                 roundHadTools = false;
               }
-              if (event.type === 'verification.updated' && event.continuing) {
-                if (!compiledSchema && text) provisionalText += text + '\n\n';
-                text = '';
-              }
               if (event.type === 'responseDiscarded') text = text.slice(0, roundStart);
               if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
                 roundHadTools = true;
@@ -651,8 +604,7 @@ export async function runExec(
               }
               if (event.type === 'textDelta') {
                 if (compiledSchema && event.source !== undefined) {
-                  if (event.source !== 'host-verification')
-                    process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
+                  process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
                 } else text += event.text;
               }
               if (event.type === 'lesson.learned' && !options.json) process.stderr.write(event.message + '\n');
@@ -660,36 +612,10 @@ export async function runExec(
                 process.stderr.write(
                   `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
                 );
-              if (event.type === 'verification.started')
-                emit({type: 'verification', phase: 'started', verdict: event.verdict});
-              else if (event.type === 'verification.updated') {
-                if (!options.json && event.verdict.qaActivity) {
-                  const check = projectVerificationCheckStatus({
-                    mode: normalizeVerificationMode(event.verdict.mode),
-                    settingsMode: normalizeVerificationMode(event.verdict.mode),
-                    verdict: event.verdict,
-                  });
-                  process.stderr.write(redact(check.shortLabel) + '\n');
-                }
-                emit({
-                  type: 'verification',
-                  phase: 'updated',
-                  verdict: event.verdict,
-                  ...(event.continuing ? {continuing: true} : {}),
-                });
-              } else if (event.type === 'verification.completed') {
-                const {verdict} = event;
-                latestVerdict = verdict;
-                if (
-                  (verdict.status === 'fail' && isBlockingVerificationQaFailure(verdict.exploratory)) ||
-                  (verdict.mode === 'strict' && verdict.passed < verdict.required)
-                )
-                  gatingVerdict ??= verdict;
-                emit({type: 'verification', phase: 'completed', verdict});
-              } else emit(event);
+              emit(event);
             }
           });
-          return provisionalText + text;
+          return text;
         };
         try {
           return await execute();
@@ -768,15 +694,6 @@ export async function runExec(
         return finalText;
       };
       let finalText = await drainBackgroundTasks(await runTurn(options.prompt!));
-      const verdict = gatingVerdict ?? latestVerdict;
-      if (contractVersion !== '1.85' && verdict && (!options.json || compiledSchema)) {
-        const check = projectVerificationCheckStatus({
-          mode: normalizeVerificationMode(verdict.mode),
-          settingsMode: client.verification().settingsMode,
-          verdict,
-        });
-        process.stderr.write(redact(`Verification (${verdict.mode}) ${check.shortLabel}. ${check.detail}`) + '\n');
-      }
       if (compiledSchema) {
         const checkOutput = () => {
           const extracted = extractStructuredJson(finalText);
@@ -787,17 +704,11 @@ export async function runExec(
         };
         let checked = checkOutput();
         if (!checked.ok && !runSignal.aborted) {
-          const mode = client.verification().mode;
-          if (mode !== 'off') client.setVerificationMode('off', 'run');
-          try {
-            finalText = await drainBackgroundTasks(
-              await runTurn(
-                `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
-              ),
-            );
-          } finally {
-            if (mode !== 'off') client.setVerificationMode(mode, 'run');
-          }
+          finalText = await drainBackgroundTasks(
+            await runTurn(
+              `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
+            ),
+          );
           checked = checkOutput();
         }
         if (!checked.ok) {
@@ -812,7 +723,7 @@ export async function runExec(
       if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, text);
       if (!options.json) writeStdout(text + '\n');
       emit({type: 'turn.completed'});
-      return gatingVerdict ? 3 : 0;
+      return 0;
     } catch (error) {
       if (epipe.broken || isBrokenPipeError(error)) return 0;
       if (!runSignal.aborted && firstModelFailure) {

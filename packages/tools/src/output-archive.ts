@@ -41,7 +41,7 @@ interface Presentation {
 
 /**
  * The dispatcher decorates the orchestrator's authorized archive write and replaces the preview
- * after invocation. Verification, hooks, audit and the evidence digest see the producer result.
+ * after invocation. Hooks, audit and the evidence digest see the producer result.
  */
 export class OutputPresentation {
   private readonly invocation = new AsyncLocalStorage<Presentation>();

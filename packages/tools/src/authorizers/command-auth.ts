@@ -174,58 +174,13 @@ function commandGrant(prepared: PreparedCommand): string {
   return commandGrantTarget(prepared.grantCommand ?? command, file.absolute, runtimeId, scope);
 }
 
-function authorizeVerificationKeys(
-  runtime: AuthRuntime,
-  prepared: PreparedCommand,
-  audit: Audit,
-  signal?: AbortSignal,
-): Promise<Authorization> {
-  const {options, gateway} = runtime;
-  const sandbox = prepared.sandbox!;
-  const chars = prepared.probeKeys!.join('');
-  const policy = stdinDecision(
-    options,
-    {chars, tty: true, interrupt: false, launch: sandbox},
-    prepared.file,
-    sandboxConfig(options).autoAllowBash,
-  );
-  const denied = options.toolPolicy?.('write_stdin') === 'deny';
-  const target = commandGrant(prepared);
-  const reason =
-    options.toolPolicy?.('write_stdin') === 'ask'
-      ? 'verification-terminal-keys-ask'
-      : policy.reason === 'stdin-sandboxed'
-        ? 'verification-terminal-keys-sandboxed'
-        : 'verification-terminal-keys';
-  return gateway.permission(
-    denied ? {effect: 'deny', reason} : {...policy, reason},
-    {
-      tool: 'verify_terminal',
-      capability: 'process.execute',
-      target: prepared.command,
-      reason,
-      scopeKey: 'keys:' + target,
-      sandbox: prepared.runtime.label,
-      review: {
-        arguments: options.redact(JSON.stringify(prepared.probeInputPreview ?? prepared.probeKeys)).slice(0, 4096),
-      },
-    },
-    'keys:' + target,
-    prepared.label,
-    audit,
-    'Terminal input denied by policy.',
-    'Terminal input declined.',
-    signal,
-  );
-}
-
 async function authorizeCommand(
   runtime: AuthRuntime,
   prepared: PreparedCommand,
   audit: Audit,
   signal?: AbortSignal,
 ): Promise<Authorization> {
-  const {options, gateway, observer} = runtime;
+  const {options, gateway} = runtime;
   const {command, file, runtime: cmdRuntime, label} = prepared;
   let pathReview: CommandPathReview | undefined;
   if (!prepared.stdin) {
@@ -267,15 +222,8 @@ async function authorizeCommand(
       prepared.safeTargets = createHash('sha256').update(JSON.stringify(pathReview.targets)).digest('hex');
     }
   }
-  const policyDenied =
-    prepared.toolName === 'verify_terminal' ? observer.probeDenyRule('verify_terminal', prepared) : undefined;
-  const decision: PermissionDecision = policyDenied
-    ? {effect: 'deny', reason: 'verification-policy'}
-    : commandDecision(runtime, prepared, file, pathReview);
+  const decision: PermissionDecision = commandDecision(runtime, prepared, file, pathReview);
   prepared.authorizedEffect = decision.effect;
-  const probeAsk =
-    prepared.toolName === 'verify_terminal' &&
-    [prepared.toolName, 'exec_command'].some(tool => options.toolPolicy?.(tool) === 'ask');
   // After exclusions and escape selection, reject an impossible sandboxed launch before asking.
   // Keep policy denials (including plan/read-only) on their existing permission path.
   if (
@@ -317,7 +265,7 @@ async function authorizeCommand(
       sandbox = `${cmdRuntime.label} · ${prepared.sandbox.mode === 'read-only' ? 'read-only' : 'sandboxed'}`;
     }
   }
-  const authorization = await gateway.permission(
+  return gateway.permission(
     decision,
     {
       tool: prepared.toolName ?? 'exec_command',
@@ -333,7 +281,7 @@ async function authorizeCommand(
       ...(commandSandbox ? {commandSandbox} : {}),
       // The approval is bound to exactly this command, directory and sandbox (ADR 0055).
       scopeKey: grant,
-      reason: probeAsk ? 'verification-terminal-command' : decision.reason,
+      reason: decision.reason,
       ...(prepared.escapeRequested || prepared.escalation || stdinUnsandboxedEscape ? {unsandboxed: true} : {}),
       ...(prepared.excluded ? {excluded: true} : {}),
       ...(prepared.classification?.dangerous ? {dangerous: true} : {}),
@@ -357,7 +305,6 @@ async function authorizeCommand(
       : 'The user denied running this command. Nothing was run.',
     signal,
   );
-  return {...authorization, policyDenied};
 }
 
 function revalidateCommand(
@@ -453,82 +400,18 @@ function revalidateCommand(
   return null;
 }
 
-const isShellTool = (name: string) => name === 'exec_command' || name === 'write_stdin';
-
 export const commandPolicyHandler: PolicyHandler<PreparedCommand> = {
   authorize(runtime, state, prepared) {
     return authorizeCommand(runtime, prepared, state.audit, state.signal);
   },
   revalidate(runtime, state, prepared, authorization) {
     const denied = revalidateCommand(runtime, prepared, authorization.viaSession, state.audit);
-    return denied ? state.finishAuthorization(prepared, denied) : null;
-  },
-  async prepareExecution(runtime, state, prepared, authorization) {
-    const revoked = 'approval was revoked or permissions changed';
-    const probeCommand = prepared.toolName === 'verify_terminal' ? prepared : undefined;
-    if (probeCommand?.probeKeys?.length) {
-      const keys = await authorizeVerificationKeys(runtime, probeCommand, state.audit, state.signal);
-      if (keys.gate) return state.finishAuthorization(probeCommand, keys.gate, keys);
-      const rule = runtime.observer.probeDenyRule(state.call.name, probeCommand);
-      if (rule) return state.blockProbe(probeCommand, revoked, rule)!;
-      if (
-        state.inputGeneration !== runtime.options.grants.generationFor('process.execute') ||
-        runtime.observer.verificationRestriction(state.call.name)
-      ) {
-        return state.blockProbe(probeCommand, revoked)!;
-      }
-      const launchChanged = revalidateCommand(runtime, probeCommand, authorization.viaSession, state.audit);
-      if (launchChanged) return state.finishAuthorization(probeCommand, launchChanged);
-      state.authorizeKeys = () => {
-        const currentRule = runtime.observer.probeDenyRule(state.call.name, probeCommand);
-        const allowed =
-          !state.liveDenial &&
-          !currentRule &&
-          state.inputGeneration === runtime.options.grants.generationFor('process.execute') &&
-          !runtime.observer.verificationRestriction(state.call.name) &&
-          !revalidateCommand(runtime, probeCommand, authorization.viaSession, state.audit);
-        if (!allowed) state.setLiveDenial(currentRule);
-        return allowed;
-      };
-    }
-    if (state.observation) {
-      runtime.observer.decorateCommandObservation(state.observation, state.call.name, state.effectiveInput, prepared);
-    }
-    return null;
+    return denied ? state.finish(denied) : null;
   },
   tracksUntrackedCheckpoint: () => true,
-  beginExecution(runtime, state) {
-    if (state.verification && isShellTool(state.call.name)) {
-      state.endObservation = runtime.observer.beginWorkspaceTool(state.verification);
-    }
-  },
-  async finallyExecution(runtime, state) {
-    if (state.verification && isShellTool(state.call.name)) {
-      state.shellWorkspace = await runtime.observer.observeShell(state.verification);
-      if (state.observation && state.shellWorkspace) {
-        Object.assign(state.observation, state.shellWorkspace);
-      }
-    }
-  },
   afterExecute(runtime, state, prepared, output) {
     if (!prepared.stdin && output.status === 'ok' && output.sessionId) {
       rememberProgramSession(runtime, prepared, output.sessionId, state.inputGeneration);
-    }
-    if (state.liveDenial) {
-      const detail = prepared.toolName === 'verify_terminal' ? 'Terminal input permission changed.' : undefined;
-      return {
-        early: state.blockProbe(
-          prepared,
-          'approval was revoked or permissions changed',
-          state.liveDenial.rule,
-          output.code,
-          detail,
-        )!,
-      };
-    }
-    if (state.observation) {
-      const probe = runtime.observer.buildCommandProbe(prepared, output, state.shellWorkspace);
-      if (probe) state.observation.probe = probe;
     }
     if (runtime.options.outputArchive) {
       state.capturedEvidence = state.sanitizeCommandCapture(output, prepared.sessionId);

@@ -40,7 +40,7 @@ test('compact chrome hooks track SDK status, draft, workspace gating, and saniti
   );
   try {
     expect(view.frame()).toContain('COSMEW');
-    expect(view.frame()).toContain('▀█▀');
+    expect(view.frame()).toContain('▀❯▀');
     expect(view.frame()).toContain('test');
     expect(view.frame()).toContain('preview');
     expect(view.frame()).toContain('Cosmew v');

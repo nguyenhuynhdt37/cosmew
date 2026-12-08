@@ -15,7 +15,6 @@ import {dirname, join, resolve} from 'node:path';
 import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
-  recoveredVerification,
   attachmentSchema,
   combineUsage,
   isSyntheticSystemNotification,
@@ -177,12 +176,7 @@ function toMessage(stored: StoredMessage): Message {
 export class SqliteConversations implements ConversationStore {
   private readonly journal: ExecutionJournal;
   private cachedMediaSession?: string;
-  private verificationVersion?: number;
   private readonly shared: SharedDbRevisions;
-  private readonly verificationSummaries = new Map<
-    string,
-    {revision: number; eventSeq: number; summary: SessionSummary['verification']}
-  >();
   private readonly recoverCache = new Map<
     string,
     {dbVersion: string; hasLiveForeignOwner: boolean; value: import('@cosmew/contracts').RecoveredConversation}
@@ -217,7 +211,6 @@ export class SqliteConversations implements ConversationStore {
   }
   private invalidate(id: string): void {
     this.shared.revisions.set(id, (this.shared.revisions.get(id) ?? 0) + 1);
-    this.verificationSummaries.delete(id);
     this.recoverCache.delete(id);
     this.sessionCache.delete(id);
     this.subagentSessionCache.delete(id);
@@ -383,13 +376,6 @@ export class SqliteConversations implements ConversationStore {
   supersedeRequirement(id: string, requirementId: string, byId: string): void {
     this.journal.supersede(id, requirementId, byId);
     this.invalidate(id);
-  }
-  recordVerification(id: string, turnId: string, verdict: import('@cosmew/contracts').VerificationVerdict): number {
-    try {
-      return this.journal.recordVerification(id, turnId, verdict);
-    } finally {
-      this.invalidate(id);
-    }
   }
 
   recover(id: string): import('@cosmew/contracts').RecoveredConversation {
@@ -1178,7 +1164,7 @@ export class SqliteConversations implements ConversationStore {
     return rows.map(r => ({...r, id: `${r.sessionId}:${r.id}`, content: this.redact(r.content).slice(0, 16000)}));
   }
   /** Project picker summaries directly from SQLite without materializing historical messages. */
-  private projectedSessions(workspace?: string, includeVerification = false): SessionSummary[] {
+  private projectedSessions(workspace?: string): SessionSummary[] {
     try {
       const rows = this.db
         .query(
@@ -1193,17 +1179,9 @@ export class SqliteConversations implements ConversationStore {
         SELECT recent.*,
           (SELECT count(*) FROM messages WHERE conversation=recent.id AND state='committed') AS messageCount,
           (SELECT content FROM messages WHERE conversation=recent.id AND role='user' ORDER BY revision LIMIT 1) AS firstUser,
-          last.content AS lastContent, last.state AS lastState
-          ${
-            includeVerification
-              ? `, EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation=recent.id
-            AND CASE WHEN json_valid(e.data) THEN json_extract(e.data,'$.type') IN
-              ('verification.started','verification.updated','verification.completed') ELSE 0 END) AS hasVerification,
-            (SELECT COALESCE(MAX(seq),0) FROM conversation_events WHERE conversation=recent.id) AS eventSeq,
-            (SELECT owner_pid FROM execution_turns WHERE conversation=recent.id
-              AND state IN ('pending','running') ORDER BY user_revision DESC LIMIT 1) AS liveOwner`
-              : ''
-          }
+          last.content AS lastContent, last.state AS lastState,
+          (SELECT owner_pid FROM execution_turns WHERE conversation=recent.id
+            AND state IN ('pending','running') ORDER BY user_revision DESC LIMIT 1) AS liveOwner
         FROM recent LEFT JOIN messages last ON last.rowid=(
           SELECT rowid FROM messages WHERE conversation=recent.id ORDER BY revision DESC LIMIT 1
         )
@@ -1219,17 +1197,13 @@ export class SqliteConversations implements ConversationStore {
         firstUser: string | null;
         lastContent: string | null;
         lastState: SessionSummary['lastState'] | null;
-        hasVerification?: number;
-        eventSeq?: number;
-        liveOwner?: number | null;
+        liveOwner: number | null;
       }[];
       return rows.map(row => {
         const {id, revision, messageCount} = row;
-        // Listing from the CLI also used to detect abandoned foreign turns through recover().
-        // Keep that recovery path for orphan candidates even if the session has no verification badge.
+        // Listing also detects abandoned foreign turns through recover().
         const orphan = row.liveOwner != null && row.liveOwner !== process.pid && !isProcessAlive(row.liveOwner);
-        const verification =
-          row.hasVerification || orphan ? this.verificationSummary(id, revision, row.eventSeq ?? 0) : undefined;
+        if (orphan) this.recoverOrphan(id);
         return {
           id,
           revision,
@@ -1240,7 +1214,6 @@ export class SqliteConversations implements ConversationStore {
           lastState: row.lastState ?? 'idle',
           preview:
             row.lastContent === null ? 'No messages yet' : row.lastContent.replace(/\s+/g, ' ').trim().slice(0, 80),
-          ...(verification ? {verification} : {}),
         };
       });
     } catch {
@@ -1248,39 +1221,15 @@ export class SqliteConversations implements ConversationStore {
     }
   }
 
-  private verificationSummary(id: string, revision: number, eventSeq: number): SessionSummary['verification'] {
-    const cached = this.verificationSummaries.get(id);
-    if (cached?.revision === revision && cached.eventSeq === eventSeq) return cached.summary && {...cached.summary};
+  private recoverOrphan(id: string): void {
     try {
       const messages = this.db
         .query('SELECT revision,role,content,state,parts FROM messages WHERE conversation=? ORDER BY revision')
         .all(id) as StoredRow[];
-      const verdict = recoveredVerification(this.journal.recover(id, messages.map(decodeRow)));
-      const summary = verdict
-        ? {
-            mode: verdict.mode,
-            status: verdict.status,
-            passed: verdict.passed,
-            required: verdict.required,
-            stopReason: verdict.stopReason,
-          }
-        : undefined;
-      if (!this.journal.hasLiveForeignOwner(id))
-        setBoundedCache(this.verificationSummaries, id, {revision, eventSeq, summary}, 200);
-      return summary && {...summary};
+      this.journal.recover(id, messages.map(decodeRow));
     } catch {
-      // A corrupt journal cannot supply a verification badge.
-      return undefined;
+      // A corrupt journal cannot block session listing.
     }
-  }
-
-  listWithVerification(workspace: string): SessionSummary[] {
-    const version = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
-    if (version !== this.verificationVersion) {
-      this.verificationSummaries.clear();
-      this.verificationVersion = version;
-    }
-    return this.projectedSessions(workspace, true);
   }
 
   list(workspace?: string): SessionSummary[] {

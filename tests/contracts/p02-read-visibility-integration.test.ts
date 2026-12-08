@@ -67,7 +67,7 @@ function setup(root: string) {
   const tools: ToolPort = {
     descriptors: () => dispatcher.descriptors(),
     outputArchiveAvailable: outputId => dispatcher.outputArchiveAvailable(outputId),
-    invoke: (call, signal, output, event, verification) => dispatcher.invoke(call, signal, output, event, verification),
+    invoke: (call, signal, output, event) => dispatcher.invoke(call, signal, output, event),
   };
   const requests: ModelRequest[] = [];
   const scripts: ToolCall[][] = [];

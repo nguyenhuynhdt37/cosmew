@@ -1,57 +1,27 @@
 /** @jsxImportSource @opentui/solid */
-import {callClient} from '../../hooks/client-call';
-import {
-  children as resolveChildren,
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  Match,
-  onCleanup,
-  Show,
-  Switch,
-} from 'solid-js';
-import type {JSX} from '@opentui/solid';
+import {createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch} from 'solid-js';
 import type {AgentTypeView, SubagentSummaryView} from '@cosmew/contracts';
+import {callClient} from '../../hooks/client-call';
 import {useClient} from '../../contexts/client';
 import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
-import {useTerminalSize} from '../../contexts/terminal-size';
-import {useTheme} from '../../contexts/theme';
 import {
-  Box,
-  BreadcrumbBar,
-  ClickableFooterBar,
-  InspectorActions,
-  ListPicker,
-  MasterDetailPane,
-  PillBar,
-  StudioMetaGrid,
-  StudioOverview,
-  StudioProblemCard,
-  StudioSection,
-  StudioTabs,
-  Text,
-  TextLine,
-  canSplitMasterDetail,
+  OpenDialogErrorDetails,
+  OpenDialogSelect,
+  OpenDialogTabs,
+  openDialogInset,
   safeText,
-  useDialogFullScreen,
-  useDialogRows,
-  useMasterDetailFocus,
-  useUiTheme,
-  wrapText,
-  type ActionPill,
-  type FooterActionItem,
-  type InspectorActionItem,
-  type StudioMetaRow,
-  type StudioOverviewSegment,
-  type StudioTabItem,
+  type OpenDialogErrorAction,
+  type OpenDialogErrorLine,
+  type OpenDialogSelectKeybind,
+  type OpenDialogSelectOption,
+  type OpenDialogStatusNotice,
+  type OpenDialogTabItem,
 } from '../../ui';
-import {Dialog, useDialogSize, useDialogRefresh, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
+import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../../ui/picker-dialog';
 import {
   agentStatusGlyph,
   agentStatusTone,
-  childRow,
   formatElapsed,
   tokenTotal,
   typeRow,
@@ -76,6 +46,9 @@ type ExtendedSubagentView = SubagentSummaryView & {
   worktree?: string | {path?: string; branch?: string};
 };
 
+type RootOptionValue = {kind: 'run'; run: SubagentSummaryView} | {kind: 'type'; type: AgentTypeView};
+type RunActionValue = 'transcript' | 'summary' | 'stop' | 'back';
+
 const MUTATING_AGENT_TOOLS = new Set([
   'edit',
   'write',
@@ -91,6 +64,10 @@ function isReadOnlyAgentType(type: AgentTypeView): boolean {
   return type.tools !== null && type.tools.length > 0 && !type.tools.some(tool => MUTATING_AGENT_TOOLS.has(tool));
 }
 
+function sourceDisplayLabel(source: AgentTypeView['source']): string {
+  return source === 'builtin' ? 'Built-in' : source;
+}
+
 function formatWorktreeValue(worktree: ExtendedSubagentView['worktree']): string {
   if (!worktree) return '';
   if (typeof worktree === 'string') return worktree;
@@ -98,210 +75,113 @@ function formatWorktreeValue(worktree: ExtendedSubagentView['worktree']): string
   return worktree.branch ?? '';
 }
 
-function buildRunMetaRows(
-  run: SubagentSummaryView,
-  elapsed: string,
-  options?: {compact?: boolean; omitHeaderDuplicates?: boolean},
-): StudioMetaRow[] {
-  const tone = agentStatusTone(run.status);
+function latestRunPreview(run: SubagentSummaryView): string {
+  if (run.summary?.trim()) return safeText(run.summary).replace(/\s+/g, ' ').trim();
+  for (let i = run.steps.length - 1; i >= 0; i--) {
+    const step = run.steps[i]!;
+    if (step.kind === 'tool') {
+      const target = step.target ? ` ${step.target}` : '';
+      return safeText(`⏺ ${step.toolName ?? 'tool'}${target} [${step.status ?? 'ok'}]`);
+    }
+    if (step.text?.trim()) return safeText(step.text).replace(/\s+/g, ' ').trim();
+  }
+  return 'No output recorded yet.';
+}
+
+function buildRunDetailLines(run: SubagentSummaryView, elapsed: string): OpenDialogErrorLine[] {
   const ext = run as ExtendedSubagentView;
   const tokens = tokenTotal(run.usage);
   const worktree = formatWorktreeValue(ext.worktree);
-  if (options?.compact) {
-    return [
-      {
-        label: 'Status',
-        value: `${agentStatusGlyph(run.status)} ${run.status}`,
-        tone: tone === 'dim' ? 'foregroundMuted' : tone,
-      },
-      {label: 'Agent type', value: run.agentType},
-      {label: 'Run ID', value: run.id},
-      {label: 'Duration', value: elapsed},
-    ];
-  }
-  const rows: StudioMetaRow[] = [];
-  if (!options?.omitHeaderDuplicates) {
-    rows.push({
-      label: 'Status',
-      value: `${agentStatusGlyph(run.status)} ${run.status}`,
-      tone: tone === 'dim' ? 'foregroundMuted' : tone,
-    });
-  }
-  rows.push(
-    {label: 'Agent type', value: run.agentType},
-    {label: 'Run ID', value: run.id},
-    {label: 'Duration', value: elapsed},
-    {label: 'Tool calls', value: `${run.toolCount} (${run.background ? 'background' : 'foreground'})`},
-    {label: 'Model', value: run.selection?.modelId ?? ''},
-  );
-  if (!options?.omitHeaderDuplicates) {
-    rows.push({
-      label: 'Tokens',
-      value:
-        tokens > 0
-          ? `${tokens}${run.usage ? ` (${run.usage.inputTokens} in / ${run.usage.outputTokens} out)` : ''}`
-          : '',
-    });
-  }
-  rows.push(
-    {label: 'Isolation', value: ext.isolation ?? (run.forkContext ? 'forked context' : '')},
-    {label: 'Worktree', value: worktree},
-  );
-  return rows;
-}
+  const isolation = ext.isolation ?? (run.forkContext ? 'forked context' : '');
+  const tone = agentStatusTone(run.status);
 
-function buildAgentTypeMetaRows(type: AgentTypeView): StudioMetaRow[] {
-  return [
-    {label: 'Name', value: type.name},
-    {label: 'Source', value: type.source === 'builtin' ? 'Built-in' : type.source},
+  const lines: OpenDialogErrorLine[] = [
+    {text: `Description: ${run.description}`, bold: true},
     {
-      label: 'Model',
-      value: type.model ? (type.reasoningEffort ? `${type.model} (${type.reasoningEffort})` : type.model) : '',
+      text: `Status: ${agentStatusGlyph(run.status)} ${run.status} (${run.background ? 'background' : 'foreground'})`,
+      tone,
+      bold: true,
     },
-    {label: 'Tools', value: type.tools ? type.tools.join(', ') || 'none' : 'all tools'},
-    {label: 'Read-only', value: isReadOnlyAgentType(type) ? 'Yes' : '', tone: 'info'},
-    {label: 'Path', value: type.path ?? ''},
-    {label: 'Plugin', value: type.pluginId ?? ''},
+    {text: `Agent type: ${run.agentType}`},
+    {text: `Run ID: ${run.id}`},
   ];
-}
+  if (elapsed) lines.push({text: `Duration: ${elapsed}`});
+  lines.push({text: `Tool calls: ${run.toolCount}`});
+  if (run.selection?.modelId) lines.push({text: `Model: ${run.selection.modelId}`});
+  if (tokens > 0) {
+    lines.push({
+      text: `Tokens: ${tokens}${run.usage ? ` (${run.usage.inputTokens} in / ${run.usage.outputTokens} out)` : ''}`,
+    });
+  }
+  if (isolation) lines.push({text: `Isolation: ${isolation}`});
+  if (worktree) lines.push({text: `Worktree: ${worktree}`});
+  if (run.errorCode) lines.push({text: `Error: ${run.errorCode}`, tone: 'error', bold: true});
 
-function formatRunPreviewLines(run: SubagentSummaryView, width: number, maxLines: number): string[] {
-  const wrapWidth = Math.max(16, width - 2);
-  const rawLines: string[] = [];
-  if (run.summary) rawLines.push(safeText(run.summary));
-  for (const step of run.steps) {
-    if (step.kind === 'tool') {
-      const target = step.target ? ` ${step.target}` : '';
-      rawLines.push(safeText(`⏺ ${step.toolName ?? 'tool'}${target} [${step.status ?? 'ok'}]`));
-      if (step.output) {
-        for (const out of safeText(step.output).split('\n').slice(0, 2)) {
-          if (out.trim()) rawLines.push(`  ⎿ ${out}`);
-        }
-      }
-    } else if (step.text) {
-      const clean = safeText(step.text);
-      if (clean && clean !== rawLines[0]) rawLines.push(clean);
+  lines.push({text: ''}, {text: 'Summary & output', bold: true});
+  if (run.summary?.trim()) {
+    for (const part of safeText(run.summary).split('\n')) {
+      lines.push({text: part});
     }
   }
-  const source = rawLines.length > 0 ? rawLines.join('\n') : 'No output recorded yet.';
-  return wrapText(source, wrapWidth).slice(0, Math.max(1, maxLines));
+  let emittedStep = false;
+  for (const step of run.steps) {
+    if (step.kind === 'tool') {
+      emittedStep = true;
+      const target = step.target ? ` ${step.target}` : '';
+      lines.push({text: `⏺ ${step.toolName ?? 'tool'}${target} [${step.status ?? 'ok'}]`, tone: 'accent'});
+      if (step.output) {
+        for (const out of safeText(step.output).split('\n').slice(0, 6)) {
+          if (out.trim()) lines.push({text: `  ⎿ ${out}`});
+        }
+      }
+    } else if (step.text?.trim()) {
+      const clean = safeText(step.text).trim();
+      if (clean !== run.summary?.trim()) {
+        emittedStep = true;
+        for (const part of clean.split('\n')) {
+          lines.push({text: part});
+        }
+      }
+    }
+  }
+  if (!run.summary?.trim() && !emittedStep) {
+    lines.push({text: 'No output recorded yet.'});
+  }
+  return lines;
 }
 
-function RunInspectorView(props: {
-  run: SubagentSummaryView;
-  width: number;
-  elapsed: string;
-  maxPreviewLines: number;
-  showDivider?: boolean;
-  compact?: boolean;
-  diagnostics?: JSX.Element;
-  actions?: readonly InspectorActionItem[];
-  detailFocused?: boolean;
-  actionCursor?: number;
-  onInvoke?: (index: number) => void;
-}) {
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const resolvedDiagnostics = resolveChildren(() => props.diagnostics);
-  const metaRows = createMemo(() => buildRunMetaRows(props.run, props.elapsed, {compact: props.compact}));
-  const previewLines = createMemo(() => formatRunPreviewLines(props.run, props.width, props.maxPreviewLines));
-  const sectionMargin = () => (props.compact ? 0 : 1);
+function buildAgentTypeDetailLines(
+  type: AgentTypeView,
+  errors: readonly {code: string; path?: string}[],
+  warnings: readonly {code: string; path?: string}[],
+): OpenDialogErrorLine[] {
+  const lines: OpenDialogErrorLine[] = [
+    {text: `Name: ${type.name}`, bold: true},
+    {text: `Source: ${sourceDisplayLabel(type.source)}`},
+  ];
+  if (type.model) {
+    lines.push({
+      text: `Model: ${type.reasoningEffort ? `${type.model} (${type.reasoningEffort})` : type.model}`,
+    });
+  }
+  lines.push({text: `Tools: ${type.tools ? type.tools.join(', ') || 'none' : 'all tools'}`});
+  if (isReadOnlyAgentType(type)) lines.push({text: 'Read-only: Yes', tone: 'path'});
+  if (type.path) lines.push({text: `Path: ${type.path}`});
+  if (type.pluginId) lines.push({text: `Plugin: ${type.pluginId}`});
 
-  return (
-    <Box flexDirection="column" width={props.width} minWidth={0} overflow="hidden">
-      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <Text bold color={ui.color('rule')} wrap="truncate-end">
-          {safeText(props.run.description)}
-        </Text>
-        <TextLine color={theme.color('foregroundMuted')}>
-          {`${safeText(props.run.agentType)} · ${safeText(props.run.id.slice(0, 8))} · ${props.run.toolCount} tool call${props.run.toolCount === 1 ? '' : 's'}`}
-        </TextLine>
-      </Box>
-      <Show when={resolvedDiagnostics()}>
-        <Box flexDirection="column" flexShrink={0} minWidth={0}>
-          {resolvedDiagnostics()}
-        </Box>
-      </Show>
-      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <StudioSection title="Run details" width={props.width} divider={props.showDivider} marginTop={sectionMargin()}>
-          <StudioMetaGrid width={props.width} rows={metaRows()} />
-        </StudioSection>
-      </Box>
-      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <StudioSection
-          title="Summary & output"
-          width={props.width}
-          divider={props.showDivider}
-          marginTop={sectionMargin()}
-        >
-          <For each={previewLines()}>{line => <TextLine>{line}</TextLine>}</For>
-        </StudioSection>
-      </Box>
-      <Show when={props.actions && props.actions.length > 0 && props.onInvoke}>
-        <Box flexDirection="column" flexShrink={0} minWidth={0}>
-          <InspectorActions
-            actions={props.actions!}
-            focused={Boolean(props.detailFocused)}
-            cursor={props.actionCursor ?? 0}
-            onInvoke={idx => props.onInvoke?.(idx)}
-          />
-        </Box>
-      </Show>
-    </Box>
-  );
-}
+  lines.push({text: ''}, {text: 'Description', bold: true});
+  lines.push({text: type.description || 'No description provided.'});
 
-function AgentTypeInspectorView(props: {
-  type: AgentTypeView;
-  width: number;
-  showPrefix?: boolean;
-  diagnostics?: JSX.Element;
-  actions?: readonly InspectorActionItem[];
-  detailFocused?: boolean;
-  actionCursor?: number;
-  onInvoke?: (index: number) => void;
-}) {
-  const ui = useUiTheme();
-  const resolvedDiagnostics = resolveChildren(() => props.diagnostics);
-  const metaRows = createMemo(() => buildAgentTypeMetaRows(props.type));
-  const descLines = createMemo(() =>
-    wrapText(safeText(props.type.description || 'No description provided.'), Math.max(16, props.width - 2)),
-  );
-
-  return (
-    <Box flexDirection="column" width={props.width} minWidth={0} overflow="hidden">
-      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <Text bold color={ui.color('rule')} wrap="truncate-end">
-          {props.showPrefix === false ? safeText(props.type.name) : `Agent type · ${safeText(props.type.name)}`}
-        </Text>
-      </Box>
-      <Show when={resolvedDiagnostics()}>
-        <Box flexDirection="column" flexShrink={0} minWidth={0}>
-          {resolvedDiagnostics()}
-        </Box>
-      </Show>
-      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <StudioSection title="Profile" width={props.width} divider marginTop={1}>
-          <StudioMetaGrid width={props.width} rows={metaRows()} />
-        </StudioSection>
-      </Box>
-      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <StudioSection title="Description" width={props.width} divider marginTop={1}>
-          <For each={descLines()}>{line => <TextLine>{line}</TextLine>}</For>
-        </StudioSection>
-      </Box>
-      <Show when={props.actions && props.actions.length > 0 && props.onInvoke}>
-        <Box flexDirection="column" flexShrink={0} minWidth={0}>
-          <InspectorActions
-            actions={props.actions!}
-            focused={Boolean(props.detailFocused)}
-            cursor={props.actionCursor ?? 0}
-            onInvoke={idx => props.onInvoke?.(idx)}
-          />
-        </Box>
-      </Show>
-    </Box>
-  );
+  if (errors.length > 0 || warnings.length > 0) {
+    lines.push({text: ''}, {text: 'Diagnostics', bold: true});
+    for (const err of errors) {
+      lines.push({text: `⚠ ${err.code}${err.path ? ` · ${err.path}` : ''}`, tone: 'error'});
+    }
+    for (const warn of warnings) {
+      lines.push({text: `⚠ ${warn.code}${warn.path ? ` · ${warn.path}` : ''}`, tone: 'warning'});
+    }
+  }
+  return lines;
 }
 
 function subagentToVisibleTask(child: SubagentSummaryView): VisibleTask {
@@ -327,39 +207,35 @@ function subagentToVisibleTask(child: SubagentSummaryView): VisibleTask {
 export function AgentsDialog(props: AgentsDialogProps) {
   const client = useClient();
   const overlay = useOverlay();
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const terminal = useTerminalSize();
-  const availableRows = useDialogRows();
-  const fullScreen = useDialogFullScreen();
-  const fillViewport = () => Boolean(!props.embedded && fullScreen() && availableRows());
-  const effectiveRows = () => availableRows() ?? terminal().rows ?? 24;
+  const {revision, refresh} = useDialogRefresh();
+  const task = useDialogTask();
+  const size = useDialogSize(props);
+
+  const [tab, setTab] = createSignal<AgentStudioTab>('all');
+  const [selectedRunId, setSelectedRunId] = createSignal<string | null>(null);
+  const [cachedChild, setCachedChild] = createSignal<SubagentSummaryView | undefined>(undefined);
+  const [inspectedTypeName, setInspectedTypeName] = createSignal<string | null>(null);
+  const [inspectingRunSummary, setInspectingRunSummary] = createSignal(false);
+  const [transcript, setTranscript] = createSignal(false);
+  const [now, setNow] = createSignal(Date.now());
+
   const closeDialog = () => {
     if (props.onClose) props.onClose();
     else overlay.close();
   };
-  const {revision, refresh} = useDialogRefresh();
-  const task = useDialogTask();
-  const size = useDialogSize(props);
-  const [tab, setTab] = createSignal<AgentStudioTab>('all');
-  const [rootCursor, setRootCursor] = createSignal(0);
-  const [rootQuery, setRootQuery] = createSignal('');
-  const [selected, setSelected] = createSignal<string | null>(null);
-  const [highlightedId, setHighlightedId] = createSignal<string | null>(null);
-  const [cachedChild, setCachedChild] = createSignal<SubagentSummaryView | undefined>(undefined);
-  const [inspectedType, setInspectedType] = createSignal<AgentTypeView | null>(null);
-  const [transcript, setTranscript] = createSignal(false);
-  const [now, setNow] = createSignal(Date.now());
 
   const report = createMemo(() => {
     revision();
     return client.agentTypes();
   });
+
   const children = createMemo(() => {
     revision();
     return client.subagents();
   });
+
   const hasRunning = createMemo(() => children().some(c => c.status === 'running'));
+
   createEffect(() => {
     if (!hasRunning()) return;
     setNow(Date.now());
@@ -369,7 +245,7 @@ export function AgentsDialog(props: AgentsDialogProps) {
   });
 
   const child = createMemo(() => {
-    const id = selected();
+    const id = selectedRunId();
     if (!id) return undefined;
     const listed = children().find(c => c.id === id);
     const live = listed ? (client.inspectSubagent(listed.id) ?? listed) : undefined;
@@ -379,7 +255,7 @@ export function AgentsDialog(props: AgentsDialogProps) {
   });
 
   createEffect(() => {
-    const id = selected();
+    const id = selectedRunId();
     if (!id) {
       setCachedChild(undefined);
       return;
@@ -389,6 +265,11 @@ export function AgentsDialog(props: AgentsDialogProps) {
     if (live) setCachedChild(live);
   });
 
+  const inspectedType = createMemo(() => {
+    const name = inspectedTypeName();
+    return name ? report().types.find(t => t.name === name) : undefined;
+  });
+
   const visibleTask = createMemo(() => {
     const c = child();
     if (!c) return undefined;
@@ -396,7 +277,7 @@ export function AgentsDialog(props: AgentsDialogProps) {
   });
 
   const siblingIndex = createMemo(() => {
-    const id = selected();
+    const id = selectedRunId();
     if (!id) return -1;
     return children().findIndex(c => c.id === id);
   });
@@ -408,7 +289,7 @@ export function AgentsDialog(props: AgentsDialogProps) {
     const next = list[(currentIdx + delta + list.length) % list.length];
     if (next) {
       task.setMessage('');
-      setSelected(next.id);
+      setSelectedRunId(next.id);
     }
   };
 
@@ -426,119 +307,17 @@ export function AgentsDialog(props: AgentsDialogProps) {
     {isActive: () => Boolean(child() && !transcript() && !inspectedType() && children().length > 1)},
   );
 
-  const rootInnerWidth = () => Math.max(20, size.width - 4);
-  const rootSplit = () =>
-    !selected() && !inspectedType() && !transcript() && canSplitMasterDetail(rootInnerWidth(), effectiveRows(), 84, 18);
-
-  const agentTabs = createMemo<readonly StudioTabItem<AgentStudioTab>[]>(() => {
-    const runs = children();
-    const types = report().types;
-    const running = hasRunning();
-    return [
-      {
-        id: 'all',
-        label: 'All',
-        count: runs.length + types.length,
-        attention: running,
-      },
-      {
-        id: 'runs',
-        label: 'Runs',
-        count: runs.length,
-        attention: running,
-      },
-      {
-        id: 'types',
-        label: 'Agent Types',
-        compactLabel: 'Types',
-        count: types.length,
-      },
-    ];
+  createEffect(() => {
+    props.onSubflowChange?.(Boolean(selectedRunId() || inspectedType() || transcript() || inspectingRunSummary()));
+    props.onFullscreenChange?.(Boolean(child() && transcript() && visibleTask()));
   });
 
-  const statusCounts = createMemo(() => {
-    let running = 0;
-    let completed = 0;
-    let failed = 0;
-    let stopped = 0;
-    for (const c of children()) {
-      if (c.status === 'running') running++;
-      else if (c.status === 'completed') completed++;
-      else if (c.status === 'failed') failed++;
-      else stopped++;
-    }
-    return {running, completed, failed, stopped};
-  });
-
-  const overviewTotal = createMemo(() => {
-    const runCount = children().length;
-    const typeCount = report().types.length;
-    return `${runCount} ${runCount === 1 ? 'run' : 'runs'} · ${typeCount} ${typeCount === 1 ? 'type' : 'types'}`;
-  });
-
-  const overviewSegments = createMemo<readonly StudioOverviewSegment[]>(() => {
-    const counts = statusCounts();
-    const segments: StudioOverviewSegment[] = [];
-    if (counts.running > 0) segments.push({label: `${counts.running} running`, tone: 'warning'});
-    if (counts.completed > 0) segments.push({label: `${counts.completed} completed`, tone: 'success'});
-    if (counts.failed > 0) segments.push({label: `${counts.failed} failed`, tone: 'error'});
-    if (counts.stopped > 0) segments.push({label: `${counts.stopped} stopped`, tone: 'foregroundMuted'});
-    return segments;
-  });
-
-  const rootItems = createMemo(() => {
-    const isSplit = rootSplit();
-    const activeTab = tab();
-    const runItems =
-      activeTab === 'types'
-        ? []
-        : children().map(c => {
-            const elapsed = formatElapsed(c.createdAt, c.finishedAt, c.status === 'running' ? now() : undefined);
-            const tone = agentStatusTone(c.status);
-            return {
-              id: c.id,
-              label: isSplit
-                ? `${agentStatusGlyph(c.status)} ${c.status} · ${c.description}${elapsed ? ` (${elapsed})` : ''}`
-                : `${agentStatusGlyph(c.status)} ${c.status} · ${c.description}`,
-              labelTone: tone,
-              dim: tone === 'dim',
-              description: isSplit
-                ? undefined
-                : `${c.agentType} · ${c.id.slice(0, 8)}${elapsed ? ` · ${elapsed}` : ''}`,
-              keywords: `${c.agentType} ${c.id} ${c.summary ?? ''}`,
-              group: activeTab === 'all' ? 'Child runs' : undefined,
-            };
-          });
-    const typeItems =
-      activeTab === 'runs'
-        ? []
-        : report().types.map(t => ({
-            id: `type:${t.name}`,
-            label: isSplit ? `${t.name} · ${t.source === 'builtin' ? 'Built-in' : t.source}` : t.name,
-            description: isSplit ? undefined : `${t.source === 'builtin' ? 'Built-in' : t.source} · ${t.description}`,
-            keywords: `${typeRow(t)} ${t.description}`,
-            group: activeTab === 'all' ? 'Types' : undefined,
-          }));
-    return [...runItems, ...typeItems];
-  });
-
-  const highlightedRun = createMemo(() => {
-    if (tab() === 'types') return undefined;
-    const list = children();
-    const id = highlightedId();
-    if (id?.startsWith('type:')) return undefined;
-    const found = id ? list.find(c => c.id === id) : list[0];
-    return found ? (client.inspectSubagent(found.id) ?? found) : undefined;
-  });
-
-  const highlightedType = createMemo(() => {
-    if (tab() === 'runs') return undefined;
-    const types = report().types;
-    const id = highlightedId();
-    if (id?.startsWith('type:')) return types.find(t => `type:${t.name}` === id);
-    if (tab() === 'types' || !children().length) return types[0];
-    return undefined;
-  });
+  const returnToRoot = () => {
+    setSelectedRunId(null);
+    setInspectedTypeName(null);
+    setInspectingRunSummary(false);
+    setTranscript(false);
+  };
 
   const stopRun = (run: SubagentSummaryView) => {
     if (run.status !== 'running') return;
@@ -548,471 +327,272 @@ export function AgentsDialog(props: AgentsDialogProps) {
     });
   };
 
-  const resolveHighlightedRun = (item?: {id: string}) => {
-    if (tab() === 'types') return undefined;
-    const id = item?.id ?? highlightedId();
-    if (id?.startsWith('type:')) return undefined;
-    const found = id ? children().find(c => c.id === id) : children()[0];
-    return found ? (client.inspectSubagent(found.id) ?? found) : undefined;
-  };
-
-  const rootInspectorActions = createMemo<InspectorActionItem[]>(() => {
-    const run = highlightedRun();
-    if (run) {
-      const items: InspectorActionItem[] = [
-        {
-          id: 'transcript',
-          label: 'View transcript',
-          tone: 'accent',
-          hint: 't',
-          onTrigger: () => {
-            setSelected(run.id);
-            setTranscript(true);
-          },
-        },
-        {
-          id: 'details',
-          label: 'Manage run actions',
-          hint: 'Enter',
-          onTrigger: () => setSelected(run.id),
-        },
-      ];
-      if (run.status === 'running') {
-        items.push({
-          id: 'stop',
-          label: 'Stop running agent',
-          tone: 'error',
-          hint: 'x',
-          onTrigger: () => stopRun(run),
-        });
-      }
-      items.push({id: 'refresh', label: 'Refresh list', hint: 'r', onTrigger: refresh});
-      return items;
-    }
-    const type = highlightedType();
-    if (type) {
-      return [
-        {
-          id: 'inspect',
-          label: 'Inspect full profile',
-          tone: 'accent',
-          hint: 'Enter',
-          onTrigger: () => setInspectedType(type),
-        },
-        {id: 'refresh', label: 'Refresh list', hint: 'r', onTrigger: refresh},
-      ];
-    }
-    return [{id: 'refresh', label: 'Refresh list', hint: 'r', onTrigger: refresh}];
-  });
-
-  const focus = useMasterDetailFocus({
-    enabled: rootSplit,
-    actions: rootInspectorActions,
-  });
-
-  const switchTab = (next: AgentStudioTab) => {
-    if (next === tab()) return;
-    focus.focusMaster();
-    setTab(next);
-    setRootCursor(0);
-    setHighlightedId(null);
-  };
-
-  const rotateTab = (delta: 1 | -1) => {
-    const idx = AGENT_STUDIO_TABS.indexOf(tab());
-    switchTab(AGENT_STUDIO_TABS[(idx + delta + AGENT_STUDIO_TABS.length) % AGENT_STUDIO_TABS.length]!);
-  };
-
-  createKeybindings(
-    {
-      Tabs: {
-        'tabs:next': stroke => {
-          if (stroke.key === 'right') return false;
-          rotateTab(1);
-        },
-        'tabs:previous': stroke => {
-          if (stroke.key === 'left') return false;
-          rotateTab(-1);
-        },
-      },
-    },
-    {
-      isActive: () =>
-        !props.embedded && !selected() && !inspectedType() && !transcript() && !focus.detailFocused() && !rootQuery(),
-    },
-  );
-
-  const returnToRoot = () => {
-    setSelected(null);
-    setInspectedType(null);
-    setTranscript(false);
-    setRootCursor(0);
-    setHighlightedId(null);
-  };
-
-  const rootFooterItems = createMemo<FooterActionItem[]>(() => {
-    const compactFooter = size.width < 52;
-    if (focus.detailFocused()) {
-      return [
-        {id: 'move', keys: '↑/↓', label: 'action'},
-        {id: 'apply', keys: 'Enter', label: 'apply', onTrigger: () => focus.invokeAction(focus.actionCursor())},
-        {
-          id: 'back',
-          keys: '←/Esc',
-          label: compactFooter ? 'back' : 'back to list',
-          onTrigger: () => focus.focusMaster(),
-        },
-      ];
-    }
-    const split = rootSplit();
-    const run = highlightedRun();
-    if (run) {
-      const items: FooterActionItem[] = [
-        {id: 'details', keys: 'Enter', label: compactFooter ? 'open' : 'details', onTrigger: () => setSelected(run.id)},
-        {
-          id: 'transcript',
-          keys: 't',
-          label: compactFooter ? 'log' : 'transcript',
-          onTrigger: () => {
-            setSelected(run.id);
-            setTranscript(true);
-          },
-        },
-      ];
-      if (run.status === 'running') {
-        items.push({id: 'stop', keys: 'x', label: 'stop', tone: 'error', onTrigger: () => stopRun(run)});
-      }
-      if (split) {
-        items.push({id: 'actions', keys: '→', label: 'actions', onTrigger: () => focus.focusDetail(0)});
-      }
-      if (!compactFooter) {
-        items.push({id: 'refresh', keys: 'r', label: 'refresh', onTrigger: refresh});
-      }
-      items.push({id: 'close', keys: 'Esc', label: 'close', onTrigger: closeDialog});
-      return items;
-    }
-    const type = highlightedType();
-    if (type) {
-      const items: FooterActionItem[] = [
-        {
-          id: 'details',
-          keys: 'Enter',
-          label: compactFooter ? 'open' : 'details',
-          onTrigger: () => setInspectedType(type),
-        },
-      ];
-      if (split) {
-        items.push({id: 'actions', keys: '→', label: 'actions', onTrigger: () => focus.focusDetail(0)});
-      }
-      items.push(
-        {id: 'refresh', keys: 'r', label: 'refresh', onTrigger: refresh},
-        {id: 'close', keys: 'Esc', label: 'close', onTrigger: closeDialog},
-      );
-      return items;
-    }
+  const agentTabs = createMemo<readonly OpenDialogTabItem<AgentStudioTab>[]>(() => {
+    const runs = children();
+    const types = report().types;
     return [
-      {id: 'refresh', keys: 'r', label: 'refresh', onTrigger: refresh},
-      {id: 'close', keys: 'Esc', label: 'close', onTrigger: closeDialog},
+      {id: 'all', label: 'All', count: runs.length + types.length},
+      {id: 'runs', label: 'Runs', count: runs.length},
+      {id: 'types', label: 'Agent Types', compactLabel: 'Types', count: types.length},
     ];
   });
 
-  const listVisibleRows = createMemo(() => {
-    if (props.visibleRows !== undefined) return size.visibleRows;
-    if (fullScreen() && availableRows()) {
-      const rows = availableRows()!;
-      const headerOverhead =
-        2 +
-        (rootInnerWidth() >= 56 ? 2 : 1) +
-        1 +
-        (!children().length && tab() !== 'types' ? 2 : 0) +
-        (rootSplit() ? report().warnings.length : report().errors.length + report().warnings.length);
-      const footerOverhead = rows >= 18 ? 2 : 1;
-      if (rows < 18) {
-        return Math.max(1, Math.min(size.visibleRows, rows - headerOverhead - footerOverhead - 1));
-      }
-      const pickerOverhead = (tab() === 'all' ? 2 : 0) + (rootItems().length > 8 ? 3 : 0) + 1;
-      return Math.max(6, rows - headerOverhead - footerOverhead - pickerOverhead);
+  const overviewLine = createMemo(() => {
+    const runs = children();
+    const types = report().types;
+    let running = 0;
+    let completed = 0;
+    let failed = 0;
+    let stopped = 0;
+    for (const c of runs) {
+      if (c.status === 'running') running++;
+      else if (c.status === 'completed') completed++;
+      else if (c.status === 'failed') failed++;
+      else stopped++;
     }
-    return size.visibleRows;
+    const parts = [
+      `${runs.length} ${runs.length === 1 ? 'run' : 'runs'}`,
+      `${types.length} ${types.length === 1 ? 'type' : 'types'}`,
+    ];
+    if (running > 0) parts.push(`${running} running`);
+    if (completed > 0) parts.push(`${completed} completed`);
+    if (failed > 0) parts.push(`${failed} failed`);
+    if (stopped > 0) parts.push(`${stopped} stopped`);
+    return parts.join(' · ');
   });
 
-  createEffect(() => {
-    props.onSubflowChange?.(Boolean(selected() || inspectedType() || transcript() || focus.detailFocused()));
-    props.onFullscreenChange?.(Boolean(child() && transcript() && visibleTask()));
+  const rootOptions = createMemo<OpenDialogSelectOption<RootOptionValue>[]>(() => {
+    const activeTab = tab();
+    const runs: OpenDialogSelectOption<RootOptionValue>[] =
+      activeTab === 'types'
+        ? []
+        : children().map(c => {
+            const elapsed = formatElapsed(c.createdAt, c.finishedAt, c.status === 'running' ? now() : undefined);
+            const tone = agentStatusTone(c.status);
+            return {
+              id: c.id,
+              value: {kind: 'run', run: c},
+              current: c.status === 'running',
+              title: c.description,
+              description: `${c.agentType} · ${c.id.slice(0, 8)}${c.selection?.modelId ? ` · ${c.selection.modelId}` : ''}`,
+              category: activeTab === 'all' ? 'Child runs' : undefined,
+              footer: `${agentStatusGlyph(c.status)} ${c.status}${elapsed ? ` · ${elapsed}` : ''}`,
+              footerTone: tone,
+              searchText: `${c.agentType} ${c.id} ${c.status} ${c.summary ?? ''}`,
+            };
+          });
+
+    const types: OpenDialogSelectOption<RootOptionValue>[] =
+      activeTab === 'runs'
+        ? []
+        : report().types.map(t => {
+            const src = sourceDisplayLabel(t.source);
+            return {
+              id: `type:${t.name}`,
+              value: {kind: 'type', type: t},
+              title: t.name,
+              description: t.description,
+              category: activeTab === 'all' ? 'Agent types' : undefined,
+              footer: t.model ? `${src} · ${t.model}` : src,
+              footerTone: isReadOnlyAgentType(t) ? 'path' : undefined,
+              searchText: `${typeRow(t)} ${t.source} ${t.model ?? ''} ${t.path ?? ''} ${t.pluginId ?? ''}`,
+            };
+          });
+
+    return [...runs, ...types];
   });
 
-  const onRootSelect = (item: {id: string}) => {
-    if (item.id.startsWith('type:')) {
-      const type = report().types.find(t => `type:${t.name}` === item.id);
-      if (type) setInspectedType(type);
-      else task.setMessage('Agent type no longer available.');
-    } else setSelected(item.id);
-  };
+  const rootKeybinds = createMemo<readonly OpenDialogSelectKeybind<RootOptionValue>[]>(() => [
+    {
+      id: 'transcript',
+      chord: 'ctrl+t',
+      title: 'transcript',
+      keybindLabel: 'ctrl+t',
+      placement: 'primary',
+      hidden: active => active?.value.kind !== 'run',
+      onTrigger: active => {
+        if (active?.value.kind === 'run') {
+          setSelectedRunId(active.value.run.id);
+          setInspectingRunSummary(false);
+          setTranscript(true);
+        }
+      },
+    },
+    {
+      id: 'stop',
+      chord: 'ctrl+x',
+      title: 'stop',
+      keybindLabel: 'ctrl+x',
+      tone: 'error',
+      placement: 'primary',
+      hidden: active => active?.value.kind !== 'run' || active.value.run.status !== 'running',
+      onTrigger: active => {
+        if (active?.value.kind === 'run' && active.value.run.status === 'running') {
+          stopRun(active.value.run);
+        }
+      },
+    },
+    {
+      id: 'refresh',
+      chord: 'ctrl+r',
+      title: 'refresh',
+      keybindLabel: 'ctrl+r',
+      placement: 'secondary',
+      onTrigger: refresh,
+    },
+  ]);
 
-  const renderInspectorDiagnostics = (detailWidth: number, run?: SubagentSummaryView) => {
-    const cardWidth = Math.max(16, detailWidth - 2);
+  const [highlightedRoot, setHighlightedRoot] = createSignal<OpenDialogSelectOption<RootOptionValue> | undefined>();
+
+  const rootNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
+    revision();
+    if (task.message()) {
+      return {text: task.message(), tone: 'info'};
+    }
+    const active = highlightedRoot()?.value;
+    if (active?.kind === 'run' && active.run.status === 'failed') {
+      const code = active.run.errorCode ? ` (${safeText(active.run.errorCode)})` : '';
+      return {
+        text: `⚠ Agent failed${code} — press ctrl+t to inspect transcript`,
+        tone: 'error',
+      };
+    }
+    if (!client.toolsEnabled()) {
+      return {
+        text: '⚠ Tools disabled for current model — subagents cannot run or accept messages',
+        tone: 'warning',
+      };
+    }
     const errors = report().errors;
-    return (
-      <>
-        <Show when={run?.status === 'failed'}>
-          <Box marginTop={1} flexShrink={0} minWidth={0}>
-            <StudioProblemCard
-              title={run!.errorCode ? `Agent failed (${safeText(run!.errorCode)})` : 'Agent run failed'}
-              explanation={safeText(run!.summary || 'Open the transcript to inspect the failure details.')}
-              quickFixKey="t"
-              quickFixLabel="View transcript"
-              onQuickFix={() => {
-                setSelected(run!.id);
-                setTranscript(true);
-              }}
-              tone="error"
-              width={cardWidth}
-            />
-          </Box>
-        </Show>
-        <Show when={!client.toolsEnabled()}>
-          <Box marginTop={1} flexShrink={0} minWidth={0}>
-            <StudioProblemCard
-              title="Tools disabled for current model"
-              explanation="Subagents cannot run or accept new messages until you switch to a tool-capable model."
-              tone="warning"
-              width={cardWidth}
-            />
-          </Box>
-        </Show>
-        <Show when={errors.length > 0}>
-          <Box marginTop={1} flexShrink={0} minWidth={0}>
-            <StudioProblemCard
-              title={`${errors.length} agent definition ${errors.length === 1 ? 'error' : 'errors'}`}
-              explanation={errors.map(err => err.code).join(', ')}
-              quickFixKey="r"
-              quickFixLabel="Refresh list"
-              onQuickFix={refresh}
-              tone="error"
-              width={cardWidth}
-            />
-          </Box>
-        </Show>
-      </>
-    );
+    if (errors.length > 0) {
+      return {
+        text: `⚠ ${errors.length} agent definition ${errors.length === 1 ? 'error' : 'errors'}: ${errors.map(e => e.code).join(', ')}`,
+        tone: 'error',
+      };
+    }
+    const warnings = report().warnings;
+    if (warnings.length > 0) {
+      return {
+        text: `⚠ ${warnings.map(w => w.code).join(', ')}`,
+        tone: 'warning',
+      };
+    }
+    return undefined;
+  });
+
+  const rootDetailLines = (active: OpenDialogSelectOption<RootOptionValue> | undefined): readonly string[] => {
+    const val = active?.value;
+    if (!val) {
+      return tab() === 'types'
+        ? [overviewLine()]
+        : ['No child agents in this session. Ask Cosmew to delegate a task.', overviewLine()];
+    }
+    if (val.kind === 'run') {
+      const live = client.inspectSubagent(val.run.id) ?? val.run;
+      const ext = live as ExtendedSubagentView;
+      const tokens = tokenTotal(live.usage);
+      const worktree = formatWorktreeValue(ext.worktree);
+      const meta = [
+        `${live.agentType} · ${live.id.slice(0, 8)}`,
+        `${live.toolCount} tool ${live.toolCount === 1 ? 'call' : 'calls'} (${live.background ? 'bg' : 'fg'})`,
+        tokens > 0 ? `${tokens} tokens` : '',
+        ext.isolation ? `isolation:${ext.isolation}` : '',
+        worktree ? `worktree:${worktree}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return [meta, latestRunPreview(live), overviewLine()];
+    }
+    const t = val.type;
+    const src = sourceDisplayLabel(t.source);
+    const meta = [
+      `Source: ${src}`,
+      t.model ? `Model: ${t.reasoningEffort ? `${t.model} (${t.reasoningEffort})` : t.model}` : '',
+      isReadOnlyAgentType(t) ? 'Read-only' : '',
+      t.path ? t.path : '',
+      t.pluginId ? `plugin:${t.pluginId}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const tools = `Tools: ${t.tools ? t.tools.join(', ') || 'none' : 'all tools'}`;
+    const third =
+      children().length === 0 && tab() !== 'types'
+        ? 'No child agents in this session. Ask Cosmew to delegate a task.'
+        : t.description || overviewLine();
+    return [meta, tools, third];
   };
-
-  const rootRunInspectorLayout = (run: SubagentSummaryView, elapsed: string) => {
-    const basePreview = effectiveRows() >= 30 ? 12 : 5;
-    const chromeRows =
-      (rootInnerWidth() >= 56 ? 8 : 7) + (task.message() ? 1 : 0) + (fillViewport() && effectiveRows() >= 18 ? 1 : 0);
-    const interiorBudget = Math.max(8, effectiveRows() - chromeRows);
-    const diagnosticRows =
-      (run.status === 'failed' ? 4 : 0) + (!client.toolsEnabled() ? 4 : 0) + (report().errors.length > 0 ? 4 : 0);
-    const remaining = interiorBudget - 2 - diagnosticRows;
-    const compact = remaining < 16;
-    const showDivider = !compact && remaining >= 24;
-    const metaCount = buildRunMetaRows(run, elapsed, {compact}).filter(row => row.value.trim().length > 0).length;
-    const sectionChrome = (compact ? 0 : 1) + 1 + (showDivider ? 1 : 0);
-    const actionsRows = rootInspectorActions().length + 2;
-    const previewBudget = remaining - (sectionChrome + metaCount) - sectionChrome - actionsRows;
-    return {
-      compact,
-      showDivider,
-      maxPreviewLines: Math.max(1, Math.min(basePreview, previewBudget)),
-    };
-  };
-
-  const showRootFooter = () => rootSplit() || fillViewport();
-
-  const rootContent = () => (
-    <Box
-      flexDirection="column"
-      width="100%"
-      minWidth={0}
-      flexGrow={fillViewport() ? 1 : undefined}
-      minHeight={fillViewport() ? 0 : undefined}
-    >
-      <StudioTabs
-        tabs={agentTabs()}
-        selected={tab()}
-        onSelect={switchTab}
-        width={rootInnerWidth()}
-        embedded={props.embedded}
-      />
-      <StudioOverview total={overviewTotal()} segments={overviewSegments()} width={rootInnerWidth()} />
-      <Show when={!children().length && tab() !== 'types'}>
-        <TextLine>No child agents in this session.</TextLine>
-        <TextLine>Ask Cosmew to delegate a task.</TextLine>
-      </Show>
-      <For each={rootSplit() ? report().warnings : [...report().errors, ...report().warnings]}>
-        {d => <TextLine color={theme.color('warning')}>{d.code}</TextLine>}
-      </For>
-      <MasterDetailPane
-        width={rootInnerWidth()}
-        rows={effectiveRows()}
-        minSplitWidth={84}
-        masterRatio={0.48}
-        masterMin={44}
-        focus={focus}
-        actions={rootInspectorActions()}
-        master={(_masterWidth, isSplit) => (
-          <ListPicker
-            items={rootItems()}
-            cursor={rootCursor()}
-            onCursorChange={setRootCursor}
-            onQueryChange={setRootQuery}
-            isActive={!focus.detailFocused()}
-            onHighlight={item => setHighlightedId(item.id)}
-            onSelect={onRootSelect}
-            empty={tab() === 'runs' ? 'No child runs yet' : 'No matches'}
-            hint={
-              isSplit || fillViewport()
-                ? false
-                : (() => {
-                    const run = highlightedRun();
-                    if (!run) {
-                      return size.width < 64
-                        ? 'Enter details · r refresh · Esc close'
-                        : 'Enter details · r refresh · / filter · Esc close';
-                    }
-                    const stopPart = run.status === 'running' ? ' · x stop' : '';
-                    return size.width < 64
-                      ? run.status === 'running'
-                        ? 'Enter open · t log · x stop · Esc'
-                        : 'Enter details · t log · Esc close'
-                      : `Enter details · t transcript${stopPart} · r refresh · / filter · Esc close`;
-                  })()
-            }
-            visibleRows={listVisibleRows()}
-            onTextKey={(key, query, item) => {
-              if (query) return false;
-              if (key === '1') {
-                switchTab('all');
-                return true;
-              }
-              if (key === '2') {
-                switchTab('runs');
-                return true;
-              }
-              if (key === '3') {
-                switchTab('types');
-                return true;
-              }
-              if (key === 'r') {
-                refresh();
-                return true;
-              }
-              if (key === 't') {
-                const run = resolveHighlightedRun(item);
-                if (run) {
-                  setSelected(run.id);
-                  setTranscript(true);
-                  return true;
-                }
-              }
-              if (key === 'x') {
-                const run = resolveHighlightedRun(item);
-                if (run) {
-                  if (run.status === 'running') stopRun(run);
-                  return true;
-                }
-              }
-              return false;
-            }}
-          />
-        )}
-        detail={detailWidth => {
-          const run = highlightedRun();
-          if (run) {
-            const elapsed = formatElapsed(run.createdAt, run.finishedAt, run.status === 'running' ? now() : undefined);
-            const layout = rootRunInspectorLayout(run, elapsed);
-            return (
-              <RunInspectorView
-                run={run}
-                width={detailWidth}
-                elapsed={elapsed}
-                maxPreviewLines={layout.maxPreviewLines}
-                showDivider={layout.showDivider}
-                compact={layout.compact}
-                diagnostics={renderInspectorDiagnostics(detailWidth, run)}
-                actions={rootInspectorActions()}
-                detailFocused={focus.detailFocused()}
-                actionCursor={focus.actionCursor()}
-                onInvoke={idx => focus.invokeAction(idx)}
-              />
-            );
-          }
-          const type = highlightedType();
-          if (type) {
-            return (
-              <AgentTypeInspectorView
-                type={type}
-                width={detailWidth}
-                diagnostics={renderInspectorDiagnostics(detailWidth)}
-                actions={rootInspectorActions()}
-                detailFocused={focus.detailFocused()}
-                actionCursor={focus.actionCursor()}
-                onInvoke={idx => focus.invokeAction(idx)}
-              />
-            );
-          }
-          return (
-            <Box flexDirection="column" width={detailWidth} minWidth={0}>
-              <TextLine color={theme.color('foregroundMuted')}>
-                Subagents work in isolated context to inspect files, run tests, or search documentation.
-              </TextLine>
-              {renderInspectorDiagnostics(detailWidth)}
-            </Box>
-          );
-        }}
-      />
-      <Show when={props.embedded && rootSplit()}>
-        <ClickableFooterBar items={rootFooterItems()} wrap />
-      </Show>
-    </Box>
-  );
 
   return (
     <Switch
       fallback={
-        <Show when={!props.embedded} fallback={rootContent()}>
-          <Dialog
-            title="Agents"
-            width={size.width}
-            visibleRows={size.visibleRows}
-            message={task.message()}
-            onClose={closeDialog}
-            footer={showRootFooter() ? <ClickableFooterBar items={rootFooterItems()} wrap /> : undefined}
-          >
-            {rootContent()}
-          </Dialog>
-        </Show>
+        <OpenDialogSelect
+          title="Agents"
+          searchInTitle
+          placeholder="Search agents…"
+          options={rootOptions()}
+          tabs={props.embedded ? undefined : agentTabs()}
+          selectedTab={props.embedded ? undefined : tab()}
+          onSelectTab={props.embedded ? undefined : setTab}
+          subheader={
+            props.embedded ? (
+              <OpenDialogTabs
+                tabs={agentTabs()}
+                selected={tab()}
+                onSelect={setTab}
+                width={Math.max(16, size.width - openDialogInset(size.width) * 2)}
+                isActive={!selectedRunId() && !inspectedType() && !transcript()}
+              />
+            ) : undefined
+          }
+          emptyText={
+            tab() === 'types'
+              ? 'No agent types available.'
+              : 'No child agents in this session. Ask Cosmew to delegate a task.'
+          }
+          noMatchText="No matching agents"
+          notice={rootNotice()}
+          detailLines={rootDetailLines}
+          selectLabel={active => (active?.value.kind === 'run' ? 'open' : 'profile')}
+          keybinds={rootKeybinds()}
+          onHighlight={setHighlightedRoot}
+          onSelect={opt => {
+            if (opt.value.kind === 'run') {
+              setSelectedRunId(opt.value.run.id);
+              setInspectingRunSummary(false);
+            } else {
+              setInspectedTypeName(opt.value.type.name);
+            }
+          }}
+          onClose={closeDialog}
+          width={size.width}
+          embedded={props.embedded}
+        />
       }
     >
       <Match when={transcript() && (!child() || !visibleTask())}>
-        <Dialog
+        <OpenDialogErrorDetails
           title="Agent transcript"
-          width={size.width}
-          visibleRows={2}
-          onClose={closeDialog}
-          footer={
-            <ClickableFooterBar
-              items={[{id: 'back', keys: 'Enter/Esc', label: 'back', onTrigger: () => setTranscript(false)}]}
-              wrap
-            />
-          }
-        >
-          <TextLine color={theme.color('warning')}>
-            {!client.toolsEnabled()
+          summary={
+            !client.toolsEnabled()
               ? 'Transcript unavailable: tools are disabled for the current model.'
-              : 'Transcript unavailable: this child agent run is no longer available.'}
-          </TextLine>
-          <ListPicker
-            items={[{id: 'back', label: 'Back to agent details'}]}
-            visibleRows={2}
-            filterable={false}
-            onSelect={() => setTranscript(false)}
-            onCancel={() => setTranscript(false)}
-            hint={false}
-          />
-        </Dialog>
+              : 'Transcript unavailable: this child agent run is no longer available.'
+          }
+          summaryTone="warning"
+          lines={['Return to agent details or refresh the agents list.']}
+          actions={[
+            {
+              id: 'back',
+              title: 'back to agent details',
+              keybind: 'enter',
+              onTrigger: () => setTranscript(false),
+            },
+          ]}
+          width={size.width}
+          embedded={props.embedded}
+          onClose={() => setTranscript(false)}
+        />
       </Match>
+
       <Match when={child() && transcript() && visibleTask() ? {child: child()!, task: visibleTask()!} : undefined}>
         {data => (
           <Show when={data().child.id} keyed>
@@ -1021,9 +601,7 @@ export function AgentsDialog(props: AgentsDialogProps) {
                 task={data().task}
                 fallbackChild={data().child}
                 width={size.width}
-                onBack={() => {
-                  setTranscript(false);
-                }}
+                onBack={() => setTranscript(false)}
                 onSwitch={children().length > 1 ? switchSibling : undefined}
                 agentPosition={
                   children().length > 0 && siblingIndex() >= 0
@@ -1031,297 +609,196 @@ export function AgentsDialog(props: AgentsDialogProps) {
                     : undefined
                 }
                 message={task.message()}
-                onStop={() => {
-                  if (data().child.status !== 'running') return;
-                  void task.run(async () => {
-                    task.setMessage(
-                      (await callClient(client, 'stopSubagent', data().child.id))
-                        ? 'Stopping agent…'
-                        : 'Agent is not running.',
-                    );
-                    refresh();
-                  });
-                }}
+                onStop={() => stopRun(data().child)}
               />
             )}
           </Show>
         )}
       </Match>
+
       <Match when={inspectedType()}>
-        {type => {
-          const innerWidth = () => Math.max(20, size.width - 4);
-          const typeDetailFooterItems = createMemo<FooterActionItem[]>(() => [
-            {id: 'back', keys: 'Enter/Esc', label: 'back to agents', onTrigger: returnToRoot},
-          ]);
-          const body = () => (
-            <Box
-              flexDirection="column"
-              width="100%"
-              minWidth={0}
-              flexGrow={fillViewport() ? 1 : undefined}
-              minHeight={fillViewport() ? 0 : undefined}
-            >
-              <BreadcrumbBar backLabel="Agents" current={type().name} compact={size.width < 64} onBack={returnToRoot} />
-              <MasterDetailPane
-                width={innerWidth()}
-                rows={effectiveRows()}
-                minSplitWidth={80}
-                masterRatio={0.42}
-                masterMin={32}
-                masterMax={44}
-                arrowFocus={false}
-                master={(_masterWidth, isSplit) => (
-                  <Box flexDirection="column" minWidth={0}>
-                    <TextLine color={theme.color('foregroundMuted')}>
-                      {`Source: ${type().source === 'builtin' ? 'Built-in' : type().source}`}
-                    </TextLine>
-                    <TextLine color={theme.color('foregroundMuted')}>
-                      {`Tools: ${type().tools ? type().tools!.join(', ') || 'none' : 'all tools'}`}
-                    </TextLine>
-                    <Show when={!isSplit && type().description}>
-                      <Box marginTop={1} flexDirection="column" minWidth={0}>
-                        <For each={wrapText(safeText(type().description), Math.max(16, innerWidth() - 2))}>
-                          {line => <TextLine>{line}</TextLine>}
-                        </For>
-                      </Box>
-                    </Show>
-                    <ListPicker
-                      items={[{id: 'back', label: 'Back to agents'}]}
-                      visibleRows={2}
-                      filterable={false}
-                      onSelect={returnToRoot}
-                      onCancel={returnToRoot}
-                      hint={props.embedded ? 'Enter or Esc back to agents' : false}
-                    />
-                  </Box>
-                )}
-                detail={detailWidth => <AgentTypeInspectorView type={type()} width={detailWidth} showPrefix={false} />}
-              />
-            </Box>
-          );
+        {type => (
+          <OpenDialogErrorDetails
+            title={`Agent type · ${type().name}`}
+            subtitle={`${sourceDisplayLabel(type().source)}${type().model ? ` · ${type().model}` : ''}`}
+            lines={buildAgentTypeDetailLines(type(), report().errors, report().warnings)}
+            actions={[
+              {
+                id: 'back',
+                title: 'back to agents',
+                keybind: 'enter',
+                onTrigger: returnToRoot,
+              },
+            ]}
+            width={size.width}
+            embedded={props.embedded}
+            onClose={returnToRoot}
+          />
+        )}
+      </Match>
+
+      <Match when={child() && inspectingRunSummary() ? child()! : undefined}>
+        {run => {
+          const elapsed = () =>
+            formatElapsed(run().createdAt, run().finishedAt, run().status === 'running' ? now() : undefined);
+          const actions = createMemo<OpenDialogErrorAction[]>(() => {
+            const list: OpenDialogErrorAction[] = [
+              {
+                id: 'transcript',
+                title: 'transcript',
+                keybind: 'ctrl+t',
+                chord: 'ctrl+t',
+                tone: 'accent',
+                onTrigger: () => {
+                  setInspectingRunSummary(false);
+                  setTranscript(true);
+                },
+              },
+            ];
+            if (run().status === 'running') {
+              list.push({
+                id: 'stop',
+                title: 'stop',
+                keybind: 'ctrl+x',
+                chord: 'ctrl+x',
+                tone: 'error',
+                onTrigger: () => stopRun(run()),
+              });
+            }
+            return list;
+          });
           return (
-            <Show
-              when={!props.embedded}
-              fallback={
-                <Box flexDirection="column" width="100%" minWidth={0}>
-                  <Text bold color={ui.color('rule')} wrap="truncate-end">
-                    {`Agent type · ${safeText(type().name)}`}
-                  </Text>
-                  {body()}
-                </Box>
-              }
-            >
-              <Dialog
-                title={`Agent type · ${type().name}`}
-                width={size.width}
-                visibleRows={size.visibleRows}
-                message={task.message()}
-                onClose={closeDialog}
-                footer={<ClickableFooterBar items={typeDetailFooterItems()} wrap />}
-              >
-                {body()}
-              </Dialog>
-            </Show>
+            <OpenDialogErrorDetails
+              title={`Run details · ${run().id}`}
+              subtitle={`${run().agentType} · ${run().description}`}
+              lines={buildRunDetailLines(run(), elapsed())}
+              actions={actions()}
+              width={size.width}
+              embedded={props.embedded}
+              onClose={() => setInspectingRunSummary(false)}
+            />
           );
         }}
       </Match>
+
       <Match when={child()}>
-        {c => {
-          const innerWidth = () => Math.max(20, size.width - 4);
-          const colorKey = () => {
-            const currentTone = agentStatusTone(c().status);
-            return currentTone === 'dim' ? ('foregroundMuted' as const) : currentTone;
-          };
-          const siblingPills = createMemo<ActionPill[]>(() => {
-            const list = children();
-            if (list.length < 2) return [];
-            const compactLabels = size.width < 52;
+        {run => {
+          const elapsed = () =>
+            formatElapsed(run().createdAt, run().finishedAt, run().status === 'running' ? now() : undefined);
+          const actionOptions = createMemo<OpenDialogSelectOption<RunActionValue>[]>(() => {
+            const c = run();
+            const tokens = tokenTotal(c.usage);
             return [
               {
-                id: 'prev',
-                label: compactLabels ? '◀' : '◀ Prev',
-                tone: 'accent',
-                onTrigger: () => switchSibling(-1),
+                id: 'transcript',
+                value: 'transcript',
+                title: 'View transcript',
+                description: latestRunPreview(c),
+                footer: `${c.steps.length} ${c.steps.length === 1 ? 'step' : 'steps'}`,
+                footerTone: 'accent',
               },
               {
-                id: 'pos',
-                label: `${Math.max(0, siblingIndex()) + 1}/${list.length}`,
-                disabled: true,
-                onTrigger: () => {},
+                id: 'summary',
+                value: 'summary',
+                title: 'Inspect run details & output',
+                description: `${c.toolCount} tool ${c.toolCount === 1 ? 'call' : 'calls'}${tokens > 0 ? ` · ${tokens} tokens` : ''}`,
               },
               {
-                id: 'next',
-                label: compactLabels ? '▶' : 'Next ▶',
-                tone: 'accent',
-                onTrigger: () => switchSibling(1),
+                id: 'stop',
+                value: 'stop',
+                title: 'Stop agent',
+                description: 'Send stop signal to this running subagent',
+                disabled: c.status !== 'running',
+                footer: c.status === 'running' ? 'running' : c.status,
+                footerTone: c.status === 'running' ? 'error' : 'dim',
+              },
+              {
+                id: 'back',
+                value: 'back',
+                title: 'Back to agents',
+                description: 'Return to agents list',
               },
             ];
           });
-          const childDetailFooterItems = createMemo<FooterActionItem[]>(() => {
-            const items: FooterActionItem[] = [];
+
+          const actionKeybinds = createMemo<readonly OpenDialogSelectKeybind<RunActionValue>[]>(() => {
+            const list: OpenDialogSelectKeybind<RunActionValue>[] = [];
             if (children().length > 1 && siblingIndex() >= 0) {
-              items.push({
-                id: 'sibling',
-                keys: '←/→',
-                label: `sibling (${siblingIndex() + 1}/${children().length})`,
+              list.push({
+                id: 'sibling-next',
+                chord: 'ctrl+]',
+                title: `sibling (${siblingIndex() + 1}/${children().length})`,
+                keybindLabel: '←/→',
+                placement: 'secondary',
                 onTrigger: () => switchSibling(1),
               });
             }
-            items.push({id: 'select', keys: 'Enter', label: 'select', onTrigger: () => setTranscript(true)});
-            if (c().status === 'running') {
-              items.push({id: 'stop', keys: '■', label: 'stop', tone: 'error', onTrigger: () => stopRun(c())});
+            if (run().status === 'running') {
+              list.push({
+                id: 'stop-now',
+                chord: 'ctrl+x',
+                title: 'stop',
+                keybindLabel: 'ctrl+x',
+                tone: 'error',
+                placement: 'secondary',
+                onTrigger: () => stopRun(run()),
+              });
             }
-            items.push({id: 'back', keys: 'Esc', label: 'back', onTrigger: returnToRoot});
-            return items;
+            return list;
           });
-          const body = () => (
-            <Box
-              flexDirection="column"
-              width="100%"
-              minWidth={0}
-              flexGrow={fillViewport() ? 1 : undefined}
-              minHeight={fillViewport() ? 0 : undefined}
-            >
-              <BreadcrumbBar
-                backLabel="Agents"
-                current={c().description}
-                compact={size.width < 64}
-                onBack={returnToRoot}
-                extra={
-                  <Show when={siblingPills().length > 0}>
-                    <PillBar compact wrap={false} items={siblingPills()} />
-                  </Show>
-                }
-              />
-              <MasterDetailPane
-                width={innerWidth()}
-                rows={effectiveRows()}
-                minSplitWidth={80}
-                masterRatio={0.46}
-                masterMin={34}
-                masterMax={48}
-                arrowFocus={false}
-                master={(_masterWidth, isSplit) => (
-                  <Box flexDirection="column" minWidth={0}>
-                    <Show when={!isSplit}>
-                      <Text wrap="wrap">
-                        <Text color={theme.color(colorKey())}>{`${agentStatusGlyph(c().status)} `}</Text>
-                        {childRow(c(), false, now())}
-                      </Text>
-                    </Show>
-                    <Show when={c().id} keyed>
-                      {_id => (
-                        <ListPicker
-                          items={[
-                            {id: 'transcript', label: 'View transcript'},
-                            {id: 'stop', label: 'Stop agent', disabled: c().status !== 'running'},
-                            {id: 'back', label: 'Back to agents'},
-                          ]}
-                          visibleRows={3}
-                          hint={
-                            props.embedded
-                              ? children().length > 1 && siblingIndex() >= 0
-                                ? `←/→ sibling (${siblingIndex() + 1}/${children().length}) · Enter select · Esc back`
-                                : 'Enter select · Esc back'
-                              : false
-                          }
-                          onCancel={returnToRoot}
-                          onSelect={item => {
-                            if (item.id === 'back') returnToRoot();
-                            else if (item.id === 'transcript') setTranscript(true);
-                            else stopRun(c());
-                          }}
-                        />
-                      )}
-                    </Show>
-                  </Box>
-                )}
-                detail={detailWidth => {
-                  const run = c();
-                  const elapsed = formatElapsed(
-                    run.createdAt,
-                    run.finishedAt,
-                    run.status === 'running' ? now() : undefined,
-                  );
-                  const tokens = tokenTotal(run.usage);
-                  const mode = run.background ? 'bg' : 'fg';
-                  const detailMetaRows = buildRunMetaRows(run, elapsed, {omitHeaderDuplicates: true});
-                  const visibleMetaCount = detailMetaRows.filter(row => row.value.trim().length > 0).length;
-                  const chromeRows = 6 + (task.message() ? 1 : 0) + (fillViewport() && effectiveRows() >= 18 ? 1 : 0);
-                  const detailBudget = Math.max(10, effectiveRows() - chromeRows);
-                  const showDivider = detailBudget >= 28;
-                  const headerRows = 2 + (tokens > 0 ? 1 : 0) + (run.errorCode ? 1 : 0);
-                  const sectionChrome = 2 + (showDivider ? 1 : 0);
-                  const basePreview = effectiveRows() >= 36 ? 14 : 12;
-                  const maxPreviewLines = Math.max(
-                    4,
-                    Math.min(
-                      basePreview,
-                      detailBudget - headerRows - (sectionChrome + visibleMetaCount) - sectionChrome,
-                    ),
-                  );
-                  return (
-                    <Box flexDirection="column" width={detailWidth} minWidth={0} overflow="hidden">
-                      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-                        <Text bold color={ui.color('rule')} wrap="truncate-end">
-                          {safeText(run.description)}
-                        </Text>
-                        <TextLine color={theme.color(colorKey())}>
-                          {`${agentStatusGlyph(run.status)} ${run.status} · ${mode}${elapsed ? ` · ${elapsed}` : ''}`}
-                        </TextLine>
-                        <Show when={tokens > 0}>
-                          <TextLine color={theme.color('foregroundMuted')}>
-                            {`Tokens: ${tokens}${run.usage ? ` (${run.usage.inputTokens} in / ${run.usage.outputTokens} out)` : ''}`}
-                          </TextLine>
-                        </Show>
-                        <Show when={run.errorCode}>
-                          {code => <TextLine color={theme.color('error')}>{`Error: ${safeText(code())}`}</TextLine>}
-                        </Show>
-                      </Box>
-                      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-                        <StudioSection title="Run details" width={detailWidth} divider={showDivider} marginTop={1}>
-                          <StudioMetaGrid width={detailWidth} rows={detailMetaRows} />
-                        </StudioSection>
-                      </Box>
-                      <Box flexDirection="column" flexShrink={0} minWidth={0}>
-                        <StudioSection title="Summary & output" width={detailWidth} divider={showDivider} marginTop={1}>
-                          <For each={formatRunPreviewLines(run, detailWidth, maxPreviewLines)}>
-                            {line => <TextLine>{line}</TextLine>}
-                          </For>
-                        </StudioSection>
-                      </Box>
-                    </Box>
-                  );
-                }}
-              />
-            </Box>
-          );
+
+          const actionNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
+            if (task.message()) return {text: task.message(), tone: 'info'};
+            if (run().errorCode) return {text: `Error: ${run().errorCode}`, tone: 'error'};
+            return undefined;
+          });
+
+          const actionDetailLines = (): readonly string[] => {
+            const c = run();
+            const ext = c as ExtendedSubagentView;
+            const tokens = tokenTotal(c.usage);
+            const worktree = formatWorktreeValue(ext.worktree);
+            const isolation = ext.isolation ?? (c.forkContext ? 'forked context' : '');
+            const line1 = `${agentStatusGlyph(c.status)} ${c.status} · ${c.background ? 'bg' : 'fg'}${elapsed() ? ` · ${elapsed()}` : ''} · ${c.agentType}${c.selection?.modelId ? ` · ${c.selection.modelId}` : ''}`;
+            const line2 = [
+              tokens > 0
+                ? `Tokens: ${tokens}${c.usage ? ` (${c.usage.inputTokens} in / ${c.usage.outputTokens} out)` : ''}`
+                : `Tool calls: ${c.toolCount}`,
+              isolation ? `Isolation: ${isolation}` : '',
+              worktree ? `Worktree: ${worktree}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return [line1, line2, latestRunPreview(c)];
+          };
+
+          const subtitle = () => {
+            const pos =
+              children().length > 1 && siblingIndex() >= 0 ? ` · ${siblingIndex() + 1}/${children().length}` : '';
+            return `${run().description}${pos}`;
+          };
+
           return (
-            <Show
-              when={!props.embedded}
-              fallback={
-                <Box flexDirection="column" width="100%" minWidth={0}>
-                  <Text bold color={ui.color('rule')} wrap="truncate-end">
-                    {`Agent · ${safeText(c().id)}`}
-                  </Text>
-                  {body()}
-                  <Show when={task.message()}>
-                    {msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}
-                  </Show>
-                </Box>
-              }
-            >
-              <Dialog
-                title={`Agent · ${c().id}`}
-                width={size.width}
-                visibleRows={size.visibleRows}
-                message={task.message()}
-                onClose={closeDialog}
-                footer={<ClickableFooterBar items={childDetailFooterItems()} wrap />}
-              >
-                {body()}
-              </Dialog>
-            </Show>
+            <OpenDialogSelect
+              title={`Agent · ${run().id}`}
+              subtitle={subtitle()}
+              filterable={false}
+              options={actionOptions()}
+              notice={actionNotice()}
+              detailLines={actionDetailLines}
+              selectLabel="select"
+              closeLabel="esc back"
+              keybinds={actionKeybinds()}
+              onSelect={opt => {
+                if (opt.value === 'back') returnToRoot();
+                else if (opt.value === 'transcript') setTranscript(true);
+                else if (opt.value === 'summary') setInspectingRunSummary(true);
+                else stopRun(run());
+              }}
+              onClose={returnToRoot}
+              width={size.width}
+              embedded={props.embedded}
+            />
           );
         }}
       </Match>

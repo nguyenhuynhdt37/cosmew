@@ -175,7 +175,7 @@ test('resizing an open side panel below 110 columns closes it and reports the re
     await view.resize(109);
     expect(view.frame()).not.toContain('source: Uncommitted');
     expect(view.frame()).toContain(DIFF_PANEL_RESIZE_MESSAGE);
-    expect(view.frame()).toContain('shift+tab permissions');
+    expect(view.frame()).toMatch(/shift\+tab (permissions|mode)/i);
     await view.resize(120);
     expect(view.frame()).not.toContain('source: Uncommitted');
   } finally {
@@ -199,15 +199,15 @@ for (const history of [false, true])
     const view = await renderSolid(() => <SolidShell />, {client, width: 120, rows: 36});
     try {
       expect(view.frame()).toContain('Cosmew');
-      expect(view.frame()).toContain('shift+tab permissions');
+      expect(view.frame()).toMatch(/shift\+tab (permissions|mode)/i);
       if (history) expect(view.frame()).toContain('HISTORY_RESPONSE');
       await view.press('\x0f');
-      expect(view.frame()).not.toContain('shift+tab permissions');
+      expect(view.frame()).not.toMatch(/shift\+tab (permissions|mode)/i);
       expect(view.frame()).toContain('ctrl+o');
       if (history) expect(view.frame()).toContain('HISTORY_RESPONSE');
       else expect(view.frame()).toContain('Cosmew');
       await view.press('\x0f');
-      expect(view.frame()).toContain('shift+tab permissions');
+      expect(view.frame()).toMatch(/shift\+tab (permissions|mode)/i);
       await view.press('draft');
       expect(view.frame()).toContain('❯ draft');
     } finally {

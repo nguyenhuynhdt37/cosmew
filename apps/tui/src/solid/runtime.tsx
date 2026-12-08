@@ -266,6 +266,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
           readDraft = read;
         }}
         onSuspend={suspendProcess}
+        initialUpdateCheck={options.initialUpdateCheck}
         checkForUpdate={options.checkForUpdate}
         runUpdate={options.runUpdate}
       />

@@ -314,7 +314,7 @@ export function permissionRuleDecision(
 
 const WRITE_RULE_TOOL_NAMES = new Set(['edit', 'multiedit', 'write', 'apply_patch', 'lsp_rename']);
 const READ_RULE_TOOL_NAMES = new Set(['read', 'glob', 'grep', 'lsp']);
-const BASH_RULE_TOOL_NAMES = new Set(['exec_command', 'write_stdin', 'verify_terminal']);
+const BASH_RULE_TOOL_NAMES = new Set(['exec_command', 'write_stdin']);
 const SUBAGENT_CONTROL_TOOL_NAMES = new Set(['agent_message', 'agent_wait', 'agent_close']);
 
 const normalizeDenyRule = (rule: string): string => {
@@ -667,6 +667,19 @@ export type SandboxSettingsPatch = Partial<
   Pick<PermissionSettingsSnapshot['sandbox'], 'enabled' | 'autoAllowBashIfSandboxed' | 'allowUnsandboxedCommands'>
 > & {excludeCommand?: string};
 
+export interface StoredSettingsHookEntry {
+  id: string;
+  scope: PermissionSettingsScope;
+  filePath: string;
+  trusted: boolean;
+  event: import('./hooks').HookEventName;
+  matcher?: string;
+  matcherIndex: number;
+  handlerIndex: number;
+  definition: import('./hooks').HookHandlerDefinition;
+  configured: import('./hooks').ConfiguredHook;
+}
+
 export interface PermissionSettingsPort {
   /** Explicit user action; writes user settings only. */
   updateSandbox?(patch: SandboxSettingsPatch): void;
@@ -678,6 +691,29 @@ export interface PermissionSettingsPort {
   addAllowedDomain(scope: PermissionSettingsScope, domain: string): void;
   /** Approve one exact file content: persisted (`always`) or for this session only. */
   trust(path: string, hash: string, persist: boolean): void;
+  /** Lists all settings-owned hooks (active, disabled, and untrusted) with stable locators for Hooks Studio. */
+  listHooks?(): StoredSettingsHookEntry[];
+  /** Adds a validated hook handler into the target scope's settings file (never auto-trusts untrusted repo files). */
+  addHook?(
+    scope: PermissionSettingsScope,
+    event: import('./hooks').HookEventName,
+    definition: import('./hooks').HookHandlerDefinition,
+    matcher?: string,
+  ): StoredSettingsHookEntry;
+  /** Updates an existing settings-owned hook entry identified by its stable locator id. */
+  updateHook?(
+    id: string,
+    event: import('./hooks').HookEventName,
+    definition: import('./hooks').HookHandlerDefinition,
+    matcher?: string,
+    targetScope?: PermissionSettingsScope,
+  ): StoredSettingsHookEntry;
+  /** Removes a settings-owned hook entry identified by its stable locator id. */
+  removeHook?(id: string): boolean;
+  /** Toggles `enabled` on a settings-owned hook entry identified by its stable locator id. */
+  setHookEnabled?(id: string, enabled: boolean): StoredSettingsHookEntry;
+  /** Returns canonical settings file paths per scope for Studio display. */
+  settingsPaths?(): Readonly<Record<PermissionSettingsScope, string>>;
 }
 
 /** Domains as `sandbox.network.allowedDomains` entries: `example.com` or `*.example.com`. */

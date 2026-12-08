@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createSignal, onCleanup} from 'solid-js';
-import {Text} from './primitives';
+import {createEffect, createSignal, onCleanup, Show} from 'solid-js';
+import {Box, Text} from './primitives';
 import {useTheme} from '../contexts/theme';
 import {
   COSMEW_MASCOT_COLOR,
@@ -10,7 +10,7 @@ import {
   renderCosmewMascot,
 } from '../../theme/cosmew-mascot';
 
-/** Shared brand mark; reduced motion freezes both the frame and its timer. */
+/** Shared brand mark mirroring the web SVG cat logo with a knocked-out `❯_` prompt; reduced motion freezes animation. */
 export function CosmewMascot(props: {width?: number; animate?: boolean; animationTime?: number}) {
   const theme = useTheme();
   const startedAt = Date.now();
@@ -31,5 +31,23 @@ export function CosmewMascot(props: {width?: number; animate?: boolean; animatio
   });
   const rows = () =>
     renderCosmewMascot({frame: frame(), width: cosmewMascotWidth(props.width ?? 80), reducedMotion: !moving()});
-  return <Text color={theme.color(COSMEW_MASCOT_COLOR)}>{rows().join('\n')}</Text>;
+  const accent = () => theme.color(COSMEW_MASCOT_COLOR);
+  const cutoutFg = () => theme.color('background');
+
+  return (
+    <Show when={theme.colors && rows().length === 4} fallback={<Text color={accent()}>{rows().join('\n')}</Text>}>
+      <Box flexDirection="column" flexShrink={0}>
+        <Text color={accent()}>{rows()[0]!}</Text>
+        <Text color={accent()}>{rows()[1]!}</Text>
+        <Text>
+          <Text color={accent()}>{rows()[2]!.slice(0, 2)}</Text>
+          <Text bold color={cutoutFg()} backgroundColor={accent()}>
+            {rows()[2]!.slice(2, 7)}
+          </Text>
+          <Text color={accent()}>{rows()[2]!.slice(7)}</Text>
+        </Text>
+        <Text color={accent()}>{rows()[3]!}</Text>
+      </Box>
+    </Show>
+  );
 }

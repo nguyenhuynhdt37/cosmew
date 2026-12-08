@@ -155,3 +155,68 @@ test.each(['on', 'off'])(
     expect(bodies.every(body => body.previous_response_id === undefined)).toBe(true);
   },
 );
+
+test.each(['on', 'off'])(
+  'custom chat gateways receive hashed x-session-id and x-session-affinity headers without body prompt_cache_key, mode %s',
+  async mode => {
+    process.env.COSMEW_OPT_PROVIDER_CACHE = mode;
+    const seen: Array<{headers: Headers; body: Record<string, unknown>}> = [];
+    const customGateway = (httpHeaders?: Record<string, string>) => {
+      const provider: Provider = {
+        id: 'localhost-20128',
+        name: 'Local 9Router Gateway',
+        protocol: 'chat',
+        baseURL: 'http://127.0.0.1:20128/v1',
+        auth: 'api-key',
+        catalog: 'openai',
+        metadataVersion: 1,
+        timeoutMs: 5000,
+        ...(httpHeaders ? {httpHeaders} : {}),
+      };
+      const vault = memoryVault();
+      vault.values.set('key', 'dummy-api-key');
+      const account: Account = {
+        id: crypto.randomUUID(),
+        providerId: provider.id,
+        alias: 'gateway',
+        status: 'valid',
+        credential: {kind: 'keyring', key: 'key'},
+        validatedAt: null,
+      };
+      const transport = new ProviderTransport(provider, account, vault, {authorize() {}}, (async (_url, init) => {
+        seen.push({headers: new Headers(init?.headers), body: JSON.parse(String(init?.body))});
+        return Response.json({
+          id: 'chatcmpl_gw',
+          model: 'ag/gemini-4-neon-high',
+          created: 1,
+          choices: [{index: 0, message: {role: 'assistant', content: 'Done'}, finish_reason: 'stop'}],
+          usage: {prompt_tokens: 1200, completion_tokens: 2, total_tokens: 1202},
+        });
+      }) as typeof fetch);
+      return new ProviderAdapter(transport, 'ag/gemini-4-neon-high');
+    };
+
+    const req: ModelRequest = {
+      ...mainRequest,
+      modelId: 'ag/gemini-4-neon-high',
+      messages: [{role: 'user', content: 'Stable gateway prefix'}],
+      tools: [],
+    };
+    const gw = customGateway();
+    await gw.generate(req);
+    await gw.generate({...req, cacheKey: 'other-session'});
+    const expectedFirst = mode === 'on' ? promptCacheKey('test-session') : null;
+    const expectedSecond = mode === 'on' ? promptCacheKey('other-session') : null;
+    expect(seen[0]?.headers.get('x-session-id')).toBe(expectedFirst);
+    expect(seen[0]?.headers.get('x-session-affinity')).toBe(expectedFirst);
+    expect(seen[1]?.headers.get('x-session-id')).toBe(expectedSecond);
+    expect(seen[1]?.headers.get('x-session-affinity')).toBe(expectedSecond);
+    expect(seen.every(item => item.body.prompt_cache_key === undefined)).toBe(true);
+
+    // Caller-configured static headers take precedence and are never overwritten.
+    const pinned = customGateway({'x-session-id': 'caller-pinned-id'});
+    await pinned.generate(req);
+    expect(seen[2]?.headers.get('x-session-id')).toBe('caller-pinned-id');
+    expect(seen[2]?.headers.get('x-session-affinity')).toBe(expectedFirst);
+  },
+);

@@ -1,12 +1,20 @@
 import {z} from 'zod';
 import {messageSchema, toolCallSchema} from './models';
 import {toolResultSchema} from './tools';
-import {
-  verificationProbeSchema,
-  verificationVerdictSchema,
-  verificationWorkspaceObservationSchema,
-} from './verification';
 import {requestContextSchema} from './telemetry';
+
+/** Strip the removed `verification` observation field when replaying legacy journal/continuation rows (ADR 0186). */
+const stripLegacyVerificationField = (value: unknown): unknown => {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('verification' in value)) return value;
+  const {verification: _legacy, ...rest} = value as Record<string, unknown>;
+  return rest;
+};
+
+const journalToolResultSchema = z.preprocess(stripLegacyVerificationField, toolResultSchema);
+const inheritedToolResultSchema = z.preprocess(
+  stripLegacyVerificationField,
+  toolResultSchema.omit({content: true, attachments: true, evidenceOutputId: true}),
+);
 
 export const turnStateSchema = z.enum(['pending', 'running', 'interrupted', 'completed', 'failed', 'cancelled']);
 export type TurnState = z.infer<typeof turnStateSchema>;
@@ -57,15 +65,12 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     steered: z.literal(true).optional(),
   }),
   z.object({type: z.literal('lesson.correction')}),
-  z.object({type: z.literal('verification.started'), verdict: verificationVerdictSchema}),
-  z.object({
-    type: z.literal('verification.updated'),
-    verdict: verificationVerdictSchema,
-    continuing: z.literal(true).optional(),
-  }),
-  z.object({type: z.literal('verification.workspace'), observation: verificationWorkspaceObservationSchema}),
-  z.object({type: z.literal('verification.qaProbe'), callId: z.string().uuid(), probe: verificationProbeSchema}),
-  z.object({type: z.literal('verification.completed'), verdict: verificationVerdictSchema}),
+  // Passive legacy schemas so historical SQLite journals created before ADR 0186 still replay cleanly.
+  z.object({type: z.literal('verification.started')}).passthrough(),
+  z.object({type: z.literal('verification.updated')}).passthrough(),
+  z.object({type: z.literal('verification.workspace')}).passthrough(),
+  z.object({type: z.literal('verification.qaProbe')}).passthrough(),
+  z.object({type: z.literal('verification.completed')}).passthrough(),
   z.object({type: z.literal('requirement.superseded'), id: z.string(), byId: z.string()}),
   z.object({type: z.literal('tool.call'), call: toolCallSchema}),
   z.object({
@@ -74,7 +79,7 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     executionId: z.string().uuid(),
     capability: z.string(),
   }),
-  z.object({type: z.literal('tool.result'), result: toolResultSchema}),
+  z.object({type: z.literal('tool.result'), result: journalToolResultSchema}),
   z.object({type: z.literal('turn.finished'), state: turnStateSchema, errorCode: z.string().optional()}),
 ]);
 export type ExecutionEventData = z.infer<typeof executionEventDataSchema>;
@@ -126,7 +131,7 @@ export const inheritedContinuationSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('tool-result'),
     at: z.string().datetime(),
-    result: toolResultSchema.omit({content: true, attachments: true, evidenceOutputId: true}),
+    result: inheritedToolResultSchema,
   }),
 ]);
 export type InheritedContinuation = z.infer<typeof inheritedContinuationSchema>;

@@ -7,12 +7,6 @@ import {
   partialAppearanceSchema,
   type AppearanceConfig,
   type PartialAppearanceConfig,
-  normalizeVerificationMode,
-  storedVerificationModeSchema,
-  storedVerificationSettingsSchema,
-  verificationSettingsSchema,
-  type VerificationSettings,
-  type VerificationMode,
 } from '@cosmew/contracts';
 import {
   DEFAULT_USER_PREFERENCES,
@@ -115,50 +109,6 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
   read(): AppearanceConfig {
     this.load();
     return structuredClone(this.value);
-  }
-
-  readVerification(): VerificationSettings {
-    this.load();
-    if (!this.blocked && this.corrupt === undefined) {
-      const settings = storedVerificationSettingsSchema.safeParse(this.raw.verification);
-      if (settings.success) return {...settings.data, mode: normalizeVerificationMode(settings.data.mode)};
-    }
-    return {mode: 'off'};
-  }
-
-  writeVerificationMode(mode: VerificationMode): void {
-    this.writeVerification({...this.readVerification(), mode});
-  }
-
-  writeVerification(settings: VerificationSettings): void {
-    this.load();
-    this.save({...this.raw, verification: verificationSettingsSchema.parse(settings)});
-    if (this.messages.length) throw new Error(this.messages[0]);
-  }
-
-  readSessionVerificationModes(): Record<string, VerificationMode> {
-    this.load();
-    const modes = this.raw.sessionVerificationModes;
-    if (this.blocked || this.corrupt !== undefined || !record(modes)) return {};
-    const entries = Object.entries(modes).flatMap(([id, mode]) => {
-      const value = storedVerificationModeSchema.safeParse(mode);
-      return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) && value.success
-        ? [[id, normalizeVerificationMode(value.data)] as const]
-        : [];
-    });
-    return Object.fromEntries(entries.slice(-200));
-  }
-
-  writeSessionVerificationMode(sessionId: string, mode?: VerificationMode): void {
-    const modes = this.readSessionVerificationModes();
-    if (mode === undefined && !Object.hasOwn(modes, sessionId)) return;
-    delete modes[sessionId];
-    if (mode !== undefined) modes[sessionId] = mode;
-    const raw = {...this.raw};
-    if (Object.keys(modes).length) raw.sessionVerificationModes = Object.fromEntries(Object.entries(modes).slice(-200));
-    else delete raw.sessionVerificationModes;
-    this.save(raw);
-    if (this.messages.length) throw new Error(this.messages[0]);
   }
 
   readPreferences(): UserPreferences {

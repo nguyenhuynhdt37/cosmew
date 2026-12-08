@@ -1,7 +1,6 @@
 import type {CommandClassification} from '@cosmew/security';
 import type {
   CommandRuntime,
-  CommandRequest,
   CommandOutputChunk,
   CommandSandbox,
   ToolDescriptor,
@@ -21,13 +20,6 @@ export type PreparedTool = {
     onOutput?: (chunk: CommandOutputChunk) => void,
     onEvent?: (event: SubagentEvent) => void,
     callId?: string,
-    verification?: {
-      enabled: boolean;
-      qaReadPaths?: true;
-      authorizeKeys?: () => boolean;
-      authorizeNetwork?: () => boolean;
-      run?: (request: CommandRequest) => Promise<ToolOutput>;
-    },
     readVisibility?: ReturnType<typeof readVisibilityFor>,
   ): ToolOutput | Promise<ToolOutput>;
 } & (
@@ -35,15 +27,6 @@ export type PreparedTool = {
   | {kind: 'read'; file: ResolvedPath; revalidate?: () => ResolvedPath; readDecision?: PermissionDecision}
   /** Agent session state (plan): no workspace effect, no approval; audited (ADR 0042). */
   | {kind: 'state'}
-  | {kind: 'verification-plan'}
-  | {
-      kind: 'verification-http';
-      target: Extract<import('@cosmew/contracts').VerificationProbe, {kind: 'http'}>['target'];
-      url: string;
-      grantKey: string;
-      review: string;
-      mutates: boolean;
-    }
   | {kind: 'settings-read'; section: SettingsViewSection}
   | {kind: 'output'; source: OutputArchiveSource; valid(): boolean}
   /** Durable memory mutation; authorized as an edit, never as a workspace path. */
@@ -53,7 +36,7 @@ export type PreparedTool = {
   /** Subagent delegation (Wave 2 S5a): child tools enforce the same dispatcher/policy invariants. */
   | {kind: 'agent'; target: string; agentType: string}
   /** A user-configured MCP tool. The target is `mcp__server__tool`. */
-  | {kind: 'mcp'; target: string; identity?: string; reviewArguments?: string; uiInput?: Record<string, unknown>}
+  | {kind: 'mcp'; target: string; identity?: string; reviewArguments?: string}
   | {kind: 'web-search'; target: string; query: string}
   | {kind: 'web-fetch'; url: string; authorize?: (url: string, signal?: AbortSignal) => Promise<boolean>}
   /** Resolved asynchronously before policy (LSP rename asks the server first, ADR 0043). */
@@ -71,8 +54,6 @@ export type PreparedTool = {
       executionKey?: string;
       sessionId?: string;
       toolName?: string;
-      probeKeys?: string[];
-      probeInputPreview?: string[];
       observedCommand?: string;
       /** Effective sandbox of a launch; stdin carries its session's launch sandbox instead. */
       sandbox?: CommandSandbox;

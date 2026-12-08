@@ -2,14 +2,14 @@
 
 exports[`header matches Ink at 24 columns 1`] = `
 "frame
-▀█▀ ✻ COSMEW 0.1.0
+▀❯▀ ✻ COSMEW 0.1.0
     ready · preview
     No model selected"
 `;
 
 exports[`welcome matches Ink at 24 columns 1`] = `
 "frame
-▀█▀ Cosmew v0.2.0
+▀❯▀ Cosmew v0.2.0
     No account connected
     /…/日本語
     /login to connect"
@@ -107,18 +107,18 @@ exports[`footer 10 matches Ink at 24 columns 1`] = `
 
 exports[`header matches Ink at 40 columns 1`] = `
 "frame
- █▄   ▄█  ✻ COSMEW 0.1.0 · ready · prev…
-▄███████▄ /Users/test/a-long-workspace/…
-██▄███▄██
- ▀██▄██▀"
+██▄   ▄██ ✻ COSMEW 0.1.0 · ready · prev…
+█████████ /Users/test/a-long-workspace/…
+██❯  ▂▂██
+ ▀█████▀"
 `;
 
 exports[`welcome matches Ink at 40 columns 1`] = `
 "frame
- █▄   ▄█  Cosmew v0.2.0
-▄███████▄ No account connected
-██▄███▄██ /…/日本語
- ▀██▄██▀  /login to connect an account"
+██▄   ▄██ Cosmew v0.2.0
+█████████ No account connected
+██❯  ▂▂██ /…/日本語
+ ▀█████▀  /login to connect an account"
 `;
 
 exports[`notices matches Ink at 40 columns 1`] = `
@@ -207,18 +207,18 @@ exports[`footer 10 matches Ink at 40 columns 1`] = `
 
 exports[`header matches Ink at 80 columns 1`] = `
 "frame
- █▄   ▄█   ✻ COSMEW 0.1.0 · ready · preview
-▄███████▄  /Users/test/a-long-workspace/日本語 · No model selected
-██▄███▄██
- ▀██▄██▀"
+██▄   ▄██  ✻ COSMEW 0.1.0 · ready · preview
+█████████  /Users/test/a-long-workspace/日本語 · No model selected
+██❯  ▂▂██
+ ▀█████▀"
 `;
 
 exports[`welcome matches Ink at 80 columns 1`] = `
 "frame
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  No account connected
-██▄███▄██  /Users/test/a-long-workspace/日本語
- ▀██▄██▀   /login to connect an account"
+██▄   ▄██  Cosmew v0.2.0
+█████████  No account connected
+██❯  ▂▂██  /Users/test/a-long-workspace/日本語
+ ▀█████▀   /login to connect an account"
 `;
 
 exports[`notices matches Ink at 80 columns 1`] = `
@@ -305,18 +305,18 @@ exports[`footer 10 matches Ink at 80 columns 1`] = `
 
 exports[`header matches Ink at 120 columns 1`] = `
 "frame
- █▄   ▄█   ✻ COSMEW 0.1.0 · ready · preview
-▄███████▄  /Users/test/a-long-workspace/日本語 · No model selected
-██▄███▄██
- ▀██▄██▀"
+██▄   ▄██  ✻ COSMEW 0.1.0 · ready · preview
+█████████  /Users/test/a-long-workspace/日本語 · No model selected
+██❯  ▂▂██
+ ▀█████▀"
 `;
 
 exports[`welcome matches Ink at 120 columns 1`] = `
 "frame
- █▄   ▄█   Cosmew v0.2.0
-▄███████▄  No account connected
-██▄███▄██  /Users/test/a-long-workspace/日本語
- ▀██▄██▀   /login to connect an account"
+██▄   ▄██  Cosmew v0.2.0
+█████████  No account connected
+██❯  ▂▂██  /Users/test/a-long-workspace/日本語
+ ▀█████▀   /login to connect an account"
 `;
 
 exports[`notices matches Ink at 120 columns 1`] = `

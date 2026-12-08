@@ -24,12 +24,49 @@ import {estimateContextTokens, snapshotSourceHash, toolOutputReferences, truncat
 /** Codex `COMPACT_USER_MESSAGE_MAX_TOKENS`: user messages kept verbatim after a compaction. */
 export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 /**
- * Compact at the tool-withdrawal threshold, before deciding whether tools still fit. Applied to
- * the usable window (context window minus any caller-requested output reservation).
+ * Compact at the tool-withdrawal threshold (80% of usable window), before deciding whether tools
+ * still fit. Applied uniformly across all context window sizes (ADR 0183).
  */
 export const AUTO_COMPACT_FRACTION = CONTEXT_COMPACTION_FRACTION;
+/** Lower safety floor for `COSMEW_AUTO_COMPACT_PCT` overrides (10%). */
+export const AUTO_COMPACT_MIN_FRACTION = 0.1;
+/** Upper safety ceiling for `COSMEW_AUTO_COMPACT_PCT` overrides (85%). */
+export const AUTO_COMPACT_MAX_FRACTION = 0.85;
+/** Maximum verbatim tokens kept from the latest evidence round after mid-turn compaction. */
+export const COMPACT_RECENT_ROUND_MAX_TOKENS = 16_000;
+
+function parseAutoCompactFraction(env: NodeJS.ProcessEnv): number {
+  const raw = env.COSMEW_AUTO_COMPACT_PCT?.trim();
+  if (!raw) return AUTO_COMPACT_FRACTION;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return AUTO_COMPACT_FRACTION;
+  const normalized = parsed > 1 ? parsed / 100 : parsed;
+  return Math.min(AUTO_COMPACT_MAX_FRACTION, Math.max(AUTO_COMPACT_MIN_FRACTION, normalized));
+}
+
+function parseAutoCompactTokenLimit(env: NodeJS.ProcessEnv): number | undefined {
+  const raw = env.COSMEW_AUTO_COMPACT_TOKEN_LIMIT?.trim();
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.floor(parsed);
+}
+
+/**
+ * Proactive auto-compaction trigger in tokens for a usable context `window`. Uses the uniform
+ * `AUTO_COMPACT_FRACTION` (80%) invariant across all window sizes so Core and TUI agree and
+ * large-window models preserve long KV-cache prefixes. Optional tightening overrides
+ * `COSMEW_AUTO_COMPACT_PCT` (clamped to `[10%, 85%]`) and `COSMEW_AUTO_COMPACT_TOKEN_LIMIT`
+ * (never exceeding the fraction limit) mirror Claude Code and Codex CLI controls.
+ */
+export function autoCompactThreshold(window: number, env: NodeJS.ProcessEnv = process.env): number {
+  if (!Number.isFinite(window) || window <= 0) return 0;
+  const fractionLimit = Math.floor(window * parseAutoCompactFraction(env));
+  const tokenLimit = parseAutoCompactTokenLimit(env);
+  return tokenLimit !== undefined ? Math.min(fractionLimit, tokenLimit) : fractionLimit;
+}
 /** Longest summary accepted; a model that rambles past it is cut rather than refused. */
-const SUMMARY_MAX_CHARS = 60_000;
+const SUMMARY_MAX_CHARS = 32_000;
 const SUMMARY_MAX_OUTPUT_TOKENS = 16_384;
 /** Per tool-result byte cap when feeding history to the summarizer (progressively tightened). */
 const SUMMARIZER_TOOL_LIMITS = [24_000, 8_000, 2_000, 1_000];
@@ -169,8 +206,11 @@ export async function summarizeWithModel(input: {
   let text = '';
   let usage: Usage | null = null;
   let finish: string | undefined;
-  const compactionEffort =
-    input.reasoningEffort !== undefined
+  // When replaying a warm KV-cache prefix, retain the active turn's reasoningEffort so gateways
+  // that include effort/thinking config in their cache key do not invalidate the cached prefix.
+  const compactionEffort = useCachedPrefix
+    ? input.reasoningEffort
+    : input.reasoningEffort !== undefined
       ? ['none', 'minimal', 'low', 'medium'].includes(input.reasoningEffort)
         ? input.reasoningEffort
         : 'medium'

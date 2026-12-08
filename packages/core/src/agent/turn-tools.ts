@@ -2,10 +2,7 @@ import {homedir} from 'node:os';
 import {isAbsolute, join, resolve} from 'node:path';
 import {
   type Attachment,
-  browserProbeTool,
   FutrynError,
-  isFileChangeTool,
-  isVerificationProbeTool,
   toolResultSchema,
   withReadVisibility,
   type ExecutionEventData,
@@ -17,7 +14,6 @@ import {
   type ToolResult,
   type TurnBudget,
   type TurnStopReason,
-  type VerificationDispatch,
 } from '@cosmew/contracts';
 import type {ProgressQueue} from './progress-queue';
 import type {ReadInvocation} from '../context/read-visibility';
@@ -28,8 +24,6 @@ const UNCHANGED =
 
 const budgetRefusal = (limit: number) =>
   `[tool budget] The tool-call budget of ${limit} set for this turn is reached, so this call was not run. Answer from the evidence gathered and say what is still missing.`;
-
-export const isVerificationTool = (name: string) => name === 'verification_plan' || isVerificationProbeTool(name);
 
 function lockPath(input: unknown, workspaceRoot?: string): string | undefined {
   if (typeof input !== 'string' || !input.trim() || input.includes('\0')) return undefined;
@@ -176,12 +170,6 @@ export interface TurnToolsOptions {
   port?: ToolPort;
   readElision?: boolean;
   sessionId?: string;
-  verification?: VerificationDispatch;
-  stableVerificationSchemas?: boolean;
-  hideTool?: (name: string) => boolean;
-  verificationSignal?(): AbortSignal | undefined;
-  verificationExhausted?(): boolean;
-  isAuthorizationBlock?(result: ToolResult): boolean;
   workspaceRoot?: string;
   budget: TurnBudget;
   /** The turn's signal: cancels queued and running calls. */
@@ -205,7 +193,6 @@ export interface TurnToolsOptions {
 export class TurnTools {
   /** Calls actually dispatched this turn; refused over-budget calls are not counted. */
   executed = 0;
-  authorizationBlock?: ToolResult;
   readonly outcomes = new Map<string, ToolResult>();
   /** Call ids already written to the journal. */
   readonly journalCalls = new Set<string>();
@@ -221,7 +208,6 @@ export class TurnTools {
   private readonly deniedWriteTargets = new Map<string, string>();
   private readonly gate: ExecutionGate;
   private workspaceRoot?: string;
-  private verificationOffers?: ToolDescriptor[];
   private readonly schemaOrder = new Map<string, ToolDescriptor>();
   private microtaskDescriptors?: Map<string, ToolDescriptor>;
 
@@ -281,22 +267,15 @@ export class TurnTools {
     }
   }
 
-  setVerificationOffers(offers: ToolDescriptor[]): void {
-    this.verificationOffers = offers;
-  }
-
-  /** Retain only withdrawn R01 schemas. Live descriptors always win, including MCP replacements. */
-  orderToolSchemas(live: ToolDescriptor[], retainVerification: boolean): ToolDescriptor[] {
+  /** Retain stable schema insertion order across rounds. Live descriptors always win, including MCP replacements. */
+  orderToolSchemas(live: ToolDescriptor[]): ToolDescriptor[] {
     const current = new Set(live.map(tool => tool.name));
-    for (const [name] of this.schemaOrder)
-      if (!current.has(name) && !(retainVerification && isVerificationTool(name))) this.schemaOrder.delete(name);
+    for (const [name] of this.schemaOrder) if (!current.has(name)) this.schemaOrder.delete(name);
     for (const tool of live) this.schemaOrder.set(tool.name, tool);
     return [...this.schemaOrder.values()];
   }
 
   private descriptor(call: ToolCall) {
-    if (this.options.verification && isVerificationTool(call.name))
-      return this.verificationOffers?.find(d => d.name === call.name);
     if (!this.microtaskDescriptors) {
       const list = this.options.port?.descriptors();
       if (!list) return undefined;
@@ -327,8 +306,6 @@ export class TurnTools {
 
     this.executed++;
     const capability = descriptor?.capability;
-    // Without the verification dispatch, the router returns its ordinary UNKNOWN_TOOL for a hidden probe.
-    const verification = !isVerificationTool(call.name) || descriptor ? this.options.verification : undefined;
     const started = Date.now();
     this.options.record({
       type: 'tool.intent',
@@ -348,7 +325,6 @@ export class TurnTools {
             event.type === 'hook.ran'
               ? this.options.progress.publishHook(event)
               : this.options.progress.publishSubagent(event),
-          ...(verification ? [verification] : []),
         );
       const {sessionId} = this.options;
       const output = await (read && sessionId
@@ -405,26 +381,16 @@ export class TurnTools {
       if (key && identity) this.deniedWriteTargets.set(key, identity);
     }
     this.settle(call, result);
-    if (this.options.isAuthorizationBlock?.(result)) this.authorizationBlock ??= result;
     return result;
   }
 
   /** Wait for the execution slot and any conflicting file locks, then run the call. */
   dispatch(call: ToolCall, read?: ReadInvocation): InFlight {
-    const verificationSignal = this.options.verificationSignal?.();
-    const signal = verificationSignal
-      ? AbortSignal.any([this.options.signal, verificationSignal])
-      : this.options.signal;
+    const {signal} = this.options;
     const settled = (async () => {
       let release: (() => void) | undefined;
       try {
-        // A fingerprint brackets a patch. A verification probe must settle before later calls
-        // can start, so a policy denial can also stop attempts queued in the same response.
-        const lock =
-          (this.options.verification?.workspace && isFileChangeTool(call.name)) ||
-          (this.options.verification && browserProbeTool(call.name))
-            ? {kind: 'barrier' as const}
-            : executionLockMode(call, this.descriptor(call), this.workspaceRoot);
+        const lock = executionLockMode(call, this.descriptor(call), this.workspaceRoot);
         release = await this.gate.acquire(lock, signal);
       } catch {
         /* cancelled while queued */
@@ -489,34 +455,11 @@ export class TurnTools {
 
   /** A reason not to run this call at all: a used-up budget or an earlier denied write. */
   private refusal(call: ToolCall, descriptor?: ToolDescriptor): ToolResult | undefined {
-    if (this.authorizationBlock)
-      return {
-        callId: call.id,
-        name: call.name,
-        status: 'denied',
-        code: 'DENIED',
-        content: this.authorizationBlock.content,
-      };
-    if (this.options.hideTool?.(call.name))
-      return this.errorResult(call, 'UNKNOWN_TOOL', 'This probe is reserved for the QA subagent.');
-    if (
-      this.options.stableVerificationSchemas &&
-      this.options.verification &&
-      isVerificationTool(call.name) &&
-      !descriptor
-    )
-      return this.errorResult(call, 'UNKNOWN_TOOL', 'This verification tool is no longer offered for this round.');
     const {budget} = this.options;
     if (budget.maxToolCalls !== undefined && this.executed >= budget.maxToolCalls) {
       return this.errorResult(call, 'TOOL_BUDGET', budgetRefusal(budget.maxToolCalls));
     }
     // Codex tool_start_denial: a work budget used up while the call waited for its slot refuses it.
-    if (this.options.verificationExhausted?.())
-      return this.errorResult(
-        call,
-        'TOOL_BUDGET',
-        'The verification tool budget is used up. Report the remaining gaps.',
-      );
     const spent = this.options.workExhausted();
     if (spent) {
       return this.errorResult(

@@ -9,7 +9,6 @@ import type {
   ToolCall,
   ToolDescriptor,
   ToolPort,
-  VerificationDispatch,
 } from '@cosmew/contracts';
 import {
   clonePlainJson,
@@ -19,9 +18,7 @@ import {
   type ToolOutput,
 } from './context';
 import {createHandlers} from './handlers';
-import {verificationHttpHandler, verificationTerminalHandler} from './handlers/verification-probes';
 import type {ToolHandler} from './handlers/types';
-import {verificationPlanDescriptor} from './handlers/verification-plan';
 import {InstructionReader} from './handlers/instructions';
 import {McpToolSource} from './handlers/mcp';
 import {mcpResourceHandler} from './handlers/mcp-resource';
@@ -29,7 +26,6 @@ import {toolSearchHandler} from './handlers/tool-search';
 import {ToolOrchestrator} from './orchestrator';
 import {ApplyPatchRuntime} from './runtimes/apply-patch';
 import {FileSystemRuntime} from './runtimes/filesystem';
-import {verificationLiveServerUrls} from './exec/verification-browser';
 import {OutputPresentation, outputPermissionContext} from './output-archive';
 export {
   commandGrantTarget,
@@ -152,7 +148,6 @@ export class ToolDispatcher implements ToolPort {
   private readonly mcpTools: McpToolSource;
   private readonly orchestrator: ToolOrchestrator;
   private readonly instructions: InstructionReader;
-  private readonly probes: Map<string, ToolHandler>;
   private readonly filesystem: FileSystemRuntime;
   private readonly outputPresentation?: OutputPresentation;
   constructor(private readonly options: ToolDispatcherOptions) {
@@ -173,19 +168,9 @@ export class ToolDispatcher implements ToolPort {
       this.registry.register(this.outputPresentation?.wrapHandler(handler) ?? handler);
     this.registry.register(toolSearchHandler(options, this.mcpTools));
     this.registry.register(mcpResourceHandler(options));
-    this.probes = new Map(
-      [verificationHttpHandler(options), verificationTerminalHandler(options)].map(handler => [
-        handler.descriptor.name,
-        handler,
-      ]),
-    );
     this.orchestrator = new ToolOrchestrator(
       options,
       new ToolRouter(this.registry, this.mcpTools, name => !isToolDiscoveryDenied(options, name)),
-      this.probes,
-      () => this.verificationBrowserTools(),
-      platform => (platform === 'desktop' ? this.verificationDesktopTools() : this.verificationMobileTools()),
-      (path, signal) => this.verificationOracle(path, signal),
     );
     this.instructions = new InstructionReader(options, this.orchestrator, filesystem);
   }
@@ -199,7 +184,7 @@ export class ToolDispatcher implements ToolPort {
           d.name !== 'restore_checkpoint' &&
           (d.name !== 'skill' || !!this.options.skills?.instructions()) &&
           !isToolDiscoveryDenied(this.options, d.name) &&
-          (d.name !== 'write_stdin' || !execDenied || this.verificationHasBackgroundTask()),
+          (d.name !== 'write_stdin' || !execDenied || this.hasRunningBackgroundTask()),
       );
     const builtinNames = new Set(builtin.map(d => d.name));
     const remote = this.mcpTools.descriptors().filter(tool => !builtinNames.has(tool.name));
@@ -235,11 +220,7 @@ export class ToolDispatcher implements ToolPort {
       return false;
     }
   }
-  verificationPlan() {
-    return isToolDiscoveryDenied(this.options, 'verification_plan') ? undefined : verificationPlanDescriptor;
-  }
-
-  verificationHasBackgroundTask(): boolean {
+  private hasRunningBackgroundTask(): boolean {
     const owner = this.options.sessionId?.();
     const {commands} = this.options;
     return (
@@ -252,68 +233,6 @@ export class ToolDispatcher implements ToolPort {
     );
   }
 
-  verificationLiveServerUrls(): readonly string[] {
-    return verificationLiveServerUrls(this.options);
-  }
-
-  verificationProbes() {
-    const config = sandboxConfig(this.options);
-    if (config.readOnly || config.permissionMode === 'plan' || this.options.analysisOnly?.()) return [];
-    return [...this.probes.values()]
-      .filter(
-        handler =>
-          handler.available() &&
-          !isToolDiscoveryDenied(this.options, handler.descriptor.name) &&
-          (handler.descriptor.name !== 'verify_terminal' || !isToolDiscoveryDenied(this.options, 'exec_command')),
-      )
-      .map(handler => handler.descriptor);
-  }
-
-  verificationMcpDescriptors() {
-    const config = sandboxConfig(this.options);
-    if (config.readOnly || config.permissionMode === 'plan' || this.options.analysisOnly?.()) return [];
-    return [
-      ...new Set([
-        ...this.verificationBrowserTools(),
-        ...this.verificationDesktopTools(),
-        ...this.verificationMobileTools(),
-      ]),
-    ].flatMap(name => {
-      const handler = this.mcpTools.resolve(name);
-      return handler ? [handler.descriptor] : [];
-    });
-  }
-
-  verificationBrowserTools() {
-    return this.mcpTools.verificationBrowserTools();
-  }
-
-  verificationDesktopTools() {
-    return this.mcpTools.verificationDesktopTools();
-  }
-
-  verificationMobileTools() {
-    return this.mcpTools.verificationMobileTools();
-  }
-
-  async verificationSurface() {
-    return this.options.verificationSurface?.();
-  }
-
-  async verificationChangedPaths(): Promise<readonly string[]> {
-    const config = sandboxConfig(this.options);
-    if (config.readOnly || config.permissionMode === 'plan' || this.options.analysisOnly?.()) return [];
-    return (await this.options.verificationChangedPaths?.()) ?? [];
-  }
-
-  verificationWorkspace(dispatch: VerificationDispatch) {
-    return this.orchestrator.verificationWorkspace(dispatch);
-  }
-
-  verificationOracle(path: string, signal?: AbortSignal) {
-    return this.instructions.verificationOracle(path, signal);
-  }
-
   commandsReady(): boolean {
     return this.registry.get('exec_command')?.handler.available() === true;
   }
@@ -322,9 +241,8 @@ export class ToolDispatcher implements ToolPort {
     signal?: AbortSignal,
     onOutput?: (chunk: CommandOutputChunk) => void,
     onEvent?: (event: SubagentEvent | HookRanEvent) => void,
-    verification?: VerificationDispatch,
   ) {
-    const invoke = () => this.orchestrator.invoke(call, signal, onOutput, onEvent, false, undefined, verification);
+    const invoke = () => this.orchestrator.invoke(call, signal, onOutput, onEvent, false, undefined);
     if (this.outputPresentation && ['read', 'exec_command', 'write_stdin'].includes(call.name))
       return this.outputPresentation.invoke(call, invoke);
     return invoke();

@@ -1,11 +1,4 @@
-import type {
-  CommandOutcome,
-  CommandOutputChunk,
-  CommandRequest,
-  CommandSandbox,
-  RunningVerificationTask,
-  TerminalProbeControl,
-} from '@cosmew/contracts';
+import type {CommandOutcome, CommandOutputChunk, CommandRequest, CommandSandbox} from '@cosmew/contracts';
 import {spawnSync, type ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {CommandOutputCapture, HeadTailBuffer} from './output';
@@ -29,7 +22,6 @@ export const STOP_TIMEOUT_MS = 4000;
 
 export type Stream = 'stdout' | 'stderr';
 const RECENT_LOG_BYTES = 8 * 1024;
-const STREAM_SNAPSHOT_BYTES = 16 * 1024;
 
 export class RecentCommandLogs {
   private readonly bytes = Buffer.alloc(RECENT_LOG_BYTES);
@@ -78,10 +70,7 @@ export interface NativeSession {
   decoders: Record<Stream, TextDecoder>;
   tailDecoders: Record<Stream, TextDecoder>;
   capture?: CommandOutputCapture;
-  snapshots?: Record<Stream, HeadTailBuffer>;
   recentLogs?: RecentCommandLogs;
-  verificationTask?: RunningVerificationTask;
-  orphanWarning?: string;
   yielded?: boolean;
   budgets: Record<Stream, number>;
   streamed: Record<Stream, number>;
@@ -102,7 +91,6 @@ export interface NativeSession {
   pid?: number;
   pipeChild?: ChildProcess;
   ptyChild?: ReturnType<typeof Bun.spawn> | WindowsConPtyProcess;
-  probe?: TerminalProbeControl;
 }
 
 export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -141,9 +129,6 @@ export function createSession(request: CommandRequest, sandbox: CommandSandbox):
       stderr: new TextDecoder('utf-8', {fatal: false}),
     },
     capture: request.captureOutput ? new CommandOutputCapture() : undefined,
-    snapshots: request.verificationRunMarker
-      ? {stdout: new HeadTailBuffer(STREAM_SNAPSHOT_BYTES), stderr: new HeadTailBuffer(STREAM_SNAPSHOT_BYTES)}
-      : undefined,
     streamed: {stdout: 0, stderr: 0},
     outputClosed: false,
   };
@@ -153,7 +138,6 @@ export function createSession(request: CommandRequest, sandbox: CommandSandbox):
 export function recordOutput(session: NativeSession, stream: Stream, bytes: Buffer): void {
   session.buffers[stream].push(bytes);
   session.capture?.push(bytes, stream);
-  session.snapshots?.[stream].push(bytes);
   (session.recentLogs ??= new RecentCommandLogs()).push(bytes);
   const tailText = session.tailDecoders[stream].decode(bytes.subarray(Math.max(0, bytes.length - 8192)), {
     stream: true,
@@ -236,32 +220,7 @@ export function finishSession(session: NativeSession): void {
   } catch {
     /* already closed */
   }
-  if (session.request.verificationRunMarker && session.exitObserved && !session.spawnFailed) {
-    void checkVerificationDescendants(session).finally(session.markDone);
-  } else session.markDone();
-}
-
-function processGroupPresent(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-async function checkVerificationDescendants(session: NativeSession): Promise<void> {
-  const {pid} = session;
-  // Only observe the original process group. Never signal a saved group after leader exit.
-  if (pid && process.platform !== 'win32' && processGroupPresent(pid)) {
-    if (session.stop) await sleep(50);
-    if (processGroupPresent(pid)) {
-      session.orphanWarning = 'The command process group was still present after the leader exited.';
-      return;
-    }
-  }
-  if (!session.tty && !session.outputClosed)
-    session.orphanWarning = 'Output pipes remained open after the leader exited. A descendant may still be running.';
+  session.markDone();
 }
 
 export function outcomeKind(session: NativeSession): CommandOutcome['kind'] {

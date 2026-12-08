@@ -50,6 +50,12 @@ export {
 } from './exec/proxy';
 
 export {validateImageAttachment} from './builtin/read-media';
-export {HookExecutor, type HookExecutorOptions} from './hooks';
+export {
+  HookExecutor,
+  CURATED_HOOK_TEMPLATES,
+  buildSampleHookInput,
+  searchHookTemplates,
+  type HookExecutorOptions,
+} from './hooks';
 export type {FormatterOverride} from './runtimes/formatters';
 export {TerminalScreen} from './exec/terminal-screen';

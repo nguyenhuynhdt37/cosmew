@@ -1,0 +1,220 @@
+/** @jsxImportSource @opentui/solid */
+import {createSignal, For, Show} from 'solid-js';
+import type {JSX} from '@opentui/solid';
+import {useInputEnabled} from '../contexts/input-scope';
+import {createKeybindings} from '../contexts/keymap';
+import {useTheme} from '../contexts/theme';
+import {
+  isPrimaryMouseClick,
+  OpenDialogFooter,
+  OpenDialogHeader,
+  OpenDialogLayout,
+  openDialogInset,
+  type OpenDialogFooterAction,
+} from './open-dialog';
+import {Box, Text} from './primitives';
+import {safeText, wrapText} from './text-line';
+import {useUiTheme, type UiThemeToken} from './ui-theme';
+
+export interface OpenDialogConfirmProps {
+  title: string;
+  subtitle?: string;
+  message: string;
+  details?: readonly string[];
+  children?: JSX.Element;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  confirmTone?: UiThemeToken;
+  defaultFocus?: 'confirm' | 'cancel';
+  busy?: boolean;
+  busyText?: string;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+/** Full-viewport confirmation dialog with OpenCode's left/right button focus, keyboard shortcuts, and 1-click mouse support. */
+export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
+  const theme = useTheme();
+  const ui = useUiTheme();
+  const enabled = useInputEnabled(() => props.isActive !== false && !props.busy);
+  const [active, setActive] = createSignal<'cancel' | 'confirm'>(props.defaultFocus ?? 'confirm');
+  const [hovered, setHovered] = createSignal<'cancel' | 'confirm' | undefined>();
+
+  const inset = () => openDialogInset(props.width);
+  const contentWidth = () => Math.max(16, props.width - inset() * 2);
+
+  const choose = (choice: 'cancel' | 'confirm') => {
+    if (props.busy) return;
+    if (choice === 'confirm') props.onConfirm();
+    else props.onCancel();
+  };
+
+  const toggle = () => setActive(current => (current === 'confirm' ? 'cancel' : 'confirm'));
+
+  createKeybindings(
+    {
+      Select: {
+        'select:accept': () => choose(active()),
+        'select:cancel': () => choose('cancel'),
+      },
+    },
+    {
+      isActive: () => props.isActive !== false && !props.busy,
+      onKey: (input, key) => {
+        if (key.eventType === 'release') return;
+        if (key.leftArrow || key.rightArrow || key.tab) {
+          toggle();
+          return true;
+        }
+        const lower = input.toLowerCase();
+        if (!key.ctrl && !key.meta && !key.super) {
+          if (lower === 'y') {
+            choose('confirm');
+            return true;
+          }
+          if (lower === 'n') {
+            choose('cancel');
+            return true;
+          }
+        }
+        return false;
+      },
+    },
+  );
+
+  const confirmText = () => safeText(props.confirmLabel ?? 'Confirm');
+  const cancelText = () => safeText(props.cancelLabel ?? 'Cancel');
+  const confirmToneColor = () => ui.color(props.confirmTone ?? 'accent');
+
+  const renderButton = (kind: 'cancel' | 'confirm') => {
+    const isFocused = () => active() === kind;
+    const isHovered = () => hovered() === kind;
+    const label = () => (kind === 'confirm' ? confirmText() : cancelText());
+    const bg = () => {
+      if (!theme.colors) return undefined;
+      if (isFocused()) return kind === 'confirm' ? confirmToneColor() : theme.color('selection');
+      if (isHovered()) return theme.color('backgroundElevated');
+      return theme.color('backgroundPanel');
+    };
+    const fg = () => {
+      if (isFocused()) {
+        if (!theme.colors) return undefined;
+        return kind === 'confirm' ? theme.color('accentForeground') : theme.color('foreground');
+      }
+      return kind === 'confirm' ? confirmToneColor() : theme.color('foregroundMuted');
+    };
+    return (
+      <Box
+        paddingLeft={2}
+        paddingRight={2}
+        backgroundColor={bg()}
+        onMouseOver={() => {
+          setHovered(kind);
+          setActive(kind);
+        }}
+        onMouseOut={() => {
+          if (hovered() === kind) setHovered(undefined);
+        }}
+        onMouseUp={event => {
+          if (!isPrimaryMouseClick(event)) return;
+          event.stopPropagation();
+          if (enabled()) choose(kind);
+        }}
+      >
+        <Text bold={isFocused()} inverse={Boolean(isFocused() && !theme.colors)} color={fg()}>
+          {theme.colors ? label() : isFocused() ? `[${label()}]` : ` ${label()} `}
+        </Text>
+      </Box>
+    );
+  };
+
+  const footerPrimary = (): OpenDialogFooterAction[] =>
+    props.busy
+      ? [{id: 'busy', title: props.busyText ?? 'Working…', disabled: true}]
+      : [
+          {id: 'cancel', title: cancelText().toLowerCase(), keybind: 'esc', onTrigger: () => choose('cancel')},
+          {
+            id: 'confirm',
+            title: confirmText().toLowerCase(),
+            keybind: 'enter',
+            tone: props.confirmTone ?? 'accent',
+            onTrigger: () => choose('confirm'),
+          },
+        ];
+
+  return (
+    <OpenDialogLayout
+      width={props.width}
+      embedded={props.embedded}
+      header={
+        <OpenDialogHeader
+          title={props.title}
+          subtitle={props.subtitle}
+          closeLabel="esc back"
+          width={props.width}
+          isActive={!props.busy}
+          onClose={() => choose('cancel')}
+        />
+      }
+      footer={
+        <OpenDialogFooter
+          width={props.width}
+          inset={inset()}
+          isActive={!props.busy}
+          secondary={[{id: 'switch', title: 'switch', keybind: '←/→', onTrigger: toggle}]}
+          primary={footerPrimary()}
+        />
+      }
+    >
+      <Box
+        flexDirection="column"
+        width="100%"
+        minWidth={0}
+        paddingTop={1}
+        paddingLeft={inset()}
+        paddingRight={inset()}
+        gap={1}
+      >
+        <For each={wrapText(safeText(props.message), contentWidth())}>
+          {line => <Text color={theme.color('foreground')}>{line}</Text>}
+        </For>
+
+        <Show when={(props.details?.length ?? 0) > 0}>
+          <Box
+            flexDirection="column"
+            width="100%"
+            minWidth={0}
+            paddingLeft={2}
+            paddingRight={2}
+            paddingTop={1}
+            paddingBottom={1}
+            backgroundColor={theme.colors ? theme.color('backgroundPanel') : undefined}
+          >
+            <For each={props.details ?? []}>
+              {detail => (
+                <For each={wrapText(safeText(detail), Math.max(12, contentWidth() - 4))}>
+                  {line => <Text color={theme.color('foregroundMuted')}>{line}</Text>}
+                </For>
+              )}
+            </For>
+          </Box>
+        </Show>
+
+        {props.children}
+
+        <Show
+          when={!props.busy}
+          fallback={<Text color={ui.color('accent')}>{`… ${safeText(props.busyText ?? 'Working…')}`}</Text>}
+        >
+          <Box flexDirection="row" gap={2} paddingTop={1}>
+            {renderButton('cancel')}
+            {renderButton('confirm')}
+          </Box>
+        </Show>
+      </Box>
+    </OpenDialogLayout>
+  );
+}

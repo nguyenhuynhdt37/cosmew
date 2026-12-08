@@ -1,7 +1,6 @@
 import {createHash} from 'node:crypto';
 import {
   toolResultSchema,
-  verificationProbeSchema,
   type CommandOutputChunk,
   type OutputArchiveScope,
   type OutputArchiveSource,
@@ -137,8 +136,6 @@ export interface FinalizeToolResultParams {
   hookContext?: string;
   signal?: AbortSignal;
   audit: Audit;
-  hasProbe: boolean;
-  observation?: ToolResult['verification'];
   capturedEvidence?: {content: string; truncated: boolean};
   archive?: {source: OutputArchiveSource; context: string; scope: OutputArchiveScope};
   learn: boolean;
@@ -158,8 +155,6 @@ export function finalizeToolResult(params: FinalizeToolResultParams): ToolResult
     hookContext,
     signal,
     audit,
-    hasProbe,
-    observation,
     capturedEvidence,
     archive,
     learn,
@@ -172,19 +167,12 @@ export function finalizeToolResult(params: FinalizeToolResultParams): ToolResult
     archiveReadProjection,
     commandCapture,
     commandObservation: _commandObservation,
-    mcpReport: _mcpReport,
-    verificationProbe,
-    readPaths: _readPaths,
     readCursor,
     lessonPaths: earlyPaths,
     lessonEvidence: _producerEvidence,
-    verification: _producerVerification,
     ...result
   } = rawOutput;
 
-  if (observation && verificationProbe && hasProbe) {
-    observation.probe = verificationProbeSchema.parse(verificationProbe);
-  }
   // Native Read is the only producer of this private receipt. Its page was redacted
   // before slicing, including matches that cross this page's boundaries.
   const cursorPage = call.name === 'read' ? readCursor : undefined;
@@ -272,7 +260,6 @@ export function finalizeToolResult(params: FinalizeToolResultParams): ToolResult
           },
         }
       : {}),
-    ...(observation && Object.keys(observation).length ? {verification: observation} : {}),
     evidenceDigest,
     evidenceOutputId,
     ...(result.skillDirectory ? {skillDirectory: options.redact(result.skillDirectory)} : {}),

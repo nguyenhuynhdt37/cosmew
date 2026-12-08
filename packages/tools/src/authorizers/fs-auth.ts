@@ -314,7 +314,6 @@ async function withDiagnostics(
   output: ToolOutput,
   before: Map<string, LspDiagnostic[] | undefined>,
   signal?: AbortSignal,
-  observation?: NonNullable<ToolResult['verification']>,
 ): Promise<ToolOutput> {
   if (output.status !== 'ok') return output;
   let receipt: Record<string, unknown>;
@@ -334,14 +333,6 @@ async function withDiagnostics(
     }
     const result = await options.codeIntel!.newErrors(file, baseline, signal).catch(() => undefined);
     if (!result) continue;
-    const errors = result.errors.length + result.more;
-    if (
-      errors &&
-      observation &&
-      (observation.diagnostics?.length ?? 0) < 64 &&
-      lessonPaths([path], options.redact).length
-    )
-      (observation.diagnostics ??= []).push({path, newErrors: errors});
     const sourceLines = result.text.split('\n');
     for (const error of result.errors)
       lines.push(
@@ -376,15 +367,12 @@ export const readPolicyHandler: PolicyHandler<PreparedRead> = {
       prepared.revalidate,
       prepared.readDecision ?? authorization.readDecision,
     );
-    return denied ? state.finishAuthorization(prepared, denied) : null;
+    return denied ? state.finish(denied) : null;
   },
   beforeExecute(_runtime, state) {
     return state.lspRule?.revalidate() ?? undefined;
   },
-  afterExecute(runtime, state, prepared, output) {
-    if (state.observation && state.verification?.qaReadPaths) {
-      runtime.observer.recordQaReadPaths(state.observation, prepared, output);
-    }
+  afterExecute(_runtime, state, _prepared, output) {
     const lspDenied = state.lspRule?.revalidate();
     if (lspDenied) return {early: state.finish(lspDenied)};
     return output;
@@ -423,7 +411,7 @@ export const searchPolicyHandler: PolicyHandler<PreparedSearch> = {
       (authorization.viaSession && !runtime.options.grants.has('fs.read', prepared.file.absolute))
     ) {
       state.audit({target: prepared.file.relative, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-      return state.finishAuthorization(prepared, {
+      return state.finish({
         status: 'denied',
         code: 'DENIED',
         content: 'Read access changed before execution.',
@@ -431,12 +419,6 @@ export const searchPolicyHandler: PolicyHandler<PreparedSearch> = {
       });
     }
     return null;
-  },
-  afterExecute(runtime, state, prepared, output) {
-    if (state.observation && state.verification?.qaReadPaths) {
-      runtime.observer.recordQaReadPaths(state.observation, prepared, output);
-    }
-    return output;
   },
 };
 
@@ -454,76 +436,56 @@ export const patchPolicyHandler: PolicyHandler<PreparedPatch> = {
   authorize(runtime, state, prepared) {
     return authorizePatch(runtime.options, runtime.gateway, state.call.name, prepared, state.audit, state.signal);
   },
-  prepareExecution(runtime, state, prepared, authorization) {
-    const finishPrep = (): ToolResult | null => {
-      const lspDenied = state.lspRule?.revalidate();
-      if (lspDenied) return state.finish(lspDenied);
-      const mode = sandboxConfig(runtime.options);
-      if (mode.readOnly || mode.permissionMode === 'plan' || runtime.options.analysisOnly?.())
-        return state.finish({
-          status: 'denied',
-          code: 'MODE_RESTRICTED',
-          content: 'Read-only mode refuses file changes. Nothing was written.',
-        });
-      if (authorization.viaSession && !runtime.options.grants.has('fs.write', prepared.plan.scopeKey))
+  prepareExecution(runtime, state, prepared, authorization): ToolResult | null {
+    const lspDenied = state.lspRule?.revalidate();
+    if (lspDenied) return state.finish(lspDenied);
+    const mode = sandboxConfig(runtime.options);
+    if (mode.readOnly || mode.permissionMode === 'plan' || runtime.options.analysisOnly?.())
+      return state.finish({
+        status: 'denied',
+        code: 'MODE_RESTRICTED',
+        content: 'Read-only mode refuses file changes. Nothing was written.',
+      });
+    if (authorization.viaSession && !runtime.options.grants.has('fs.write', prepared.plan.scopeKey))
+      return state.finish({
+        status: 'denied',
+        code: 'DENIED',
+        content: 'Patch approval was revoked. No changes were made.',
+      });
+    if (state.restorePolicy) {
+      const currentPolicy = checkpointWritePolicy(runtime.options, prepared.plan);
+      if (
+        state.restorePolicy.mode !== currentPolicy.mode ||
+        state.restorePolicy.roots !== currentPolicy.roots ||
+        currentPolicy.effects.some(
+          (effect, index) => effect !== 'allow' && effect !== state.restorePolicy!.effects[index],
+        )
+      )
         return state.finish({
           status: 'denied',
           code: 'DENIED',
-          content: 'Patch approval was revoked. No changes were made.',
+          content: 'Restore permissions changed before execution.',
         });
-      if (state.restorePolicy) {
-        const currentPolicy = checkpointWritePolicy(runtime.options, prepared.plan);
-        if (
-          state.restorePolicy.mode !== currentPolicy.mode ||
-          state.restorePolicy.roots !== currentPolicy.roots ||
-          currentPolicy.effects.some(
-            (effect, index) => effect !== 'allow' && effect !== state.restorePolicy!.effects[index],
-          )
-        )
-          return state.finish({
-            status: 'denied',
-            code: 'DENIED',
-            content: 'Restore permissions changed before execution.',
-          });
+    }
+    prepared.runtime.revalidate(prepared.plan);
+    prepared.plan.onAppliedChanges = changes => {
+      if (state.learn) {
+        state.changedPaths = lessonPaths(
+          changes.map(change => change.path),
+          runtime.options.redact,
+        );
+        if (state.changedPaths.length !== changes.length) state.unscopedChange = true;
       }
-      prepared.runtime.revalidate(prepared.plan);
-      prepared.plan.onAppliedChanges = changes => {
-        if (state.learn) {
-          state.changedPaths = lessonPaths(
-            changes.map(change => change.path),
-            runtime.options.redact,
-          );
-          if (state.changedPaths.length !== changes.length) state.unscopedChange = true;
-        }
-        if (state.observation) {
-          state.appliedPaths = changes.map(change => change.path);
-          state.observation.changedPaths = lessonPaths(state.appliedPaths, runtime.options.redact);
-          if (state.observation.changedPaths.length !== changes.length) state.observation.unscopedChange = true;
-        }
-        runtime.patchFormatter.recordWrites(changes);
-      };
-      // Errors the language server already knew before a write (ADR 0043): only new ones are reported.
-      if (state.checkpointRestore !== 'one-step') {
-        state.beforeDiagnostics = knownErrors(runtime.options, prepared.plan);
-      }
-      return null;
+      runtime.patchFormatter.recordWrites(changes);
     };
-    if (state.verification) {
-      state.endObservation = runtime.observer.beginWorkspaceTool(state.verification);
-      return runtime.observer.observeWorkspace(state.verification).then(() => {
-        state.signal?.throwIfAborted();
-        return finishPrep();
-      });
+    // Errors the language server already knew before a write (ADR 0043): only new ones are reported.
+    if (state.checkpointRestore !== 'one-step') {
+      state.beforeDiagnostics = knownErrors(runtime.options, prepared.plan);
     }
-    return finishPrep();
-  },
-  async finallyExecution(runtime, state) {
-    if (state.verification) {
-      await runtime.observer.observeWorkspace(state.verification, state.appliedPaths);
-    }
+    return null;
   },
   afterExecute(runtime, state, _prepared, output) {
     if (!state.beforeDiagnostics) return output;
-    return withDiagnostics(runtime.options, output, state.beforeDiagnostics, state.signal, state.observation);
+    return withDiagnostics(runtime.options, output, state.beforeDiagnostics, state.signal);
   },
 };

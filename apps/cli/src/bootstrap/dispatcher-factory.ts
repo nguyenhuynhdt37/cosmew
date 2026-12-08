@@ -3,7 +3,6 @@ import {
   analysisCapability,
   permissionRuleDecision,
   type HookPort,
-  type PermissionRuleRequest,
   type PermissionRuleSet,
   type PlanState,
   type ToolPort,
@@ -20,10 +19,9 @@ import {
   type SandboxConfig,
   type ToolDispatcherOptions,
 } from '@cosmew/tools';
-import {detectProductSurface, type SkillCatalog, type WorkspaceRoot} from '@cosmew/workspace';
+import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
 import type {SubagentManager} from '@cosmew/agents';
 import type {McpManager} from './mcp-manager';
-import {captureVerificationChangedPaths} from './verification-qa-diff';
 
 export interface ScopedToolDispatcherOptions {
   workspace: WorkspaceRoot;
@@ -54,13 +52,8 @@ export interface ScopedToolDispatcherOptions {
   checkpoints: NonNullable<ToolDispatcherOptions['checkpoints']>;
   auditStore: ToolAuditStore;
   approve: ToolDispatcherOptions['approve'];
-  workspaceFingerprint?: ToolDispatcherOptions['workspaceFingerprint'];
-  verificationChangedPaths?: ToolDispatcherOptions['verificationChangedPaths'];
-  verificationSurface?: ToolDispatcherOptions['verificationSurface'];
   lessonsEnabled?: ToolDispatcherOptions['lessonsEnabled'];
   settingsView?: ToolDispatcherOptions['settingsView'];
-  includeNetworkPolicy?: boolean;
-  includeVerificationDenyRule?: boolean;
 }
 
 /**
@@ -68,18 +61,8 @@ export interface ScopedToolDispatcherOptions {
  * enforcing the invariant that all tool execution passes through a single policy gate.
  */
 export function createScopedToolDispatcher(options: ScopedToolDispatcherOptions): ToolDispatcher {
-  const verificationDenyRule = options.includeVerificationDenyRule
-    ? (request: PermissionRuleRequest) =>
-        options
-          .permissionRules()
-          ?.deny.find(rule => permissionRuleDecision({allow: [], ask: [], deny: [rule]}, request) === 'deny')
-    : undefined;
-
   return new ToolDispatcher({
     workspace: options.workspace,
-    ...(options.workspaceFingerprint !== undefined ? {workspaceFingerprint: options.workspaceFingerprint} : {}),
-    ...(options.verificationChangedPaths ? {verificationChangedPaths: options.verificationChangedPaths} : {}),
-    ...(options.verificationSurface ? {verificationSurface: options.verificationSurface} : {}),
     ...(options.lessonsEnabled ? {lessonsEnabled: options.lessonsEnabled} : {}),
     outputArchive: {
       store: options.outputArchive.store,
@@ -96,10 +79,6 @@ export function createScopedToolDispatcher(options: ScopedToolDispatcherOptions)
     toolPolicy: tool => permissionRuleDecision(options.permissionRules(), {tool: 'Tool', target: tool}),
     permissionRules: options.permissionRules,
     commandPolicy: request => permissionRuleDecision(options.permissionRules(), request),
-    ...(options.includeNetworkPolicy
-      ? {networkPolicy: origin => permissionRuleDecision(options.permissionRules(), {tool: 'WebFetch', target: origin})}
-      : {}),
-    ...(verificationDenyRule ? {verificationDenyRule} : {}),
     readPolicy: relative => permissionRuleDecision(options.permissionRules(), {tool: 'Read', target: relative}),
     writePolicy: relative => permissionRuleDecision(options.permissionRules(), {tool: 'Edit', target: relative}),
     commands: options.commands,
@@ -124,11 +103,8 @@ export function createScopedToolDispatcher(options: ScopedToolDispatcherOptions)
 }
 
 export function createRootScopedToolDispatcher(deps: {
-  workspaceRoot: string;
   workspace: WorkspaceRoot;
   stateDirectory: string;
-  workspaceFingerprint: ToolDispatcherOptions['workspaceFingerprint'];
-  verificationReadAllowed: (path: string) => boolean;
   permissionRules: () => PermissionRuleSet | undefined;
   lessonsEnabled: () => boolean;
   outputArchive: SqliteToolOutputArchive;
@@ -161,26 +137,6 @@ export function createRootScopedToolDispatcher(deps: {
 }): ToolDispatcher {
   return createScopedToolDispatcher({
     workspace: deps.workspace,
-    workspaceFingerprint: deps.workspaceFingerprint,
-    verificationChangedPaths: () =>
-      captureVerificationChangedPaths(deps.workspaceRoot, deps.verificationReadAllowed, text =>
-        deps.redactor.text(text),
-      ),
-    verificationSurface: async () => {
-      const rules = deps.permissionRules();
-      const read = permissionRuleDecision(rules, {tool: 'Tool', target: 'read'});
-      if (read === 'ask' || read === 'deny') return;
-      return detectProductSurface(
-        deps.workspace.root,
-        undefined,
-        (relative, absolute) =>
-          evaluateRead(relative, absolute, {stateDirectory: deps.stateDirectory}).effect === 'allow' &&
-          !['ask', 'deny'].includes(
-            permissionRuleDecision(deps.permissionRules(), {tool: 'Read', target: relative}) ?? '',
-          ),
-        text => deps.redactor.text(text),
-      );
-    },
     lessonsEnabled: deps.lessonsEnabled,
     outputArchive: {
       store: deps.outputArchive,
@@ -247,8 +203,6 @@ export function createRootScopedToolDispatcher(deps: {
     redactor: deps.redactor,
     auditStore: deps.auditStore,
     approve: deps.approve,
-    includeNetworkPolicy: true,
-    includeVerificationDenyRule: true,
   });
 }
 
@@ -356,42 +310,13 @@ export function createRootToolPort(deps: {
     descriptors: () => (deps.toolsEnabled() ? deps.tools().descriptors() : []),
     hiddenToolNames: () => (deps.toolsEnabled() ? deps.tools().hiddenToolNames() : []),
     outputArchiveAvailable: outputId => deps.toolsEnabled() && deps.tools().outputArchiveAvailable(outputId),
-    verificationSurface: () => (deps.toolsEnabled() ? deps.tools().verificationSurface() : Promise.resolve(undefined)),
-    verificationChangedPaths: () => (deps.toolsEnabled() ? deps.tools().verificationChangedPaths() : []),
-    verificationLiveServerUrls: () => (deps.toolsEnabled() ? deps.tools().verificationLiveServerUrls() : []),
-    verificationWorkspace: async dispatch => {
-      if (deps.toolsEnabled()) return deps.tools().verificationWorkspace(dispatch);
-      const prior = dispatch.workspace?.previous();
-      if (prior?.coverage !== 'unavailable')
-        dispatch.workspace?.record({
-          workspace: {coverage: 'unavailable'},
-          ...(prior ? {unscopedChange: true} : {}),
-        });
-    },
-    verificationOracle: (path, signal) =>
-      deps.toolsEnabled() ? deps.tools().verificationOracle(path, signal) : Promise.resolve(undefined),
-    verificationPlan: () => (deps.toolsEnabled() ? deps.tools().verificationPlan() : undefined),
-    verificationProbes: () => (deps.toolsEnabled() ? deps.tools().verificationProbes() : []),
-    verificationHasBackgroundTask: () => deps.toolsEnabled() && deps.tools().verificationHasBackgroundTask(),
-    verificationBrowserTools: () => (deps.toolsEnabled() ? deps.tools().verificationBrowserTools() : []),
-    verificationMcpDescriptors: () => (deps.toolsEnabled() ? deps.tools().verificationMcpDescriptors() : []),
-    verificationDesktopTools: () => (deps.toolsEnabled() ? deps.tools().verificationDesktopTools() : []),
-    verificationMobileTools: () => (deps.toolsEnabled() ? deps.tools().verificationMobileTools() : []),
-    invoke: async (
-      call,
-      signal,
-      onOutput,
-      onEvent,
-      verification?: Parameters<ToolPort['invoke']>[4],
-    ): Promise<ToolResult> => {
+    invoke: async (call, signal, onOutput, onEvent): Promise<ToolResult> => {
       if (deps.toolsEnabled()) {
         const analysis = deps.isAnalysisOnly();
-        const descriptor =
-          verification && call.name === 'verification_plan'
-            ? deps.tools().verificationPlan()
-            : [...deps.tools().descriptors(), ...(verification ? deps.tools().verificationProbes() : [])].find(
-                item => item.name === call.name,
-              );
+        const descriptor = deps
+          .tools()
+          .descriptors()
+          .find(item => item.name === call.name);
         if (analysis && !analysisCapability(descriptor?.capability))
           return {
             callId: call.id,
@@ -401,7 +326,7 @@ export function createRootToolPort(deps: {
             content:
               'Plan and Review modes permit only read, search, code-intelligence, plan, question and web-read tools. Nothing was executed.',
           };
-        const result = await deps.tools().invoke(call, signal, onOutput, onEvent, verification);
+        const result = await deps.tools().invoke(call, signal, onOutput, onEvent);
         if (result.status === 'ok' && result.target && ['edit', 'write', 'apply_patch'].includes(call.name)) {
           const id = deps.activeSessionId();
           if (id) {

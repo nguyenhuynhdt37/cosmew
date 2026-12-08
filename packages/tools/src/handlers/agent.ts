@@ -10,8 +10,19 @@ import {
 import type {ToolDispatcherOptions} from '../context';
 import type {ToolHandler} from './types';
 
-const DEFAULT_AGENT_DESCRIPTION =
-  'Delegate scoped tasks; batch <=max_threads. Model/effort if asked. Types: explore (read-only), worker (edits), general (multi-step), plan (read-only), custom.';
+const MAX_AGENT_DESCRIPTION_CHARS = 1950;
+
+const AGENT_DELEGATION_DISCIPLINE =
+  'Use only for genuinely independent multi-file parallel workstreams or heavy read-only exploration; do not spawn for single files, small helpers, or sequential edits (cold context prefix).';
+
+const DEFAULT_AGENT_DESCRIPTION = `${AGENT_DELEGATION_DISCIPLINE} Batch <=max_threads; model/effort if asked. Types: explore (read-only), worker (edits), general (multi-step), plan (read-only), custom.`;
+
+function composeAgentDescription(custom: string | undefined): string {
+  const trimmed = custom?.trim();
+  if (!trimmed) return DEFAULT_AGENT_DESCRIPTION;
+  if (trimmed.includes('cold context prefix')) return trimmed.slice(0, MAX_AGENT_DESCRIPTION_CHARS);
+  return `${AGENT_DELEGATION_DISCIPLINE}\n${trimmed}`.slice(0, MAX_AGENT_DESCRIPTION_CHARS);
+}
 
 const agentTarget = (value: unknown, key: string): string => {
   const raw = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
@@ -127,7 +138,7 @@ export function agentHandler(options: ToolDispatcherOptions): ToolHandler {
       name: 'agent',
       capability: 'agent.spawn',
       parallel: true,
-      description: options.subagents?.description?.() ?? DEFAULT_AGENT_DESCRIPTION,
+      description: composeAgentDescription(options.subagents?.description?.()),
       inputSchema: {
         type: 'object',
         properties: {

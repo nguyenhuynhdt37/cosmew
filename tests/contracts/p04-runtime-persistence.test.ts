@@ -44,9 +44,6 @@ test('session summaries preserve ordering, title and state with one SELECT for 4
   try {
     expect(store.list('/test')).toEqual(expected);
     expect(query).toHaveBeenCalledTimes(1);
-    query.mockClear();
-    expect(store.listWithVerification('/test')).toEqual(expected);
-    expect(query).toHaveBeenCalledTimes(2);
   } finally {
     query.mockRestore();
   }

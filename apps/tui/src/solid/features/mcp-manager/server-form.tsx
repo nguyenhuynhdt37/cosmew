@@ -1,25 +1,37 @@
 /** @jsxImportSource @opentui/solid */
 import {usePaste} from '@opentui/solid';
-import {For, Show} from 'solid-js';
+import {createMemo, For, onCleanup, Show} from 'solid-js';
 import type {McpManagedServer, McpManagementAction} from '@cosmew/sdk';
 import {readClipboardText} from '../../../clipboard';
 import type {Key} from '../../../core/hooks/keymap/key';
 import {setupNameError} from '../../../core/features/mcp-manager/setup';
 import {useInputEnabled} from '../../contexts/input-scope';
+import {createKeybindings} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTheme} from '../../contexts/theme';
 import {
   applyCursorEditKey,
+  Box,
   insertAtCursor,
+  OpenDialogDetailStrip,
+  OpenDialogFooter,
+  OpenDialogHeader,
+  OpenDialogLayout,
+  openDialogInset,
   safeText,
   sliceCursorWindow,
   snapCursor,
   stringCells,
+  Text,
   TextLine,
+  useUiTheme,
+  type OpenDialogFooterAction,
 } from '../../ui';
 import {sanitizePastedEntry} from '../picker';
 import {remoteUrlError, suggestedServerName} from './presentation';
 
 export type McpForm = {
+  title?: string;
   labels: string[];
   values: string[];
   cursors?: number[];
@@ -154,9 +166,9 @@ export interface McpFormCallbacks {
     finish: McpForm['finish'],
     secret?: boolean,
     initial?: string[],
-    guidance?: Pick<McpForm, 'hints' | 'validate' | 'suggestName'>,
+    guidance?: Pick<McpForm, 'title' | 'hints' | 'validate' | 'suggestName'>,
   ) => void;
-  ask: (action: McpManagementAction, summary: string) => void;
+  ask: (action: McpManagementAction, summary: string, opts?: {title?: string; confirmLabel?: string}) => void;
   existingNames: () => string[];
   setMessage: (msg: string) => void;
   setNoticeTone?: (tone: 'info' | 'success' | 'error') => void;
@@ -172,11 +184,13 @@ export function buildManualServerForm(transport: 'http' | 'stdio', cb: McpFormCa
         cb.ask(
           {type: 'add', name: values[1]!, config: {transport, url, enabled: true}},
           `Add and connect '${values[1]}' (${url})?`,
+          {title: 'Add online MCP server', confirmLabel: 'Add & connect'},
         );
       },
       false,
       undefined,
       {
+        title: 'Add online MCP server',
         hints: [
           'Paste the MCP URL, for example https://developers.openai.com/mcp',
           'A friendly name for this tool. Auto-suggested from the URL — press Enter to keep it.',
@@ -197,11 +211,13 @@ export function buildManualServerForm(transport: 'http' | 'stdio', cb: McpFormCa
       cb.ask(
         {type: 'add', name: values[0]!, config: {transport, command: values[1]!, args, enabled: true}},
         `Add and start local tool '${values[0]}' (${values[1]} ${args.join(' ')})?`,
+        {title: 'Add local MCP server', confirmLabel: 'Add & start'},
       );
     },
     false,
     undefined,
     {
+      title: 'Add local MCP server',
       hints: [
         'A short name you will recognize, for example local-docs',
         'Program name, for example npx, uvx, or node',
@@ -240,6 +256,7 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
           cb.ask(
             {type: 'edit', name: server.name, config: {transport: 'http', url: url.href, enabled: server.enabled}},
             `Replace ${server.name} endpoint with ${url.href}? Old headers are cleared; stored credential handling follows host policy.`,
+            {title: `Edit ${server.name}`, confirmLabel: 'Replace'},
           );
         } else {
           const parsed = parseMcpArgsInput(values[1] ?? '');
@@ -252,6 +269,7 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
               config: {transport: 'stdio', command: values[0]!, args, enabled: server.enabled},
             },
             `Replace ${server.name} with ${values[0]} ${args.join(' ')}? Existing environment variables are kept. Connecting starts this executable.`,
+            {title: `Edit ${server.name}`, confirmLabel: 'Replace'},
           );
         }
       } catch {
@@ -262,13 +280,14 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
     false,
     server.transport === 'http' ? [endpoint] : ['', ''],
     {
+      title: `Edit ${server.name}`,
       hints:
         server.transport === 'stdio'
           ? [
               'The program to start, for example node or npx',
               'For example ["--port", "3000"] or --port 3000 "/my path". Leave empty for none.',
             ]
-          : undefined,
+          : ['Enter the replacement http:// or https:// endpoint URL.'],
       validate: (values, at) => {
         if (server.transport === 'http') return remoteUrlError(values[0]!);
         if (at === 0 && !values[0]?.trim()) return 'Enter the executable to start.';
@@ -414,6 +433,8 @@ export function McpServerFormView(props: {
   isActive?: boolean;
   onPaste?: (raw: string) => void;
 }) {
+  const theme = useTheme();
+  const ui = useUiTheme();
   const terminal = useTerminalSize();
   const enabled = useInputEnabled(() => props.isActive !== false);
   usePaste(event => {
@@ -422,28 +443,213 @@ export function McpServerFormView(props: {
     event.stopPropagation();
     props.onPaste(pasteDecoder.decode(event.bytes));
   });
+  const inset = () => openDialogInset(props.width ?? (terminal().columns || 80));
   const fieldWidth = (label: string) => {
     const columns = props.width ?? (terminal().columns || 80);
-    return Math.max(8, columns - 4 - stringCells(`❯ ${safeText(label)}: `));
+    return Math.max(8, columns - inset() * 2 - 4 - stringCells(`${safeText(label)}: `));
   };
   return (
-    <>
+    <Box flexDirection="column" width="100%" minWidth={0} gap={1}>
       <For each={props.form.labels}>
         {(label, index) => {
           const active = () => index() === props.form.at;
           const raw = () => props.form.values[index()] ?? '';
           const cursor = () => resolveFieldCursor(props.form, index());
-          const display = () => {
+          const activeDisplay = createMemo(() => {
             if (props.form.secret) {
               const masked = '•'.repeat(Math.min(raw().length, 48));
-              return active() ? sliceCursorWindow(masked, masked.length, fieldWidth(label)) : masked;
+              return sliceCursorWindow(masked, masked.length, fieldWidth(label));
             }
-            return active() ? sliceCursorWindow(raw(), cursor(), fieldWidth(label)) : safeText(raw());
-          };
-          return <TextLine>{`${active() ? '❯' : ' '} ${label}: ${display()}`}</TextLine>;
+            return sliceCursorWindow(raw(), cursor(), fieldWidth(label));
+          });
+          return (
+            <Box
+              flexDirection="row"
+              width="100%"
+              minWidth={0}
+              paddingLeft={1}
+              paddingRight={1}
+              backgroundColor={active() && theme.colors ? theme.color('backgroundPanel') : undefined}
+            >
+              <Text bold={active()} color={active() ? ui.color('accent') : theme.color('foregroundMuted')}>
+                {active() ? (theme.colors ? '┃ ' : '> ') : '  '}
+              </Text>
+              <Text bold={active()} color={active() ? theme.color('foreground') : theme.color('foregroundMuted')}>
+                {`${safeText(label)}: `}
+              </Text>
+              <Show
+                when={active()}
+                fallback={
+                  <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
+                    {props.form.secret ? '•'.repeat(Math.min(raw().length, 48)) : safeText(raw()) || '—'}
+                  </Text>
+                }
+              >
+                <Text color={theme.color('foreground')} wrap="truncate-end">
+                  {activeDisplay()}
+                </Text>
+              </Show>
+            </Box>
+          );
         }}
       </For>
-      <Show when={props.form.hints?.[props.form.at]}>{hint => <TextLine>{hint()}</TextLine>}</Show>
-    </>
+      <Show when={props.form.hints?.[props.form.at]}>
+        {hint => <TextLine color={theme.color('foregroundMuted')}>{hint()}</TextLine>}
+      </Show>
+    </Box>
+  );
+}
+
+/** Full-viewport OpenCode multi-field form dialog wrapping McpServerFormView with live validation and keyboard shortcuts. */
+export function OpenMcpFormDialog(props: {
+  form: McpForm;
+  width: number;
+  embedded?: boolean;
+  error?: string;
+  noticeTone?: 'info' | 'success' | 'error';
+  busy?: boolean;
+  readClipboard?: () => Promise<string | undefined>;
+  setForm: (updater: (current: McpForm | undefined) => McpForm | undefined) => void;
+  setMessage: (msg: string) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+}) {
+  const inset = () => openDialogInset(props.width);
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+  });
+
+  const active = () => !props.busy;
+
+  createKeybindings(
+    {
+      Select: {
+        'select:cancel': props.onCancel,
+        'select:accept': props.onSubmit,
+      },
+    },
+    {
+      isActive: active,
+      rawFirst: true,
+      onKey: (input, key) => {
+        if (key.eventType === 'release' || key.escape || key.return) return false;
+        if (!key.ctrl && !key.meta && !key.super && (input || key.backspace || key.delete)) {
+          return Boolean(
+            handleMcpFormKey(input, key, props.setForm, props.setMessage, {
+              isActive: active,
+              isMounted: () => mounted,
+              readClipboard: props.readClipboard,
+            }),
+          );
+        }
+        return false;
+      },
+    },
+  );
+
+  createKeybindings(
+    {},
+    {
+      isActive: active,
+      onKey: (input, key) => {
+        if (key.eventType === 'release' || key.escape || key.return) return false;
+        return Boolean(
+          handleMcpFormKey(input, key, props.setForm, props.setMessage, {
+            isActive: active,
+            isMounted: () => mounted,
+            readClipboard: props.readClipboard,
+          }),
+        );
+      },
+    },
+  );
+
+  const isLastStep = () => props.form.at + 1 >= props.form.labels.length;
+
+  const secondaryFooter = createMemo<OpenDialogFooterAction[]>(() => [
+    ...(props.form.labels.length > 1
+      ? [
+          {
+            id: 'switch-fields',
+            title: 'switch fields',
+            keybind: 'tab',
+            onTrigger: () => {
+              props.setMessage('');
+              props.setForm(cur => (cur ? {...cur, at: (cur.at + 1) % cur.labels.length} : cur));
+            },
+          },
+        ]
+      : []),
+    {
+      id: 'clear',
+      title: 'clear',
+      keybind: 'ctrl+u',
+      onTrigger: () => {
+        props.setMessage('');
+        props.setForm(cur => {
+          if (!cur) return cur;
+          const values = [...cur.values];
+          values[cur.at] = '';
+          return {...cur, values, ...updateFieldCursors(cur, values, cur.at, 0)};
+        });
+      },
+    },
+  ]);
+
+  const primaryFooter = createMemo<OpenDialogFooterAction[]>(() => [
+    {id: 'back', title: 'back', keybind: 'esc', onTrigger: props.onCancel},
+    {
+      id: 'submit',
+      title: isLastStep() ? 'confirm' : 'next',
+      keybind: 'enter',
+      tone: 'accent',
+      onTrigger: props.onSubmit,
+    },
+  ]);
+
+  return (
+    <OpenDialogLayout
+      width={props.width}
+      embedded={props.embedded}
+      header={
+        <OpenDialogHeader
+          title={props.form.title ?? 'MCP server settings'}
+          subtitle={props.form.labels.length > 1 ? `Step ${props.form.at + 1}/${props.form.labels.length}` : undefined}
+          closeLabel="esc back"
+          width={props.width}
+          isActive={active()}
+          onClose={props.onCancel}
+        />
+      }
+      detail={
+        <OpenDialogDetailStrip
+          notice={props.error ? {text: props.error, tone: props.noticeTone ?? 'error'} : undefined}
+          width={props.width}
+          inset={inset()}
+        />
+      }
+      footer={
+        <OpenDialogFooter
+          width={props.width}
+          inset={inset()}
+          isActive={active()}
+          secondary={secondaryFooter()}
+          primary={primaryFooter()}
+        />
+      }
+    >
+      <Box flexDirection="column" width="100%" minWidth={0} paddingTop={1} paddingLeft={inset()} paddingRight={inset()}>
+        <McpServerFormView
+          form={props.form}
+          width={props.width}
+          isActive={active()}
+          onPaste={raw => {
+            props.setMessage('');
+            appendMcpFormText(raw, props.setForm, true);
+          }}
+        />
+      </Box>
+    </OpenDialogLayout>
   );
 }

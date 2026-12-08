@@ -111,7 +111,7 @@ test('/mcp says no servers are configured and /hooks stays Not implemented', asy
   try {
     expect(hooks.frame()).toContain('Not implemented');
     expect(hooks.frame()).toContain('No hooks configured');
-    expect(hooks.frame()).toContain('Esc to close');
+    expect(hooks.frame()).toContain('esc');
     expect(hooks.frame()).not.toMatch(/✔|✘/);
   } finally {
     await hooks.unmount();
@@ -152,16 +152,19 @@ test('/hooks displays configured hooks, plan-mode pause state, and untrusted rep
   });
   const view = await renderSolid(() => <HooksDialog />, {client: fixture.client, width: 100, rows: 30});
   try {
-    expect(view.frame()).toContain('3 active hooks on 3/20 events · paused');
+    expect(view.frame()).toContain('Hooks (3)');
+    expect(view.frame()).toContain('Events (20)');
+    expect(view.frame()).toContain('Paused ⚠');
     expect(view.frame()).toContain('Hooks are disabled in plan mode');
-    expect(view.frame()).toContain('2 repository hooks ignored until trusted');
-    expect(view.frame()).toContain('[user] PreToolUse (Bash)');
-    expect(view.frame()).toContain('Target: echo check');
-    expect(view.frame()).toContain('[plugin:qa-pack] PostToolUse (Edit) · 5s · mcp · fail-closed');
-    expect(view.frame()).not.toContain('mcp__qa__lint (Checking lint)');
-    expect(view.frame()).toContain('[project] PostModelRequest · 10s · async');
+    expect(view.frame()).toContain('PreToolUse · Bash');
+    expect(view.frame()).toContain('echo check');
+    expect(view.frame()).toContain('PostModelRequest');
+    expect(view.frame()).toContain('PostToolUse · Edit');
+    expect(view.frame()).toContain('[mcp_tool] mcp__qa__lint');
     await view.press('\x1b[B');
-    expect(view.frame()).toContain('Target: mcp__qa__lint (Checking lint)');
+    await view.press('\x1b[B');
+    expect(view.frame()).toContain('mcp__qa__lint');
+    expect(view.frame()).toContain('qa-pack');
   } finally {
     await view.unmount();
   }
@@ -203,10 +206,11 @@ test('/hooks displays http, prompt, and agent handler tags', async () => {
   });
   const view = await renderSolid(() => <HooksDialog />, {client: fixture.client, width: 100, rows: 30});
   try {
-    expect(view.frame()).toContain('3 active hooks on 3/20 events · active');
-    expect(view.frame()).toContain('[user] PostToolUseFailure (Bash) · 10s · http · async');
-    expect(view.frame()).toContain('[user] PermissionRequest (Write) · 30s · prompt');
-    expect(view.frame()).toContain('[user] Stop · 60s · agent');
+    expect(view.frame()).toContain('Hooks (3)');
+    expect(view.frame()).toContain('[http] https://hooks.example.com/fail');
+    expect(view.frame()).toContain('[prompt] Verify write target');
+    expect(view.frame()).toContain('[agent] Run test verification');
+    expect(view.frame()).toContain('Enabled ✓');
   } finally {
     await view.unmount();
   }
@@ -284,7 +288,7 @@ test('/context grid is 20x7 cells whose categories add up to the grid, from real
   expect([...counts.values()].reduce((a, b) => a + b, 0)).toBe(CONTEXT_COLUMNS * CONTEXT_ROWS);
   expect(block.categories.map(c => c.kind)).toEqual(['instructions', 'messages', 'free', 'buffer']);
   expect(block.limitTokens).toBe(100000);
-  expect(block.categories.find(c => c.kind === 'buffer')?.tokens).toBe(15000);
+  expect(block.categories.find(c => c.kind === 'buffer')?.tokens).toBe(20000);
   const text = contextText(block);
   expect(text[1]).toContain('Estimated usage by category');
   expect(text.join('\n')).toContain('Context window:  100k tokens');
@@ -301,7 +305,7 @@ test('the /context view draws the grid with the legend', async () => {
   try {
     expect(view.frame()).toContain('⛶ ⛶ ⛶');
     expect(view.frame()).toContain('Estimated usage by category');
-    expect(view.frame()).toContain('Free space: 85k tokens (85%)');
+    expect(view.frame()).toContain('Free space: 80k tokens (80%)');
     expect(view.frame()).not.toContain('▔');
   } finally {
     await view.unmount();
@@ -490,11 +494,13 @@ test('PluginsDialog Esc cancels pending install, locks TextEntry while busy, mat
   });
   try {
     expect(view.frame()).toContain('● lint@official');
-    expect(view.frame()).toContain('⚠ warn-pack');
+    expect(view.frame()).toContain('Enabled ✓');
+    expect(view.frame()).toContain('warn-pack');
+    expect(view.frame()).toContain('Trust required ⚠');
     const spans = view
       .captureSpans()
       .lines.flatMap(l => l.spans)
-      .filter(s => s.text.includes('●') || s.text.includes('⚠'));
+      .filter(s => s.text.includes('Enabled ✓') || s.text.includes('Trust required ⚠'));
     const hex = (c: {toInts(): number[]}) =>
       '#' +
       c
@@ -502,37 +508,40 @@ test('PluginsDialog Esc cancels pending install, locks TextEntry while busy, mat
         .slice(0, 3)
         .map(v => v.toString(16).padStart(2, '0'))
         .join('');
-    expect(spans.some(s => s.text.includes('●') && hex(s.fg) === tokens.success.toLowerCase())).toBe(true);
-    expect(spans.some(s => s.text.includes('⚠') && hex(s.fg) === tokens.warning.toLowerCase())).toBe(true);
+    expect(spans.some(s => s.text.includes('Enabled ✓') && hex(s.fg) === tokens.success.toLowerCase())).toBe(true);
+    expect(spans.some(s => s.text.includes('Trust required ⚠') && hex(s.fg) === tokens.warning.toLowerCase())).toBe(
+      true,
+    );
 
-    // Marketplace matches name@marketplace without confusing another marketplace's same-named entry
-    await view.press('m');
-    expect(view.frame()).toContain('✔ lint (installed)');
-    await view.press('\t'); // switch to community marketplace
-    expect(view.frame()).toContain('+ lint');
-    expect(view.frame()).not.toContain('(installed)');
-    await view.press('\x1b');
+    // Browse tab matches name@marketplace without confusing another marketplace's same-named entry
+    await view.press('\t'); // switch to Browse tab
+    await Bun.sleep(10);
+    await view.flush();
+    expect(view.frame()).toContain('Installed ✓');
+    expect(view.frame()).toContain('Available');
 
-    // Esc cancels pending install and TextEntry is locked while busy
-    await view.press('i');
-    await view.press('example/slow-pack');
+    // Ctrl+A opens Install plugin prompt; Esc cancels pending install and locks prompt while busy
+    await view.press('\x01');
+    await view.mockInput.typeText('example/slow-pack');
+    await view.flush();
     await view.press('\r');
-    expect(view.frame()).toContain('Installing plugin… · Esc cancel');
-    await view.press('EXTRA');
+    expect(view.frame()).toContain('Installing');
+    await view.mockInput.typeText('EXTRA');
+    await view.flush();
     expect(view.frame()).not.toContain('EXTRA');
     await view.press('\x1b');
     expect(aborted).toBe(true);
-    expect(view.frame()).toContain('Cancelling…');
     release();
+    await Bun.sleep(10);
     await view.flush();
-    expect(view.frame()).toContain('Cancelled.');
-    expect(actions).toEqual([{type: 'install', sourcePath: 'example/slow-pack'}]);
+    const mutating = actions.filter(a => a.type !== 'import-scan' && a.type !== 'recommended' && a.type !== 'search');
+    expect(mutating).toEqual([{type: 'install', sourcePath: 'example/slow-pack'}]);
   } finally {
     await view.unmount();
   }
 });
 
-test('HooksDialog shows Installed/Active labels and subtracts SearchBox height from visible rows', async () => {
+test('HooksDialog supports always-on search inside tight LiveDialog rows and switches to Events tab', async () => {
   const hooks = Array.from({length: 10}, (_, i) => ({
     scope: 'user' as const,
     event: 'PreToolUse' as const,
@@ -556,13 +565,14 @@ test('HooksDialog shows Installed/Active labels and subtracts SearchBox height f
     {client: fixture.client, width: 80, rows: 16},
   );
   try {
-    await view.press('/');
-    expect(view.frame()).toContain('Filter hooks…');
+    await view.mockInput.typeText('Tool3');
+    await view.flush();
+    expect(view.frame()).toContain('Tool3');
     expect(view.frame().split('\n').length).toBeLessThanOrEqual(16);
-    await view.press('\x1b');
-    await view.press('v');
-    expect(view.frame()).toContain('Installed  Active');
-    expect(view.frame()).toContain('v active hooks');
+    await view.press('\x1b'); // clear search query
+    await view.press('\t'); // switch to Events tab
+    expect(view.frame()).toContain('Events (20)');
+    expect(view.frame()).toContain('PreToolUse');
   } finally {
     await view.unmount();
   }
@@ -577,7 +587,7 @@ async function clickFrameText(view: Awaited<ReturnType<typeof renderSolid>>, nee
   await view.flush();
 }
 
-test('HooksDialog Event Guide renders 2-column details with config example at wide width and navigates back on BreadcrumbBar click', async () => {
+test('HooksDialog Event Guide renders full scrollable details at wide width and navigates back on esc back click', async () => {
   const fixture = dialogFixture({
     hooks: () => ({
       supported: true,
@@ -599,28 +609,24 @@ test('HooksDialog Event Guide renders 2-column details with config example at wi
     rows: 30,
   });
   try {
-    await view.press('v'); // switch to lifecycle events list
+    await view.press('\t'); // switch to Events tab
     await view.press('\r'); // open PreToolUse Event Guide
     const frame = view.frame();
-    expect(frame).toContain('← Hooks / PreToolUse');
-    expect(frame).toContain('Matcher support: Supported');
-    expect(frame).toContain('Blockable: Can block action');
-    expect(frame).toContain('Installed: 1 · Active: 1');
-    expect(frame).toContain('Event guide');
-    expect(frame).toContain('Registered handlers:');
+    expect(frame).toContain('PreToolUse');
+    expect(frame).toContain('Matcher');
+    expect(frame).toContain('Can block action');
     expect(frame).toContain('echo audit-hook');
-    expect(frame).toContain('Configuration example (~/.cosmew/settings.json):');
-    expect(frame).toContain('Open Plugins tab to install/trust hooks');
+    expect(frame).toContain('settings.json');
 
-    await clickFrameText(view, '← Hooks');
-    expect(view.frame()).not.toContain('Configuration example (~/.cosmew/settings.json):');
+    await clickFrameText(view, 'esc back');
+    expect(view.frame()).toContain('Events (20)');
     expect(view.frame()).toContain('PreToolUse');
   } finally {
     await view.unmount();
   }
 });
 
-test('Plugins & Marketplace sub-views render 2-column detail cards and clickable BreadcrumbBar', async () => {
+test('Plugins & Marketplace sub-views use OpenDialog stack with SHA-256 details and clickable esc back', async () => {
   const plugin: InstalledPluginView = {
     id: 'sec-pack@official',
     name: 'sec-pack',
@@ -669,51 +675,47 @@ test('Plugins & Marketplace sub-views render 2-column detail cards and clickable
     rows: 32,
   });
   try {
-    // 1) PluginActionsView: 2-column full grants + diagnostics + clickable BreadcrumbBar
+    // 1) PluginActionsDialog -> Approve SHA-256 Trust Confirm shows full grants + hash + diagnostics
     await view.press('\r');
     const actionsFrame = view.frame();
-    expect(actionsFrame).toContain('← Plugins / sec-pack@official · Actions');
-    expect(actionsFrame).toContain('SHA-256: aaaabbbbcccc · trust-changed');
-    expect(actionsFrame).toContain('Trusted hash: 1111222233334444');
-    expect(actionsFrame).toContain('Pending execution grants (2):');
-    expect(actionsFrame).toContain('PreToolUse (Bash): check-shell.sh');
-    expect(actionsFrame).toContain('stdio: sec-scanner');
-    expect(actionsFrame).toContain('Hash changed since previous approval');
+    expect(actionsFrame).toContain('sec-pack@official');
+    expect(actionsFrame).toContain('Approve / Review SHA-256 Trust');
+    await view.press('\r'); // open SHA-256 Trust Confirm
+    const trustFrame = view.frame();
+    expect(trustFrame).toContain('aaaabbbbccccdddd');
+    expect(trustFrame).toContain('PreToolUse (Bash): check-shell.sh');
+    expect(trustFrame).toContain('stdio: sec-scanner');
 
-    await clickFrameText(view, '← Plugins');
-    expect(view.frame()).toContain('1 installed');
-    expect(view.frame()).not.toContain('← Plugins / sec-pack@official · Actions');
+    await clickFrameText(view, 'esc back');
+    expect(view.frame()).toContain('Approve / Review SHA-256 Trust');
+    await clickFrameText(view, 'esc back');
+    expect(view.frame()).toContain('Installed (1)');
 
-    // 2) InstallPluginView: clickable BreadcrumbBar returns to root
-    await view.press('i');
-    expect(view.frame()).toContain('← Plugins / Install plugin');
-    await clickFrameText(view, '← Plugins');
-    expect(view.frame()).toContain('1 installed');
+    // 2) Ctrl+A Install prompt: clickable esc back returns to root
+    await view.press('\x01');
+    expect(view.frame()).toContain('Install Plugin');
+    await clickFrameText(view, 'esc back');
+    expect(view.frame()).toContain('Installed (1)');
 
-    // 3) MarketplaceManageView -> MarketplaceInspectView -> AddMarketplaceView: 2-column + BreadcrumbBar
-    await view.press('\x1b[B'); // Browse marketplaces
-    await view.press('\x1b[B'); // Manage marketplaces
-    await view.press('\r');
-    expect(view.frame()).toContain('Plugin Marketplaces');
-    expect(view.frame()).toContain('Catalog preview:');
+    // 3) Marketplaces tab -> Marketplace Actions -> Add marketplace prompt
+    await clickFrameText(view, 'Marketplaces (1)');
+    expect(view.frame()).toContain('official');
     expect(view.frame()).toContain('Official curated plugin catalog.');
 
-    await view.press('\r'); // inspect official marketplace
-    expect(view.frame()).toContain('← Marketplaces / official');
-    expect(view.frame()).toContain('Source: anthropics/claude-plugins-official');
-    await clickFrameText(view, '← Marketplaces');
-    expect(view.frame()).toContain('Plugin Marketplaces');
+    await view.press('\r'); // open official marketplace actions
+    expect(view.frame()).toContain('Browse marketplace');
+    await clickFrameText(view, 'esc back');
+    expect(view.frame()).toContain('official');
 
-    await view.press('a'); // Add marketplace
-    expect(view.frame()).toContain('← Marketplaces / Add marketplace');
-    expect(view.frame()).toContain('Supported marketplace sources');
-    await clickFrameText(view, '← Marketplaces');
-    expect(view.frame()).toContain('Plugin Marketplaces');
+    await view.press('\x01'); // Add marketplace
+    expect(view.frame()).toContain('Add Marketplace');
+    await clickFrameText(view, 'esc back');
+    expect(view.frame()).toContain('official');
   } finally {
     await view.unmount();
   }
 
-  // 4) Direct sub-views with optional onBack support BreadcrumbBar mouse clicks & 2-column cards
+  // 4) Direct compatibility wrappers still forward onBack on esc back click
   let uninstallBacked = 0;
   const uninstallView = await renderSolid(
     () => (
@@ -729,10 +731,9 @@ test('Plugins & Marketplace sub-views render 2-column detail cards and clickable
     {client: fixture.client, width: 116, rows: 28},
   );
   try {
-    expect(uninstallView.frame()).toContain('← Plugins / Uninstall sec-pack@official');
-    expect(uninstallView.frame()).toContain('Hash changed since previous approval');
-    expect(uninstallView.frame()).toContain('stdio: sec-scanner');
-    await clickFrameText(uninstallView, '← Plugins');
+    expect(uninstallView.frame()).toContain('Uninstall');
+    expect(uninstallView.frame()).toContain('sec-pack@official');
+    await clickFrameText(uninstallView, 'esc back');
     expect(uninstallBacked).toBe(1);
   } finally {
     await uninstallView.unmount();
@@ -761,8 +762,8 @@ test('Plugins & Marketplace sub-views render 2-column detail cards and clickable
     {client: fixture.client, width: 116, rows: 28},
   );
   try {
-    expect(browseView.frame()).toContain('← Plugins / official');
-    await clickFrameText(browseView, '← Plugins');
+    expect(browseView.frame()).toContain('sec-pack');
+    await clickFrameText(browseView, 'esc back');
     expect(browseBacked).toBe(1);
   } finally {
     await browseView.unmount();
@@ -785,8 +786,8 @@ test('Plugins & Marketplace sub-views render 2-column detail cards and clickable
     {client: fixture.client, width: 116, rows: 28},
   );
   try {
-    expect(manageView.frame()).toContain('← Plugins / Marketplaces');
-    await clickFrameText(manageView, '← Plugins');
+    expect(manageView.frame()).toContain('official');
+    await clickFrameText(manageView, 'esc back');
     expect(manageBacked).toBe(1);
   } finally {
     await manageView.unmount();

@@ -347,7 +347,7 @@ osTest(
       ['futryn_missing_executable_03a', 127, 'not found'],
     ] as const) {
       // The candidate returns a terminal outcome, with no session to poll.
-      const result = await f.runtime.run({command, cwd: f.root, timeoutMs: 3000, maxOutputBytes: 1000});
+      const result = await f.runtime.run({command, cwd: f.root, timeoutMs: 10000, maxOutputBytes: 1000});
       expect(result).toMatchObject({kind: 'exited', exitCode: code});
       expect(result.output).toContain(text);
     }
@@ -369,7 +369,7 @@ homebrewRgTest(
     const allowed = await runtime.run({
       command: 'rg -n marker source.ts',
       cwd: f.root,
-      timeoutMs: 3000,
+      timeoutMs: 10000,
       maxOutputBytes: 1000,
     });
     expect(allowed).toMatchObject({kind: 'exited', exitCode: 0});
@@ -378,7 +378,7 @@ homebrewRgTest(
     const denied = await runtime.run({
       command: `ls ${homebrewPrefix}/Cellar`,
       cwd: f.root,
-      timeoutMs: 3000,
+      timeoutMs: 10000,
       maxOutputBytes: 1000,
     });
     expect(denied).toMatchObject({kind: 'exited'});

@@ -1366,7 +1366,6 @@ test('blanket deny rules hide unconditionally denied tools from discovery while 
   for (const name of [
     'exec_command',
     'write_stdin',
-    'verify_terminal',
     'web_search',
     'web_fetch',
     'edit',

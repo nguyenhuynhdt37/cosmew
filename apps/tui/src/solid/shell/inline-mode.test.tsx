@@ -285,7 +285,7 @@ describe('Shell /view, /inline, /fullscreen and Alt+V switching', () => {
       {client: fixture.client, themeEngine, width: 120, rows: 36},
     );
     try {
-      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('QUICK START'));
+      await waitForFrame({lastFrame: view.frame}, frame => frame.includes('┃ ❯'));
       expect(fixture.client.userPreferences().displayMode).toBe<DisplayMode>('fullscreen');
 
       // Switch to Inline via /inline command (settled command commits to scrollback, live footer shows inline chip)
