@@ -63,3 +63,19 @@ cosmew models select claude-sonnet --project
 ```
 
 Tuỳ chọn `--project` lưu sở thích model gắn với đường dẫn tuyệt đối của thư mục dự án vào vùng state riêng của người dùng (không ghi vào file của repository), giúp `cosmew --project` tự chọn lại đúng model khi bạn mở lại thư mục đó.
+
+## Định tuyến model theo vai trò & `small_model`
+
+Trong file cấp người dùng `~/.cosmew/config.toml` (tuyệt đối không đọc từ repository), bạn có thể cấu hình một model nhỏ/nhanh cho các tác vụ nền (compaction, đặt tiêu đề phiên) và subagent chỉ đọc (`explore`, `plan`) trong khi vẫn giữ model chính cho lượt lập trình và subagent `worker`:
+
+```toml
+[model_routing]
+small_model = "gpt-5-mini"
+compact = "gpt-5-mini"
+title = "gpt-5-mini"
+
+[agents.explore]
+model = "gpt-5-mini"
+```
+
+Khai báo tường minh `[agents.<role>].model` luôn ưu tiên hơn `small_model`; nếu model phụ không khả dụng trên tài khoản hiện tại hoặc gặp lỗi khi compaction / sinh tiêu đề, Cosmew tự động fallback êm về model chính của phiên mà không làm gián đoạn lượt chạy.

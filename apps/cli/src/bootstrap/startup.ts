@@ -3,6 +3,7 @@ import {homedir} from 'node:os';
 import {resolve} from 'node:path';
 import {
   FutrynError,
+  type Account,
   type CredentialVault,
   type GoalView,
   type HookPort,
@@ -14,7 +15,7 @@ import {
   type SubagentNotice,
 } from '@cosmew/contracts';
 import type {LspManager} from '@cosmew/code-intel';
-import {Conversation, GoalRunner} from '@cosmew/core';
+import {Conversation, GoalRunner, type CompactionModelTarget} from '@cosmew/core';
 import {WebSearchClient, type SearchKeys} from '@cosmew/mcp';
 import {
   AccountManager,
@@ -293,6 +294,38 @@ export function startup(
     openMcpUrl,
   });
 
+  const currentModelRouting = () => {
+    const fresh = hostConfig.load();
+    return fresh.usable ? fresh.modelRouting : getHostLoaded().modelRouting;
+  };
+
+  const resolveCompactionModelFor = (baseSelection: Selection): CompactionModelTarget | undefined => {
+    const routing = currentModelRouting();
+    const ref = routing.compact ?? routing.smallModel;
+    if (!ref) return undefined;
+    const resolved = resolveSubagentModel(ref, baseSelection.accountId);
+    if (!resolved) return undefined;
+    if (
+      resolved.selection.accountId === baseSelection.accountId &&
+      resolved.selection.modelId === baseSelection.modelId
+    ) {
+      return undefined;
+    }
+    let targetAccount: Account;
+    try {
+      targetAccount = accounts.get(resolved.selection.accountId);
+    } catch {
+      return undefined;
+    }
+    if (targetAccount.status === 'logged-out') return undefined;
+    return {
+      model: redactModel(modelPort(targetAccount, resolved.selection, resolved.model), redactor),
+      selection: resolved.selection,
+      info: resolved.model,
+      providerId: targetAccount.providerId,
+    };
+  };
+
   const createConversationForSelection = (
     selection: Selection,
     existingSession?: {id: string; messages: Message[]},
@@ -330,6 +363,7 @@ export function startup(
         ...(wiring.sessionStartSource ? {sessionStartSource: wiring.sessionStartSource} : {}),
         ...(wiring.subagent ? {subagent: wiring.subagent} : {}),
         autoCompact: () => appearanceStore.readPreferences().autoCompact,
+        resolveCompactionModel: wiring.resolveCompactionModel ?? (() => resolveCompactionModelFor(selection)),
         contextLimit: () => cachedModel(account, selection.modelId)?.contextLimit ?? null,
         outputLimit: () => cachedModel(account, selection.modelId)?.outputLimit ?? null,
         streamMaxRetries: () => registry.get(account.providerId).streamMaxRetries,
@@ -530,6 +564,8 @@ export function startup(
       activeSessionId: () => client?.activeSession()?.id,
       getMode: () => client?.mode() ?? 'chat',
       getPermissionMode: () => client?.permissionMode() ?? 'default',
+      currentModelRouting: catalogs.currentModelRouting,
+      resolveSubagentModel,
     });
 
     const subagentConversationIds = new Set<string>();
@@ -573,6 +609,7 @@ export function startup(
       languageServers: catalogs.languageServers,
       lspServers: () => hostLoadedNow.lspServers,
       currentAgentsConfig: catalogs.currentAgentsConfig,
+      currentModelRouting: catalogs.currentModelRouting,
       extraHooks: () => pluginManager.activeHooks(),
       extraUntrustedHooksCount: () => pluginManager.untrustedHooksCount(),
       extraInstalledHooksByEvent: () => pluginManager.installedHooksByEvent(),

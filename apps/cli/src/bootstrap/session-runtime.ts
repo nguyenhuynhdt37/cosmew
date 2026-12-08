@@ -331,6 +331,10 @@ export function createWorkspaceCatalogs(deps: {
     const fresh = deps.hostConfig.load();
     return fresh.usable ? fresh.agents : deps.hostLoadedNow.agents;
   };
+  const currentModelRouting = () => {
+    const fresh = deps.hostConfig.load();
+    return fresh.usable ? fresh.modelRouting : deps.hostLoadedNow.modelRouting;
+  };
   const availableSubagentModels = (accountId: string): string[] => {
     try {
       return deps
@@ -364,6 +368,7 @@ export function createWorkspaceCatalogs(deps: {
     getRuntimeReport: () => runtimeReport,
     languageServers,
     currentAgentsConfig,
+    currentModelRouting,
     availableSubagentModels,
   };
 }

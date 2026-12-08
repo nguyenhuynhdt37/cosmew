@@ -2,6 +2,7 @@ export {
   Conversation,
   SAFETY_LIMITS,
   estimateTokens,
+  type CompactionModelTarget,
   type ConversationOptions,
   type TurnLimitsSnapshot,
 } from './agent/engine';

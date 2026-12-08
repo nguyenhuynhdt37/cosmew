@@ -1,0 +1,754 @@
+import {afterEach, expect, test} from 'bun:test';
+import {chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {
+  FutrynError,
+  modelSchema,
+  providerSchema,
+  type CommandRuntime,
+  type ModelEvent,
+  type ModelPort,
+  type ModelRequest,
+  type ToolPort,
+  type Usage,
+} from '@cosmew/contracts';
+import {COMPACTION_PROMPT, Conversation} from '@cosmew/core';
+import {loadHostModelRouting} from '@cosmew/models';
+import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
+import {HostConfigStore} from '../../apps/cli/src/bootstrap/host-config';
+import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {memoryVault, scriptedView} from '../fixtures';
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+const USAGE: Usage = {inputTokens: 40, outputTokens: 20, costUSD: null};
+
+const stubCommands: CommandRuntime = {
+  id: 'test-stub',
+  label: 'Test Stub',
+  availability: () => ({ok: true}),
+  capabilities: () => ({
+    modes: ['read-only', 'workspace-write', 'danger-full-access'],
+    network: false,
+    tty: false,
+    unsandboxed: true,
+    shells: ['bash'],
+    tools: [],
+  }),
+  async run() {
+    return {kind: 'exited', exitCode: 0, signal: null, output: '', omittedBytes: 0, durationMs: 1};
+  },
+};
+
+function writeHostConfig(stateDir: string, toml: string): void {
+  const path = join(stateDir, 'config.toml');
+  writeFileSync(path, toml, {mode: 0o600});
+  chmodSync(path, 0o600);
+}
+
+function sseChatResponse(
+  model: string,
+  reply: {text?: string; calls?: {id: string; name: string; input: unknown}[]},
+  counter: number,
+  usage = {prompt_tokens: 15, completion_tokens: 8, total_tokens: 23},
+): Response {
+  const base = {id: `chunk-${counter}`, object: 'chat.completion.chunk', created: 123, model};
+  const toolCalls = reply.calls?.map((c, index) => ({
+    index,
+    id: c.id,
+    type: 'function',
+    function: {name: c.name, arguments: JSON.stringify(c.input)},
+  }));
+  const packets = [
+    {
+      ...base,
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: 'assistant',
+            ...(reply.text !== undefined ? {content: reply.text} : {}),
+            ...(toolCalls?.length ? {tool_calls: toolCalls} : {}),
+          },
+          finish_reason: null,
+        },
+      ],
+    },
+    {
+      ...base,
+      choices: [{index: 0, delta: {}, finish_reason: toolCalls?.length ? 'tool_calls' : 'stop'}],
+      usage,
+    },
+  ];
+  return new Response(packets.map(p => `data: ${JSON.stringify(p)}\n\n`).join('') + 'data: [DONE]\n\n', {
+    headers: {'content-type': 'text/event-stream'},
+  });
+}
+
+async function createRoutingApp(options: {
+  configToml?: string;
+  repoConfigToml?: string;
+  models: Array<{id: string; tools?: boolean; contextLength?: number}>;
+  primaryModel?: string;
+  onStream: (
+    request: {
+      model: string;
+      body: Record<string, unknown>;
+      system: string;
+      user: string[];
+      results: {name?: string; content: string}[];
+    },
+    signal?: AbortSignal,
+  ) => Response | Promise<Response>;
+}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-routing-')));
+  cleanups.push(() => rmSync(root, {recursive: true, force: true}));
+  const project = join(root, 'project');
+  const home = join(root, 'home');
+  const state = join(home, '.cosmew');
+  mkdirSync(project, {recursive: true});
+  mkdirSync(state, {recursive: true, mode: 0o700});
+
+  if (options.configToml !== undefined) writeHostConfig(state, options.configToml);
+  if (options.repoConfigToml !== undefined) {
+    mkdirSync(join(project, '.cosmew'), {recursive: true});
+    writeFileSync(join(project, '.cosmew', 'config.toml'), options.repoConfigToml);
+    writeFileSync(join(project, 'config.toml'), options.repoConfigToml);
+  }
+
+  const fetchFixture = (async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method === 'GET') {
+      return Response.json({
+        data: options.models.map(m => ({
+          id: m.id,
+          context_length: m.contextLength ?? 128_000,
+          supported_parameters: m.tools === false ? [] : ['tools'],
+        })),
+      });
+    }
+    const body = (await request.json()) as Record<string, unknown>;
+    const model = String(body.model ?? '');
+    const view = scriptedView('chat', body);
+    const messages = Array.isArray(body.messages) ? (body.messages as Array<{role?: string; content?: unknown}>) : [];
+    const user = messages
+      .filter(m => m.role === 'user')
+      .map(m => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)));
+    return await options.onStream(
+      {model, body, system: view.system, user, results: view.results},
+      init?.signal ?? undefined,
+    );
+  }) as typeof globalThis.fetch;
+
+  const app = startup(state, {
+    permissions: {mode: 'acceptEdits'},
+    vault: memoryVault(),
+    fetch: fetchFixture,
+    skillsHome: home,
+    memoriesHome: home,
+    commands: () => stubCommands,
+  });
+  cleanups.push(async () => {
+    await app.shutdownCommands();
+    app.db.close();
+  });
+
+  app.registry.add(
+    providerSchema.parse({
+      id: 'fixture',
+      name: 'Fixture',
+      protocol: 'chat',
+      baseURL: 'https://fixture.invalid/v1',
+      auth: 'none',
+      catalog: 'openai',
+      requestMaxRetries: 0,
+      metadataVersion: 1,
+    }),
+  );
+  const account = await app.accounts.add('fixture', 'main', {kind: 'none'});
+  const client = app.createFutrynClient(project);
+  await client.discoverModels();
+  for (const model of options.models) {
+    if (model.tools === false) app.catalog(account).markToolsUnsupported(model.id);
+  }
+  client.selectModel(options.primaryModel ?? options.models[0]!.id);
+  client.setToolsEnabled(true);
+  return {app, client, state, project};
+}
+
+// ---------------------------------------------------------------------------------------------
+// 1. Config parsing, validation, diagnostics, and user-only trust boundary
+
+test('loadHostModelRouting parses valid keys, trims values, and emits diagnostics for invalid types or unknown keys', () => {
+  const valid = loadHostModelRouting(
+    Bun.TOML.parse(`
+      [model_routing]
+      small_model = "  openai:gpt-5-mini  "
+      compact = "anthropic/claude-haiku-4.5"
+      title = "small-title-v1"
+    `),
+  );
+  expect(valid).toEqual({
+    smallModel: 'openai:gpt-5-mini',
+    compact: 'anthropic/claude-haiku-4.5',
+    title: 'small-title-v1',
+    diagnostics: [],
+  });
+
+  const nonTable = loadHostModelRouting({model_routing: 'gpt-5-mini'});
+  expect(nonTable.smallModel).toBeUndefined();
+  expect(nonTable.diagnostics).toHaveLength(1);
+  expect(nonTable.diagnostics[0]!.message).toContain('model_routing must be a table');
+
+  const mixed = loadHostModelRouting(
+    Bun.TOML.parse(`
+      [model_routing]
+      small_model = "gpt-5-mini"
+      compact = 42
+      title = "bad model with spaces"
+      explore = "should-not-be-here"
+    `),
+  );
+  expect(mixed.smallModel).toBe('gpt-5-mini');
+  expect(mixed.compact).toBeUndefined();
+  expect(mixed.title).toBeUndefined();
+  const messages = mixed.diagnostics.map(d => d.message);
+  expect(messages).toContain('model_routing.compact must be a valid model id.');
+  expect(messages).toContain('model_routing.title must be a valid model id.');
+  expect(messages).toContain('model_routing.explore is not a supported field.');
+});
+
+test('HostConfigStore reads [model_routing] strictly from stateDirectory/config.toml and ignores repository configs', async () => {
+  const seenModels: string[] = [];
+  let seq = 0;
+  const {app, client, state} = await createRoutingApp({
+    repoConfigToml: `
+      [model_routing]
+      small_model = "small-model"
+      compact = "small-model"
+      title = "small-model"
+    `,
+    models: [{id: 'main-model'}, {id: 'small-model'}],
+    onStream: ({model}) => {
+      seenModels.push(model);
+      return sseChatResponse(model, {text: 'Repo config ignored cleanly'}, ++seq);
+    },
+  });
+
+  const loaded = new HostConfigStore(state).load();
+  expect(loaded.usable).toBe(true);
+  expect(loaded.modelRouting).toEqual({});
+  expect(app.hostConfigDiagnostics()).toEqual([]);
+
+  for await (const _ of client.sendMessage('Hello world')) {
+    /* drain */
+  }
+  seenModels.length = 0;
+  await client.renameCurrentSession();
+  expect(seenModels).toEqual(['main-model']);
+});
+
+test('HostConfigStore merges [model_routing] diagnostics into hostConfigDiagnostics without breaking valid keys', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-host-routing-diag-')));
+  cleanups.push(() => rmSync(dir, {recursive: true, force: true}));
+  writeHostConfig(
+    dir,
+    `
+      [model_routing]
+      small_model = "gpt-5-mini"
+      unknown_role = "gpt-5-nano"
+      title = ""
+    `,
+  );
+  const loaded = new HostConfigStore(dir).load();
+  expect(loaded.usable).toBe(true);
+  expect(loaded.modelRouting).toEqual({smallModel: 'gpt-5-mini'});
+  expect(loaded.diagnostics.map(d => d.message)).toEqual([
+    'model_routing.unknown_role is not a supported field.',
+    'model_routing.title must be a valid model id.',
+  ]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 2. Session title generation precedence and safe fallbacks
+
+test('generateSessionTitle follows title > small_model > main precedence and falls back on missing, error, or empty reply', async () => {
+  let seq = 0;
+  const titleRequests: string[] = [];
+  let failTitleModel = false;
+  let emptySmallModel = false;
+  let abortInFlight: AbortController | undefined;
+
+  const {client, state} = await createRoutingApp({
+    configToml: `
+      [model_routing]
+      small_model = "small-model"
+      title = "title-model"
+    `,
+    models: [{id: 'main-model'}, {id: 'small-model'}, {id: 'title-model'}],
+    onStream: ({model, system}) => {
+      const isTitle = system.includes('Generate a short descriptive title');
+      if (isTitle) {
+        titleRequests.push(model);
+        if (model === 'title-model' && abortInFlight) {
+          abortInFlight.abort();
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        if (model === 'title-model' && failTitleModel) {
+          return new Response('upstream error', {status: 500});
+        }
+        if (model === 'small-model' && emptySmallModel) {
+          return sseChatResponse(model, {text: '   '}, ++seq);
+        }
+        return sseChatResponse(model, {text: `Title from ${model}`}, ++seq);
+      }
+      return sseChatResponse(model, {text: 'Primary turn answer'}, ++seq);
+    },
+  });
+
+  for await (const _ of client.sendMessage('Investigate routing precedence')) {
+    /* drain */
+  }
+
+  // 1) Explicit title overrides small_model
+  titleRequests.length = 0;
+  expect(await client.renameCurrentSession()).toBe('Title from title-model');
+  expect(titleRequests).toEqual(['title-model']);
+
+  // 2) Provider failure on routed title model falls back cleanly to main-model
+  failTitleModel = true;
+  titleRequests.length = 0;
+  expect(await client.renameCurrentSession()).toBe('Title from main-model');
+  expect(titleRequests).toEqual(['title-model', 'main-model']);
+  failTitleModel = false;
+
+  // 3) Only small_model configured -> uses small-model
+  writeHostConfig(state, `[model_routing]\nsmall_model = "small-model"\n`);
+  titleRequests.length = 0;
+  expect(await client.renameCurrentSession()).toBe('Title from small-model');
+  expect(titleRequests).toEqual(['small-model']);
+
+  // 4) Empty/whitespace response from small_model -> falls back cleanly to main-model
+  emptySmallModel = true;
+  titleRequests.length = 0;
+  expect(await client.renameCurrentSession()).toBe('Title from main-model');
+  expect(titleRequests).toEqual(['small-model', 'main-model']);
+  emptySmallModel = false;
+
+  // 5) Missing model in catalog -> falls back cleanly to main-model without error
+  writeHostConfig(state, `[model_routing]\nsmall_model = "missing-model"\n`);
+  titleRequests.length = 0;
+  expect(await client.renameCurrentSession()).toBe('Title from main-model');
+  expect(titleRequests).toEqual(['main-model']);
+
+  // 6) User cancellation during routed title call does NOT fall back to main-model
+  writeHostConfig(state, `[model_routing]\ntitle = "title-model"\n`);
+  abortInFlight = new AbortController();
+  titleRequests.length = 0;
+  await expect(client.renameCurrentSession(undefined, abortInFlight.signal)).rejects.toThrow();
+  expect(titleRequests).toEqual(['title-model']);
+  abortInFlight = undefined;
+});
+
+// ---------------------------------------------------------------------------------------------
+// 3. Compaction summary precedence, fallback to primary model, and KV-cache stability
+
+test('manual compaction follows compact > small_model > main precedence and falls back to primary on error or missing model', async () => {
+  let seq = 0;
+  const compactRequests: string[] = [];
+  let failCompactModel = false;
+  const bulk = 'Detailed technical context for compaction testing. '.repeat(60);
+
+  const {client, state} = await createRoutingApp({
+    configToml: `
+      [model_routing]
+      small_model = "small-model"
+      compact = "compact-model"
+    `,
+    models: [{id: 'main-model'}, {id: 'small-model'}, {id: 'compact-model'}],
+    onStream: ({model, user}) => {
+      const isCompact = user.some(text => text.startsWith(COMPACTION_PROMPT.slice(0, 30)));
+      if (isCompact) {
+        compactRequests.push(model);
+        if (model === 'compact-model' && failCompactModel) {
+          return new Response('compact upstream down', {status: 500});
+        }
+        return sseChatResponse(model, {text: `Short handoff from ${model}.`}, ++seq);
+      }
+      return sseChatResponse(model, {text: bulk}, ++seq);
+    },
+  });
+
+  for (let i = 0; i < 3; i++) {
+    for await (const _ of client.sendMessage(`Turn ${i}: explain module details`)) {
+      /* drain */
+    }
+  }
+
+  // 1) compact overrides small_model
+  compactRequests.length = 0;
+  const first = await client.compact();
+  expect(first.compacted).toBe(true);
+  expect(first.strategy).toBe('model');
+  expect(compactRequests).toEqual(['compact-model']);
+
+  // Add fresh bulk history so the next compaction shrinks again
+  for (let i = 0; i < 3; i++) {
+    for await (const _ of client.sendMessage(`Second batch ${i}: more context`)) {
+      /* drain */
+    }
+  }
+
+  // 2) Provider failure on compact-model falls back immediately to main-model (still strategy: 'model')
+  failCompactModel = true;
+  compactRequests.length = 0;
+  const second = await client.compact();
+  expect(second.compacted).toBe(true);
+  expect(second.strategy).toBe('model');
+  expect(second.fallback).toBeUndefined();
+  expect(compactRequests).toEqual(['compact-model', 'main-model']);
+  failCompactModel = false;
+
+  for (let i = 0; i < 3; i++) {
+    for await (const _ of client.sendMessage(`Third batch ${i}: more context`)) {
+      /* drain */
+    }
+  }
+
+  // 3) Only small_model configured -> uses small-model
+  writeHostConfig(state, `[model_routing]\nsmall_model = "small-model"\n`);
+  compactRequests.length = 0;
+  const third = await client.compact();
+  expect(third.compacted).toBe(true);
+  expect(third.strategy).toBe('model');
+  expect(compactRequests).toEqual(['small-model']);
+
+  for (let i = 0; i < 3; i++) {
+    for await (const _ of client.sendMessage(`Fourth batch ${i}: more context`)) {
+      /* drain */
+    }
+  }
+
+  // 4) Unresolvable compact model -> falls back silently to main-model
+  writeHostConfig(state, `[model_routing]\ncompact = "nonexistent-compact"\n`);
+  compactRequests.length = 0;
+  const fourth = await client.compact();
+  expect(fourth.compacted).toBe(true);
+  expect(fourth.strategy).toBe('model');
+  expect(compactRequests).toEqual(['main-model']);
+});
+
+test('auto-compaction preserves warm KV-cache prefix when unconfigured, omits cachePrefix/reasoningEffort on distinct routed model, and falls back to primary on non-cancel error', async () => {
+  const runAutoCompactionScenario = async (mode: 'unconfigured' | 'routed-ok' | 'routed-fails' | 'routed-aborts') => {
+    const dir = mkdtempSync(join(tmpdir(), `cosmew-compact-cache-${mode}-`));
+    const db = openPrivateDatabase(dir);
+    cleanups.push(() => {
+      db.close();
+      rmSync(dir, {recursive: true, force: true});
+    });
+    const store = new SqliteConversations(db);
+    const primaryRequests: ModelRequest[] = [];
+    const routedRequests: ModelRequest[] = [];
+    const mainSelection = {accountId: crypto.randomUUID(), modelId: 'main-opus'};
+    const smallSelection = {accountId: mainSelection.accountId, modelId: 'small-haiku'};
+    const smallInfo = modelSchema.parse({
+      id: 'small-haiku',
+      name: 'Small Haiku',
+      capabilities: {
+        text: 'supported',
+        tools: 'supported',
+        streaming: 'supported',
+        vision: 'unknown',
+        reasoning: 'unsupported',
+      },
+      contextLimit: 12_000,
+      outputLimit: 2_048,
+      pricing: null,
+      source: 'provider',
+      fetchedAt: new Date(0).toISOString(),
+      metadataSource: null,
+      metadataFetchedAt: null,
+    });
+
+    const isSummary = (req: ModelRequest) =>
+      req.messages.at(-1)?.content.startsWith(COMPACTION_PROMPT.slice(0, 30)) === true;
+    let toolRounds = 0;
+    const abortController = new AbortController();
+
+    const primaryModel: ModelPort = {
+      async *stream(request): AsyncGenerator<ModelEvent> {
+        primaryRequests.push(structuredClone(request));
+        if (isSummary(request)) {
+          yield {type: 'textDelta', text: 'Primary summary handoff.'};
+          yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+          return;
+        }
+        // Run tool rounds inside one turn so round 0 sets observedCacheRead=true and a subsequent
+        // round triggers mid-turn auto-compaction with an active warm KV-cache prefix.
+        if (toolRounds < 3) {
+          const callId = `read-${++toolRounds}`;
+          yield {type: 'toolCallComplete', call: {id: callId, name: 'read', input: {path: `file-${toolRounds}.ts`}}};
+          yield {
+            type: 'completed',
+            finishReason: 'tool_calls',
+            usage: {inputTokens: 400, outputTokens: 120, cacheReadTokens: 250, costUSD: null},
+          };
+          return;
+        }
+        yield {type: 'textDelta', text: 'Final answer after compaction.'};
+        yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+      },
+      generate: async () => {
+        throw new FutrynError('UNSUPPORTED');
+      },
+    };
+
+    const routedModel: ModelPort = {
+      async *stream(request): AsyncGenerator<ModelEvent> {
+        routedRequests.push(structuredClone(request));
+        if (mode === 'routed-fails') throw new FutrynError('TRANSPORT');
+        if (mode === 'routed-aborts') {
+          abortController.abort();
+          throw new FutrynError('CANCELLED');
+        }
+        yield {type: 'textDelta', text: 'Routed compact summary handoff.'};
+        yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+      },
+      generate: async () => {
+        throw new FutrynError('UNSUPPORTED');
+      },
+    };
+
+    const tools: ToolPort = {
+      descriptors: () => [
+        {name: 'read', description: 'Read file', inputSchema: {type: 'object'}, capability: 'fs.read'},
+      ],
+      invoke: async call => ({
+        callId: call.id,
+        name: call.name,
+        status: 'ok',
+        // ~3.5k estimated tokens per tool output -> 3 rounds cross 80% of 12k window while staying <95%
+        content: `FILE-${call.id} ` + 'alpha beta gamma delta '.repeat(420),
+      }),
+    };
+
+    const conv = new Conversation(mainSelection, primaryModel, store, undefined, tools, undefined, undefined, {
+      contextLimit: () => 12_000,
+      outputLimit: () => 512,
+      sleep: async () => {},
+      ...(mode === 'unconfigured'
+        ? {}
+        : {
+            resolveCompactionModel: () => ({
+              model: routedModel,
+              selection: smallSelection,
+              info: smallInfo,
+              providerId: 'fixture',
+            }),
+          }),
+    });
+
+    const allEvents: ModelEvent[] = [];
+    for await (const event of conv.send(
+      'Investigate these files thoroughly',
+      abortController.signal,
+      undefined,
+      undefined,
+      'high',
+    )) {
+      allEvents.push(event);
+    }
+    return {primaryRequests, routedRequests, allEvents, isSummary};
+  };
+
+  // A. Unconfigured: 100% preserved KV-cache prefix replay on primary model
+  const unconfigured = await runAutoCompactionScenario('unconfigured');
+  const unconfiguredSummary = unconfigured.primaryRequests.find(unconfigured.isSummary);
+  expect(unconfiguredSummary).toBeDefined();
+  expect(unconfiguredSummary!.modelId).toBe('main-opus');
+  expect(unconfiguredSummary!.cacheKey).toBeDefined();
+  expect(unconfiguredSummary!.toolChoice).toBe('none');
+  expect(unconfiguredSummary!.tools.length).toBeGreaterThan(0);
+  expect(unconfiguredSummary!.reasoningEffort).toBe('high');
+  expect(unconfigured.routedRequests).toHaveLength(0);
+
+  // B. Distinct routed model succeeds: NO primary cacheKey/tools/toolChoice/reasoningEffort leaked
+  const routedOk = await runAutoCompactionScenario('routed-ok');
+  expect(routedOk.routedRequests).toHaveLength(1);
+  const routedReq = routedOk.routedRequests[0]!;
+  expect(routedReq.modelId).toBe('small-haiku');
+  expect(routedReq.cacheKey).toBeUndefined();
+  expect(routedReq.toolChoice).toBeUndefined();
+  expect(routedReq.tools).toEqual([]);
+  expect(routedReq.reasoningEffort).toBeUndefined();
+  expect(routedOk.primaryRequests.some(routedOk.isSummary)).toBe(false);
+  expect(routedOk.allEvents.some(e => e.type === 'context.compacted' && e.strategy === 'model')).toBe(true);
+
+  // C. Distinct routed model fails (non-cancel): falls back immediately to primary model with warm cache prefix
+  const routedFails = await runAutoCompactionScenario('routed-fails');
+  expect(routedFails.routedRequests).toHaveLength(1);
+  const fallbackSummary = routedFails.primaryRequests.find(routedFails.isSummary);
+  expect(fallbackSummary).toBeDefined();
+  expect(fallbackSummary!.modelId).toBe('main-opus');
+  expect(fallbackSummary!.cacheKey).toBeDefined();
+  expect(fallbackSummary!.toolChoice).toBe('none');
+  expect(routedFails.allEvents.some(e => e.type === 'context.compacted' && e.strategy === 'model')).toBe(true);
+
+  // D. User cancellation during routed compaction: does NOT fall back to primary model
+  await expect(runAutoCompactionScenario('routed-aborts')).rejects.toThrow();
+});
+
+// ---------------------------------------------------------------------------------------------
+// 4. Subagent per-role routing precedence (explore & plan only, never forcing worker/general)
+
+test('subagent routing enforces requestedModel > [agents.<role>].model > small_model (explore/plan only) > agents.default_model > parent and falls back when small_model is unavailable', async () => {
+  const spawnCase = async (
+    configToml: string,
+    calls: Array<{id: string; agentType: string; prompt: string; model?: string}>,
+    availableModels: Array<{id: string; tools?: boolean}> = [
+      {id: 'parent-model'},
+      {id: 'default-agent-model'},
+      {id: 'small-model'},
+      {id: 'role-explore-model'},
+      {id: 'explicit-call-model'},
+    ],
+  ) => {
+    let seq = 0;
+    const childModels = new Map<string, string>();
+    const toolResults = new Map<string, string>();
+
+    const {client} = await createRoutingApp({
+      configToml,
+      models: availableModels,
+      primaryModel: 'parent-model',
+      onStream: ({model, system, user, results}) => {
+        const isChild =
+          system.includes('You are an explore subagent') ||
+          system.includes('You are a read-only planning subagent') ||
+          system.includes('You are a worker subagent') ||
+          system.includes('You are a general-purpose subagent');
+        if (isChild) {
+          const joined = user.join('\n');
+          for (const item of calls) {
+            if (joined.includes(item.prompt)) {
+              childModels.set(item.id, model);
+            }
+          }
+          return sseChatResponse(model, {text: `child done on ${model}`}, ++seq);
+        }
+        if (!results.length) {
+          return sseChatResponse(
+            model,
+            {
+              calls: calls.map(item => ({
+                id: item.id,
+                name: 'agent',
+                input: {
+                  agent_type: item.agentType,
+                  description: `run ${item.id}`,
+                  prompt: item.prompt,
+                  ...(item.model ? {model: item.model} : {}),
+                },
+              })),
+            },
+            ++seq,
+          );
+        }
+        for (const result of results) toolResults.set(result.content, result.content);
+        return sseChatResponse(model, {text: 'all children complete'}, ++seq);
+      },
+    });
+
+    for await (const _ of client.sendMessage('Delegate tasks')) {
+      /* drain */
+    }
+    return {childModels, toolResults};
+  };
+
+  // A. small_model alone applies ONLY to explore and plan; worker and general stay on parent-model
+  const onlySmall = await spawnCase(
+    `
+      [model_routing]
+      small_model = "small-model"
+    `,
+    [
+      {id: 'c-explore', agentType: 'explore', prompt: 'TASK_EXPLORE_ONLY_SMALL'},
+      {id: 'c-plan', agentType: 'plan', prompt: 'TASK_PLAN_ONLY_SMALL'},
+      {id: 'c-worker', agentType: 'worker', prompt: 'TASK_WORKER_ONLY_SMALL'},
+      {id: 'c-general', agentType: 'general', prompt: 'TASK_GENERAL_ONLY_SMALL'},
+    ],
+  );
+  expect(onlySmall.childModels.get('c-explore')).toBe('small-model');
+  expect(onlySmall.childModels.get('c-plan')).toBe('small-model');
+  expect(onlySmall.childModels.get('c-worker')).toBe('parent-model');
+  expect(onlySmall.childModels.get('c-general')).toBe('parent-model');
+
+  // B. Full 5-level precedence: requestedModel > [agents.<role>].model > small_model > agents.default_model > parent
+  const fullPrecedence = await spawnCase(
+    `
+      [model_routing]
+      small_model = "small-model"
+
+      [agents]
+      default_model = "default-agent-model"
+
+      [agents.explore]
+      model = "role-explore-model"
+    `,
+    [
+      {id: 'c-explicit', agentType: 'explore', prompt: 'TASK_EXPLICIT', model: 'explicit-call-model'},
+      {id: 'c-role', agentType: 'explore', prompt: 'TASK_ROLE_OVERRIDE'},
+      {id: 'c-plan', agentType: 'plan', prompt: 'TASK_PLAN_SMALL'},
+      {id: 'c-worker', agentType: 'worker', prompt: 'TASK_WORKER_DEFAULT'},
+    ],
+  );
+  expect(fullPrecedence.childModels.get('c-explicit')).toBe('explicit-call-model');
+  expect(fullPrecedence.childModels.get('c-role')).toBe('role-explore-model');
+  expect(fullPrecedence.childModels.get('c-plan')).toBe('small-model');
+  expect(fullPrecedence.childModels.get('c-worker')).toBe('default-agent-model');
+
+  // C. Missing small_model on current account/catalog falls back smoothly to agents.default_model (step 4)
+  const missingToDefault = await spawnCase(
+    `
+      [model_routing]
+      small_model = "other-provider-only-model"
+
+      [agents]
+      default_model = "default-agent-model"
+    `,
+    [
+      {id: 'c-explore', agentType: 'explore', prompt: 'TASK_MISSING_TO_DEFAULT_EXPLORE'},
+      {id: 'c-plan', agentType: 'plan', prompt: 'TASK_MISSING_TO_DEFAULT_PLAN'},
+    ],
+  );
+  expect(missingToDefault.childModels.get('c-explore')).toBe('default-agent-model');
+  expect(missingToDefault.childModels.get('c-plan')).toBe('default-agent-model');
+
+  // D. Missing small_model with no default_model falls back smoothly to parent-model (step 5)
+  const missingToParent = await spawnCase(
+    `
+      [model_routing]
+      small_model = "other-provider-only-model"
+    `,
+    [{id: 'c-explore', agentType: 'explore', prompt: 'TASK_MISSING_TO_PARENT'}],
+  );
+  expect(missingToParent.childModels.get('c-explore')).toBe('parent-model');
+
+  // E. small_model without tool support does NOT fail explore spawn; falls back smoothly to parent-model
+  const toollessSmall = await spawnCase(
+    `
+      [model_routing]
+      small_model = "text-only-small"
+    `,
+    [{id: 'c-explore', agentType: 'explore', prompt: 'TASK_TOOLLESS_SMALL'}],
+    [
+      {id: 'parent-model', tools: true},
+      {id: 'text-only-small', tools: false},
+    ],
+  );
+  expect(toollessSmall.childModels.get('c-explore')).toBe('parent-model');
+});

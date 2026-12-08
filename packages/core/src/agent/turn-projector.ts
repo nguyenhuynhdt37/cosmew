@@ -45,9 +45,10 @@ import {
   autoCompactThreshold,
   modelSnapshot,
   modelSnapshotMessages,
+  resolveDistinctCompactionTarget,
   retainedUserBudget,
   retainRecentUserMessages,
-  summarizeWithModel,
+  summarizeWithCompactionRouting,
   type SummaryResult,
 } from '../context/model-compaction';
 import type {ReadVisibility} from '../context/read-visibility';
@@ -1399,9 +1400,11 @@ export class TurnProjector {
       async hookCtx => {
         hookCtx.markDispatched();
         try {
-          const out = await summarizeWithModel({
+          const routedTarget = resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel);
+          const out = await summarizeWithCompactionRouting({
             model: host.model,
             selection: host.selection,
+            routedTarget,
             visible: input,
             additionalInstructions: host.options.additionalInstructions,
             cachePrefix,
@@ -1416,6 +1419,18 @@ export class TurnProjector {
             reasoningEffort: request.reasoningEffort,
             ...(this.forked?.usesReasoningEffort ? {supportsReasoning: true} : {}),
             signal,
+            onRoutedUsage: (usage, target) => {
+              lastUsage = usage;
+              // Billing survives invalid summaries, stream failures and cancellation.
+              ctx.addCompactionUsage(
+                attributeUsage(usage, {
+                  sessionId: host.id,
+                  accountId: target.selection.accountId,
+                  ...(target.providerId ? {providerId: target.providerId} : {}),
+                  modelId: target.selection.modelId,
+                }),
+              );
+            },
             onUsage: usage => {
               lastUsage = usage;
               // Billing survives invalid summaries, stream failures and cancellation.

@@ -669,6 +669,47 @@ export function loadHostAgents(parsed: unknown): HostAgentsLoadedConfig {
   return result;
 }
 
+export interface HostModelRoutingConfig {
+  smallModel?: string;
+  compact?: string;
+  title?: string;
+  diagnostics: HostConfigDiagnostic[];
+}
+
+const MODEL_ROUTING_FIELDS = new Set(['small_model', 'compact', 'title']);
+
+/**
+ * User-level per-role model routing in `~/.cosmew/config.toml` (`[model_routing]`, ADR 0188).
+ * Mirrors OpenCode's `small_model` and role routing with Codex-style TOML keys (`small_model`, `compact`, `title`).
+ * Pure parser: invalid values or unknown keys emit diagnostics and are ignored without failing config load.
+ */
+export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
+  const result: HostModelRoutingConfig = {diagnostics: []};
+  if (!isRecord(parsed) || parsed.model_routing === undefined) return result;
+  const table = parsed.model_routing;
+  if (!isRecord(table)) {
+    result.diagnostics.push({message: 'model_routing must be a table; ignoring model routing settings.'});
+    return result;
+  }
+
+  for (const [key, value] of Object.entries(table)) {
+    if (!MODEL_ROUTING_FIELDS.has(key)) {
+      result.diagnostics.push({message: `model_routing.${key} is not a supported field.`});
+      continue;
+    }
+    if (typeof value !== 'string' || !modelIdSchema.safeParse(value.trim()).success) {
+      result.diagnostics.push({message: `model_routing.${key} must be a valid model id.`});
+      continue;
+    }
+    const modelId = value.trim();
+    if (key === 'small_model') result.smallModel = modelId;
+    else if (key === 'compact') result.compact = modelId;
+    else if (key === 'title') result.title = modelId;
+  }
+
+  return result;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Writing: text edits that keep the rest of the user's file (comments, other tables) untouched.
 

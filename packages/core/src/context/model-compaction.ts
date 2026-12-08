@@ -4,6 +4,7 @@ import {
   isFileChangeTool,
   type ContextSnapshot,
   type Message,
+  type ModelInfo,
   type ModelPort,
   type ModelRequest,
   type PlanProposal,
@@ -94,6 +95,38 @@ export interface SummaryResult {
   usage: Usage | null;
 }
 
+/** Optional routed model target used for compaction summaries (`[model_routing]`, ADR 0188). */
+export interface CompactionModelTarget {
+  model: ModelPort;
+  selection: Selection;
+  info?: ModelInfo;
+  providerId?: string;
+}
+
+export interface SummarizeWithModelInput {
+  model: ModelPort;
+  selection: Selection;
+  visible: readonly Message[];
+  instructions?: string;
+  additionalInstructions?: () => string | undefined;
+  /** The current main request projection, which can take an appended summary prompt when it fits. */
+  cachePrefix?: Pick<ModelRequest, 'cacheKey' | 'messages' | 'instructions' | 'tools'>;
+  onCachePrefix?: () => void;
+  replay?: PromptReplayProfile;
+  /** Keep every prior tool result in the summary request or defer compaction. */
+  preserveEvidence?: boolean;
+  /** Model context window, including the summarizer's own output reservation. */
+  window: number;
+  outputLimit?: number;
+  maxEstimatedCostUSD?: number;
+  signal?: AbortSignal;
+  /** Model-reported reasoning support or current turn effort; summary requests use at most `'medium'` when supported. */
+  reasoningEffort?: string;
+  supportsReasoning?: boolean;
+  /** Final request snapshot, exactly once even if validation, transport or cancellation fails. */
+  onUsage?: (usage: Usage) => void;
+}
+
 const TRUNCATED_USER_SUFFIX = '\n[user message truncated by compaction]';
 
 /** Scale retained user-message budget to the usable context window so small models can still compact. */
@@ -119,29 +152,7 @@ function stripAttachmentsForCompaction(messages: readonly Message[]): Message[] 
 }
 
 /** Ask the current model for a handoff summary of `visible`. Throws on any failure; the caller falls back. */
-export async function summarizeWithModel(input: {
-  model: ModelPort;
-  selection: Selection;
-  visible: readonly Message[];
-  instructions?: string;
-  additionalInstructions?: () => string | undefined;
-  /** The current main request projection, which can take an appended summary prompt when it fits. */
-  cachePrefix?: Pick<ModelRequest, 'cacheKey' | 'messages' | 'instructions' | 'tools'>;
-  onCachePrefix?: () => void;
-  replay?: PromptReplayProfile;
-  /** Keep every prior tool result in the summary request or defer compaction. */
-  preserveEvidence?: boolean;
-  /** Model context window, including the summarizer's own output reservation. */
-  window: number;
-  outputLimit?: number;
-  maxEstimatedCostUSD?: number;
-  signal?: AbortSignal;
-  /** Model-reported reasoning support or current turn effort; summary requests use at most `'medium'` when supported. */
-  reasoningEffort?: string;
-  supportsReasoning?: boolean;
-  /** Final request snapshot, exactly once even if validation, transport or cancellation fails. */
-  onUsage?: (usage: Usage) => void;
-}): Promise<SummaryResult> {
+export async function summarizeWithModel(input: SummarizeWithModelInput): Promise<SummaryResult> {
   const {model, selection, visible, window, signal} = input;
   signal?.throwIfAborted();
   const maxOutputTokens = Math.max(
@@ -278,6 +289,85 @@ export async function summarizeWithModel(input: {
   if (finish === undefined || !text || (finish === 'length' && validLength < 200)) throw new FutrynError('PROTOCOL');
   if (text.length > SUMMARY_MAX_CHARS) text = text.slice(0, SUMMARY_MAX_CHARS) + '\n[summary truncated]';
   return {text, usage};
+}
+
+function isCompactionCancelled(error: unknown, signal?: AbortSignal): boolean {
+  return Boolean(
+    signal?.aborted ||
+    (error instanceof FutrynError && error.code === 'CANCELLED') ||
+    (error instanceof Error && error.name === 'AbortError'),
+  );
+}
+
+/**
+ * Resolve a routed compaction target only when it identifies a model/account distinct from the
+ * session's primary selection. Same-model or failing resolvers yield `undefined` so primary-model
+ * compaction (and warm KV-cache prefix replay) stays untouched.
+ */
+export function resolveDistinctCompactionTarget(
+  primarySelection: Selection,
+  resolver?: () => CompactionModelTarget | undefined,
+): CompactionModelTarget | undefined {
+  if (!resolver) return undefined;
+  let target: CompactionModelTarget | undefined;
+  try {
+    target = resolver();
+  } catch {
+    return undefined;
+  }
+  if (!target) return undefined;
+  if (
+    target.selection.accountId === primarySelection.accountId &&
+    target.selection.modelId === primarySelection.modelId
+  ) {
+    return undefined;
+  }
+  return target;
+}
+
+/**
+ * Run compaction summarization via an optional distinct routed model (ADR 0188), without sharing
+ * the primary model's KV-cache prefix or reasoning effort. Any non-cancellation failure on the
+ * routed model falls back immediately to the session's primary model.
+ */
+export async function summarizeWithCompactionRouting(
+  input: SummarizeWithModelInput & {
+    routedTarget?: CompactionModelTarget;
+    onRoutedUsage?: (usage: Usage, target: CompactionModelTarget) => void;
+  },
+): Promise<SummaryResult> {
+  const {routedTarget, onRoutedUsage, ...primary} = input;
+  if (
+    routedTarget &&
+    (routedTarget.selection.accountId !== primary.selection.accountId ||
+      routedTarget.selection.modelId !== primary.selection.modelId)
+  ) {
+    const routedWindow =
+      routedTarget.info?.contextLimit && routedTarget.info.contextLimit > 0
+        ? routedTarget.info.contextLimit
+        : primary.window;
+    const routedOutputLimit =
+      routedTarget.info?.outputLimit && routedTarget.info.outputLimit > 0 ? routedTarget.info.outputLimit : undefined;
+    try {
+      return await summarizeWithModel({
+        model: routedTarget.model,
+        selection: routedTarget.selection,
+        visible: primary.visible,
+        instructions: primary.instructions,
+        additionalInstructions: primary.additionalInstructions,
+        preserveEvidence: primary.preserveEvidence,
+        window: routedWindow,
+        outputLimit: routedOutputLimit,
+        maxEstimatedCostUSD: primary.maxEstimatedCostUSD,
+        signal: primary.signal,
+        onUsage: onRoutedUsage ? usage => onRoutedUsage(usage, routedTarget) : primary.onUsage,
+      });
+    } catch (error) {
+      if (isCompactionCancelled(error, primary.signal)) throw error;
+      // Routed compaction model failed; fall back cleanly to the session's primary model.
+    }
+  }
+  return await summarizeWithModel(primary);
 }
 
 /** Latest file-change receipts of `messages`, without diffs, as plain lines (Codex keeps tool state). */

@@ -29,11 +29,13 @@ import type {
 } from '@cosmew/contracts';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
 import {estimateContextTokens} from '../context/builder';
-import {AUTO_COMPACT_FRACTION} from '../context/model-compaction';
+import {AUTO_COMPACT_FRACTION, type CompactionModelTarget} from '../context/model-compaction';
 import type {CacheProjection, CacheRequestPrefix, CacheTelemetry} from './cache-telemetry';
 import type {ContextCompactor} from '../context/compaction';
 import type {ProgressQueue} from './progress-queue';
 import type {ReadInvocation, ReadVisibility} from '../context/read-visibility';
+
+export type {CompactionModelTarget};
 
 /**
  * Internal safety limits (ADR 0030). They are not work budgets: a normal turn never reaches them, and
@@ -84,6 +86,11 @@ export interface ConversationOptions {
   autoCompact?: () => boolean;
   /** Model-written compaction (ADR 0054). Default on; `false` keeps only the extractive checkpoint. */
   modelCompaction?: boolean;
+  /**
+   * Optional routed model for compaction summaries (`[model_routing]` compact / small_model; ADR 0188).
+   * Absent or returning `undefined` preserves primary-model compaction and KV-cache prefix replay.
+   */
+  resolveCompactionModel?: () => CompactionModelTarget | undefined;
   /** Explicit analysis modes cannot be converted into mutating artifact recovery. */
   analysisOnly?: () => boolean;
   /** Trusted lifecycle hooks (ADR 0120, ADR 0164). */

@@ -33,7 +33,7 @@ import {
   type ChildRunContext,
 } from '@cosmew/agents';
 import type {LspManager, buildServerSpecs} from '@cosmew/code-intel';
-import {Conversation, GoalRunner, SessionScheduler} from '@cosmew/core';
+import {Conversation, GoalRunner, SessionScheduler, type CompactionModelTarget} from '@cosmew/core';
 import type {WebSearchClient} from '@cosmew/mcp';
 import type {ModelRouter} from '@cosmew/models';
 import type {HostConfigStore} from './host-config';
@@ -86,6 +86,7 @@ export interface ConversationWiring {
   subagent?: {agentId: string; agentType: string};
   modeInstructions?: () => string | undefined;
   observeModelStream?: () => ((failure: AccountVerificationFailure) => void) | undefined;
+  resolveCompactionModel?: () => CompactionModelTarget | undefined;
 }
 
 export function createHooksAndAutomationRuntime(deps: {
@@ -127,6 +128,7 @@ export function createHooksAndAutomationRuntime(deps: {
   languageServers: () => LspManager;
   lspServers: () => Parameters<typeof buildServerSpecs>[0];
   currentAgentsConfig: () => ReturnType<HostConfigStore['load']>['agents'];
+  currentModelRouting?: () => ReturnType<HostConfigStore['load']>['modelRouting'];
   extraHooks: () => ReturnType<import('./plugin-manager').PluginManager['activeHooks']>;
   extraUntrustedHooksCount: () => number;
   extraInstalledHooksByEvent: () => ReturnType<import('./plugin-manager').PluginManager['installedHooksByEvent']>;
@@ -344,6 +346,40 @@ export function createHooksAndAutomationRuntime(deps: {
     await hookExecutor.shutdown();
   });
 
+  /**
+   * Apply user-level `[model_routing].small_model` (ADR 0188) strictly to read-only built-in roles
+   * (`explore` and `plan`) when no explicit `[agents.<role>].model` is set and the target resolves
+   * to a tool-capable model. Mutating roles (`worker`, `general`) are never forced onto `small_model`,
+   * and unresolvable `small_model` values fall back silently to `[agents].default_model` / parent.
+   */
+  const effectiveAgentsConfig = (getParentSelection: () => Selection) => {
+    const base = deps.currentAgentsConfig();
+    const smallModel = deps.currentModelRouting?.().smallModel?.trim();
+    if (!smallModel) return base;
+    let parentAccountId = '';
+    try {
+      parentAccountId = getParentSelection().accountId;
+    } catch {
+      parentAccountId = '';
+    }
+    const resolved = deps.resolveSubagentModel(smallModel, parentAccountId);
+    if (!resolved || resolved.model.capabilities.tools === 'unsupported') return base;
+
+    const roles = {...base.roles};
+    let changed = false;
+    const hasExplicitExplore = Boolean(base.roles.explore?.model?.trim() || base.roles.explorer?.model?.trim());
+    if (!hasExplicitExplore) {
+      roles.explore = {...(base.roles.explore ?? base.roles.explorer), model: smallModel};
+      changed = true;
+    }
+    const hasExplicitPlan = Boolean(base.roles.plan?.model?.trim());
+    if (!hasExplicitPlan) {
+      roles.plan = {...base.roles.plan, model: smallModel};
+      changed = true;
+    }
+    return changed ? {...base, roles} : base;
+  };
+
   const createSubagentManager = (options: {
     depth: number;
     getParentConversation: () => Conversation | undefined;
@@ -357,7 +393,7 @@ export function createHooksAndAutomationRuntime(deps: {
       depth: options.depth,
       scheduler: subagentScheduler,
       hooks: options.hooks,
-      getConfig: deps.currentAgentsConfig,
+      getConfig: () => effectiveAgentsConfig(options.getParentSelection),
       getParentState: () => {
         const conv = options.getParentConversation();
         return {

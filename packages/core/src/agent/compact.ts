@@ -1,12 +1,20 @@
-import {attributeUsage, FutrynError, messageSchema, type CompactionOutcome, type Usage} from '@cosmew/contracts';
+import {
+  attributeUsage,
+  combineUsage,
+  FutrynError,
+  messageSchema,
+  type CompactionOutcome,
+  type Usage,
+} from '@cosmew/contracts';
 import {estimateContextTokens, normalizeHistory} from '../context/builder';
 import {bindContinuationCursor, compactHistory, continuationHistory, useContextSnapshot} from '../context/compaction';
 import {
   assembleHandoff,
   modelSnapshot,
+  resolveDistinctCompactionTarget,
   retainedUserBudget,
   retainRecentUserMessages,
-  summarizeWithModel,
+  summarizeWithCompactionRouting,
 } from '../context/model-compaction';
 import {continuationCursor, deriveContinuationLedger} from '../context/continuation-ledger';
 import {SAFETY_LIMITS, type TurnHost} from './turn-types';
@@ -97,19 +105,33 @@ export async function compactConversation(
       }
     }
     modelDispatched = true;
-    const summary = await summarizeWithModel({
+    const routedTarget = resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel);
+    const summary = await summarizeWithCompactionRouting({
       model: host.model,
       selection: host.selection,
+      routedTarget,
       visible,
       instructions,
       additionalInstructions: host.options.additionalInstructions,
       window,
       outputLimit: host.options.outputLimit?.() ?? undefined,
       signal,
+      onRoutedUsage: (reported, target) => {
+        lastUsage = reported;
+        const attributed = attributeUsage(reported, {
+          sessionId: host.id,
+          accountId: target.selection.accountId,
+          ...(target.providerId ? {providerId: target.providerId} : {}),
+          modelId: target.selection.modelId,
+        });
+        usage = usage ? combineUsage(usage, attributed) : attributed;
+        store.addUsage?.(host.id, attributed);
+      },
       onUsage: reported => {
         lastUsage = reported;
-        usage = attributeUsage(reported, {sessionId: host.id});
-        store.addUsage?.(host.id, usage);
+        const attributed = attributeUsage(reported, {sessionId: host.id});
+        usage = usage ? combineUsage(usage, attributed) : attributed;
+        store.addUsage?.(host.id, attributed);
       },
     });
     if (host.options.hooks) {

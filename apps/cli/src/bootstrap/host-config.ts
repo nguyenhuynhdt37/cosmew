@@ -24,7 +24,9 @@ import {
   appendProvider,
   loadHostAgents,
   loadHostConfig,
+  loadHostModelRouting,
   loadHostPermissions,
+  type HostModelRoutingConfig,
   type HostPermissionConfig,
   removeProvider,
   replaceProvider,
@@ -49,6 +51,8 @@ export interface LoadedHostConfig {
   permissions: HostPermissionConfig;
   /** Subagent configuration (`[agents]` and `[agents.<role>]`; Wave 2 S5). */
   agents: HostAgentsConfig;
+  /** User-level model routing (`[model_routing]`; ADR 0188). Never read from repositories. */
+  modelRouting: Omit<HostModelRoutingConfig, 'diagnostics'>;
   diagnostics: HostConfigDiagnostic[];
   /** False when the file exists but could not be used as a whole (unsafe, unreadable, not TOML). */
   usable: boolean;
@@ -107,6 +111,7 @@ export class HostConfigStore {
         maxDepth: DEFAULT_AGENT_MAX_DEPTH,
         roles: {},
       } as HostAgentsConfig,
+      modelRouting: {} as Omit<HostModelRoutingConfig, 'diagnostics'>,
       diagnostics: [] as HostConfigDiagnostic[],
     };
     const read = this.readText();
@@ -129,9 +134,11 @@ export class HostConfigStore {
     const config = loadHostConfig(parsed, this.reserved);
     const permissions = loadHostPermissions(parsed);
     const agents = loadHostAgents(parsed);
+    const modelRoutingLoaded = loadHostModelRouting(parsed);
     const lsp = loadHostLspServers(parsed);
     const formatter = loadHostFormatters(parsed);
     const {diagnostics: agentDiagnostics, ...agentsConfig} = agents;
+    const {diagnostics: modelRoutingDiagnostics, ...modelRouting} = modelRoutingLoaded;
     return {
       path: this.path,
       providers: config.providers,
@@ -143,10 +150,12 @@ export class HostConfigStore {
       formatterOverrides: formatter.overrides,
       permissions,
       agents: agentsConfig,
+      modelRouting,
       diagnostics: [
         ...config.diagnostics,
         ...permissions.diagnostics,
         ...agentDiagnostics,
+        ...modelRoutingDiagnostics,
         ...lsp.diagnostics,
         ...formatter.diagnostics,
         ...(configuredDays !== undefined && !validDays

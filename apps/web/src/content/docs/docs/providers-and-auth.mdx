@@ -63,3 +63,19 @@ cosmew models select claude-sonnet --project
 ```
 
 Passing `--project` stores a directory-keyed model preference inside private user state (never inside repository files) so running `cosmew --project` automatically restores your chosen model for that codebase.
+
+## Per-role & small-model routing
+
+In user-owned `~/.cosmew/config.toml` (never read from repository files), you can route background housekeeping and read-only subagents (`explore`, `plan`) to a faster, cheaper model while keeping your primary model for coding turns and `worker` subagents:
+
+```toml
+[model_routing]
+small_model = "gpt-5-mini"
+compact = "gpt-5-mini"
+title = "gpt-5-mini"
+
+[agents.explore]
+model = "gpt-5-mini"
+```
+
+Explicit `[agents.<role>].model` overrides `small_model`, and if a routed model is unavailable on the active account or errors out during compaction or title generation, Cosmew automatically falls back to the active session model without breaking the turn.

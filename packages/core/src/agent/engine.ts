@@ -33,7 +33,13 @@ import {ReadVisibility} from '../context/read-visibility';
 import {SAFETY_LIMITS} from './turn-types';
 import type {ActiveTurn, ConversationOptions, ConversationState, TurnHost, TurnLimitsSnapshot} from './turn-types';
 
-export {SAFETY_LIMITS, estimateTokens, type ConversationOptions, type TurnLimitsSnapshot} from './turn-types';
+export {
+  SAFETY_LIMITS,
+  estimateTokens,
+  type CompactionModelTarget,
+  type ConversationOptions,
+  type TurnLimitsSnapshot,
+} from './turn-types';
 
 const DEFAULT_STEER_DEDUP_WINDOW_MS = 1000;
 
