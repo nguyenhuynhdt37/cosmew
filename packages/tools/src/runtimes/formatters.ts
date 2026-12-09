@@ -2,23 +2,10 @@ import {accessSync, constants, lstatSync, realpathSync, statSync} from 'node:fs'
 import {createHash} from 'node:crypto';
 import {basename, dirname, extname, isAbsolute, join, posix} from 'node:path';
 import {MAX_PATCH_FILE_BYTES, SecureFiles} from '@cosmew/workspace';
-import type {ToolDispatcherOptions} from '../context';
-import {readDecision} from '../context';
-import {findExecutable, trustedFormatterPath} from '../exec/native';
+import {readDecision, type FormatterConfig, type FormatterOverride, type ToolDispatcherOptions} from '../context';
+import {findExecutable, trustedFormatterPath} from '../exec/native-sandbox-env';
 
-export interface FormatterOverride {
-  id: string;
-  extensions?: string[];
-  command?: string[];
-  disabled?: boolean;
-}
-
-export interface FormatterConfig {
-  enabled: boolean;
-  autoFormat(): boolean;
-  overrides: readonly FormatterOverride[];
-  commandPolicy?(command: string, segments: string[]): 'allow' | 'ask' | 'deny' | undefined;
-}
+export type {FormatterConfig, FormatterOverride};
 
 interface FormatterSpec {
   id: string;

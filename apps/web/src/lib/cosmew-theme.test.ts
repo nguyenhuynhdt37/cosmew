@@ -8,6 +8,25 @@ import {
   nextPermissionModeId,
 } from './cosmew-theme';
 import {TRANSLATIONS} from './i18n';
+import {
+  PUBLIC_BUILTIN_TOOLS_COUNT,
+  PUBLIC_CONTRACT_MINOR,
+  PUBLIC_CONTRACT_VERSION,
+  PUBLIC_SQLITE_SCHEMA_VERSION,
+} from './site-config';
+
+const VIETNAMESE_DIACRITIC_RE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+
+function collectStringLeaves(value: unknown, prefix = ''): Array<{path: string; text: string}> {
+  if (typeof value === 'string') return [{path: prefix, text: value}];
+  if (Array.isArray(value)) return value.flatMap((item, i) => collectStringLeaves(item, `${prefix}[${i}]`));
+  if (value && typeof value === 'object') {
+    return Object.entries(value).flatMap(([key, child]) =>
+      collectStringLeaves(child, prefix ? `${prefix}.${key}` : key),
+    );
+  }
+  return [];
+}
 
 function collectNonEmptyLeafKeys(value: unknown, prefix = ''): string[] {
   if (typeof value === 'string') {
@@ -102,5 +121,35 @@ describe('cosmew-theme and bilingual translations', () => {
     expect(TRANSLATIONS.vi.faq.items).toHaveLength(4);
     expect(TRANSLATIONS.en.hero.numericStats).toHaveLength(4);
     expect(TRANSLATIONS.en.intro.logs).toHaveLength(3);
+  });
+
+  test('English copy contains zero leaked Vietnamese diacritics and stays synced with v0.5.0 metadata', () => {
+    const allowedSwitchPaths = new Set(['commandPalette.switchLanguage']);
+    const enLeaks = collectStringLeaves(TRANSLATIONS.en).filter(
+      ({path, text}) => !allowedSwitchPaths.has(path) && VIETNAMESE_DIACRITIC_RE.test(text),
+    );
+    expect(enLeaks, JSON.stringify(enLeaks)).toEqual([]);
+
+    for (const mode of PERMISSION_MODES) expect(VIETNAMESE_DIACRITIC_RE.test(mode.summary.en)).toBe(false);
+    for (const stage of LONG_TASK_STAGES) {
+      expect(VIETNAMESE_DIACRITIC_RE.test(stage.title.en)).toBe(false);
+      expect(VIETNAMESE_DIACRITIC_RE.test(stage.shortLabel.en)).toBe(false);
+      expect(VIETNAMESE_DIACRITIC_RE.test(stage.detail.en)).toBe(false);
+    }
+    for (const step of SECURITY_PIPELINE_STEPS) {
+      expect(VIETNAMESE_DIACRITIC_RE.test(step.title.en)).toBe(false);
+      expect(VIETNAMESE_DIACRITIC_RE.test(step.detail.en)).toBe(false);
+    }
+
+    for (const locale of ['en', 'vi'] as const) {
+      const bundle = TRANSLATIONS[locale];
+      expect(bundle.hero.statusTag).toContain(`CONTRACT v${PUBLIC_CONTRACT_VERSION}`);
+      expect(bundle.intro.logs[2]).toContain(`v${PUBLIC_CONTRACT_VERSION}`);
+      expect(bundle.hero.numericStats[0]?.value).toBe(PUBLIC_CONTRACT_MINOR);
+      expect(bundle.hero.numericStats[2]?.value).toBe(PUBLIC_BUILTIN_TOOLS_COUNT);
+      expect(bundle.simulator.telemetryBar).toContain(`SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`);
+    }
+    expect(LONG_TASK_STAGES[1]?.detail.en).toContain(`v${PUBLIC_CONTRACT_VERSION}`);
+    expect(LONG_TASK_STAGES[5]?.title.en).toContain(`SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`);
   });
 });

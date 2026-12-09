@@ -1,7 +1,23 @@
-import {turnBudgetSchema} from './telemetry';
 import {z} from 'zod';
+import type {HookRanEvent} from './hooks';
+import type {LessonLearnedEvent} from './lessons';
+import {
+  attachmentSchema,
+  idSchema,
+  MAX_ATTACHMENT_BYTES,
+  modelIdSchema,
+  selectionSchema,
+  toolCallSchema,
+  type Selection,
+  type ToolCall,
+} from './primitives';
 import {SKILL_VISIBILITIES} from './skills';
-import {attachmentSchema, MAX_ATTACHMENT_BYTES} from './tools';
+import type {SubagentEvent} from './subagent-events';
+import {turnBudgetSchema, type ContextMeasurement, type Usage} from './telemetry';
+import type {ToolResult} from './tools';
+
+export {idSchema, modelIdSchema, selectionSchema, toolCallSchema, type Selection, type ToolCall};
+export type {Usage};
 
 export const CONTRACT_VERSION = '1.113' as const;
 
@@ -17,17 +33,11 @@ const legacyPermissionRuleSetSchema = z.strictObject({
   deny: legacyRuleList,
 });
 
-export const idSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/);
 export const themeIdSchema = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
 export const hexColorSchema = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/)
   .transform(v => v.toLowerCase());
-export const modelIdSchema = z
-  .string()
-  .min(1)
-  .max(200)
-  .regex(/^[\w~./:@+-]+$/);
 export const protocolSchema = z.enum([
   'chat',
   'responses',
@@ -322,9 +332,6 @@ export function isCodingModel(model: ModelInfo, selectedModelId?: string): boole
       model.codingEvidence?.tools !== 'unsupported')
   );
 }
-export const selectionSchema = z.strictObject({accountId: z.string().uuid(), modelId: modelIdSchema});
-export type Selection = z.infer<typeof selectionSchema>;
-export const toolCallSchema = z.strictObject({id: z.string().min(1).max(200), name: idSchema, input: z.unknown()});
 /** Private provider continuation state (ADR 0082). Never display, log or treat as instructions. */
 const replayMetadataSchema = z.strictObject({
   itemId: z.string().max(512).optional(),
@@ -469,8 +476,6 @@ export const requestSchema = z.strictObject({
   cacheKey: z.string().min(1).max(200).optional(),
 });
 export type ModelRequest = z.infer<typeof requestSchema>;
-export type Usage = z.infer<typeof import('./telemetry').usageSchema>;
-export type ToolCall = z.infer<typeof toolCallSchema>;
 /** What one compaction did to the model-visible context. Durable history is never changed. */
 export interface ContextCompaction {
   trigger: 'auto' | 'manual';
@@ -489,10 +494,10 @@ export type ModelEvent =
   /** Private adapter-to-core state; consume internally, never forward as an agent/UI event. */
   | {type: 'providerReplay'; replay: ProviderReplay}
   | {type: 'usage'; usage: Usage}
-  | {type: 'context'; context: import('./telemetry').ContextMeasurement}
+  | {type: 'context'; context: ContextMeasurement}
   | {type: 'toolCallComplete'; call: ToolCall}
   | {type: 'toolOutputDelta'; callId: string; name: string; stream: 'stdout' | 'stderr'; text: string}
-  | {type: 'toolResult'; result: import('./tools').ToolResult}
+  | {type: 'toolResult'; result: ToolResult}
   /** Steering input accepted during the turn was delivered to model-visible history before the next request. */
   | {type: 'steered'; steerId: string; content: string}
   /**
@@ -507,9 +512,9 @@ export type ModelEvent =
   /** Older history was replaced by a handoff summary (or, as a fallback, an excerpt checkpoint). ADR 0054. */
   | ({type: 'context.compacted'} & ContextCompaction)
   /** Subagent lifecycle and progress events (Wave 2 S5). */
-  | import('./subagents').SubagentEvent
-  | import('./hooks').HookRanEvent
-  | import('./lessons').LessonLearnedEvent;
+  | SubagentEvent
+  | HookRanEvent
+  | LessonLearnedEvent;
 /** A provider API adapter: Cosmew sends the request and reads the response; it owns the loop and tools. */
 export interface ModelPort {
   stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent>;

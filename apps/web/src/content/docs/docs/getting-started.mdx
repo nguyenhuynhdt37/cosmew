@@ -3,7 +3,7 @@ title: Getting Started
 description: Install Cosmew via npm, Bun, pnpm, or source, review folder trust, and run your first terminal coding session.
 ---
 
-Cosmew is a coding agent harness built with **TypeScript** and **Bun**. It connects directly to your chosen model APIs and runs its own agent loop, tools, permissions, OS sandbox, MCP client, and subagents inside a fullscreen terminal interface.
+Cosmew is a coding agent harness built with **TypeScript** and **Bun**. It connects directly to your chosen model APIs and runs its own agent loop, tools, permissions, OS sandbox, MCP client, lifecycle hooks, and subagents across a **fullscreen or inline** terminal interface, a loopback **Local Web Companion** (`cosmew web`), and an **ACP server** (`cosmew acp`).
 
 ## Installation
 
@@ -71,15 +71,40 @@ Explain how this repository is structured and identify any fragile error boundar
 - `/model` searches across connected accounts, recent models, and reasoning effort capabilities. Selecting a model from a disconnected provider prompts sign-in and automatically returns you to your selection.
 - When you are ready for read-only exploration before making edits, press `Shift+Tab` until the footer reads `plan`, or run `/plan`.
 
+## Display modes (Fullscreen & Inline)
+
+Cosmew supports both a centered **Fullscreen** workspace and a native-scrollback **Inline** mode so you can keep terminal history, multiplexing, and native copy/scroll gestures when preferred:
+
+```sh
+# Launch directly in native-scrollback inline mode
+cosmew --inline
+
+# Force fullscreen mode (or pass --view inline|fullscreen)
+cosmew --fullscreen
+
+# Set a shell-level default
+COSMEW_DISPLAY_MODE=inline cosmew
+```
+
+Inside an active session, toggle live with `/view` (`/inline`, `/fullscreen`) or `Alt+V`, or persist your preferred startup mode with:
+
+```text
+/config displayMode=inline
+/config displayMode=fullscreen
+```
+
+- **OSC 52 clipboard:** Copy actions write up to 4 MiB to your system clipboard and automatically fall back (or mirror over SSH sessions) to terminal **OSC 52** sequences within 64 KiB, keeping copy-paste seamless over remote shells and tmux.
+
 ## Local storage overview
 
 | Path | Purpose |
 | --- | --- |
-| `~/.cosmew/config.toml` | User-defined model providers (`[model_providers.<id>]`). |
-| `~/.cosmew/settings.json` | User permissions, sandbox defaults, appearance, and update settings. |
+| `~/.cosmew/config.toml` | User-defined model providers (`[model_providers.<id>]`) and `[model_routing]`. |
+| `~/.cosmew/settings.json` | User permissions, user hooks, sandbox defaults, appearance, `displayMode`, and update settings. |
 | `~/.cosmew/mcp.json` | User MCP server definitions (stdio and HTTP). |
-| `~/.cosmew/provider-auth.sqlite` | Local account metadata, durable conversations, and tool evidence. |
-| `.cosmew/settings.json` | Shared project overrides (widening rules require SHA-256 trust consent). |
+| `~/.cosmew/plugins/` | User-scoped plugins and marketplace cache (SHA-256 trust required for hooks/MCP). |
+| `~/.cosmew/provider-auth.sqlite` | Local account metadata, durable conversations, and tool evidence (**SQLite schema v17**, WAL). |
+| `.cosmew/settings.json` | Shared project overrides (widening rules and repo hooks require SHA-256 trust consent). |
 | `.cosmew/settings.local.json` | Local project overrides (gitignored, subject to trust checks). |
 
 Set `COSMEW_HOME` to override the user state directory.

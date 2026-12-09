@@ -203,8 +203,10 @@ export function stageNpmPackages(options: StageNpmOptions): StageNpmResult {
       name: spec.npmPackage,
       version: options.version,
       description: `Prebuilt Cosmew CLI binary for ${spec.key}`,
+      license: 'MIT',
       os: [spec.platform],
       cpu: [spec.arch],
+      ...(spec.libc ? {libc: [...spec.libc]} : {}),
       files,
       preferUnplugged: true,
       repository: {type: 'git', url: `git+${REPOSITORY_URL}.git`},
@@ -257,6 +259,7 @@ export function stageNpmPackages(options: StageNpmOptions): StageNpmResult {
     name: MAIN_NPM_PACKAGE,
     version: options.version,
     description: 'Cosmew — terminal coding agent with direct provider APIs, tools, permissions, MCP, and subagents.',
+    license: 'MIT',
     keywords: ['cosmew', 'ai', 'coding-agent', 'cli', 'tui', 'mcp', 'llm', 'terminal'],
     bin: {
       cosmew: 'bin/cosmew.cjs',

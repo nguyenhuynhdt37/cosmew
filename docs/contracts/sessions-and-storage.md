@@ -1,6 +1,44 @@
 # Sessions và storage contracts
 
-> PA1 provider/auth implementation is documented in [providers/auth](../subsystems/providers-and-auth.md), [ADR 0005](../adr/0005-provider-auth-product.md) and the [acceptance report](../delivery/provider-auth-acceptance.md). The full subsystem/agent protocol below remains a future design except for that explicit slice.
+## Hợp đồng `1.113`, SQLite `user_version = 17` & Control Plane hiện hành (ADR 0183–0194)
+
+Persistence (`@cosmew/persistence`) là chủ sở hữu duy nhất mọi thao tác ghi SQLite (`~/.cosmew/provider-auth.sqlite`, quyền tệp `0600`, mở với `O_NOFOLLOW`, hỗ trợ legacy roots). Phiên bản schema hiện hành là **`user_version = 17`** (nâng transactional từ `v0`–`v16`, từ chối fail-closed nếu DB có `user_version > 17`; [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)).
+
+### 1. SQLite `user_version = 17` — Chỉ mục, Pruning, Read-First Recovery & WAL Check
+
+- **6 chỉ mục thứ cấp mới ở `v17`:**
+  - `idx_execution_turns_conv_rev` trên `execution_turns(conversation, user_revision)`
+  - `idx_execution_turns_conv_state` trên `execution_turns(conversation, state)`
+  - `idx_bg_task_history_conv_updated` trên `background_task_history(conversation, updated_at DESC)`
+  - `idx_tool_audit_at` trên `tool_audit(at)`
+  - `idx_tool_output_archive_created` trên `tool_output_archive(created)`
+  - `idx_tool_output_archive_session` trên `tool_output_archive(session)`
+- **`tool_audit` retention pruning (`MAX_TOOL_AUDIT_ROWS = 20_000`):** Trong cùng giao dịch `ToolAuditStore.append()`, khi `COUNT(*) > 20,000`, các bản ghi cũ nhất theo `rowid` được cắt bớt tự động để giữ kích thước bảng audit hữu hạn mà không làm mất dấu vết gần nhất.
+- **`recover()` theo mô hình read-first (`ConversationEventStore.recover`):** Chạy giao dịch đọc `deferred` trước để tránh tranh chấp write lock khi không có foreign owner đã chết; chỉ nâng lên giao dịch `.immediate()` để chạy `abandonDead()` và tái xác minh khi phát hiện `needsAbandon`.
+- **WAL check động (`openPrivateDatabase`):** Thử chuyển `PRAGMA journal_mode=WAL` với `PRAGMA busy_timeout=0` (tránh treo nếu tiến trình cũ vẫn giữ rollback journal), sau đó kiểm tra `journal_mode` thực tế: chỉ đặt `PRAGMA synchronous=NORMAL` khi thực sự đang ở chế độ `wal`; mọi chế độ rollback journal khác bắt buộc giữ `PRAGMA synchronous=FULL` (kết hợp `PRAGMA cache_size=-32768`, `PRAGMA mmap_size=134217728`, `PRAGMA temp_store=MEMORY`).
+
+### 2. Auto-Compaction 80%, `effectiveAutoCompactThreshold` & Memory Hardening
+
+- **Ngưỡng tự động nén thống nhất ([ADR 0183](../adr/0183-invariant-compaction-cache-affinity-and-viewport-craft.md), [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md)):** Mặc định **`80%`** cửa sổ khả dụng (`CONTEXT_COMPACTION_FRACTION = 0.8`). Người dùng có thể ghi đè qua `COSMEW_AUTO_COMPACT_PCT` (kẹp trong `[10%, 85%]` bởi `AUTO_COMPACT_MIN_FRACTION` / `AUTO_COMPACT_MAX_FRACTION`) và `COSMEW_AUTO_COMPACT_TOKEN_LIMIT` (không vượt ngưỡng phần trăm). Cả Core, SDK, TUI và ACP cùng gọi `effectiveAutoCompactThreshold(window, env?)` trong `@cosmew/contracts` và truyền `RequestContext.autoCompactThresholdTokens`.
+- **`memories.auto_extract`, `Redactor` & `FileMemories` hardening ([ADR 0124](../adr/0124-exec-cicd-context-rules-auto-memory-and-lsp.md), [ADR 0192](../adr/0192-security-hardening-and-trust-invariants.md)):**
+  - `memories.auto_extract` thực hiện kiểm tra chống TOCTOU ngay trước mỗi lời gọi `memories().write()` (`!signal?.aborted`, `toolsEnabled()`, chế độ không phải `plan`/`review`, không bị deny `Tool(memory)`).
+  - `Redactor` và `streamRedaction` mở rộng nhận diện token/khóa (`ghp_`, `github_pat_`, `glpat-`, `xox[abprs]-`, `npm_`, `pypi-AgEI`, `AIza`, `AKIA`/`ASIA`, PEM private key, JWT 3 phần). `FileMemories` lọc bí mật (gồm DB URL credentials, `Basic`, `Cookie`) trên cả `name`, `description` và `content` trước khi ghi xuống `~/.cosmew/projects/<sha256>/memory/`.
+
+### 3. Control Plane Tương tác — `cosmew web`, `cosmew acp` & TUI `/extensions` / Inline
+
+- **Local Web Companion (`cosmew web`, [ADR 0190](../adr/0190-local-web-companion-and-acp-control-plane.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)):**
+  - Chỉ bind `127.0.0.1`, xác thực 256-bit Bearer token constant-time hoặc HttpOnly `SameSite=Strict` session cookie (`__cosmew_web_session`, cấp qua `POST /api/auth/session`, thu hồi qua `POST /api/auth/logout`, tối đa 32 cookie), dynamic 128-bit CSP nonces (loại bỏ `'unsafe-inline'`), kiểm tra chặt `Host`, `Origin` và `Sec-Fetch-Site`.
+  - Hỗ trợ đầy đủ control plane tương tác qua cùng `Application` / `ToolDispatcher` / SQLite `v17`: Sessions (`GET`/`POST`/`PATCH`/`DELETE /api/sessions*`, `GET /api/sessions/:id/messages`), SSE (`/api/events` với ring buffer 256, `Last-Event-ID`, backpressure), Prompt/Cancel, Permissions (`/api/permissions/:id`, cấm `always`/`settings.trust`), Questions (`/api/questions/:id`), Plan & Plan Approval (`/api/plan`, `/api/plan/approval`), Tasks (`/api/tasks`), Mode (`/api/mode`, cấm `bypassPermissions`), Models/Model (`/api/models`, `/api/model`), Compact (`/api/compact`), Image Attachments (`/api/attachments`, tối đa 2 MiB), và Diff (`/api/diff?base=session|uncommitted|branch`).
+- **ACP Control Plane (`cosmew acp`, [ADR 0142](../adr/0142-acp-agent-server.md), [ADR 0190](../adr/0190-local-web-companion-and-acp-control-plane.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)):**
+  - Giao thức ACP v1 qua stdio hỗ trợ `authenticate`, `session/new`, `session/load` (atomic rollback khi lỗi), `session/list`, `session/prompt`, `session/set_mode`, `session/set_model`, `session/set_config_option` (cấm `bypassPermissions`), `session/cancel`, thông báo `$/cancel_request` cho hủy request đang bay và bỏ qua dòng trống stdio.
+  - Đầy đủ slash commands (`/help`, `/status`, `/model`, `/diff [uncommitted|session|branch]` với ngân sách 32 KiB độc lập, `/usage`, `/context`, `/compact`, `/trust` + `workspaceConsent` `allow_session`/`allow_always`), stateful stream redaction qua chunk/reasoning/discard, và capability-gated interactive question/plan approval RPCs.
+- **TUI `/extensions` Hub & Inline Mode ([ADR 0181](../adr/0181-gui-level-native-terminal-inline-and-fullscreen.md), [ADR 0185](../adr/0185-opencode-full-viewport-dialog-ux.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)):**
+  - `/extensions` cung cấp cổng hợp nhất tới 5 full-viewport 1-column Studios (`/mcp`, `/plugin`, `/hooks`, `/skills`, `/agents`) sử dụng chung cửa sổ backend/IPC v6.
+  - Chế độ **Inline** (`--inline`, `/view`, `Alt+V`, `split-footer` native scrollback, OSC 52 clipboard, kitty pop + `SIGHUP` + resize cleanup) vận hành trên cùng backend tách tiến trình và trạng thái phiên SQLite `v17`.
+
+---
+
+> PA1 provider/auth implementation is documented in [providers/auth](../subsystems/providers-and-auth.md), [ADR 0005](../adr/0005-provider-auth-product.md) and the [acceptance report](../delivery/provider-auth-acceptance.md). The full subsystem/agent protocol below remains a future design except for the implemented slices above and below.
 
 **Historical proposal; the implemented recovery slice is specified below.** Persistence là owner mọi SQLite write; core chỉ gọi transaction ports. Không có schema SQL/migration implementation trong Phase 0.
 

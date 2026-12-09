@@ -9,7 +9,7 @@ Cosmew pairs controlled **Model Context Protocol (MCP)** integration with isolat
 
 Cosmew loads MCP server definitions strictly from user-owned `~/.cosmew/mcp.json`. Repository-committed `.mcp.json` or plugin MCP configurations are treated as untrusted and never launched automatically.
 
-Open `/mcp` (or `/extensions`, or jump straight to `/mcp browse`, `/mcp add`, `/mcp import`) to launch **MCP Studio** — a full-viewport 1-column interface with always-on live fuzzy search, one-click mouse/keyboard controls, registry browsing, smart paste, doctor diagnostics, and unified OAuth / OS keyring credential management — or manage servers directly from the CLI:
+Open `/mcp` (or **`/extensions [mcp|plugins|hooks|skills|agents]`**, or jump straight to `/mcp browse`, `/mcp add`, `/mcp import`) to launch **MCP Studio** — a full-viewport 1-column interface with always-on live fuzzy search, one-click mouse/keyboard controls, registry browsing, smart paste, doctor diagnostics, and unified OAuth / OS keyring credential management — or manage servers directly from the CLI:
 
 ```sh
 # Search the official MCP Registry
@@ -27,16 +27,34 @@ cosmew mcp import --from claude-code
 Supported capabilities:
 
 - **OAuth & bearer auth:** Authenticate HTTP servers via `cosmew mcp login <name>`, store or clear bearer tokens via `cosmew mcp credentials <name> --bearer-stdin` (`--clear`), or store hidden stdio env secrets via `cosmew mcp env <name> API_TOKEN --secret`.
-- **Managed npm packages:** Install pinned, verified npm MCP tools (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`) with lifecycle scripts disabled.
+- **Managed npm lockfile install:** Install pinned, verified npm MCP packages (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`) with lifecycle scripts disabled and fail-closed integrity validation.
 - **Deferred large catalogs (`tool_search` & `mcp_resource`):** When connected servers expose many tools, Cosmew automatically defers full schema injection and resolves matching tools on demand via `tool_search`, saving thousands of prompt tokens per turn.
-- **Schema safety:** All incoming MCP JSON Schemas are bounded (max 8 KiB, 512 nodes, depth 16) before reaching model providers.
+- **Schema & network safety:** All incoming MCP JSON Schemas are bounded (max 8 KiB, 512 nodes, depth 16) before reaching model providers. Outbound MCP connections and URL elicitations block private/loopback/link-local/CGNAT IPs on both `http:` and `https:`, and elicitation approvals pin strictly to the approved URL/origin.
+
+## Lifecycle Hooks (`cosmew hooks`, `/hooks` & 20 events)
+
+Automate checks, telemetry, and guardrails across **20 lifecycle events** without bypassing `ToolDispatcher` permissions:
+
+- **20 supported events:** `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `PermissionRequest`, `Notification` (including `auth_success`), `Stop`, `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreCompact`, `PostCompact`, `SubagentStart`, `SubagentStop`, `Interrupt`, `ConfigChange` (including `plugin_settings`), `WorktreeCreate`, `WorktreeRemove`, `PreModelRequest`, and `PostModelRequest`.
+- **TUI & Extensions Hub:** Open `/hooks [configured|templates|browse|search|add|import|events]` or `/extensions hooks` to create, toggle, inspect event reference (`events`), dry-run, or live-test hooks.
+- **CLI subcommands (`cosmew hooks`):** Manage hooks directly from scripts with `list`, `validate`, `test` (`--live`, `--tool`, `--input-json`), `enable`, `disable`, `add`, `edit`, `remove`, `import`, `templates` (`search`), and `install` (all supporting `--json`):
+
+```sh
+cosmew hooks list
+cosmew hooks templates --event PreToolUse
+cosmew hooks validate
+cosmew hooks test <hook-id> --tool edit
+```
+
+- **Fail-closed trust boundary:** `cosmew hooks` defaults to user scope (`~/.cosmew/settings.json`). Live Test (`cosmew hooks test <id> --live` or Hooks Studio Live Test) **refuses to execute** any repository or plugin hook whose source does not carry an approved matching **SHA-256** trust digest (only dry-run/structural validation is allowed).
 
 ## Subagents & background execution
 
 Cosmew supports delegating independent exploration, review, or testing tasks to specialized subagents:
 
-- Subagents execute inside Cosmew's own loop and obey the same `ToolDispatcher` permission policies (`plan` mode subagents remain strictly read-only).
+- Subagents execute inside Cosmew's own loop and obey the same `ToolDispatcher` permission policies (`plan` mode subagents remain strictly read-only), with inherited parent-to-child budgets (turns, tool calls, tokens, wall time, and estimated cost).
+- Isolated Git worktree subagents run with `-c submodule.recurse=false -c protocol.allow=never` and clean up worktrees safely on completion, cancellation, or error.
 - Press `Ctrl+B` during long-running tests or builds to push execution into background `/tasks` while you continue working in the main conversation.
-- Open `/tasks` or `/agents` to inspect a child agent's live transcript with the same renderer (`Ctrl+O` expands tool calls, `←`/`→` switches between sibling agents, `i` sends follow-up instructions, `x` stops a running task).
+- Open `/tasks`, `/agents`, or `/extensions agents` to inspect a child agent's live transcript with the same renderer (`Ctrl+O` expands tool calls, `←`/`→` switches between sibling agents, `i` sends follow-up instructions, `x` stops a running task).
 
-All task receipts are stored locally in SQLite so you can review completed work after restarting Cosmew without automatically re-running past commands.
+All task receipts are stored locally in **SQLite (schema v17)** so you can review completed work after restarting Cosmew without automatically re-running past commands.

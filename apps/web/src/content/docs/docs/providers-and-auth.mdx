@@ -9,9 +9,15 @@ Cosmew never launches or wraps external coding agent CLIs. Every conversation tu
 
 Through `/login` or `cosmew providers add`, Cosmew supports:
 
-- Built-in presets for **OpenAI** (Responses & Chat Completions), **Anthropic** (Messages), **Google Gemini**, **OpenRouter**, **Amazon Bedrock**, **Google Vertex AI**, **Azure OpenAI**, **DeepSeek**, and local **Ollama** (`http://127.0.0.1:11434/v1`).
+- Built-in presets for **OpenAI** (Responses & Chat Completions, incl. Fast Mode for `gpt-5+` / `gpt-7+`), **Anthropic** (Messages, Fast Mode for Claude 4+), **Google Gemini** (incl. **Gemini 4** with `xhigh` / `max` reasoning effort), **xAI** (`responses` wire), **OpenRouter**, **Amazon Bedrock** (supporting cross-region & application `/inference-profiles`), **Google Vertex AI** (incl. `vertex-anthropic` Fast Mode), **Azure OpenAI / AI Foundry** (default API version `2025-04-01-preview`, supporting `chat` and `responses`), **DeepSeek**, and local **Ollama** (`http://127.0.0.1:11434/v1`).
 - **More providers (models.dev)** discovery inside `/login`, showing advertised model counts, exact API endpoints, and suggested environment variables before you enter a secret.
 - Any **Custom OpenAI-compatible, Responses, Anthropic Messages, or Gemini** gateway saved in user-owned `~/.cosmew/config.toml` under `[model_providers.<id>]`.
+- Consistent `CONTEXT_LIMIT` error classification across adapters and controlled single-retry credential refresh (OAuth / Google ADC) on HTTP `401`.
+
+## Native PDF attachments & reasoning effort
+
+- **Native `application/pdf` attachments:** Both user prompts and tool results support native PDF attachments (`application/pdf`, up to 8 attachments per message, max **20 MiB** decoded per attachment) across compatible provider protocols. User attachment bytes stay ephemeral in the request pipeline and are never persisted to the SQLite journal.
+- **Reasoning effort tiers:** Configure reasoning budgets across `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` via `/effort` or `[model_providers.<id>]` metadata (including `xhigh`/`max` support on Gemini 4 and compatible Claude/OpenAI models).
 
 ## Credential security rules
 
@@ -78,4 +84,4 @@ title = "gpt-5-mini"
 model = "gpt-5-mini"
 ```
 
-Explicit `[agents.<role>].model` overrides `small_model`, and if a routed model is unavailable on the active account or errors out during compaction or title generation, Cosmew automatically falls back to the active session model without breaking the turn.
+Explicit `[agents.<role>].model` overrides `small_model`, and if a routed model is unavailable on the active account, lacks the requested reasoning effort, has too small a context window during compaction, or errors out during compaction/title generation, Cosmew automatically falls back to the active session model without breaking the turn.

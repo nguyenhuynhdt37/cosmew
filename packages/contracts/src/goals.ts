@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {parseDurationMs} from './automation';
-import type {ErrorCode} from './events';
+import type {ErrorCode} from './errors';
 
 export const GOAL_LIMITS = {
   maxObjectiveChars: 4_000,

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, createSignal, For, onCleanup, onMount, Show} from 'solid-js';
 import {usePaste} from '@opentui/solid';
-import type {McpImportCandidate, McpManagedServer, McpManagerSnapshot} from '@cosmew/sdk';
+import type {McpImportCandidate} from '@cosmew/sdk';
 import {readClipboardText} from '../../../clipboard';
 import {maskPasteSnippetLine} from '../../../core/features/mcp-manager/setup';
 import {useClient} from '../../contexts/client';
@@ -24,20 +24,13 @@ import {
   type OpenDialogStatusNotice,
 } from '../../ui';
 import {CandidateReview} from './review';
+import type {SetupProps} from './setup-types';
 import {DiscardForm, setupError, useSetupTask} from './setup-ui';
+
+export type {SetupProps} from './setup-types';
 
 const pasteDecoder = new TextDecoder();
 const MAX_SNIPPET_LENGTH = 64 * 1024;
-
-export interface SetupProps {
-  width: number;
-  embedded?: boolean;
-  snapshot: McpManagerSnapshot | undefined;
-  readClipboard?: () => Promise<string | undefined>;
-  onSnapshot: (snapshot: McpManagerSnapshot) => void;
-  onAdded: (server: McpManagedServer, options?: {connectAttempted?: boolean}) => void;
-  onBack: () => void;
-}
 
 export function PasteSetup(
   props: SetupProps & {

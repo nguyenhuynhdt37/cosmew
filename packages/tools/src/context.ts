@@ -14,6 +14,7 @@ import type {
   PermissionRuleRequest,
   PermissionRuleSet,
   PermissionPromptRequest,
+  ReadVisibilitySnapshot,
   SubagentExecutionPort,
   HookPort,
 } from '@cosmew/contracts';
@@ -21,8 +22,28 @@ import {isMcpServerUnconditionallyDenied, isToolUnconditionallyDenied} from '@co
 import {evaluateRead, type SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
 import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
-import type {FormatterConfig} from './runtimes/formatters';
-import type {ReadVisibilityPort} from './read-visibility';
+
+export interface FormatterOverride {
+  id: string;
+  extensions?: string[];
+  command?: string[];
+  disabled?: boolean;
+}
+
+export interface FormatterConfig {
+  enabled: boolean;
+  autoFormat(): boolean;
+  overrides: readonly FormatterOverride[];
+  commandPolicy?(command: string, segments: string[]): 'allow' | 'ask' | 'deny' | undefined;
+}
+
+export type ReadVisibilityPort = (callId: string, sessionId: string) => ReadVisibilitySnapshot | undefined;
+
+export interface ReadCursorReceipt {
+  line: number;
+  next?: string;
+  publish(): boolean;
+}
 
 /**
  * The answer to an approval prompt (ADR 0055, 0061): `session` lasts for the session; `always` is a
@@ -312,7 +333,7 @@ export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
   /** Core may replace the full read page with a notice if the archive write succeeds. */
   archiveReadProjection?: true;
   /** Native Read only. Cursor validation and publication happen at the final result boundary. */
-  readCursor?: import('./read-cursor').ReadCursorReceipt;
+  readCursor?: ReadCursorReceipt;
   /** Internal paths from a prepared handler that stopped before producing a plan. */
   lessonPaths?: string[];
   commandObservation?: {

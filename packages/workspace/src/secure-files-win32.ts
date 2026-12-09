@@ -7,19 +7,13 @@ import {
   contentHash,
   fail,
   writePath,
+  type FileEncoding,
   type FileSnapshot,
   type SecureFilesBackend,
 } from './secure-files-shared';
 import {WindowsFileError, WindowsFiles, type WindowsFileIdentity, type WindowsHandle} from './windows-file-native';
 
-export type FileEncoding = 'utf-8' | 'utf-16le' | 'utf-16be';
-
-declare module './secure-files-shared' {
-  interface FileSnapshot {
-    /** Detected BOM encoding for UTF-16 files; omitted or `'utf-8'` for UTF-8. */
-    encoding?: FileEncoding;
-  }
-}
+export type {FileEncoding};
 
 export function decodeSecureText(bytes: Uint8Array): {content: string; encoding: FileEncoding} | undefined {
   if (bytes.length >= 2) {

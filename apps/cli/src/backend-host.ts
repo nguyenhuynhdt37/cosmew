@@ -16,15 +16,26 @@ import {
   type RemoteClientTransport,
   type RemoteHostTransport,
 } from '@cosmew/sdk';
-import {daemonPaths, DEFAULT_IDLE_TIMEOUT_MS, writeDaemonMetadata, writeDetachedStartupError} from './backend-daemon';
+import {
+  daemonPaths,
+  DEFAULT_CLOSE_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
+  isCompiledBunfsPath,
+  isProcessAlive,
+  writeDaemonMetadata,
+  writeDetachedStartupError,
+  type BackendProcessHandle,
+  type SpawnBackendProcessOptions,
+} from './backend-shared';
 import {sendOsDesktopNotification} from './bootstrap/desktop-notifier';
 import {defaultStateDirectory} from './bootstrap/paths';
 import {permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 
+export {DEFAULT_CLOSE_TIMEOUT_MS, isCompiledBunfsPath, type BackendProcessHandle, type SpawnBackendProcessOptions};
+
 const PARENT_POLL_INTERVAL_MS = 500;
 const STDERR_TAIL_LIMIT = 4096;
 export const CHILD_SHUTDOWN_TIMEOUT_MS = 2_500;
-export const DEFAULT_CLOSE_TIMEOUT_MS = 3_000;
 const POST_ACK_EXIT_WAIT_MS = 100;
 const SIGTERM_WAIT_MS = 200;
 const SIGKILL_WAIT_MS = 150;
@@ -38,16 +49,6 @@ function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
       resolve();
     });
   });
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 1) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === 'EPERM';
-  }
 }
 
 function awaitWithAbort(work: Promise<unknown>, signal?: AbortSignal): Promise<void> {
@@ -402,35 +403,6 @@ export async function runBackendHost(argv: string[]): Promise<void> {
   }
 
   await done;
-}
-
-export interface SpawnBackendProcessOptions {
-  workspace: string;
-  env?: Record<string, string | undefined>;
-  cliEntryPath?: string;
-  permissionArgs?: readonly string[];
-  connectMcp?: boolean;
-  handshakeTimeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-export interface BackendProcessHandle {
-  readonly client: RemoteCosmewClient;
-  readonly pid: number;
-  readonly exited: Promise<BackendExitedEvent>;
-  kill(signal?: number | NodeJS.Signals): void;
-  close(timeoutMs?: number): Promise<void>;
-}
-
-/** True when `modulePath` resides inside a `Bun.build({compile})` virtual filesystem (`/$bunfs/` on Unix, `B:\~BUN\` on Windows). */
-export function isCompiledBunfsPath(modulePath: string = import.meta.path): boolean {
-  return (
-    modulePath.startsWith('/$bunfs/') ||
-    modulePath.includes('/$bunfs/') ||
-    /^[A-Za-z]:[\\/]~BUN(?:[\\/]|$)/i.test(modulePath) ||
-    modulePath.includes('\\~BUN\\') ||
-    modulePath.includes('/~BUN/')
-  );
 }
 
 /** Build launcher arguments for spawning `__backend` from either source or a compiled Bun binary. */

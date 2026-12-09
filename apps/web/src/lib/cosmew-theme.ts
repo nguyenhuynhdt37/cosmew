@@ -1,4 +1,9 @@
-import type {Locale} from './site-config';
+import {
+  PUBLIC_AUTO_COMPACT_PCT,
+  PUBLIC_CONTRACT_VERSION,
+  PUBLIC_SQLITE_SCHEMA_VERSION,
+  type Locale,
+} from './site-config';
 
 const bi = (en: string, vi: string): Record<Locale, string> => ({en, vi});
 
@@ -167,8 +172,8 @@ export const LONG_TASK_STAGES: readonly LongTaskStage[] = [
     title: bi('Prompt & Context', 'Nạp Ngữ cảnh'),
     shortLabel: bi('Context Intake', 'Tiếp nhận Prompt'),
     detail: bi(
-      'Parses @file mentions, loads $skills instructions, isolates untrusted repo settings, and prepares /compact budget bounds before model streaming.',
-      'Phân giải tệp @file, nạp hướng dẫn từ $skills, cách ly cấu hình repo không tin cậy và chuẩn bị giới hạn nén /compact trước khi gọi model.',
+      `Parses @file mentions, loads $skills instructions, isolates untrusted repo settings, and aligns ${PUBLIC_AUTO_COMPACT_PCT}% auto-compaction bounds before model streaming.`,
+      `Phân giải tệp @file, nạp hướng dẫn từ $skills, cách ly cấu hình repo không tin cậy và đồng bộ ngưỡng tự động nén ${PUBLIC_AUTO_COMPACT_PCT}% trước khi gọi model.`,
     ),
     terminalLog: '[turn.started] loaded 14 @files · $tdd skill · repo settings verified [OK]',
   },
@@ -180,8 +185,8 @@ export const LONG_TASK_STAGES: readonly LongTaskStage[] = [
     title: bi('Core Agent Loop', 'Vòng lặp Điều phối'),
     shortLabel: bi('Core Planner', 'Lập kế hoạch Core'),
     detail: bi(
-      'Streams directly from your configured model API with typed contract v1.110 events, decomposing multi-file tasks into verifiable execution steps.',
-      'Kết nối thẳng API model qua luồng sự kiện định kiểu contract v1.110, chia nhỏ tác vụ đa tệp thành các bước có thể kiểm chứng.',
+      `Streams directly from your configured model API with typed contract v${PUBLIC_CONTRACT_VERSION} events, decomposing multi-file tasks into verifiable execution steps.`,
+      `Kết nối thẳng API model qua luồng sự kiện định kiểu contract v${PUBLIC_CONTRACT_VERSION}, chia nhỏ tác vụ đa tệp thành các bước có thể kiểm chứng.`,
     ),
     terminalLog: '[model.stream] effort=high -> split plan into explorer + coder + bg-test',
   },
@@ -219,8 +224,8 @@ export const LONG_TASK_STAGES: readonly LongTaskStage[] = [
     title: bi('Sandbox & Self-Heal', 'Sandbox & Tự sửa lỗi'),
     shortLabel: bi('Verify & Loop', 'Cô lập & Sửa lặp'),
     detail: bi(
-      'Runs tests inside macOS Seatbelt or Linux Bubblewrap with loopback proxy filtering. Failures loop back to Core to patch and re-verify until green.',
-      'Chạy build/test trong buồng cô lập Seatbelt hoặc Bubblewrap kèm proxy lọc domain. Nếu test đỏ, kết quả hồi tiếp về Core để tự sửa tới khi xanh.',
+      'Runs tests inside macOS Seatbelt or Linux Bubblewrap with Unix socket isolation and loopback proxy filtering. Failures loop back to Core to patch and re-verify until green.',
+      'Chạy build/test trong buồng cô lập Seatbelt hoặc Bubblewrap có cách ly Unix socket và proxy lọc domain. Nếu test đỏ, kết quả hồi tiếp về Core để tự sửa tới khi xanh.',
     ),
     terminalLog: '[seatbelt.exec] pass 1 fail (2 tests) -> self-heal loop -> 38/38 pass',
   },
@@ -228,12 +233,15 @@ export const LONG_TASK_STAGES: readonly LongTaskStage[] = [
     id: 'commit',
     code: '06',
     elapsed: 'T+02:58s',
-    eventTag: 'wal.commit · /resume ready',
-    title: bi('Redacted SQLite WAL', 'Lưu SQLite WAL Bền vững'),
+    eventTag: `sqlite v${PUBLIC_SQLITE_SCHEMA_VERSION} wal · /resume ready`,
+    title: bi(
+      `Redacted SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL`,
+      `Lưu SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL Bền vững`,
+    ),
     shortLabel: bi('Durable Commit', 'Lưu & Khôi phục'),
     detail: bi(
-      'Redacts secret patterns, records token attribution in /usage, and commits durable WAL checkpoints so interrupted long tasks /resume cleanly.',
-      'Che mọi mẫu bí mật, ghi nhận chi phí token thực vào /usage và lưu checkpoint SQLite WAL để task dài bị ngắt vẫn /resume nguyên vẹn.',
+      `Redacts secret patterns, records token attribution in /usage, and commits durable SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL checkpoints so interrupted long tasks /resume cleanly.`,
+      `Che mọi mẫu bí mật, ghi nhận chi phí token thực vào /usage và lưu checkpoint SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL để task dài bị ngắt vẫn /resume nguyên vẹn.`,
     ),
     terminalLog: '[sqlite.wal] redacted 0 secrets · usage committed · /resume checkpoint OK',
   },

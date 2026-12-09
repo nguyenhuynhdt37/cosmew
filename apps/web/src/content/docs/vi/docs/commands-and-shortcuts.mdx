@@ -27,23 +27,23 @@ Cosmew được thiết kế tối ưu cho thao tác bàn phím tốc độ cao.
 | `/tasks` | `/bashes` | Quản lý shell chạy nền và xem chi tiết hội thoại từng subagent. |
 | `/agents` | — | Mở Agents Studio (1 cột có tìm kiếm trực tiếp) để xem subagent đang chạy/đã xong và chuyển qua lại giữa các nhánh con. |
 | `/goal` | — | Chạy, kiểm tra, tạm dừng hoặc tiếp tục mục tiêu tự hành nhiều lượt cho tới khi đạt tiêu chí hoàn tất. |
-| `/view` | `/inline`, `/fullscreen` | Chuyển nhanh giữa Fullscreen (màn hình trung tâm) và chế độ Inline cuộn terminal gốc. |
-| `/resume` | `/sessions`, `/continue` | Khôi phục phiên làm việc SQLite đã lưu mà không chạy lại các tác dụng phụ cũ. |
+| `/view` | `/inline`, `/fullscreen` | Chuyển nhanh giữa Fullscreen (màn hình trung tâm) và chế độ Inline cuộn terminal gốc (cùng cờ `--inline`, `--fullscreen`, `COSMEW_DISPLAY_MODE`). |
+| `/resume` | `/sessions`, `/continue` | Khôi phục phiên làm việc SQLite v17 đã lưu mà không chạy lại các tác dụng phụ cũ. |
 | `/fork` | — | Rẽ nhánh hội thoại hiện tại thành một luồng độc lập mới. |
-| `/compact` | — | Tóm tắt ngữ cảnh cũ kèm trọng tâm tuỳ chọn (`/compact [trọng tâm]`). |
+| `/compact` | — | Tóm tắt ngữ cảnh cũ kèm trọng tâm tuỳ chọn (`/compact [trọng tâm]`); mặc định tự động nén ở ngưỡng 80% cửa sổ khả dụng. |
 | `/clear` | `/new`, `/reset` | Làm mới cuộc trò chuyện hiện tại và đặt tên cho luồng mới (tuỳ chọn). |
 | `/memory` | — | Xem các ghi nhớ dự án thuộc phạm vi người dùng. |
-| `/extensions` | — | Mở Extensions Hub hợp nhất quản lý MCP, Plugins, Hooks, Skills và Agents. |
+| `/extensions` | — | Mở Extensions Hub hợp nhất (`/extensions [mcp\|plugins\|hooks\|skills\|agents]`) nhảy thẳng tới tab mong muốn. |
 | `/skills` | `/skill` | Mở Skills Studio xem kỹ năng phát hiện được, ngân sách token và đổi trạng thái hiển thị (`Space`). |
-| `/hooks` | — | Mở Hooks Studio để tạo, bật/tắt, nhập, chạy thử (dry-run / live) hooks trên 20 sự kiện vòng đời. |
+| `/hooks` | — | Mở Hooks Studio (`/hooks [configured\|templates\|browse\|search\|add\|import\|events]`) trên 20 sự kiện vòng đời. |
 | `/plugin` | `/plugins` | Mở Plugin Studio duyệt/cài plugin cấp người dùng (`~/.cosmew/plugins/`), chạy doctor/rollback và duyệt tin cậy SHA-256. |
 | `/mcp` | — | Mở MCP Studio duyệt registry, nối server stdio/HTTP, quản lý OAuth/vault bí mật và chẩn đoán kết nối. |
 | `/status` | — | Xem provider, tài khoản, model đang dùng, chế độ quyền, sandbox, thống kê phiên và năng lực backend. |
 | `/usage` | `/cost`, `/stats` | Thống kê lượng token theo lượt/phiên, nguồn provider và hạn mức báo cáo. |
-| `/context` | — | Soi kích thước prompt nền, sức chứa ngữ cảnh và báo cáo kiểm toán tối ưu token. |
+| `/context` | — | Soi kích thước prompt nền, sức chứa ngữ cảnh, ngưỡng `autoCompactThresholdTokens` hiệu lực và kiểm toán tối ưu token. |
 | `/permissions` | `/perm`, `/allowed-tools` | Kiểm tra các luật `allow`, `ask`, `deny` và thư mục làm việc đang hiệu lực. |
 | `/sandbox` | — | Bật/tắt cô lập OS (macOS Seatbelt / Linux Bubblewrap) và xem luật mạng. |
-| `/config` | `/settings` | Đọc hoặc chỉnh cấu hình hành vi và hiển thị (`/config key=value`). |
+| `/config` | `/settings` | Đọc hoặc chỉnh cấu hình (`/config key=value`, gồm `displayMode=inline\|fullscreen`, `theme`, `mode`, `syntaxHighlighting`, `sidebar`). |
 | `/theme` | `/themes` | Đổi bảng màu (`Auto`, `Dark`, `Light`, ANSI, GitHub), bật/tắt tô sáng code và đồng bộ Sáng/Tối. |
 | `/update` | `/upgrade` | Kiểm tra phiên bản mới của Cosmew và thực hiện cập nhật an toàn. |
 | `/doctor` | `/checkup` | Chạy kiểm tra sức khoẻ kết nối, keyring, MCP và hiệu quả tối ưu token. |
@@ -59,7 +59,7 @@ Cosmew được thiết kế tối ưu cho thao tác bàn phím tốc độ cao.
 | `Alt+V` | Chuyển nhanh giữa Fullscreen và chế độ Inline cuộn terminal gốc (`/view`). |
 | `Alt+K` | Mở Command Palette tìm kiếm nhanh mọi lệnh. |
 | `Ctrl+O` | Bật/tắt chế độ xem chi tiết payload đầu vào và kết quả đầy đủ của từng tool. |
-| `Ctrl+Q` | Bật/tắt chế độ bôi đen văn bản gốc của terminal để copy bằng chuột. |
+| `Ctrl+Q` | Bật/tắt chế độ bôi đen văn bản gốc của terminal để copy (thao tác sao chép hỗ trợ đồng bộ qua OSC 52 khi dùng SSH). |
 | `Ctrl+B` | Chuyển lệnh shell đang chạy xuống nền vào hàng đợi `/tasks`. |
 | `PgUp` / `PgDn` | Cuộn lên/xuống trong lịch sử hội thoại ảo hoá. |
 | `Up` / `Down` | Gọi lại các câu lệnh cũ khi ô nhập trống hoặc di chuyển trong danh sách chọn. |
@@ -72,3 +72,30 @@ Khi một lệnh test hoặc build kéo dài, nhấn `Ctrl+B` để đẩy xuố
 - Chọn một tiến trình shell để xem buffer stdout/stderr trực tiếp; nhấn `x` để dừng.
 - Chọn một subagent để mở toàn bộ hội thoại bằng chính trình render chính (`Ctrl+O` mở rộng chi tiết tool, `←` / `→` chuyển giữa các agent con ngang hàng, `i` soạn chỉ thị gửi tiếp cho agent con).
 - Lịch sử tác vụ đã hoàn tất vẫn xem lại được sau khi khởi động lại; tiến trình đang chạy sẽ dừng gọn khi thoát Cosmew và không tự khởi động lại ngầm.
+
+## Cửa sổ ngữ cảnh & Tự động nén (80%)
+
+Cosmew tự động nén lịch sử hội thoại khi mức sử dụng prompt chạm ngưỡng mặc định **80%** cửa sổ ngữ cảnh khả dụng của model. Core, SDK và TUI dùng chung một nguồn chân lý duy nhất (`autoCompactThresholdTokens`, hiển thị trực tiếp trong `/context`), bảo đảm ngưỡng tự động nén luôn chạy trước ngưỡng rút tỉa tool.
+
+Bạn có thể điều chỉnh ngưỡng nén bằng biến môi trường:
+
+```sh
+# Tuỳ chỉnh tỷ lệ phần trăm kích hoạt (kẹp an toàn trong khoảng 10%–85%)
+COSMEW_AUTO_COMPACT_PCT=70 cosmew
+
+# Đặt trần token cứng (không vượt quá ngưỡng phần trăm hiệu lực)
+COSMEW_AUTO_COMPACT_TOKEN_LIMIT=96000 cosmew
+```
+
+Đảm bảo độ tin cậy khi nén:
+
+- Khi `[model_routing].compact` hoặc `small_model` có cửa sổ ngữ cảnh nhỏ hơn model chính và không thể chứa hết lịch sử mà không bỏ qua các lượt cũ, Cosmew tự động fallback về model chính của phiên thay vì âm thầm vứt đầu hội thoại.
+- Lỗi mạng hoặc HTTP 429 tạm thời khi gọi model nén sẽ tự thử lại ngắn trước khi lùi êm về cơ chế nén extractive, bảo toàn diff, bất biến policy và checkpoint SQLite v17 WAL.
+
+## Trí tuệ mã nguồn, `lsp repoMap` & Chỉnh sửa UTF-16
+
+Công cụ `lsp` tích hợp sẵn kết hợp truy vấn Language Server Protocol trực tiếp với bộ chỉ mục tĩnh tốc độ cao không cần cấu hình trước:
+
+- **`lsp repoMap`:** Dựng bản đồ ký hiệu (symbol map) có giới hạn dung lượng, tôn trọng các luật `.gitignore`, duyệt BFS ưu tiên các thư mục nguồn chính (`src/`, `packages/`, `apps/`, `lib/`, `cmd/`, `internal/`, `pkg/`, `crates/`, `core/`, `server/`, `client/`) trước tài liệu/fixture/tài nguyên tĩnh, và kiểm tra quyền đọc riêng cho từng tệp qua `ToolDispatcher`.
+- **Static Outline (16+ ngôn ngữ):** Hoạt động ngay cả khi chưa cài language server bên ngoài, hỗ trợ **TypeScript/JavaScript** (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), **Python** (`.py`, `.pyi`), **Rust** (`.rs`), **Go** (`.go`), **Java** (`.java`), **Kotlin** (`.kt`, `.kts`), **C/C++** (`.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hh`, `.hpp`, `.hxx`), **C#** (`.cs`), **Swift** (`.swift`), **Ruby** (`.rb`, `.rake`, `.gemspec`), **PHP** (`.php`), **Dart** (`.dart`), **Elixir** (`.ex`, `.exs`), **Scala** (`.scala`), **Zig** (`.zig`), **Lua** (`.lua`), **Shell** (`.sh`, `.bash`, `.zsh`), **SQL** (`.sql`) và **Vue/Svelte SFC** (`.vue`, `.svelte`).
+- **Bảo toàn BOM UTF-16LE / UTF-16BE:** Các công cụ `read`, `edit`, `multiedit` và `apply_patch` phát hiện/giải mã chặt chẽ tệp UTF-16LE/BE có BOM và bảo toàn nguyên vẹn bảng mã cùng ký tự BOM khi ghi lại.

@@ -1,5 +1,23 @@
 # Agent events và commands
 
+## Hợp đồng `1.113`, Lõi thực thi, SQLite `v17` & Control Plane (ADR 0193, ADR 0194)
+
+[ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md) và [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md) nâng `CONTRACT_VERSION` từ `'1.112'` lên **`'1.113'`** (giữ toàn bộ các phiên bản lịch sử trong `HeadlessEvent['contractVersion']`), giữ nguyên **`REMOTE_IPC_PROTOCOL_VERSION = 6`** ([remote-ipc.md](remote-ipc.md)) và nâng SQLite lên **`user_version = 17`** (6 chỉ mục thứ cấp mới, `tool_audit` retention pruning `20,000` dòng, `recover()` read-first và kiểm tra WAL động; xem [sessions-and-storage.md](sessions-and-storage.md)).
+
+- **Tin nhắn & ngữ cảnh (`@cosmew/contracts`):**
+  - Cho phép đính kèm `application/pdf` trên cả tin nhắn `user` lẫn `tool` (tối đa 8 tệp, `MAX_ATTACHMENT_BYTES = 20 MiB`; byte đính kèm user luôn tạm thời, không lưu vào journal).
+  - Xuất nguồn chân lý duy nhất `CONTEXT_COMPACTION_FRACTION = 0.8`, `AUTO_COMPACT_MIN_FRACTION = 0.1`, `AUTO_COMPACT_MAX_FRACTION = 0.85`, `effectiveAutoCompactThreshold(window, env?)` và `RequestContext.autoCompactThresholdTokens?: number` đồng nhất Core, SDK, TUI và ACP.
+  - Thu hẹp `supportsFastMode` trên Anthropic về dòng Claude 4+ (bao gồm `vertex-anthropic`) và mở rộng OpenAI tới `gpt-7+` (loại trừ `-nano`/`-chat*`).
+  - Gỡ trường chết `GoalHostEvidence.verificationStatus` còn sót sau [ADR 0186](../adr/0186-remove-verification-feature.md).
+- **Bất biến vòng lặp & telemetry (`@cosmew/core`):**
+  - `deliverSteering()` tra cứu lại đúng tham chiếu mục sau `await skills?.loadPrompt(...)` và chỉ giao khi `requests > 0`, khớp tuyệt đối với `reconstructTurn()` và `retractQueuedInput()`.
+  - `ExecutionGate` khóa loại trừ giữa wildcard `{kind: 'shared'}` (`keys.size === 0` như `glob`/`grep`/`lsp` không path) và `{kind: 'exclusive-keys'}` (`edit`/`write`/`apply_patch`).
+  - Continuation Ledger nhận check hoàn tất qua `write_stdin`, tính `check.stale` và `resolve` theo `check.startedSeq`, tránh cắt đôi UTF-16 surrogate pair ở `boundedCommand`; `CacheTelemetry.finish()` trừ cả `cacheReadTokens` và `cacheWriteTokens`.
+  - Auto-compaction ở `round === 0` loại bỏ `this.user` chưa commit khỏi `cachePrefix.messages`; thêm small-window fallback an toàn sang primary model, transient retry 1 lần và bọc `commitMidTurnCompaction()` để lỗi ghi tạm thời không làm rơi sự kiện `completed`.
+- **Interactive Control Plane (Phase 4 — `cosmew web` & `cosmew acp`):**
+  - `cosmew web` (loopback `127.0.0.1`) phát SSE với ring buffer 256 sự kiện, `Last-Event-ID`, backpressure và đồng bộ `responseDiscarded`, `userMessage`, `permissionExpired`, `questionResolved`, cùng đầy đủ tương tác Question/Plan/Tasks/Mode/Model/Compact/Attachments/Diff/Session CRUD qua HttpOnly cookie + dynamic 128-bit CSP nonces.
+  - `cosmew acp` (ACP v1 stdio) hỗ trợ `session/list`, `session/set_model`, `session/set_config_option`, `$/cancel_request`, capability-gated question/plan approval, stateful stream redaction và các lệnh slash `/help`, `/status`, `/model`, `/diff [base]`, `/usage`, `/context`, `/compact`, `/trust`.
+
 ## Gỡ bỏ Verification Engine (contract 1.112)
 
 [ADR 0186](../adr/0186-remove-verification-feature.md) gỡ bỏ hoàn toàn Verification Engine (`/verify`, `--verify`, các công cụ kiểm chứng host, `VerificationDialog`, `VerificationTurn`, `VerificationObserver`, `VerificationController` và bề mặt SDK/IPC kiểm chứng) và nâng `CONTRACT_VERSION` từ `'1.111'` lên `'1.112'` (giữ các phiên bản `'1.85'`..`'1.111'` trong union `HeadlessEvent['contractVersion']`).
@@ -9,11 +27,12 @@
 - **Tương thích ngược thụ động cho dữ liệu lịch sử:** 5 sự kiện journal SQLite cũ (`verification.started`, `verification.updated`, `verification.workspace`, `verification.qaProbe`, `verification.completed`) vẫn được giải mã dạng `passthrough` trong `executionEventDataSchema` và bỏ qua êm ái khi replay (`--resume`, trước hoặc sau `turn.finished`). Trường `result.verification` cũ trên `tool.result` và `inheritedContinuation` được lược bỏ êm ái khi nạp. Khóa `verification` trong `~/.cosmew/settings.json` và `sessionVerificationModes` trong bảng `settings` của SQLite cũ được bỏ qua êm ái khi đọc. Schema SQLite giữ nguyên.
 - **Cơ chế được bảo toàn:** `account_verifications` (`client.verifyAccount()`), xác thực tin cậy SHA-256 cho plugin và repository settings, `/goal` / `--goal`, hệ thống Learned Lessons (`lesson.completion`, `lesson.correction`, `textDelta {source: 'lesson-verification'}`), và nhóm mẫu hook `'verification'` không bị thay đổi.
 
-### Lịch sử phiên bản hợp đồng gần đây (1.86–1.112)
+### Lịch sử phiên bản hợp đồng gần đây (1.86–1.113)
 
 | Contract    | Nội dung chính                                                                                                              | Trạng thái      | Tham chiếu                                                                |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| `1.112`     | Gỡ bỏ hoàn toàn Verification Engine; giữ giải mã thụ động cho journal và settings lịch sử                                   | Hiện hành       | [ADR 0186](../adr/0186-remove-verification-feature.md)                    |
+| `1.113`     | Native `application/pdf` cho user, `effectiveAutoCompactThreshold`, `supportsFastMode` (Claude 4+ & `gpt-7+`), SQLite `v17`, bất biến vòng lặp/compaction/ledger và Phase 4 Web/ACP control plane | Hiện hành | [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md) |
+| `1.112`     | Gỡ bỏ hoàn toàn Verification Engine; giữ giải mã thụ động cho journal và settings lịch sử                                   | Đã thay ở `1.113` | [ADR 0186](../adr/0186-remove-verification-feature.md)                    |
 | `1.111`     | Plugin Studio & Hooks Studio parity (`hooksManager`, `manageHooks`, `PluginManagementAction` mở rộng, `enabled?` trên hook) | Hiện hành       | [ADR 0184](../adr/0184-plugin-and-hooks-studio-parity.md)                 |
 | `1.110`     | Giao diện MCP Studio 4 tab (`McpCatalogRecipe`, `add.previewOriginName`, `AuthWizard`)                                      | Hiện hành       | [ADR 0175](../adr/0175-mcp-studio-gui-ux.md)                              |
 | `1.109`     | Tinh gọn chế độ kiểm chứng về `off` / `strict` và dọn mã chết QA/adaptive                                                   | Đã gỡ ở `1.112` | [ADR 0174](../adr/0174-streamline-verification-modes.md)                  |
@@ -198,7 +217,7 @@ use ToolDispatcher. No new execution authority, persistence schema, dependency o
 [ADR 0054](../adr/0054-model-compaction.md). Additive for older consumers:
 
 - Model event `context.compacted` `{trigger: 'auto' | 'manual', strategy: 'model' | 'excerpt', tokensBefore, tokensAfter, fallback?}`: older model-visible history was replaced by a handoff summary (`model`) or, when the model call failed, by the extractive checkpoint (`fallback: true`). Token counts are conservative estimates. It is emitted before the request that uses the compacted context and is not journaled; the durable record is the `ContextSnapshot` (`strategy: 'model'` carries `retainedUserRequests` = recent user messages up to 20,000 tokens, and `summary` = handoff text). Recovery after restart renders it; source history is never changed. `cosmew exec --json` forwards it like other model events.
-- Auto compaction starts at 85% of the usable window, before tool withdrawal (ADR 0063 supersedes the earlier 90% trigger); `/compact [instructions]` / `CosmewClient.compact(instructions?, {signal})` → `CompactionOutcome {compacted, strategy?, tokensBefore, tokensAfter, usage, fallback?, reason?}` runs it while idle and throws `POLICY` during a turn. Usage of the summary call is counted in the turn (auto) or added to the latest agent turn receipt (`ConversationStore.addUsage`, manual).
+- Auto compaction mặc định ở **80%** cửa sổ khả dụng (`CONTEXT_COMPACTION_FRACTION = 0.8`, điều chỉnh qua `COSMEW_AUTO_COMPACT_PCT` trong `[10%, 85%]` và `COSMEW_AUTO_COMPACT_TOKEN_LIMIT` thông qua hàm dùng chung `effectiveAutoCompactThreshold` của `@cosmew/contracts`; [ADR 0183](../adr/0183-invariant-compaction-cache-affinity-and-viewport-craft.md) và [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md) cập nhật mốc 85% lịch sử của ADR 0063), luôn kích hoạt trước khi rút tool; `/compact [instructions]` / `CosmewClient.compact(instructions?, {signal})` → `CompactionOutcome {compacted, strategy?, tokensBefore, tokensAfter, usage, fallback?, reason?}` runs it while idle and throws `POLICY` during a turn. Usage of the summary call is counted in the turn (auto) or added to the latest agent turn receipt (`ConversationStore.addUsage`, manual).
 
 The optional SDK `UserPreferencesStore` and `context().autoCompact` report are
 additive within 1.43. `autoCompact` defaults to true. When false, automatic

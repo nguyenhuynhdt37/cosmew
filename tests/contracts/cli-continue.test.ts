@@ -2,8 +2,8 @@ import {expect, test} from 'bun:test';
 import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {startup} from './bootstrap/startup';
-import {memoryVault} from '../../../tests/fixtures';
+import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {memoryVault} from '../fixtures';
 
 test('non-TTY explicit resume wins over continue without making a provider request', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cosmew-continue-'));
@@ -38,7 +38,13 @@ test('non-TTY explicit resume wins over continue without making a provider reque
       ['tui', '--resume', session.id, '-c'],
     ]) {
       const child = Bun.spawn(
-        [process.execPath, '--config=/dev/null', '--no-env-file', resolve(import.meta.dir, 'index.ts'), ...args],
+        [
+          process.execPath,
+          '--config=/dev/null',
+          '--no-env-file',
+          resolve(import.meta.dir, '../../apps/cli/src/index.ts'),
+          ...args,
+        ],
         {
           cwd: workspace,
           env: {...process.env, COSMEW_HOME: home},

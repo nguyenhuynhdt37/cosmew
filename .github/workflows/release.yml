@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to package (defaults to apps/cli/package.json)'
+        description: 'SemVer version to package (defaults to apps/cli/package.json; must match both CLI and TUI)'
         required: false
         type: string
       publish_npm:
-        description: 'Publish packages to npm (leave unchecked for dry-run)'
+        description: 'Create/update GitHub Release and publish packages to npm (leave unchecked for dry-run)'
         required: false
         default: false
         type: boolean
@@ -20,13 +20,18 @@ on:
         required: false
         type: string
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
 jobs:
   verify:
-    name: Verify release metadata
+    name: Verify release metadata & quality gate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -42,25 +47,59 @@ jobs:
       - name: Resolve and validate version
         id: meta
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          CLI_VER=$(bun -e "const p = await Bun.file('apps/cli/package.json').json(); console.log(p.version);")
-          if [[ "${{ github.event_name }}" == "push" ]]; then
+          set -euo pipefail
+          SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+          CLI_VER=$(bun -e "const p = await Bun.file('apps/cli/package.json').json(); console.log(p.version ?? '');")
+          TUI_VER=$(bun -e "const p = await Bun.file('apps/tui/package.json').json(); console.log(p.version ?? '');")
+
+          if [[ ! "$CLI_VER" =~ $SEMVER_RE ]]; then
+            echo "Invalid SemVer in apps/cli/package.json: '$CLI_VER'." >&2
+            exit 1
+          fi
+          if [[ ! "$TUI_VER" =~ $SEMVER_RE ]]; then
+            echo "Invalid SemVer in apps/tui/package.json: '$TUI_VER'." >&2
+            exit 1
+          fi
+          if [[ "$CLI_VER" != "$TUI_VER" ]]; then
+            echo "Version mismatch: apps/cli/package.json ($CLI_VER) != apps/tui/package.json ($TUI_VER)." >&2
+            exit 1
+          fi
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
             TAG_NAME="${GITHUB_REF_NAME}"
             TAG_VER="${TAG_NAME#v}"
-            if [[ "$TAG_VER" != "$CLI_VER" ]]; then
-              echo "Tag version ($TAG_VER) does not match apps/cli/package.json ($CLI_VER)." >&2
+            if [[ ! "$TAG_VER" =~ $SEMVER_RE ]]; then
+              echo "Tag '$TAG_NAME' does not contain a valid SemVer version." >&2
+              exit 1
+            fi
+            if [[ "$TAG_VER" != "$CLI_VER" || "$TAG_VER" != "$TUI_VER" ]]; then
+              echo "Tag version ($TAG_VER) does not match apps/cli/package.json ($CLI_VER) and apps/tui/package.json ($TUI_VER)." >&2
               exit 1
             fi
             echo "version=$TAG_VER" >> "$GITHUB_OUTPUT"
             echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
           else
-            VER="${{ inputs.version }}"
-            VER="${VER:-$CLI_VER}"
+            VER="${INPUT_VERSION:-$CLI_VER}"
+            if [[ ! "$VER" =~ $SEMVER_RE ]]; then
+              echo "Invalid SemVer input version: '$VER'." >&2
+              exit 1
+            fi
+            if [[ "$VER" != "$CLI_VER" || "$VER" != "$TUI_VER" ]]; then
+              echo "Input version ($VER) does not match apps/cli/package.json ($CLI_VER) and apps/tui/package.json ($TUI_VER)." >&2
+              exit 1
+            fi
             echo "version=$VER" >> "$GITHUB_OUTPUT"
             echo "tag=v$VER" >> "$GITHUB_OUTPUT"
           fi
-      - name: Typecheck and lint
-        run: bun run typecheck && bun run lint
+      - name: Quality gate (typecheck, lint, test)
+        run: |
+          bun run typecheck
+          bun run lint
+          bun run test
 
   build:
     name: Build binary (${{ matrix.target }})
@@ -111,6 +150,7 @@ jobs:
     name: Stage npm, GitHub Release & Publish
     needs: [verify, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       id-token: write
@@ -124,9 +164,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Upgrade npm CLI for OIDC trusted publishing
+      - name: Pin npm CLI for OIDC trusted publishing
         run: |
-          npm install -g npm@latest
+          # npm OIDC trusted publishing requires npm >= 11.5.1; pin explicitly instead of floating npm@latest.
+          npm install -g npm@11.10.0
           npm --version
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
@@ -136,43 +177,97 @@ jobs:
           pattern: cosmew-bin-*
           path: dist/bin
           merge-multiple: true
-      - name: Ensure Unix executable bits and generate SHA256SUMS.txt
+      - name: Ensure Unix executable bits, package release archives, and generate SHA256SUMS.txt
         shell: bash
         run: |
+          set -euo pipefail
           chmod +x dist/bin/cosmew-darwin-arm64 dist/bin/cosmew-darwin-x64 dist/bin/cosmew-linux-x64 dist/bin/cosmew-linux-arm64
-          (cd dist/bin && sha256sum cosmew-darwin-arm64 cosmew-darwin-x64 cosmew-linux-x64 cosmew-linux-arm64 cosmew-windows-x64.exe > SHA256SUMS.txt)
+
+          rm -rf dist/archive-stage
+          mkdir -p dist/archive-stage
+
+          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            stage_dir="dist/archive-stage/cosmew-${target}"
+            mkdir -p "$stage_dir"
+            cp "dist/bin/cosmew-${target}" "$stage_dir/cosmew"
+            chmod +x "$stage_dir/cosmew"
+            cp -R packages/workspace/skills "$stage_dir/skills"
+            cp LICENSE "$stage_dir/LICENSE"
+            tar -czf "dist/bin/cosmew-${target}.tar.gz" -C dist/archive-stage "cosmew-${target}"
+          done
+
+          win_stage_dir="dist/archive-stage/cosmew-windows-x64"
+          mkdir -p "$win_stage_dir"
+          cp dist/bin/cosmew-windows-x64.exe "$win_stage_dir/cosmew.exe"
+          cp -R packages/workspace/skills "$win_stage_dir/skills"
+          cp LICENSE "$win_stage_dir/LICENSE"
+          (cd dist/archive-stage && zip -qr ../bin/cosmew-windows-x64.zip cosmew-windows-x64)
+
+          (
+            cd dist/bin
+            sha256sum \
+              cosmew-darwin-arm64 \
+              cosmew-darwin-x64 \
+              cosmew-linux-x64 \
+              cosmew-linux-arm64 \
+              cosmew-windows-x64.exe \
+              cosmew-darwin-arm64.tar.gz \
+              cosmew-darwin-x64.tar.gz \
+              cosmew-linux-x64.tar.gz \
+              cosmew-linux-arm64.tar.gz \
+              cosmew-windows-x64.zip \
+              > SHA256SUMS.txt
+          )
           cat dist/bin/SHA256SUMS.txt
       - name: Stage npm packages
         run: bun scripts/stage-npm-packages.ts --bin-dir dist/bin --out-dir dist/npm --version ${{ needs.verify.outputs.version }}
       - name: Verify npm pack dry-run
         run: bun scripts/publish-npm.ts --dir dist/npm --dry-run
       - name: Create or update GitHub Release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.publish_npm == true
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
-          TAG="${{ needs.verify.outputs.tag }}"
+          set -euo pipefail
           ASSETS=(
             dist/bin/cosmew-darwin-arm64
             dist/bin/cosmew-darwin-x64
             dist/bin/cosmew-linux-x64
             dist/bin/cosmew-linux-arm64
             dist/bin/cosmew-windows-x64.exe
+            dist/bin/cosmew-darwin-arm64.tar.gz
+            dist/bin/cosmew-darwin-x64.tar.gz
+            dist/bin/cosmew-linux-x64.tar.gz
+            dist/bin/cosmew-linux-arm64.tar.gz
+            dist/bin/cosmew-windows-x64.zip
             dist/bin/SHA256SUMS.txt
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
-          else
+          elif [[ "$EVENT_NAME" == "push" ]] || gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "Cosmew $TAG" \
               --generate-notes \
               --verify-tag
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Cosmew $TAG" \
+              --generate-notes \
+              --target "$TARGET_SHA"
           fi
       - name: Publish to npm (OIDC Trusted Publishing with provenance)
         if: github.event_name == 'push' || inputs.publish_npm == true
+        shell: bash
+        env:
+          NPM_TAG: ${{ inputs.npm_tag }}
         run: |
+          set -euo pipefail
           EXTRA_ARGS=()
-          if [[ -n "${{ inputs.npm_tag }}" ]]; then
-            EXTRA_ARGS+=(--tag "${{ inputs.npm_tag }}")
+          if [[ -n "$NPM_TAG" ]]; then
+            EXTRA_ARGS+=(--tag "$NPM_TAG")
           fi
           bun scripts/publish-npm.ts --dir dist/npm --provenance "${EXTRA_ARGS[@]}"

@@ -1,8 +1,8 @@
 import {expect, test} from 'bun:test';
 import {Writable} from 'node:stream';
-import {FrameOutput, frameOutputStream, routeExternalOutput} from './frame-output';
-import {TerminalScreen} from '../../../../../tests/fixtures/terminal-screen';
-import {FrameScreen} from '../testing/frame-diff';
+import {FrameOutput, frameOutputStream, routeExternalOutput} from '../../apps/tui/src/solid/output/frame-output';
+import {TerminalScreen} from '../fixtures/terminal-screen';
+import {FrameScreen} from '../../apps/tui/src/solid/testing/frame-diff';
 
 const frame = (lines: string[], foreground = '38;2;100;200;120', background = '48;2;30;40;50') =>
   '\x1b[?2026h\x1b[?25l' +

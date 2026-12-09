@@ -28,7 +28,7 @@ import {
   type LspRuleAuthorization,
 } from './authorizers';
 import {sandboxConfig, type Audit, type ToolDispatcherOptions, type ToolOutput} from './context';
-import type {ToolRouter} from './dispatcher';
+import type {ToolRouter} from './router';
 import type {PreparedTool} from './handlers/types';
 import {lessonToolTarget} from './lesson-evidence';
 import {outputPermissionContext} from './output-archive';

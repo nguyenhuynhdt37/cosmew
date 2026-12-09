@@ -19,6 +19,7 @@ export interface BinaryTargetSpec {
   filename: string;
   platform: NodeJS.Platform;
   arch: string;
+  libc?: readonly ('glibc' | 'musl')[];
 }
 
 export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
@@ -45,6 +46,7 @@ export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
     filename: 'cosmew-linux-x64',
     platform: 'linux',
     arch: 'x64',
+    libc: ['glibc'],
   },
   'linux-arm64': {
     key: 'linux-arm64',
@@ -53,6 +55,7 @@ export const BINARY_TARGETS: Record<BinaryTargetKey, BinaryTargetSpec> = {
     filename: 'cosmew-linux-arm64',
     platform: 'linux',
     arch: 'arm64',
+    libc: ['glibc'],
   },
   'windows-x64': {
     key: 'windows-x64',
@@ -73,6 +76,14 @@ export function hostTargetKey(
   return candidate in BINARY_TARGETS ? candidate : undefined;
 }
 
+/**
+ * Resolve one or all release binary targets.
+ *
+ * Passing `all: true` (`--all` / `bun run build:binary:all`) selects every target in `BINARY_TARGETS`.
+ * Because `@opentui/core` and `@napi-rs/keyring` ship native per-OS/arch bindings, production builds
+ * must compile each target on its native runner (`.github/workflows/release.yml`); running `--all` on a
+ * single machine fails fast unless `--allow-broken-cross-compile` is passed explicitly for local testing.
+ */
 export function resolveTargets(options: {
   target?: string;
   all?: boolean;
@@ -97,6 +108,56 @@ export function resolveTargets(options: {
     );
   }
   return [spec];
+}
+
+/**
+ * Preflight check ensuring we fail fast before compiling anything when cross-compilation is requested
+ * (for example via `--all` / `bun run build:binary:all` on a single machine) without explicit opt-in.
+ */
+export function assertTargetsBuildable(
+  targets: readonly BinaryTargetSpec[],
+  options: {
+    host?: BinaryTargetKey;
+    platform?: NodeJS.Platform;
+    arch?: string;
+    allowBrokenCrossCompile?: boolean;
+    all?: boolean;
+  } = {},
+): BinaryTargetSpec[] {
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const host = options.host ?? hostTargetKey(platform, arch);
+  const crossTargets = targets.filter(target => target.key !== host);
+  if (crossTargets.length > 0 && !options.allowBrokenCrossCompile) {
+    const names = crossTargets.map(target => target.key).join(', ');
+    const allHint = options.all
+      ? ' Production multi-platform releases must build each target natively via `.github/workflows/release.yml`.'
+      : '';
+    throw new Error(
+      `Refusing to cross-compile ${names} from ${platform}-${arch}: @opentui/core and @napi-rs/keyring ship platform-specific native bindings that must be built on the target OS/arch.${allHint} Pass --allow-broken-cross-compile explicitly for local bundling experiments only.`,
+    );
+  }
+  return crossTargets;
+}
+
+/** Format CLI usage and flag semantics for `scripts/build-binary.ts`. */
+export function formatBuildBinaryHelp(): string {
+  return [
+    `Usage: bun scripts/build-binary.ts [--target host|${Object.keys(BINARY_TARGETS).join('|')}] [--all] [--outdir dist/bin] [--smoke] [--no-checksum] [--no-minify] [--allow-broken-cross-compile]`,
+    '',
+    'Options:',
+    '  --target <name>               Build a single target (default: host).',
+    '  --all                         Select all 5 release targets (`bun run build:binary:all`).',
+    '                                Native bindings (@opentui/core, @napi-rs/keyring) require building',
+    '                                each target on its native OS/arch (see .github/workflows/release.yml);',
+    '                                single-host `--all` fails fast unless --allow-broken-cross-compile is set.',
+    '  --outdir <dir>                Output directory for compiled binaries (default: dist/bin).',
+    '  --smoke                       Run smoke checks against the compiled host binary.',
+    '  --no-checksum                 Skip writing SHA256SUMS.txt.',
+    '  --no-minify                   Disable Bun.build minification.',
+    '  --allow-broken-cross-compile  Permit cross-compiling targets whose native bindings will not match.',
+    '',
+  ].join('\n');
 }
 
 export function sha256File(path: string): string {
@@ -129,20 +190,6 @@ const stubRuntimeSolidPreload: BunPlugin = {
     });
     build.onLoad({filter: /^cosmew-solid-preload-stub$/, namespace: 'cosmew-stub'}, () => ({
       contents: 'export {};',
-      loader: 'js',
-    }));
-  },
-};
-
-const stubOptionalDevtools: BunPlugin = {
-  name: 'stub-optional-devtools',
-  setup(build) {
-    build.onResolve({filter: /^react-devtools-core$/}, () => ({
-      path: 'react-devtools-core',
-      namespace: 'cosmew-stub',
-    }));
-    build.onLoad({filter: /^react-devtools-core$/, namespace: 'cosmew-stub'}, () => ({
-      contents: 'export default { connectToDevTools() {} };',
       loader: 'js',
     }));
   },
@@ -213,13 +260,7 @@ export async function buildBinary(options: {
     },
     minify: options.minify ?? true,
     sourcemap: 'none',
-    plugins: [
-      stubRuntimeSolidPreload,
-      solidPlugin,
-      stubOptionalDevtools,
-      stubUnusedOpentuiParserAssets,
-      stubUnavailableOpentuiMusl,
-    ],
+    plugins: [stubRuntimeSolidPreload, solidPlugin, stubUnusedOpentuiParserAssets, stubUnavailableOpentuiMusl],
   });
 
   if (!built.success) {
@@ -297,25 +338,23 @@ if (import.meta.main) {
   const {values} = parseBuildBinaryCliArgs(Bun.argv.slice(2));
 
   if (values.help) {
-    process.stdout.write(
-      `Usage: bun scripts/build-binary.ts [--target host|${Object.keys(BINARY_TARGETS).join('|')}] [--all] [--outdir dist/bin] [--smoke] [--no-checksum] [--allow-broken-cross-compile]\n`,
-    );
+    process.stdout.write(formatBuildBinaryHelp());
     process.exit(0);
   }
 
   const targets = resolveTargets({target: values.target, all: values.all});
+  const crossTargets = assertTargetsBuildable(targets, {
+    allowBrokenCrossCompile: values['allow-broken-cross-compile'],
+    all: values.all,
+  });
+  for (const target of crossTargets) {
+    process.stderr.write(
+      `Notice: cross-compiling ${target.key} from ${process.platform}-${process.arch}; native @opentui/core and @napi-rs/keyring binaries require building on the target OS/arch.\n`,
+    );
+  }
+
   const results: BuildBinaryResult[] = [];
   for (const target of targets) {
-    if (hostTargetKey() !== target.key) {
-      if (!values['allow-broken-cross-compile']) {
-        throw new Error(
-          `Refusing to cross-compile ${target.key} from ${process.platform}-${process.arch}: @opentui/core and @napi-rs/keyring ship platform-specific native bindings that must be built on the target OS/arch (or pass --allow-broken-cross-compile explicitly).`,
-        );
-      }
-      process.stderr.write(
-        `Notice: cross-compiling ${target.key} from ${process.platform}-${process.arch}; native @opentui/core and @napi-rs/keyring binaries require building on the target OS/arch.\n`,
-      );
-    }
     const result = await buildBinary({
       target,
       outDir: resolve(values.outdir!),

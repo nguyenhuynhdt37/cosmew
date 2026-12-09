@@ -3,20 +3,16 @@ import {extname} from 'node:path';
 import {looksBinary, type ResolvedPath} from '@cosmew/workspace';
 import {detectUtf16Head, hasUtf16Bom, type ReadOutcome} from './builtin/read';
 import {sniffMedia} from './builtin/read-media';
-import {sandboxConfig, type ToolDispatcherOptions} from './context';
+import {sandboxConfig, type ReadCursorReceipt, type ToolDispatcherOptions} from './context';
 import {LIMITS} from './limits';
 import {readTargetDecision, resolveWorkspacePath} from './working-roots';
+
+export type {ReadCursorReceipt};
 
 const CHUNK_BYTES = 8 * 1024;
 const CALL_BYTES = 1024 * 1024;
 const MAX_ACTIVE = 16;
 const IDLE_MS = 10 * 60 * 1000;
-
-export interface ReadCursorReceipt {
-  line: number;
-  next?: string;
-  publish(): boolean;
-}
 
 type ReadSelection = {column: number} | {limit: number};
 type Scan = {

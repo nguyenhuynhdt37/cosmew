@@ -1,4 +1,7 @@
 import {describe, expect, test} from 'bun:test';
+import {readdirSync, readFileSync, statSync} from 'node:fs';
+import {dirname, join, resolve} from 'node:path';
+import {PUBLIC_AUTO_COMPACT_PCT, PUBLIC_CONTRACT_VERSION, PUBLIC_SQLITE_SCHEMA_VERSION} from './site-config';
 import {
   adaptPendingApprovalForMode,
   applyTuiCompletion,
@@ -94,6 +97,29 @@ describe('tui-runtime interactive engine', () => {
     expect(doctorRes.nextEntries.some(e => e.kind === 'output' && e.lines.join(' ').includes('ZERO BYPASS'))).toBe(
       true,
     );
+    expect(
+      doctorRes.nextEntries.some(
+        e =>
+          e.kind === 'output' &&
+          e.lines.join(' ').includes(`Contract v${PUBLIC_CONTRACT_VERSION}`) &&
+          e.lines.join(' ').includes(`SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`),
+      ),
+    ).toBe(true);
+
+    const contextRes = executeSlashCommand('/context', baseCtx, 'en');
+    expect(
+      contextRes.nextEntries.some(
+        e => e.kind === 'output' && e.lines.join(' ').includes(`auto_compact=${PUBLIC_AUTO_COMPACT_PCT}%`),
+      ),
+    ).toBe(true);
+
+    const extensionsRes = executeSlashCommand('/extensions hooks', baseCtx, 'en');
+    expect(extensionsRes.nextEntries.some(e => e.kind === 'output' && e.lines.join(' ').includes('20 lifecycle'))).toBe(
+      true,
+    );
+
+    const hooksRes = executeSlashCommand('/hooks', baseCtx, 'vi');
+    expect(hooksRes.nextEntries.some(e => e.kind === 'output' && e.lines.join(' ').includes('20 sự kiện'))).toBe(true);
 
     const reviewRes = executeSlashCommand('/review', baseCtx, 'en');
     expect(reviewRes.nextEntries.some(e => e.kind === 'tool')).toBe(true);
@@ -252,5 +278,72 @@ describe('tui-runtime interactive engine', () => {
     const updated = activeAllowed.tasks.find(t => t.id === 'ag-01');
     expect(updated?.status).toBe('completed');
     expect(updated?.logs.some(line => line.includes('[user -> ag-01] Verify IPv6 ULA range'))).toBe(true);
+  });
+
+  test('apps/web/src module graph has zero circular dependencies', () => {
+    const srcRoot = resolve(import.meta.dir, '..');
+    const walk = (dir: string): string[] => {
+      const files: string[] = [];
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) files.push(...walk(full));
+        else if (/\.(?:ts|tsx|js|jsx|astro|mdx)$/.test(name)) files.push(full);
+      }
+      return files;
+    };
+    const files = walk(srcRoot);
+    const fileSet = new Set(files);
+    const resolveImport = (from: string, spec: string): string | null => {
+      const base = spec.startsWith('@/')
+        ? join(srcRoot, spec.slice(2))
+        : spec.startsWith('.')
+          ? resolve(dirname(from), spec)
+          : null;
+      if (!base) return null;
+      for (const cand of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        `${base}.js`,
+        `${base}.astro`,
+        join(base, 'index.ts'),
+        join(base, 'index.tsx'),
+      ]) {
+        if (fileSet.has(cand)) return cand;
+      }
+      return null;
+    };
+
+    const graph = new Map<string, string[]>();
+    for (const file of files) {
+      const edges = new Set<string>();
+      const source = readFileSync(file, 'utf8');
+      for (const match of source.matchAll(/(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?from\s+)?['"]([^'"]+)['"]/g)) {
+        const target = resolveImport(file, match[1]!);
+        if (target) edges.add(target);
+      }
+      graph.set(file, [...edges]);
+    }
+
+    const visited = new Set<string>();
+    const stack = new Set<string>();
+    const trail: string[] = [];
+    const cycles: string[] = [];
+    const dfs = (node: string) => {
+      visited.add(node);
+      stack.add(node);
+      trail.push(node);
+      for (const next of graph.get(node) ?? []) {
+        if (!visited.has(next)) dfs(next);
+        else if (stack.has(next)) {
+          const idx = trail.indexOf(next);
+          cycles.push([...trail.slice(idx), next].map(p => p.slice(srcRoot.length + 1)).join(' -> '));
+        }
+      }
+      trail.pop();
+      stack.delete(node);
+    };
+    for (const file of files) if (!visited.has(file)) dfs(file);
+    expect(cycles, cycles.join('\n')).toEqual([]);
   });
 });

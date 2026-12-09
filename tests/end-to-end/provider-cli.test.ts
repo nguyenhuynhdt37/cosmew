@@ -392,7 +392,9 @@ test('slash login replaces a retired default model using fresh discovery', async
   expect(result.stdout).toContain('replacement-model');
   expect(x.server.requests.filter(r => r.body).at(-1)?.body.model).toBe('replacement-model');
 });
-test.skipIf(process.env.HANNES_TEST_KEYRING !== '1')(
+const runNativeKeyringTests = process.env.COSMEW_TEST_KEYRING === '1' || process.env.HANNES_TEST_KEYRING === '1';
+
+test.skipIf(!runNativeKeyringTests)(
   'actual CLI key-stdin uses native OS vault and deletes credentials on logout',
   async () => {
     const x = context();
@@ -428,7 +430,7 @@ test.skipIf(process.env.HANNES_TEST_KEYRING !== '1')(
     }
   },
 );
-test.skipIf(process.env.HANNES_TEST_KEYRING !== '1' || process.platform === 'win32')(
+test.skipIf(!runNativeKeyringTests || process.platform === 'win32')(
   'real terminal slash login hides key input/history and logout stays in the same CLI',
   async () => {
     const x = context();

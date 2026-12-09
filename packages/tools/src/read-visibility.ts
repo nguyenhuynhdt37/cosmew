@@ -4,7 +4,7 @@ import {LIMITS} from './limits';
 import type {ReadLine, TextReadPage} from './read-text-page';
 
 export type {ReadVisibilitySnapshot} from '@cosmew/contracts';
-export type ReadVisibilityPort = (callId: string, sessionId: string) => ReadVisibilitySnapshot | undefined;
+export type {ReadVisibilityPort} from './context';
 
 export interface ReadEvidence {
   path: string;

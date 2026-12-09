@@ -1,5 +1,6 @@
 {
   "name": "cosmew",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",
@@ -24,7 +25,8 @@
     "tui": "bun --config=/dev/null --no-env-file apps/cli/src/index.ts tui",
     "test": "bun scripts/test.ts all",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters && prettier --check \"**/*.{ts,tsx,js}\" && git diff --check",
+    "check:arch": "bun scripts/check-architecture.ts",
+    "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters && prettier --check \"**/*.{ts,tsx,js}\" && bun scripts/check-architecture.ts && git diff --check",
     "test:integration": "bun scripts/test.ts integration",
     "test:e2e": "bun scripts/test.ts e2e",
     "link:cli": "bun link --cwd apps/cli",

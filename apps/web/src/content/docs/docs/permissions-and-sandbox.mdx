@@ -20,7 +20,16 @@ When an approval dialog appears, grants bind tightly to capability, normalized t
 
 - **Once** — Approved for this single request.
 - **Session** — Approved for the active session until mode tightens or Cosmew exits.
-- **Always** — Persists a matching rule into `<project>/.cosmew/settings.local.json` (never offered for unsandboxed escape hatches).
+- **Always** — Persists a matching rule into `<project>/.cosmew/settings.local.json` (never offered for unsandboxed escape hatches or `secret-file-write` prompts).
+
+## Secret-named file writes (`secret-file-write`)
+
+Writing or patching secret-named files matching `SECRET_FILE_RULES` (such as `.env`, `.npmrc`, or `*.pem`) inside trusted writable roots prompts with reason **`secret-file-write`** instead of failing outright:
+
+- Both `default` and `acceptEdits` always prompt (`acceptEdits` and `Edit(...)` allow rules never auto-approve `secret-file-write`).
+- `plan` denies all writes unconditionally, and `Always` is never offered for secret-file writes.
+- Session grants bind to the exact target path and content hash (`scopeKey`), and prior secret file contents are never stored in plaintext inside SQLite turn checkpoints.
+- Hard `deny` remains unconditional for `.git`, `.cosmew` (including `.cosmew/.env`), Cosmew state directories, temporary `*-patch-*` files, explicit `deny` rules, and secret-named files outside writable roots.
 
 ## Settings precedence & untrusted repository guard
 
@@ -42,6 +51,16 @@ The OS command sandbox is **disabled by default**. Toggle it at any time with `/
 
 When enabled:
 
-- **Filesystem containment:** Write access is restricted to the workspace, trusted `additionalDirectories`, and the session's private `TMPDIR`. `.git`, `.cosmew`, and Cosmew state directories are always write-protected. Sensitive directories under `$HOME` (`~/.ssh`, `~/.aws`, `~/.gnupg`, keychains, browser profiles) are read-denied.
+- **Filesystem & daemon socket isolation:** Write access is restricted to the workspace, trusted `additionalDirectories`, and the session's private `TMPDIR`. `.git`, `.cosmew`, and Cosmew state directories are always write-protected. Sensitive directories under `$HOME` (`~/.ssh`, `~/.aws`, `~/.gnupg`, keychains, browser profiles) are read-denied.
+  - **Linux (`bwrap`):** Isolates host `/tmp` behind a fresh `--tmpfs /tmp` and finishes with `--remount-ro /tmp` so host daemon sockets (`/tmp/cosmew-run-<uid>`) are invisible, while binding back only required submounts (`workspace`, `scratch/home`, `scratch/tmp`, `scratch/cargo`, `/tmp/cosmew-proxy.sock`). Masks `$XDG_RUNTIME_DIR`, state directories outside roots (`--tmpfs ... --remount-ro`), `SECRET_FILE_RULES`, and `Read(...)` deny targets.
+  - **macOS (Seatbelt):** Explicitly denies both `file-read*`/`file-write*` and `network-outbound (remote unix-socket ...)` for `/tmp/cosmew-run-*` (including case-insensitive APFS variants), state directories, and `$XDG_RUNTIME_DIR`, and safely escapes SBPL string/regex literals (`encodeSbplString`) to prevent syntax injection.
 - **Network isolation:** Commands have no direct internet socket. Outbound HTTP/HTTPS traffic routes through a loopback HTTP/CONNECT proxy controlled by Cosmew, honoring `sandbox.network.allowedDomains` and blocking resolution to private/internal IP ranges.
 - **Fail-closed guarantee:** If the OS sandbox fails (`SANDBOX_FAILED` / `SANDBOX_UNAVAILABLE`), Cosmew **refuses to run the command** — it never silently falls back to unsandboxed execution unless explicitly requested with `dangerouslyDisableSandbox: true` (when `allowUnsandboxedCommands` is enabled) and explicitly confirmed as **NO SANDBOX**.
+
+## Security hardening & trust invariants
+
+- **Policy-before-oracle (`edit`, `write`, `apply_patch`):** Mode (`plan`), `deny` rules, `secret-file-write` gates, and interactive user approval complete *before* reading destination file content for `old_string` / hunk matching or hash computation, preventing content/hash oracle leaks. Explicit writable-root checks run during both initial authorization and post-approval revalidation.
+- **Safe `known-safe` command allowlist & trusted Git:** Recursive content-reading commands that could touch sensitive files (`grep -r`, non-file-scoped or `--hidden`/`--no-ignore` `rg`, directory `git diff --no-index`) and complex Git revspec/pathspec targets (`:0:.env`, `refs/heads/main:.env`) always require approval. Internal repository Git reads and worktree operations run via trusted Git invocations with `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit` (plus `-c submodule.recurse=false -c protocol.allow=never` for worktrees).
+- **2-pass tar parser & fail-closed SRI for plugins:** Remote npm plugin installs parse `tar` headers (`ustar`/`pax`) internally, reject `symlink`, `hardlink`, device, FIFO, absolute, and traversal (`..`) entries, require a byte-verified `dist.integrity` SRI hash (fail-closed), and apply installs/updates/rollbacks via an atomic 2-step swap. Confirmation dialogs such as `PluginTrustConfirmDialog` default focus safely to **Cancel** (`Keep Paused`).
+- **HTTPS private-IP & URL-pinned MCP protection:** Outbound MCP HTTP/HTTPS connections and URL elicitations block private, loopback, link-local, and CGNAT IP ranges across both `http:` and `https:`, and elicitation approvals pin strictly to the approved URL/origin.
+- **Fail-closed live hook tests:** Live execution (`cosmew hooks test --live` or Hooks Studio Live Test) is blocked on any repository or plugin hook whose source does not have an approved matching **SHA-256** trust digest (only structural validation / dry-run is permitted).

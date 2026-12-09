@@ -9,7 +9,7 @@ Cosmew kết hợp trình quản lý **Model Context Protocol (MCP)** chặt ch�
 
 Cosmew chỉ khởi chạy các máy chủ MCP khai báo trong file cấp người dùng `~/.cosmew/mcp.json`. Mọi file cấu hình MCP nằm trong repository hoặc plugin bên ngoài không tự động khởi chạy.
 
-Mở `/mcp` (hoặc `/extensions`, hoặc mở thẳng `/mcp browse`, `/mcp add`, `/mcp import`) để dùng **MCP Studio** — giao diện full-viewport 1 cột có tìm kiếm trực tiếp luôn bật, thao tác chuột/bàn phím một chạm, duyệt registry, dán nhanh cấu hình, chẩn đoán doctor và quản lý OAuth / OS keyring hợp nhất — hoặc thao tác trực tiếp bằng CLI:
+Mở `/mcp` (hoặc **`/extensions [mcp|plugins|hooks|skills|agents]`**, hoặc mở thẳng `/mcp browse`, `/mcp add`, `/mcp import`) để dùng **MCP Studio** — giao diện full-viewport 1 cột có tìm kiếm trực tiếp luôn bật, thao tác chuột/bàn phím một chạm, duyệt registry, dán nhanh cấu hình, chẩn đoán doctor và quản lý OAuth / OS keyring hợp nhất — hoặc thao tác trực tiếp bằng CLI:
 
 ```sh
 # Tìm kiếm trên MCP Registry chính thức
@@ -27,16 +27,34 @@ cosmew mcp import --from claude-code
 Các tính năng nổi bật:
 
 - **Xác thực OAuth & Bearer Token:** Đăng nhập máy chủ HTTP qua `cosmew mcp login <name>`, lưu hoặc xoá bearer token bảo mật qua `cosmew mcp credentials <name> --bearer-stdin` (`--clear`), hoặc nạp biến môi trường bí mật cho stdio server bằng `cosmew mcp env <name> API_TOKEN --secret`.
-- **Cài đặt gói npm có quản lý:** Hỗ trợ cài công cụ MCP với phiên bản và hash cố định (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`), luôn tắt lifecycle scripts.
+- **Cài đặt gói npm có quản lý kèm lockfile:** Hỗ trợ cài công cụ MCP với phiên bản, lockfile và hash cố định (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`), luôn tắt lifecycle scripts và xác thực integrity fail-closed.
 - **Tải lười danh mục lớn (`tool_search` & `mcp_resource`):** Khi các server MCP cung cấp quá nhiều công cụ, Cosmew tự động chuyển sang cơ chế nạp lười, chỉ tìm và nạp schema công cụ phù hợp thông qua `tool_search` để tiết kiệm hàng nghìn token mỗi lượt gọi.
-- **Giới hạn Schema an toàn:** Mọi JSON Schema trả về từ MCP được giới hạn cứng (tối đa 8 KiB, 512 node, độ sâu 16) trước khi chuyển vào model.
+- **An toàn Schema & Mạng:** Mọi JSON Schema trả về từ MCP được giới hạn cứng (tối đa 8 KiB, 512 node, độ sâu 16) trước khi chuyển vào model. Kết nối MCP và URL elicitation chặn các dải IP private/loopback/link-local/CGNAT trên cả `http:` lẫn `https:`, đồng thời quyền duyệt elicitation được ghim chặt theo đúng URL/origin.
+
+## Lifecycle Hooks (`cosmew hooks`, `/hooks` & 20 sự kiện)
+
+Tự động hoá bước kiểm tra, đo lường và quy tắc bảo vệ trên **20 sự kiện vòng đời** mà không bao giờ vượt qua chốt quyền `ToolDispatcher`:
+
+- **20 sự kiện được hỗ trợ:** `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `PermissionRequest`, `Notification` (bao gồm `auth_success`), `Stop`, `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreCompact`, `PostCompact`, `SubagentStart`, `SubagentStop`, `Interrupt`, `ConfigChange` (bao gồm `plugin_settings`), `WorktreeCreate`, `WorktreeRemove`, `PreModelRequest` và `PostModelRequest`.
+- **TUI & Extensions Hub:** Mở `/hooks [configured|templates|browse|search|add|import|events]` hoặc `/extensions hooks` để tạo, bật/tắt, tra cứu danh mục sự kiện (`events`), chạy thử dry-run hoặc live-test.
+- **Lệnh CLI (`cosmew hooks`):** Quản lý trực tiếp từ terminal/script qua các lệnh con `list`, `validate`, `test` (`--live`, `--tool`, `--input-json`), `enable`, `disable`, `add`, `edit`, `remove`, `import`, `templates` (`search`) và `install` (tất cả đều hỗ trợ `--json`):
+
+```sh
+cosmew hooks list
+cosmew hooks templates --event PreToolUse
+cosmew hooks validate
+cosmew hooks test <hook-id> --tool edit
+```
+
+- **Ranh giới tin cậy fail-closed:** `cosmew hooks` mặc định thao tác trên scope `user` (`~/.cosmew/settings.json`). Chạy thử trực tiếp (`cosmew hooks test <id> --live` hoặc Live Test trong Hooks Studio) **từ chối thực thi** mọi hook từ repository hoặc plugin chưa có mã băm **SHA-256** được duyệt (chỉ cho phép kiểm tra cấu trúc / dry-run).
 
 ## Subagents & Chạy tác vụ nền
 
 Cosmew cho phép chia nhỏ các tác vụ khảo sát mã nguồn, kiểm thử hoặc review sang các subagent chuyên trách:
 
-- Subagents chạy bên trong vòng lặp nội tại của Cosmew và tuân thủ cùng chính sách `ToolDispatcher` (subagent ở chế độ `plan` chỉ được đọc).
+- Subagents chạy bên trong vòng lặp nội tại của Cosmew và tuân thủ cùng chính sách `ToolDispatcher` (subagent ở chế độ `plan` chỉ được đọc), đồng thời thừa kế chặt ngân sách từ phiên cha (số lượt, lượt gọi tool, token, thời gian và chi phí ước tính).
+- Subagent chạy trên Git worktree cô lập luôn thực thi với `-c submodule.recurse=false -c protocol.allow=never` và tự dọn dẹp worktree an toàn khi hoàn tất, huỷ bỏ hoặc gặp lỗi.
 - Nhấn `Ctrl+B` khi đang chạy test hoặc build lâu để chuyển tiến trình vào danh sách chạy nền `/tasks` và tiếp tục làm việc trên luồng chính.
-- Mở `/tasks` hoặc `/agents` để xem trực tiếp hội thoại của từng agent con bằng chính trình hiển thị chuẩn (`Ctrl+O` mở rộng payload tool, `←`/`→` chuyển giữa các agent con, `i` gửi thêm chỉ thị, `x` dừng tác vụ).
+- Mở `/tasks`, `/agents` hoặc `/extensions agents` để xem trực tiếp hội thoại của từng agent con bằng chính trình hiển thị chuẩn (`Ctrl+O` mở rộng payload tool, `←`/`→` chuyển giữa các agent con, `i` gửi thêm chỉ thị, `x` dừng tác vụ).
 
-Toàn bộ kết quả tác vụ đã chạy được lưu cục bộ trong SQLite để bạn tra cứu lại sau khi khởi động lại Cosmew mà không tự động kích hoạt lại tiến trình cũ.
+Toàn bộ kết quả tác vụ đã chạy được lưu cục bộ trong **SQLite (schema v17)** để bạn tra cứu lại sau khi khởi động lại Cosmew mà không tự động kích hoạt lại tiến trình cũ.

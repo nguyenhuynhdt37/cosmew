@@ -39,8 +39,13 @@ jobs:
           git rev-parse HEAD
           bun --version
           uname -a
+      - name: Architecture guardrails
+        run: bun run check:arch
       - name: Typecheck, lint and all product tests
         run: bun run quality
+      - name: Build web application (PR to dev/main)
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request' && (github.base_ref == 'dev' || github.base_ref == 'main')
+        run: bun run web:build
       - name: Verify Linux bubblewrap sandbox isolation
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -76,6 +81,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Typecheck
         run: bun run typecheck
+      - name: Architecture guardrails
+        run: bun run check:arch
       - name: Run Windows compatibility and core contracts
         run: >-
           bun test

@@ -2,7 +2,13 @@ import {describe, expect, test} from 'bun:test';
 import {
   DEFAULT_SITE_URL,
   INSTALL_METHODS,
+  PUBLIC_AUTO_COMPACT_PCT,
+  PUBLIC_BUILTIN_TOOLS_COUNT,
+  PUBLIC_CONTRACT_MINOR,
   PUBLIC_CONTRACT_VERSION,
+  PUBLIC_HOOK_EVENTS_COUNT,
+  PUBLIC_RELEASE_VERSION,
+  PUBLIC_SQLITE_SCHEMA_VERSION,
   getLocaleHref,
   normalizeBasePath,
   normalizeSiteUrl,
@@ -62,6 +68,12 @@ describe('site-config deployment helpers', () => {
       expect(method.note.en.length).toBeGreaterThan(10);
       expect(method.note.vi.length).toBeGreaterThan(10);
     }
-    expect(PUBLIC_CONTRACT_VERSION).toMatch(/^\d+\.\d+$/);
+    expect(PUBLIC_RELEASE_VERSION).toBe('0.5.0');
+    expect(PUBLIC_CONTRACT_VERSION).toBe('1.113');
+    expect(PUBLIC_CONTRACT_MINOR).toBe(113);
+    expect(PUBLIC_BUILTIN_TOOLS_COUNT).toBe(25);
+    expect(PUBLIC_SQLITE_SCHEMA_VERSION).toBe(17);
+    expect(PUBLIC_HOOK_EVENTS_COUNT).toBe(20);
+    expect(PUBLIC_AUTO_COMPACT_PCT).toBe(80);
   });
 });

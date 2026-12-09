@@ -8,9 +8,70 @@ import {
 } from '@cosmew/sdk';
 import {render} from '@opentui/solid';
 import {createTestRenderer} from '@opentui/core/testing';
-import {TerminalScreen} from '../../../../../tests/fixtures/terminal-screen';
 import {runSolidTui} from '../runtime';
 import {auditFixture, auditTheme} from './ux-audit-fixture';
+
+/** Render plain/escaped stderr output into a fixed-width terminal grid (restored-PTY semantics). */
+function renderStderrScreen(text: string, columns: number, rows: number): string {
+  const lines: (string | undefined)[][] = [];
+  let row = 0;
+  let col = 0;
+  const down = () => {
+    if (row >= rows - 1) {
+      lines.shift();
+      row = rows - 1;
+    } else {
+      row++;
+    }
+  };
+  let offset = 0;
+  while (offset < text.length) {
+    const remaining = text.slice(offset);
+    if (remaining.startsWith('\x1b[')) {
+      const match = /^\x1b\[[0-?]*[ -/]*[@-~]/.exec(remaining);
+      offset += match ? match[0].length : 2;
+    } else if (remaining.startsWith('\x1b]')) {
+      const end = /\x07|\x1b\\/.exec(remaining);
+      offset += end ? end.index + end[0].length : remaining.length;
+    } else if (/^\x1b[P_X^]/.test(remaining)) {
+      const end = remaining.indexOf('\x1b\\', 2);
+      offset += end < 0 ? remaining.length : end + 2;
+    } else if (remaining[0] === '\x1b') {
+      offset += Math.min(2, remaining.length);
+    } else {
+      const ch = String.fromCodePoint(remaining.codePointAt(0)!);
+      offset += ch.length;
+      if (ch === '\r') col = 0;
+      else if (ch === '\n') down();
+      else if (ch === '\b') col = Math.max(0, col - 1);
+      else if (ch === '\t') col = Math.min(columns - 1, (col + 8) & ~7);
+      else if (ch >= ' ' && (ch < '\x7f' || ch > '\x9f')) {
+        const width = Bun.stringWidth(ch);
+        if (!width) {
+          const line = lines[row];
+          let prev = col - 1;
+          while (prev >= 0 && line?.[prev] === '') prev--;
+          if (line && prev >= 0 && line[prev]) line[prev] += ch;
+          continue;
+        }
+        if (width > columns) continue;
+        if (col + width > columns) {
+          col = 0;
+          down();
+        }
+        const line = (lines[row] ??= []);
+        line[col] = ch;
+        for (let i = 1; i < width; i++) line[col + i] = '';
+        col += width;
+      }
+    }
+  }
+  return Array.from({length: lines.length}, (_, i) =>
+    Array.from({length: lines[i]?.length ?? 0}, (_, c) => lines[i]?.[c] ?? ' ')
+      .join('')
+      .trimEnd(),
+  ).join('\n');
+}
 
 export async function captureBackendExit(width: number, rows: number, reason = '') {
   const {client} = auditFixture();
@@ -43,7 +104,6 @@ export async function captureBackendExit(width: number, rows: number, reason = '
     });
     const view = await createTestRenderer({width, height: rows, consoleMode: 'disabled', exitSignals: []});
     const mounted = Promise.withResolvers<void>();
-    const output = new TerminalScreen(width, rows);
     let diagnostic = '';
     const runtime = runSolidTui(
       {
@@ -79,8 +139,7 @@ export async function captureBackendExit(width: number, rows: number, reason = '
       if (process.exitCode !== 1 || !diagnostic.includes('backend process exited') || !view.renderer.isDestroyed)
         throw new Error('Expected the closed shell and its backend exit diagnostic');
       // Restored PTYs translate LF to CRLF before the terminal sees stderr.
-      output.write(new TextEncoder().encode(diagnostic.replaceAll('\n', '\r\n')));
-      return output.text();
+      return renderStderrScreen(diagnostic.replaceAll('\n', '\r\n'), width, rows);
     } finally {
       await view.dispose();
       await runtime.catch(() => {});

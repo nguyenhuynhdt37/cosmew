@@ -9,6 +9,8 @@ export class WriteBoundaryError extends Error {
 export const fail = (code = 'UNSAFE_PATH'): never => {
   throw new WriteBoundaryError(code);
 };
+export type FileEncoding = 'utf-8' | 'utf-16le' | 'utf-16be';
+
 export interface FileSnapshot {
   path: string;
   content: string | null;
@@ -23,6 +25,8 @@ export interface FileSnapshot {
   identity?: string;
   /** A case-only move distinguishes an absent directory entry from its existing alias. */
   exactName?: true;
+  /** Detected BOM encoding for UTF-16 files; omitted or `'utf-8'` for UTF-8. */
+  encoding?: FileEncoding;
 }
 export const contentHash = (s: string) => createHash('sha256').update(s).digest('hex');
 export function writePath(path: string): string {

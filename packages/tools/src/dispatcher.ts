@@ -7,23 +7,16 @@ import type {
   ProjectInstructionKind,
   SubagentEvent,
   ToolCall,
-  ToolDescriptor,
   ToolPort,
 } from '@cosmew/contracts';
-import {
-  clonePlainJson,
-  isToolDiscoveryDenied,
-  sandboxConfig,
-  type ToolDispatcherOptions,
-  type ToolOutput,
-} from './context';
+import {isToolDiscoveryDenied, sandboxConfig, type ToolDispatcherOptions} from './context';
 import {createHandlers} from './handlers';
-import type {ToolHandler} from './handlers/types';
 import {InstructionReader} from './handlers/instructions';
 import {McpToolSource} from './handlers/mcp';
 import {mcpResourceHandler} from './handlers/mcp-resource';
 import {toolSearchHandler} from './handlers/tool-search';
 import {ToolOrchestrator} from './orchestrator';
+import {ToolRegistry, ToolRouter} from './router';
 import {ApplyPatchRuntime} from './runtimes/apply-patch';
 import {FileSystemRuntime} from './runtimes/filesystem';
 import {OutputPresentation, outputPermissionContext} from './output-archive';
@@ -38,109 +31,7 @@ export {
 export {globDescriptor, grepDescriptor} from './builtin/search';
 export {readDescriptor} from './builtin/read';
 export {editDescriptor, multieditDescriptor, writeDescriptor} from './handlers/file-edit';
-
-/** Composition-owned registrations. Exposure is discovery metadata, never permission. */
-export class ToolRegistry {
-  private readonly entries = new Map<string, {handler: ToolHandler; exposed: boolean}>();
-  register(handler: ToolHandler, exposed = true): void {
-    const {name} = handler.descriptor;
-    if (!/^[a-z][a-z0-9_]{0,99}$/.test(name) || this.entries.has(name))
-      throw new Error('Invalid or duplicate tool identity');
-    this.entries.set(name, {handler, exposed});
-  }
-  get(name: string) {
-    return this.entries.get(name);
-  }
-  descriptors(): ToolDescriptor[] {
-    const out: ToolDescriptor[] = [];
-    for (const entry of this.entries.values()) {
-      if (entry.exposed && (entry.handler.discoverable?.() ?? entry.handler.available())) {
-        out.push(clonePlainJson(entry.handler.descriptor));
-      }
-    }
-    return out;
-  }
-  availableNames(): string[] {
-    const out: string[] = [];
-    for (const [name, entry] of this.entries) {
-      if (entry.exposed && entry.handler.available()) out.push(name);
-    }
-    return out;
-  }
-}
-
-/** Exact names only: no native-runtime aliases, fallbacks or unregistered handlers. */
-const TOOL_NAME_HINTS: Readonly<Record<string, string>> = {
-  bash: 'exec_command',
-  shell: 'exec_command',
-  run_command: 'exec_command',
-  execute_command: 'exec_command',
-  view_file: 'read',
-  read_file: 'read',
-  edit_file: 'edit',
-  str_replace_editor: 'edit',
-  str_replace: 'edit',
-  write_file: 'write',
-  create_file: 'write',
-  search_files: 'grep',
-  ripgrep: 'grep',
-  find_files: 'glob',
-  list_files: 'glob',
-  ls: 'glob',
-  todowrite: 'update_plan',
-  todo_write: 'update_plan',
-};
-
-export class ToolRouter {
-  constructor(
-    private readonly registry: ToolRegistry,
-    private readonly mcp?: McpToolSource,
-    private readonly isVisible?: (name: string) => boolean,
-  ) {}
-  resolve(name: string): {handler: ToolHandler} | ToolOutput {
-    const dynamic = this.mcp?.resolve(name);
-    if (dynamic) {
-      if (!dynamic.available())
-        return (
-          dynamic.unavailable ?? {
-            status: 'error',
-            code: 'TOOL_UNAVAILABLE',
-            content: 'The MCP tool is no longer connected.',
-          }
-        );
-      return {handler: dynamic};
-    }
-    const entry = this.registry.get(name);
-    if (!entry || !entry.exposed) {
-      const lower = name.toLowerCase();
-      const hint = Object.hasOwn(TOOL_NAME_HINTS, lower) ? TOOL_NAME_HINTS[lower] : undefined;
-      const content =
-        hint && this.isHintAvailable(hint)
-          ? `Unknown tool "${name}". Use "${hint}" instead.`
-          : `Unknown tool "${name}". Available: ${this.names().join(', ')}.`;
-      return {
-        status: 'error',
-        code: 'UNKNOWN_TOOL',
-        content,
-      };
-    }
-    if (!entry.handler.available())
-      return (
-        entry.handler.unavailable ?? {status: 'error', code: 'TOOL_UNAVAILABLE', content: 'The tool is unavailable.'}
-      );
-    return {handler: entry.handler};
-  }
-  private isHintAvailable(name: string): boolean {
-    const entry = this.registry.get(name);
-    if (!entry || !entry.exposed || !entry.handler.available()) return false;
-    return this.isVisible ? this.isVisible(name) : true;
-  }
-  private names(): string[] {
-    const extra: ToolDescriptor[] = this.mcp?.descriptors() ?? [];
-    const names = [...this.registry.descriptors().map(d => d.name), ...extra.map(d => d.name)];
-    return this.isVisible ? names.filter(name => this.isVisible!(name)) : names;
-  }
-}
+export {ToolRegistry, ToolRouter} from './router';
 
 /** Compatible ToolPort facade; composition only. All invocations use the same orchestrator. */
 export class ToolDispatcher implements ToolPort {

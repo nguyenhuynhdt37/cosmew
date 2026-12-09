@@ -12,6 +12,8 @@ export const testTiers = {
   ],
   pty: [
     'tests/end-to-end/tui-ink-pty.test.ts',
+    'tests/end-to-end/tui-inline-pty.test.ts',
+    'tests/end-to-end/tui-modes.test.ts',
     'tests/end-to-end/tui-native-synthetic-pty.test.ts',
     'tests/end-to-end/tui-startup-failure.test.ts',
   ],
@@ -30,6 +32,7 @@ export function testEnvironment(tier: keyof typeof testTiers, inherited: NodeJS.
     delete env.COSMEW_LIVE_SUBAGENTS_STATE;
   }
   // OS credential stores are a separate manual acceptance check, never routine CI.
+  delete env.COSMEW_TEST_KEYRING;
   delete env.HANNES_TEST_KEYRING;
   return env;
 }

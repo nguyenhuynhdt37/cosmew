@@ -7,7 +7,7 @@ Beyond the interactive terminal UI, Cosmew provides headless execution modes for
 
 ## Headless automation (`cosmew exec`)
 
-Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs, or `"1.90"` for `--goal` runs), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.112"`, reported by `cosmew --version --json`):
+Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs, or `"1.90"` for `--goal` runs), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.113"`, reported by `cosmew --version --json`):
 
 ```sh
 cosmew exec "Audit packages/security for unhandled symlink edge cases without editing files." \
@@ -23,14 +23,55 @@ Key flags for unattended execution:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` guarantees zero mutations).
 - `--allowedTools` / `--disallowedTools` — Scopes permitted tool patterns for CI safety.
 - `--goal <objective>` — Runs bounded multi-step objective loops (with optional `--max-turns`, `--max-budget-usd`, and `--max-time`).
-- `cosmew acp` — Serves the Agent Client Protocol over stdio for Zed / VS Code and other external hosts (including read-only `/status`, `/model`, and `/diff` slash commands).
-- `cosmew web` — Launches the loopback-only (`127.0.0.1`) Local Web Companion protected by a per-run 256-bit Bearer token (`/#token=...`), strict `Host`/`Origin` CSRF checks, SSE streaming, workspace diff inspection, and `ToolDispatcher` permission approvals (`--permission-mode default|acceptEdits|plan`; non-loopback hosts and `bypassPermissions` are refused).
 
-Without a TTY, any action requiring interactive user confirmation fails immediately instead of hanging.
+When attached to a TTY, interactive prompts prominently flag **`NO SANDBOX`** and **`OUTSIDE WORKSPACE`** warnings; without a TTY, any action requiring interactive confirmation fails immediately instead of hanging.
+
+## Local Web Companion (`cosmew web`)
+
+Launch a zero-CDN, loopback-only browser interface directly wired to Cosmew's `ToolDispatcher` and durable SQLite v17 session engine:
+
+```sh
+cosmew web --cd /path/to/project --permission-mode default
+```
+
+Security and interactive capabilities:
+
+- **Loopback & strict CSP nonces:** Binds strictly to `127.0.0.1` (refuses non-loopback hosts and `bypassPermissions`), validates `Host`/`Origin`/`Sec-Fetch-Site`, and serves per-server 128-bit cryptographic **CSP nonces** (`script-src 'nonce-...'`, `style-src 'nonce-...'`, zero `'unsafe-inline'`).
+- **Reload-safe session cookie:** Reads `#token=...` once from the URL fragment, strips it via `history.replaceState`, and exchanges it at `POST /api/auth/session` for an `HttpOnly; SameSite=Strict` cookie (`__cosmew_web_session`) so sessions survive `F5` reloads cleanly (revoke via `POST /api/auth/logout`).
+- **Resumable SSE (`Last-Event-ID`) & redaction:** Streams events over `/api/events` with a bounded replay ring buffer (`Last-Event-ID`), handles `responseDiscarded` cleanly on retries/preemption without duplicating text, and redacts secrets across chunk boundaries.
+- **Full interactive controls:** Includes interactive **Question Dialog** (`request_user_input`), **Plan Approval & Checklist** (`/api/plan`, `/api/plan/approval`), **Background Tasks** (`/api/tasks`), **Permission Mode** (`default`/`acceptEdits`/`plan`), **Model / Effort / Fast mode** selection, **`/compact`**, image **Attachments** (`/api/attachments`), **Diff base** switcher (`session`/`uncommitted`/`branch`), **Session** management, and a **pure-DOM Markdown renderer** (`createElement` + `textContent`, zero `innerHTML`).
+
+## ACP Control Plane (`cosmew acp`)
+
+Serve the **Agent Client Protocol** over stdio for Zed, VS Code, and external editor hosts:
+
+```sh
+cosmew acp
+```
+
+- **JSON-RPC methods:** Supports `authenticate`, `session/new`, `session/load`, `session/list`, `session/prompt`, `session/set_mode`, `session/set_model`, `session/set_config_option` (strictly refuses `bypassPermissions`), `session/cancel`, and `$/cancel_request`.
+- **Capability-gated interactions:** Supports `session/request_user_input` and `session/request_plan_approval` when advertised by the host client, with full stream redaction across chunks.
+- **In-session slash commands:** `/help`, `/status`, `/model`, `/usage`, `/context`, `/diff [uncommitted|session|branch]` (bounded to 32 KiB and redacted), `/compact [focus]`, and `/trust` (requests workspace tool access for chat-only sessions).
+
+## Lifecycle hooks CLI (`cosmew hooks`)
+
+Manage and test lifecycle hooks across all **20 events** (including `ConfigChange` with `plugin_settings` and `Notification` with `auth_success`):
+
+```sh
+cosmew hooks list [--all] [--json]
+cosmew hooks templates [QUERY] [--event EVENT] [--json]
+cosmew hooks add --event PreToolUse --command "..." [--matcher REGEX] [--scope user|local|project]
+cosmew hooks enable <id> | disable <id> | remove <id>
+cosmew hooks validate [id] [--json]
+cosmew hooks test <id> [--live] [--tool NAME] [--input-json JSON]
+cosmew hooks import [--from claude-code|codex|claude-project] [--yes]
+```
+
+Live execution (`--live`) is **fail-closed** on untrusted repository or plugin hooks until their exact **SHA-256** trust digest is approved. In the TUI, run `/hooks [configured|templates|browse|search|add|import|events]` or `/extensions hooks`.
 
 ## Plugin & marketplace CLI (`cosmew plugin`)
 
-Cosmew manages user-scoped plugins under `~/.cosmew/plugins/` (supporting Cosmew, Claude Code `.claude-plugin`, and Codex `.codex-plugin` / `plugin.toml` formats). Repository directories are never automatically loaded as plugins, and plugin-declared hooks or MCP servers stay disabled until you approve the plugin's exact **SHA-256 hash**:
+Cosmew manages user-scoped plugins under `~/.cosmew/plugins/` (supporting Cosmew, Claude Code `.claude-plugin`, and Codex `.codex-plugin` / `plugin.toml` formats). Repository directories are never automatically loaded as plugins, npm plugin archives pass through an internal **2-pass tar parser** (blocking symlinks/hardlinks/devices/traversal) with **fail-closed `dist.integrity` SRI verification** and **atomic 2-step swaps**, and plugin-declared hooks or MCP servers stay disabled until you approve the plugin's exact **SHA-256 hash**:
 
 ```sh
 # List installed plugins and registered marketplaces

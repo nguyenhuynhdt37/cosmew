@@ -1,5 +1,11 @@
-import {expect, test} from 'bun:test';
-import {createCodeHighlighter, highlightedCode, type HighlightTheme} from './code-highlight';
+import {expect, spyOn, test} from 'bun:test';
+import {
+  BUNDLED_HIGHLIGHT_LANGUAGES,
+  createCodeHighlighter,
+  hasHighlightLanguage,
+  highlightedCode,
+  type HighlightTheme,
+} from './code-highlight';
 import {markdownFenceOpen} from './markdown-logic';
 import {ThemeEngine} from '../../theme/theme';
 
@@ -61,4 +67,34 @@ test('fence aliases load through the same grammar and preserve escaped source an
   expect(painted).toContain('\x1b[');
   expect(painted.replace(/\x1b\[[0-9;]*m/g, '')).toBe(source);
   expect(highlightedCode(source, '../../package', theme)).toBe(source);
+});
+
+test('all bundled languages and v11 aliases load without deprecation warnings', () => {
+  const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+  const emitWarningSpy = spyOn(process, 'emitWarning').mockImplementation(() => {});
+  const engine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
+  const theme = {colors: true, syntaxHighlighting: true, engine, tokens: engine.getActiveTokens()};
+  try {
+    expect(BUNDLED_HIGHLIGHT_LANGUAGES.length).toBeGreaterThan(60);
+    for (const lang of BUNDLED_HIGHLIGHT_LANGUAGES) {
+      expect(hasHighlightLanguage(lang), `failed to load bundled language: ${lang}`).toBe(true);
+      const sample = "const a = 'it\\'s <&> \"ok\"';";
+      const rendered = highlightedCode(sample, lang, theme);
+      expect(rendered.replace(/\x1b\[[0-9;]*m/g, '')).toBe(sample);
+    }
+    for (const alias of ['hbs', 'htmlbars', 'mysql', 'oracle', 'batch', 'graphql']) {
+      expect(hasHighlightLanguage(alias), `failed to load language/alias: ${alias}`).toBe(true);
+    }
+    const messages = [
+      ...logSpy.mock.calls.flat().map(String),
+      ...warnSpy.mock.calls.flat().map(String),
+      ...emitWarningSpy.mock.calls.flat().map(String),
+    ];
+    expect(messages.filter(m => /deprecat/i.test(m))).toEqual([]);
+  } finally {
+    logSpy.mockRestore();
+    warnSpy.mockRestore();
+    emitWarningSpy.mockRestore();
+  }
 });

@@ -7,7 +7,7 @@ Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ ch�
 
 ## Tự động hoá không giao diện (`cosmew exec`)
 
-Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.112"`, xem qua `cosmew --version --json`):
+Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.113"`, xem qua `cosmew --version --json`):
 
 ```sh
 cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \
@@ -23,14 +23,55 @@ Các cờ quan trọng khi chạy tự động:
 - `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Giới hạn quyền (chế độ `plan` đảm bảo không có bất kỳ thay đổi file nào).
 - `--allowedTools` / `--disallowedTools` — Khoanh vùng danh sách tool được phép chạy trong môi trường CI.
 - `--goal <objective>` — Chạy vòng lặp mục tiêu có kiểm soát (kèm tuỳ chọn `--max-turns`, `--max-budget-usd`, `--max-time`).
-- `cosmew acp` — Mở giao thức Agent Client Protocol qua stdio cho Zed / VS Code và các host tích hợp ngoài (hỗ trợ cả lệnh slash chỉ đọc `/status`, `/model`, `/diff`).
-- `cosmew web` — Khởi chạy Local Web Companion chỉ nghe trên loopback (`127.0.0.1`), bảo vệ bằng Bearer token 256-bit riêng mỗi phiên (`/#token=...`), kiểm soát chặt `Host`/`Origin` chống DNS rebinding/CSRF, stream SSE, xem diff và duyệt quyền qua `ToolDispatcher` (`--permission-mode default|acceptEdits|plan`; từ chối bind non-loopback và `bypassPermissions`).
 
-Khi chạy không có TTY, mọi hành động cần xác nhận tương tác sẽ bị từ chối ngay lập tức thay vì treo tiến trình.
+Khi gắn với TTY, lời nhắc xác nhận hiển thị nổi bật nhãn cảnh báo **`NO SANDBOX`** và **`OUTSIDE WORKSPACE`**; khi chạy không có TTY, mọi hành động cần xác nhận tương tác sẽ bị từ chối ngay lập tức thay vì treo tiến trình.
+
+## Local Web Companion (`cosmew web`)
+
+Khởi chạy giao diện trình duyệt cục bộ không dùng CDN ngoài, nối thẳng vào `ToolDispatcher` và tầng lưu trữ bền vững SQLite v17 của Cosmew:
+
+```sh
+cosmew web --cd /duong-dan/du-an --permission-mode default
+```
+
+Cơ chế bảo mật và bộ điều khiển tương tác:
+
+- **Chỉ loopback & CSP nonce động:** Chỉ lắng nghe trên `127.0.0.1` (từ chối bind non-loopback và `bypassPermissions`), kiểm tra chặt `Host`/`Origin`/`Sec-Fetch-Site`, và phát **CSP nonce** 128-bit sinh mới mỗi lần chạy (`script-src 'nonce-...'`, `style-src 'nonce-...'`, loại bỏ hoàn toàn `'unsafe-inline'`).
+- **Cookie phiên bền qua F5:** Đọc `#token=...` một lần từ URL fragment, xoá ngay khỏi thanh địa chỉ bằng `history.replaceState` và đổi qua `POST /api/auth/session` lấy cookie `HttpOnly; SameSite=Strict` (`__cosmew_web_session`) giúp giữ nguyên phiên khi tải lại trang (đăng xuất bằng `POST /api/auth/logout`).
+- **SSE có `Last-Event-ID` & che bí mật:** Stream qua `/api/events` với ring buffer hỗ trợ nối lại theo `Last-Event-ID`, xử lý gọn sự kiện `responseDiscarded` khi retry/preempt để không lặp chữ, và che bí mật xuyên suốt ranh giới chunk.
+- **Tương tác đầy đủ:** Hỗ trợ **Question Dialog** (`request_user_input`), **Plan Approval & Checklist** (`/api/plan`, `/api/plan/approval`), **Background Tasks** (`/api/tasks`), đổi **Permission Mode** (`default`/`acceptEdits`/`plan`), chọn **Model / Effort / Fast mode**, nén **`/compact`**, tải ảnh **Attachments** (`/api/attachments`), đổi **Diff base** (`session`/`uncommitted`/`branch`), quản lý **Sessions** và bộ render **pure-DOM Markdown** (`createElement` + `textContent`, tuyệt đối không dùng `innerHTML`).
+
+## Máy chủ ACP Control Plane (`cosmew acp`)
+
+Phục vụ **Agent Client Protocol** qua stdio cho Zed, VS Code và các editor host bên ngoài:
+
+```sh
+cosmew acp
+```
+
+- **Các method JSON-RPC:** Hỗ trợ `authenticate`, `session/new`, `session/load`, `session/list`, `session/prompt`, `session/set_mode`, `session/set_model`, `session/set_config_option` (từ chối tuyệt đối `bypassPermissions`), `session/cancel` và `$/cancel_request`.
+- **Tương tác theo năng lực (capability-gated):** Hỗ trợ `session/request_user_input` và `session/request_plan_approval` khi client khai báo năng lực tương ứng, kèm lọc che bí mật toàn bộ luồng xuất.
+- **Lệnh slash trong phiên ACP:** `/help`, `/status`, `/model`, `/usage`, `/context`, `/diff [uncommitted|session|branch]` (giới hạn 32 KiB và đã redact), `/compact [focus]` và `/trust` (xin quyền truy cập workspace cho phiên chat-only).
+
+## CLI quản lý Lifecycle Hooks (`cosmew hooks`)
+
+Quản lý và kiểm thử hook trên đầy đủ **20 sự kiện vòng đời** (gồm `ConfigChange` với `plugin_settings` và `Notification` với `auth_success`):
+
+```sh
+cosmew hooks list [--all] [--json]
+cosmew hooks templates [QUERY] [--event EVENT] [--json]
+cosmew hooks add --event PreToolUse --command "..." [--matcher REGEX] [--scope user|local|project]
+cosmew hooks enable <id> | disable <id> | remove <id>
+cosmew hooks validate [id] [--json]
+cosmew hooks test <id> [--live] [--tool NAME] [--input-json JSON]
+cosmew hooks import [--from claude-code|codex|claude-project] [--yes]
+```
+
+Chế độ chạy thử thật (`--live`) áp dụng **fail-closed**, từ chối mọi hook từ repository hoặc plugin chưa được duyệt đúng mã băm **SHA-256**. Trong TUI, dùng `/hooks [configured|templates|browse|search|add|import|events]` hoặc `/extensions hooks`.
 
 ## Quản lý Plugin & Marketplace (`cosmew plugin`)
 
-Cosmew lưu các plugin cấp người dùng trong `~/.cosmew/plugins/` (hỗ trợ định dạng Cosmew, Claude Code `.claude-plugin` và Codex `.codex-plugin` / `plugin.toml`). Thư mục trong repository không bao giờ được tự động nạp như plugin, và mọi hook hay MCP server do plugin khai báo đều bị vô hiệu cho tới khi bạn duyệt đúng **mã băm SHA-256**:
+Cosmew lưu các plugin cấp người dùng trong `~/.cosmew/plugins/` (hỗ trợ định dạng Cosmew, Claude Code `.claude-plugin` và Codex `.codex-plugin` / `plugin.toml`). Thư mục trong repository không bao giờ được tự động nạp như plugin; gói plugin npm đi qua **bộ phân tích tar 2 pha** nội bộ (chặn symlink/hardlink/device/traversal), bắt buộc **xác thực `dist.integrity` SRI fail-closed** và **hoán đổi nguyên tử 2 bước**; mọi hook hay MCP server do plugin khai báo đều bị vô hiệu cho tới khi bạn duyệt đúng **mã băm SHA-256**:
 
 ```sh
 # Liệt kê plugin đã cài và các marketplace đã đăng ký

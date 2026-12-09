@@ -1,11 +1,28 @@
 import type {Locale} from './site-config';
-import type {McpDoctorReport, McpServerItem, PendingApproval, TaskItem, TranscriptEntry} from './tui-runtime';
+import {
+  TUI_EFFORTS,
+  TUI_MODELS,
+  type McpDoctorReport,
+  type McpServerItem,
+  type PendingApproval,
+  type QuickTryChip,
+  type SlashCommandSpec,
+  type TargetScenario,
+  type TaskItem,
+  type TranscriptEntry,
+  type TuiEffortLevel,
+  type TuiModelId,
+} from './tui-types';
 
-export const TUI_MODELS = ['claude-sonnet-4.5', 'gpt-5.2', 'gemini-2.5-pro', 'deepseek-r1'] as const;
-export type TuiModelId = (typeof TUI_MODELS)[number];
-
-export const TUI_EFFORTS = ['low', 'medium', 'high'] as const;
-export type TuiEffortLevel = (typeof TUI_EFFORTS)[number];
+export {
+  TUI_EFFORTS,
+  TUI_MODELS,
+  type QuickTryChip,
+  type SlashCommandSpec,
+  type TargetScenario,
+  type TuiEffortLevel,
+  type TuiModelId,
+};
 
 export const TUI_WORKSPACE_FILES = [
   'packages/security/src/tool-policy.ts',
@@ -18,13 +35,6 @@ export const TUI_WORKSPACE_FILES = [
 ] as const;
 
 export const TUI_SKILLS = ['tdd', 'diagnosing-bugs', 'codebase-design'] as const;
-
-export interface SlashCommandSpec {
-  readonly cmd: string;
-  readonly argsHint?: string;
-  readonly requiresArg?: boolean;
-  readonly summary: Record<Locale, string>;
-}
 
 const cmd = (name: string, en: string, vi: string, argsHint?: string, requiresArg?: boolean): SlashCommandSpec => ({
   cmd: name,
@@ -50,6 +60,13 @@ export const TUI_SLASH_COMMANDS: readonly SlashCommandSpec[] = [
   cmd('/review', 'Audit working-tree changes with read-only checks', 'Kiểm tra diff hiện tại trong repo'),
   cmd('/diff', 'Print current security patch diff in transcript', 'In lại bản vá diff hiện tại'),
   cmd('/mcp', 'Manage user MCP servers or run OAuth diagnostics', 'Mở tab MCP hoặc chạy doctor', '[doctor <server>]'),
+  cmd(
+    '/extensions',
+    'Open unified Extensions Hub (MCP, plugins, hooks, skills, agents)',
+    'Mở Extensions Hub hợp nhất (MCP, plugin, hook, skill, agent)',
+    '[mcp|plugins|hooks|skills|agents]',
+  ),
+  cmd('/hooks', 'Inspect lifecycle hooks across 20 events', 'Xem và kiểm tra lifecycle hooks trên 20 sự kiện'),
   cmd('/tasks', 'Inspect background shells & subagents', 'Mở trình theo dõi shell nền & subagent'),
   cmd('/agents', 'Spawn a read-only subagent worker into /tasks', 'Phái thêm subagent chỉ đọc vào /tasks'),
   cmd('/compact', 'Compact transcript & reduce prompt footprint', 'Nén ngữ cảnh giảm dung lượng prompt'),
@@ -94,14 +111,6 @@ export const DEFAULT_POLICY_DIFF = {
     "92 + if (!isWithinRoots(canonical, trustedRoots)) return decision('ask', 'outside-root');",
   ],
 } as const;
-
-export interface TargetScenario {
-  readonly file: string;
-  readonly command: string;
-  readonly removed: readonly string[];
-  readonly added: readonly string[];
-  readonly explanation: Record<Locale, string>;
-}
 
 const DEFAULT_SCENARIO: TargetScenario = {
   ...DEFAULT_POLICY_DIFF,
@@ -184,12 +193,6 @@ export function selectTargetScenario(prompt: string): TargetScenario {
   const hinted = mentionMatch?.[1]?.toLowerCase() ?? '';
   const lower = `${hinted} ${prompt.toLowerCase()}`;
   return SCENARIO_RULES.find(rule => rule.keywords.some(k => lower.includes(k)))?.scenario ?? DEFAULT_SCENARIO;
-}
-
-export interface QuickTryChip {
-  readonly label: string;
-  readonly value: string;
-  readonly runNow: boolean;
 }
 
 export function getQuickTryChips(locale: Locale): readonly QuickTryChip[] {

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import type {Selection} from './models';
+import type {Selection} from './primitives';
 export const contextMeasurementSchema = z.strictObject({
   usedTokens: z.number().int().nonnegative().nullable(),
   limitTokens: z.number().int().positive().nullable(),
@@ -100,6 +100,7 @@ export const usageSchema = z.strictObject({
   /** Counters are complete, but overflow source buckets were coalesced into unknown provenance. */
   breakdownTruncated: z.boolean().optional(),
 });
+export type Usage = z.infer<typeof usageSchema>;
 /**
  * Why a turn stopped (ADR 0030). `completed`: the model ended with no tool request. `budget_*`: a
  * user-configured work budget ran out and the model gave a final answer without tools.

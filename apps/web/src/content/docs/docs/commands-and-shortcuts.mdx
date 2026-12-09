@@ -27,23 +27,23 @@ Cosmew follows a keyboard-first terminal workflow. Start in `default` mode to ap
 | `/tasks` | `/bashes` | Manage running background shells and inspect child subagent transcripts. |
 | `/agents` | — | Open Agents Studio (1-column live search) to view active/completed subagents and switch between sibling conversations. |
 | `/goal` | — | Run, inspect, pause, or resume autonomous multi-turn goals until completion criteria are met. |
-| `/view` | `/inline`, `/fullscreen` | Switch between Fullscreen (Centered Focus Stage) and native scrollback Inline mode. |
-| `/resume` | `/sessions`, `/continue` | Restore a saved SQLite session without replaying unfinished side effects. |
+| `/view` | `/inline`, `/fullscreen` | Switch between Fullscreen (Centered Focus Stage) and native-scrollback Inline mode (also `--inline`, `--fullscreen`, `COSMEW_DISPLAY_MODE`). |
+| `/resume` | `/sessions`, `/continue` | Restore a saved SQLite v17 session without replaying unfinished side effects. |
 | `/fork` | — | Branch the current conversation into a separate thread. |
-| `/compact` | — | Summarize older history with an optional focus instruction (`/compact [focus]`). |
+| `/compact` | — | Summarize older history with an optional focus instruction (`/compact [focus]`); auto-compacts at 80% usable context by default. |
 | `/clear` | `/new`, `/reset` | Reset the active conversation and optionally give the new thread a name. |
 | `/memory` | — | Browse user-scoped project memories. |
-| `/extensions` | — | Open the unified Extensions Hub across MCP, Plugins, Hooks, Skills, and Agents. |
+| `/extensions` | — | Open the unified Extensions Hub (`/extensions [mcp\|plugins\|hooks\|skills\|agents]`) directly on any tab. |
 | `/skills` | `/skill` | Open Skills Studio to inspect discovered skills, token budgets, and toggle visibility (`Space`). |
-| `/hooks` | — | Open Hooks Studio to create, toggle, import, dry-run, and live-test lifecycle hooks across 20 events. |
+| `/hooks` | — | Open Hooks Studio (`/hooks [configured\|templates\|browse\|search\|add\|import\|events]`) across 20 lifecycle events. |
 | `/plugin` | `/plugins` | Open Plugin Studio to browse/install user-scoped plugins (`~/.cosmew/plugins/`), run doctor/rollback, and manage SHA-256 trust approvals. |
 | `/mcp` | — | Open MCP Studio to browse the registry, connect stdio/HTTP servers, manage OAuth/vault secrets, and run diagnostics. |
 | `/status` | — | View active provider, account, model, permission mode, sandbox state, session stats, and backend capabilities. |
 | `/usage` | `/cost`, `/stats` | View turn/session token usage, provider attribution, and reported quotas. |
-| `/context` | — | Inspect active prompt overhead, context window capacity, and token-optimization audits. |
+| `/context` | — | Inspect active prompt overhead, context window capacity, effective `autoCompactThresholdTokens`, and token-optimization audits. |
 | `/permissions` | `/perm`, `/allowed-tools` | Inspect effective `allow`, `ask`, and `deny` rules and working directories. |
 | `/sandbox` | — | Toggle OS containment (macOS Seatbelt / Linux Bubblewrap) and inspect network rules. |
-| `/config` | `/settings` | Read or update appearance and behavior flags (`/config key=value`). |
+| `/config` | `/settings` | Read or update preferences (`/config key=value`, including `displayMode=inline\|fullscreen`, `theme`, `mode`, `syntaxHighlighting`, `sidebar`). |
 | `/theme` | `/themes` | Choose color themes (`Auto`, `Dark`, `Light`, ANSI, GitHub palettes), code highlighting, and Day/Night sync. |
 | `/update` | `/upgrade` | Check for newer Cosmew releases and run safe updates. |
 | `/doctor` | `/checkup` | Run local connectivity, keyring, MCP, and token-optimization health diagnostics. |
@@ -59,7 +59,7 @@ Cosmew follows a keyboard-first terminal workflow. Start in `default` mode to ap
 | `Alt+V` | Toggle between Fullscreen and native scrollback Inline view (`/view`). |
 | `Alt+K` | Open the searchable Command Palette. |
 | `Ctrl+O` | Toggle detailed transcript payloads and expanded tool arguments/outputs. |
-| `Ctrl+Q` | Toggle native terminal text selection for drag-and-copy. |
+| `Ctrl+Q` | Toggle native terminal text selection for drag-and-copy (copy actions mirror via OSC 52 over SSH). |
 | `Ctrl+B` | Move a supported running shell command into the background (`/tasks`). |
 | `PgUp` / `PgDn` | Scroll the virtualized transcript history. |
 | `Up` / `Down` | Recall previous prompt drafts when the composer is empty or navigate pickers. |
@@ -72,3 +72,30 @@ When a build or test suite takes too long, press `Ctrl+B` to send it to the back
 - Select a shell entry to inspect live buffered stdout/stderr; press `x` to terminate it.
 - Select a subagent to view its full conversation rendered with the same transcript inspector (`Ctrl+O` expands tool details, `←` / `→` switches sibling agents, `i` opens an instruction prompt).
 - Completed task history remains inspectable across restarts; running processes stop cleanly when Cosmew exits and never restart automatically.
+
+## Context window & Auto-compaction (80%)
+
+Cosmew automatically compacts conversation history once prompt usage reaches **80%** of the model's usable context window. Core, SDK, and TUI share a single source of truth (`autoCompactThresholdTokens`, displayed directly in `/context`), ensuring tool-pruning thresholds always stay aligned behind auto-compaction.
+
+Override the trigger point per environment when needed:
+
+```sh
+# Custom percentage threshold (safely clamped to 10%–85%)
+COSMEW_AUTO_COMPACT_PCT=70 cosmew
+
+# Hard token ceiling (never exceeds the effective percentage cap)
+COSMEW_AUTO_COMPACT_TOKEN_LIMIT=96000 cosmew
+```
+
+Compaction reliability guarantees:
+
+- When `[model_routing].compact` or `small_model` has a smaller context window than the active model and cannot fit the history without dropping earlier turns, Cosmew automatically falls back to the primary session model instead of silently omitting history.
+- Transient network/429 failures during model compaction retry briefly before falling back cleanly to extractive compaction, preserving diffs, policy invariants, and durable SQLite v17 WAL checkpoints.
+
+## Code Intelligence, `lsp repoMap` & UTF-16 editing
+
+Cosmew's built-in `lsp` tool combines live Language Server Protocol queries with a fast, zero-setup static code indexer:
+
+- **`lsp repoMap`:** Builds a bounded repository symbol map that honors `.gitignore` rules, uses breadth-first prioritization for primary source roots (`src/`, `packages/`, `apps/`, `lib/`, `cmd/`, `internal/`, `pkg/`, `crates/`, `core/`, `server/`, `client/`) ahead of docs/fixtures/assets, and authorizes every scanned file individually through `ToolDispatcher`.
+- **Static Outline (16+ languages):** Works immediately even without an external language server installed across **TypeScript/JavaScript** (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), **Python** (`.py`, `.pyi`), **Rust** (`.rs`), **Go** (`.go`), **Java** (`.java`), **Kotlin** (`.kt`, `.kts`), **C/C++** (`.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hh`, `.hpp`, `.hxx`), **C#** (`.cs`), **Swift** (`.swift`), **Ruby** (`.rb`, `.rake`, `.gemspec`), **PHP** (`.php`), **Dart** (`.dart`), **Elixir** (`.ex`, `.exs`), **Scala** (`.scala`), **Zig** (`.zig`), **Lua** (`.lua`), **Shell** (`.sh`, `.bash`, `.zsh`), **SQL** (`.sql`), and **Vue/Svelte SFC** (`.vue`, `.svelte`).
+- **UTF-16LE / UTF-16BE BOM preservation:** `read`, `edit`, `multiedit`, and `apply_patch` strictly detect and decode UTF-16LE/BE files with BOMs and preserve their original encoding and byte-order mark on write.

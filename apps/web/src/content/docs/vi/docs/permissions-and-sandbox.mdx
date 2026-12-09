@@ -20,7 +20,16 @@ Khi bảng hỏi duyệt xuất hiện, quyền cấp luôn gắn chặt với n
 
 - **Lần này (Once)** — Chỉ cấp cho duy nhất một thao tác hiện tại.
 - **Cả phiên (Session)** — Có hiệu lực trong phiên đang chạy cho tới khi siết chế độ hoặc thoát Cosmew.
-- **Luôn luôn (Always)** — Ghi rule khớp vào `<project>/.cosmew/settings.local.json` (tuyệt đối không xuất hiện đối với lệnh vượt sandbox `NO SANDBOX`).
+- **Luôn luôn (Always)** — Ghi rule khớp vào `<project>/.cosmew/settings.local.json` (tuyệt đối không xuất hiện đối với lệnh vượt sandbox `NO SANDBOX` hay thao tác `secret-file-write`).
+
+## Ghi vào tệp có tên bí mật (`secret-file-write`)
+
+Thao tác ghi hoặc vá các tệp khớp `SECRET_FILE_RULES` (như `.env`, `.npmrc`, `*.pem`) trong thư mục ghi hợp lệ sẽ chuyển sang **hỏi xác nhận** với lý do **`secret-file-write`** thay vì từ chối cứng:
+
+- Cả hai chế độ `default` và `acceptEdits` đều luôn hỏi (`acceptEdits` và allow rule `Edit(...)` không bao giờ tự duyệt `secret-file-write`).
+- Chế độ `plan` từ chối mọi thao tác ghi, và hộp thoại không bao giờ đề nghị nút `Always` cho lý do này.
+- Grant phiên gắn chặt với đúng đường dẫn và mã băm nội dung (`scopeKey`), đồng thời nội dung cũ của tệp bí mật không bao giờ bị lưu dạng plaintext vào checkpoint SQLite.
+- Lệnh `deny` cứng vẫn giữ nguyên cho `.git`, `.cosmew` (kể cả `.cosmew/.env`), thư mục state của Cosmew, tệp tạm `*-patch-*`, luật `deny` tường minh và tệp bí mật nằm ngoài các root được phép ghi.
 
 ## Thứ tự ưu tiên & Bảo vệ trước Repo không tin cậy
 
@@ -42,6 +51,16 @@ Sandbox lệnh shell được **tắt theo mặc định**. Bạn có thể bậ
 
 Khi được bật:
 
-- **Cô lập hệ thống file:** Quyền ghi chỉ giới hạn trong workspace, các `additionalDirectories` đã duyệt và `TMPDIR` riêng của phiên. Thư mục `.git`, `.cosmew` và thư mục state của Cosmew luôn bị khoá ghi. Các vùng nhạy cảm dưới `$HOME` (`~/.ssh`, `~/.aws`, `~/.gnupg`, keychain, hồ sơ trình duyệt) bị chặn đọc.
+- **Cô lập hệ thống file & Unix socket daemon:** Quyền ghi chỉ giới hạn trong workspace, các `additionalDirectories` đã duyệt và `TMPDIR` riêng của phiên. Thư mục `.git`, `.cosmew` và thư mục state của Cosmew luôn bị khoá ghi. Các vùng nhạy cảm dưới `$HOME` (`~/.ssh`, `~/.aws`, `~/.gnupg`, keychain, hồ sơ trình duyệt) bị chặn đọc.
+  - **Linux (`bwrap`):** Cô lập hoàn toàn host `/tmp` sau `--tmpfs /tmp` và kết thúc bằng `--remount-ro /tmp` để ẩn các socket daemon host (`/tmp/cosmew-run-<uid>`), chỉ gắn lại các submount cần thiết (`workspace`, `scratch/home`, `scratch/tmp`, `scratch/cargo`, `/tmp/cosmew-proxy.sock`). Đồng thời che `$XDG_RUNTIME_DIR`, thư mục state ngoài root (`--tmpfs ... --remount-ro`), tệp khớp `SECRET_FILE_RULES` và danh sách từ chối `Read(...)`.
+  - **macOS (Seatbelt):** Chặn tường minh cả `file-read*`/`file-write*` lẫn `network-outbound (remote unix-socket ...)` đối với `/tmp/cosmew-run-*` (gồm cả biến thể không phân biệt hoa/thường trên APFS), thư mục state và `$XDG_RUNTIME_DIR`, đồng thời escape chuỗi/regex SBPL an toàn (`encodeSbplString`) ngăn tiêm mã cú pháp SBPL.
 - **Cô lập mạng:** Tiến trình không có socket mạng trực tiếp. Mọi kết nối HTTP/HTTPS đi ra ngoài phải qua proxy HTTP/CONNECT loopback do Cosmew kiểm soát, chỉ cho phép các domain trong `sandbox.network.allowedDomains` và chặn phân giải tới dải địa chỉ mạng nội bộ/private.
 - **Đảm bảo Fail-Closed:** Nếu sandbox gặp lỗi (`SANDBOX_FAILED` / `SANDBOX_UNAVAILABLE`), Cosmew **từ chối chạy lệnh** — tuyệt đối không tự hạ cấp sang chạy không sandbox trừ khi model yêu cầu `dangerouslyDisableSandbox: true` (khi `allowUnsandboxedCommands` cho phép) và bạn bấm xác nhận rõ nhãn **NO SANDBOX**.
+
+## Gia cố bảo mật & Bất biến tin cậy
+
+- **Policy-before-oracle (`edit`, `write`, `apply_patch`):** Kiểm tra chế độ (`plan`), luật `deny`, cổng `secret-file-write` và xác nhận người dùng hoàn tất *trước khi* đọc nội dung tệp đích để đối khớp `old_string`/hunk hay tính mã băm, ngăn rò rỉ nội dung hoặc hash oracle. Ràng buộc thư mục ghi được tái kiểm tra tường minh ở cả bước cấp quyền lẫn `revalidate`.
+- **Danh sách `known-safe` an toàn & Git tin cậy:** Các lệnh đọc đệ quy có khả năng chạm tệp nhạy cảm (`grep -r`, `rg` không giới hạn tệp hoặc dùng `--hidden`/`--no-ignore`, `git diff --no-index` với thư mục) cùng revspec/pathspec Git phức tạp (`:0:.env`, `refs/heads/main:.env`) luôn yêu cầu hỏi quyền. Mọi truy vấn Git đọc nội bộ và tạo worktree đều chạy với `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit` (cộng thêm `-c submodule.recurse=false -c protocol.allow=never` cho worktree).
+- **Bộ phân tích tar 2 pha & SRI fail-closed cho plugin:** Cài đặt plugin npm từ xa tự phân tích header `tar` (`ustar`/`pax`), từ chối tuyệt đối `symlink`, `hardlink`, device, FIFO, đường dẫn tuyệt đối và traversal (`..`), bắt buộc đối chiếu `dist.integrity` SRI khớp từng byte (fail-closed) và hoán đổi thư mục nguyên tử 2 bước. Hộp thoại nhạy cảm như `PluginTrustConfirmDialog` mặc định đặt tiêu điểm an toàn ở nút **Cancel** (`Keep Paused`).
+- **Chặn IP private trên HTTPS & MCP ghim URL:** Kết nối MCP và URL elicitation chặn các dải IP private, loopback, link-local và CGNAT trên cả `http:` lẫn `https:`, đồng thời quyền duyệt elicitation được ghim chặt vào đúng URL/origin đã duyệt.
+- **Chặn chạy thử live hook chưa tin cậy (fail-closed):** Chạy thử trực tiếp (`cosmew hooks test --live` hoặc Live Test trong Hooks Studio) bị chặn đối với mọi hook từ repository hoặc plugin chưa có mã băm **SHA-256** được duyệt (chỉ cho phép kiểm tra cấu trúc / dry-run).

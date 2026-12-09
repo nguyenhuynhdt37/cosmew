@@ -1,7 +1,24 @@
 import {z} from 'zod';
-import {modelIdSchema, type Message, type Selection, type Usage} from './models';
-import type {TurnBudget} from './telemetry';
+import type {Message} from './models';
+import {
+  modelIdSchema,
+  subagentTranscriptStepSchema,
+  subagentTypeSchema,
+  type Selection,
+  type SubagentTranscriptStep,
+  type SubagentType,
+} from './primitives';
+import type {SubagentEvent} from './subagent-events';
+import type {TurnBudget, Usage} from './telemetry';
 import type {ToolDescriptor} from './tools';
+
+export {
+  subagentTranscriptStepSchema,
+  subagentTypeSchema,
+  type SubagentEvent,
+  type SubagentTranscriptStep,
+  type SubagentType,
+};
 
 /** In-memory snapshot of a parent's sampled request, used only to construct a same-selection fork. */
 export interface ForkedPromptPrefix {
@@ -25,9 +42,6 @@ export const DEFAULT_AGENT_MAX_DEPTH = 1;
 
 export const BUILTIN_SUBAGENT_TYPES = ['explore', 'worker', 'general', 'plan'] as const;
 export type BuiltinSubagentType = (typeof BUILTIN_SUBAGENT_TYPES)[number];
-/** Built-in role id or the name of a custom agent definition (S5b, `.cosmew/agents/*.md`). */
-export const subagentTypeSchema = z.string().min(1).max(64);
-export type SubagentType = string;
 
 export const subagentStatusSchema = z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted', 'closed']);
 /** `completed` doubles as "idle after a turn": a finished child accepts `agent_message` follow-ups until closed. */
@@ -69,65 +83,6 @@ export type AgentWaitInput = z.infer<typeof agentWaitInputSchema>;
 export const agentCloseInputSchema = z.strictObject({id: z.string().min(1).max(200)});
 export type AgentCloseInput = z.infer<typeof agentCloseInputSchema>;
 export const AGENT_TOOL_NAMES = ['agent', 'agent_message', 'agent_wait', 'agent_close'] as const;
-
-export const subagentTranscriptStepSchema = z.strictObject({
-  kind: z.enum(['text', 'tool']),
-  text: z.string().max(16384).optional(),
-  callId: z.string().max(200).optional(),
-  toolName: z.string().max(100).optional(),
-  target: z.string().max(1024).optional(),
-  status: z.enum(['running', 'ok', 'denied', 'error']).optional(),
-  output: z.string().max(4096).optional(),
-});
-export type SubagentTranscriptStep = z.infer<typeof subagentTranscriptStepSchema>;
-
-/**
- * Public lifecycle and progress events for a subagent run (contract 1.32).
- * Emitted in order: `subagent.started` -> zero or more `subagent.progress` -> `subagent.finished`.
- */
-export type SubagentEvent =
-  | {
-      type: 'subagent.started';
-      callId: string;
-      agentId: string;
-      agentType: SubagentType;
-      description: string;
-      modelId: string;
-      reasoningEffort?: string;
-      forkContext?: boolean;
-      background?: boolean;
-    }
-  | {
-      type: 'subagent.progress';
-      callId: string;
-      agentId: string;
-      agentType: SubagentType;
-      description: string;
-      /** Currently running tool of the subagent (e.g. `read src/index.ts`), when active. */
-      currentTool?: string;
-      /** Total tool calls dispatched by the subagent so far. */
-      toolCount: number;
-      /** Cumulative token usage of this subagent so far. */
-      usage: Usage | null;
-      /** Redacted, bounded transcript steps for UI disclosure. */
-      steps?: SubagentTranscriptStep[];
-      background?: boolean;
-    }
-  | {
-      type: 'subagent.finished';
-      callId: string;
-      agentId: string;
-      agentType: SubagentType;
-      description: string;
-      status: 'completed' | 'failed' | 'cancelled';
-      toolCount: number;
-      usage: Usage | null;
-      durationMs: number;
-      summary?: string;
-      errorCode?: string;
-      steps?: SubagentTranscriptStep[];
-      background?: boolean;
-    };
 
 export const subagentSessionRecordSchema = z.strictObject({
   id: z.string().uuid(),

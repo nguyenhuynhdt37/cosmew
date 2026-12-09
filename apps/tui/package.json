@@ -1,18 +1,18 @@
 {
   "name": "@cosmew/tui",
   "version": "0.5.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./theme": "./src/theme/theme.ts"
+    ".": "./src/index.ts"
   },
   "dependencies": {
     "@cosmew/contracts": "workspace:*",
     "@cosmew/sdk": "workspace:*",
     "@opentui/core": "0.9.9",
     "@opentui/solid": "0.9.9",
-    "highlight.js": "10.7.3",
+    "highlight.js": "^11.11.1",
     "marked": "18.1.2",
     "solid-js": "1.9.12"
   }

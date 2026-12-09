@@ -1,154 +1,64 @@
-import {TUI_THEME_PRESETS, type PermissionModeId, type TuiSceneId, type TuiThemePresetId} from './cosmew-theme';
-import type {Locale} from './site-config';
+import {TUI_THEME_PRESETS, type PermissionModeId} from './cosmew-theme';
+import {
+  PUBLIC_AUTO_COMPACT_PCT,
+  PUBLIC_CONTRACT_VERSION,
+  PUBLIC_HOOK_EVENTS_COUNT,
+  PUBLIC_SQLITE_SCHEMA_VERSION,
+  type Locale,
+} from './site-config';
 import {
   DEFAULT_POLICY_DIFF,
   REGISTRY_CANDIDATES,
-  TUI_EFFORTS,
-  TUI_MODELS,
   TUI_SKILLS,
   TUI_SLASH_COMMANDS,
   TUI_WORKSPACE_FILES,
   createInitialScenarioData,
   selectTargetScenario,
+} from './tui-scenarios';
+import {
+  TERMINAL_TASK_STATUSES,
+  TUI_EFFORTS,
+  TUI_MODELS,
+  type ApprovalDecision,
+  type CommandExecutionContext,
+  type CommandExecutionResult,
+  type CompletionItem,
+  type McpDoctorReport,
+  type McpServerItem,
+  type OutputTone,
+  type PendingApproval,
+  type PromptTurnPlan,
+  type SessionGrant,
+  type SubagentFollowUpResult,
+  type TaskItem,
+  type TranscriptEntry,
   type TuiEffortLevel,
   type TuiModelId,
-} from './tui-scenarios';
+  type TuiRuntimeState,
+} from './tui-types';
 
-export {REGISTRY_CANDIDATES, TUI_EFFORTS, TUI_MODELS, type TuiEffortLevel, type TuiModelId};
-
-export interface CompletionItem {
-  readonly value: string;
-  readonly label: string;
-  readonly hint: string;
-  readonly kind: 'command' | 'arg' | 'file' | 'skill';
-}
-
-export type SessionGrant = 'patch+bash' | 'bash';
-export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
-export type OutputTone = 'neutral' | 'success' | 'warn' | 'error';
-
-export type TranscriptEntry =
-  | {readonly id: string; readonly kind: 'user'; readonly text: string}
-  | {readonly id: string; readonly kind: 'thinking'; readonly summary: string; readonly detail: string}
-  | {
-      readonly id: string;
-      readonly kind: 'tool';
-      readonly badge: string;
-      readonly summary: string;
-      readonly latency: string;
-      readonly dispatcherTrace: string;
-    }
-  | {
-      readonly id: string;
-      readonly kind: 'diff';
-      readonly file: string;
-      readonly removed: readonly string[];
-      readonly added: readonly string[];
-    }
-  | {readonly id: string; readonly kind: 'output'; readonly tone: OutputTone; readonly lines: readonly string[]};
-
-export interface PendingApproval {
-  readonly id: string;
-  readonly capability: SessionGrant;
-  readonly baseCapability?: SessionGrant;
-  readonly file?: string;
-  readonly command: string;
-  readonly alwaysRule?: string;
-  readonly allowAlways?: boolean;
-  readonly summary: Record<Locale, string>;
-  readonly passOutput: Record<Locale, string>;
-}
-
-export interface McpServerItem {
-  readonly id: string;
-  readonly name: string;
-  readonly transport: string;
-  readonly toolsCount: number;
-  readonly lazySearch?: boolean;
-  readonly enabled: boolean;
-  readonly authKind: 'public' | 'oauth' | 'env';
-  readonly sampleTools: readonly string[];
-  readonly installedFromRegistry?: boolean;
-}
-
-export interface TaskItem {
-  readonly id: string;
-  readonly kind: 'shell' | 'subagent';
-  readonly label: string;
-  readonly target: string;
-  readonly status: 'running' | 'inspecting' | 'completed' | 'stopped' | 'cancelled';
-  readonly elapsedSec: number;
-  readonly logs: readonly string[];
-  readonly rawPayload: string;
-}
-
-export const TERMINAL_TASK_STATUSES: ReadonlySet<TaskItem['status']> = new Set(['completed', 'stopped', 'cancelled']);
-
-export interface SubagentFollowUpResult {
-  readonly accepted: boolean;
-  readonly tasks: readonly TaskItem[];
-  readonly notice: string;
-}
-
-export interface McpDoctorReport {
-  readonly server: string;
-  readonly ok: boolean;
-  readonly line: string;
-}
-
-export interface TuiRuntimeState {
-  readonly modelId: TuiModelId;
-  readonly effort: TuiEffortLevel;
-  readonly sandboxEnabled: boolean;
-  readonly detailsOpen: boolean;
-  readonly promptKb: number;
-  readonly turnCount: number;
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly sessionGrants: readonly SessionGrant[];
-  readonly allowRules: readonly string[];
-  readonly entries: readonly TranscriptEntry[];
-  readonly pendingApproval: PendingApproval | null;
-  readonly mcpServers: readonly McpServerItem[];
-  readonly mcpDoctorReport: McpDoctorReport;
-  readonly tasks: readonly TaskItem[];
-}
-
-export interface CommandExecutionContext {
-  readonly state: TuiRuntimeState;
-  readonly modeId: PermissionModeId;
-  readonly themeId: TuiThemePresetId;
-  readonly scene: TuiSceneId;
-}
-
-export interface CommandExecutionResult {
-  readonly nextEntries: readonly TranscriptEntry[];
-  readonly clearEntries?: boolean;
-  readonly nextModeId?: PermissionModeId;
-  readonly nextThemeId?: TuiThemePresetId;
-  readonly nextScene?: TuiSceneId;
-  readonly nextModelId?: TuiModelId;
-  readonly nextEffort?: TuiEffortLevel;
-  readonly nextSandboxEnabled?: boolean;
-  readonly nextDetailsOpen?: boolean;
-  readonly nextPromptKb?: number;
-  readonly clearSessionGrants?: boolean;
-  readonly pendingApproval?: PendingApproval | null;
-  readonly addTasks?: readonly TaskItem[];
-  readonly mcpDoctorReport?: McpDoctorReport;
-  readonly toastMessage?: string;
-}
-
-export interface PromptTurnPlan {
-  readonly userEntry: TranscriptEntry;
-  readonly thinkingEntry: TranscriptEntry;
-  readonly toolEntry: TranscriptEntry;
-  readonly diffEntry?: TranscriptEntry;
-  readonly outcomeEntry?: TranscriptEntry;
-  readonly nextPendingApproval?: PendingApproval | null;
-  readonly nextPromptKb: number;
-  readonly tokenDelta: {readonly input: number; readonly output: number};
-}
+export {
+  REGISTRY_CANDIDATES,
+  TERMINAL_TASK_STATUSES,
+  TUI_EFFORTS,
+  TUI_MODELS,
+  type ApprovalDecision,
+  type CommandExecutionContext,
+  type CommandExecutionResult,
+  type CompletionItem,
+  type McpDoctorReport,
+  type McpServerItem,
+  type OutputTone,
+  type PendingApproval,
+  type PromptTurnPlan,
+  type SessionGrant,
+  type SubagentFollowUpResult,
+  type TaskItem,
+  type TranscriptEntry,
+  type TuiEffortLevel,
+  type TuiModelId,
+  type TuiRuntimeState,
+};
 
 const txt = (locale: Locale, en: string, vi: string): string => (locale === 'vi' ? vi : en);
 
@@ -374,6 +284,10 @@ export function getTuiCompletions(input: string, locale: Locale): CompletionItem
         );
       case '/sandbox':
         return mapArgItems(['on', 'off'], argNeedle, () => txt(locale, 'OS sandbox toggle', 'trạng thái Sandbox OS'));
+      case '/extensions':
+        return mapArgItems(['mcp', 'plugins', 'hooks', 'skills', 'agents'], argNeedle, () =>
+          txt(locale, 'Extensions Hub tab', 'tab trong Extensions Hub'),
+        );
       default:
         return [];
     }
@@ -574,8 +488,8 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
     reply(userEntry, 'neutral', [
       txt(
         locale,
-        'Commands: /sandbox · /permissions · /model · /effort · /theme · /plan · /review · /mcp · /tasks · /agents · /compact · /usage · /doctor · /clear',
-        'Lệnh nhanh: /sandbox · /permissions · /model · /effort · /theme · /plan · /review · /mcp · /tasks · /agents · /compact · /usage · /doctor · /clear',
+        'Commands: /sandbox · /permissions · /model · /effort · /theme · /plan · /review · /mcp · /extensions · /hooks · /tasks · /agents · /compact · /usage · /doctor · /clear',
+        'Lệnh nhanh: /sandbox · /permissions · /model · /effort · /theme · /plan · /review · /mcp · /extensions · /hooks · /tasks · /agents · /compact · /usage · /doctor · /clear',
       ),
       txt(
         locale,
@@ -780,6 +694,33 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
     );
   },
 
+  '/extensions': ({userEntry, locale, argLower}) => {
+    const validTabs = ['mcp', 'plugins', 'hooks', 'skills', 'agents'] as const;
+    const tab = (validTabs as readonly string[]).includes(argLower) ? argLower : 'mcp';
+    const nextScene = tab === 'agents' ? 'tasks' : tab === 'mcp' ? 'mcp' : undefined;
+    return reply(
+      userEntry,
+      'neutral',
+      [
+        txt(
+          locale,
+          `Opened /extensions (${tab}) · unified hub for MCP, user plugins, ${PUBLIC_HOOK_EVENTS_COUNT} lifecycle hook events, skills, and subagents.`,
+          `Mở /extensions (${tab}) · trung tâm hợp nhất quản lý MCP, plugin người dùng, ${PUBLIC_HOOK_EVENTS_COUNT} sự kiện hook, skills và subagents.`,
+        ),
+      ],
+      nextScene ? {nextScene} : {},
+    );
+  },
+
+  '/hooks': ({userEntry, locale}) =>
+    reply(userEntry, 'neutral', [
+      txt(
+        locale,
+        `Hooks Studio · ${PUBLIC_HOOK_EVENTS_COUNT} lifecycle events (incl. ConfigChange[plugin_settings], Notification[auth_success]) · fail-closed live tests on untrusted repo/plugin hooks.`,
+        `Hooks Studio · ${PUBLIC_HOOK_EVENTS_COUNT} sự kiện vòng đời (gồm ConfigChange[plugin_settings], Notification[auth_success]) · chặn chạy thử live trên hook repo/plugin chưa duyệt SHA-256.`,
+      ),
+    ]),
+
   '/compact': ({userEntry, ctx, locale}) => {
     const compacted = Math.max(4.2, Number((ctx.state.promptKb * 0.45).toFixed(1)));
     return reply(
@@ -788,8 +729,8 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
       [
         txt(
           locale,
-          `✓ Context compacted: ${ctx.state.promptKb.toFixed(1)} KB -> ${compacted.toFixed(1)} KB (diffs and policy invariants preserved).`,
-          `✓ Đã nén ngữ cảnh: ${ctx.state.promptKb.toFixed(1)} KB -> ${compacted.toFixed(1)} KB (giữ nguyên diff & quy tắc bất biến).`,
+          `✓ Context compacted: ${ctx.state.promptKb.toFixed(1)} KB -> ${compacted.toFixed(1)} KB (auto-compact default ${PUBLIC_AUTO_COMPACT_PCT}% usable window; diffs & invariants preserved).`,
+          `✓ Đã nén ngữ cảnh: ${ctx.state.promptKb.toFixed(1)} KB -> ${compacted.toFixed(1)} KB (mặc định tự nén ở ${PUBLIC_AUTO_COMPACT_PCT}% cửa sổ khả dụng; giữ nguyên diff & bất biến).`,
         ),
       ],
       {nextPromptKb: compacted, toastMessage: `/compact -> ${compacted.toFixed(1)} KB`},
@@ -798,7 +739,7 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
 
   '/context': ({userEntry, ctx}) =>
     reply(userEntry, 'neutral', [
-      `prompt_budget=${ctx.state.promptKb.toFixed(1)} KB · system+rules=5.1 KB · @files=4.8 KB · lazy_mcp(tool_search)=0.9 KB · transcript=${Math.max(1.2, ctx.state.promptKb - 10.8).toFixed(1)} KB`,
+      `prompt_budget=${ctx.state.promptKb.toFixed(1)} KB · auto_compact=${PUBLIC_AUTO_COMPACT_PCT}% · system+rules=5.1 KB · @files=4.8 KB · lazy_mcp(tool_search)=0.9 KB · transcript=${Math.max(1.2, ctx.state.promptKb - 10.8).toFixed(1)} KB`,
     ]),
 
   '/usage': ({userEntry, ctx, locale}) => {
@@ -810,7 +751,7 @@ const SLASH_HANDLERS: Record<string, (args: SlashInput) => CommandExecutionResul
 
   '/doctor': ({userEntry, ctx}) =>
     reply(userEntry, 'success', [
-      '✓ Runtime: Bun 1.4.4 · Contract v1.110',
+      `✓ Runtime: Bun 1.4.4 · Contract v${PUBLIC_CONTRACT_VERSION} · SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`,
       '✓ Keyring: OS Keyring locked secrets verified (0 plaintext keys)',
       `✓ Security: ToolDispatcher ZERO BYPASS · mode=${ctx.modeId} · sandbox=${ctx.state.sandboxEnabled ? 'ON' : 'OFF'}`,
     ]),

@@ -20,7 +20,7 @@ import {useTheme} from '../../contexts/theme';
 import {Box, safeText, Text, useUiTheme} from '../../ui';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
 import type {WelcomeUpdateHint} from '../../../core/features/welcome/types';
-import {Welcome} from './index';
+import {Welcome} from './welcome';
 import {activateHeroAction, welcomePath} from './logic';
 
 export interface WelcomeHeroProps {

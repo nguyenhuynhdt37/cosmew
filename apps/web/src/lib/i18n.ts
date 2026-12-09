@@ -1,4 +1,13 @@
-import type {Locale} from './site-config';
+import {
+  PUBLIC_AUTO_COMPACT_PCT,
+  PUBLIC_BUILTIN_TOOLS_COUNT,
+  PUBLIC_CONTRACT_MINOR,
+  PUBLIC_CONTRACT_VERSION,
+  PUBLIC_HOOK_EVENTS_COUNT,
+  PUBLIC_RELEASE_VERSION,
+  PUBLIC_SQLITE_SCHEMA_VERSION,
+  type Locale,
+} from './site-config';
 
 export interface FeatureCell {
   readonly code: string;
@@ -187,7 +196,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       logs: [
         '[00.04s] runtime  :: bun 1.4.4 + typescript contracts [OK]',
         '[00.14s] security :: ToolDispatcher + OS Keyring [ARMED]',
-        '[00.26s] protocol :: contract v1.110 · mcp + subagents [READY]',
+        `[00.26s] protocol :: contract v${PUBLIC_CONTRACT_VERSION} · sqlite v${PUBLIC_SQLITE_SCHEMA_VERSION} · ${PUBLIC_HOOK_EVENTS_COUNT} hooks [READY]`,
       ],
     },
     nav: {
@@ -201,12 +210,12 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       langSwitchLabel: 'Switch to Vietnamese',
     },
     hero: {
-      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.110',
+      statusTag: `v${PUBLIC_RELEASE_VERSION} · CONTRACT v${PUBLIC_CONTRACT_VERSION}`,
       title: 'Your coding companion, right in the terminal.',
       titlePrefix: 'Your coding companion,',
       titleHighlight: 'right in the terminal.',
       subtitle:
-        'Cosmew is an independent TypeScript + Bun coding agent harness. It connects directly to your chosen model APIs and runs its own agent loop, tools, permissions, OS sandbox, MCP servers, and subagents in one crisp fullscreen TUI.',
+        'Cosmew is an independent TypeScript + Bun coding agent harness. It connects directly to your chosen model APIs and runs its own agent loop, tools, permissions, OS sandbox, MCP servers, hooks, and subagents across fullscreen or inline TUI, Local Web Companion, and ACP.',
       primaryCta: 'Read Documentation',
       secondaryCta: 'Explore on GitHub',
       installHeading: 'INSTALL COSMEW',
@@ -214,15 +223,25 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       copiedLabel: 'Copied',
       copiedToast: 'Install command copied to clipboard.',
       numericStats: [
-        {label: 'CONTRACT', prefix: 'v1.', value: 110, caption: 'Typed events & schemas'},
+        {
+          label: 'CONTRACT',
+          prefix: 'v1.',
+          value: PUBLIC_CONTRACT_MINOR,
+          caption: `Typed events & SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`,
+        },
         {label: 'NATIVE TARGETS', value: 5, suffix: ' OS', caption: 'macOS, Linux & Windows'},
-        {label: 'BUILTIN TOOLS', value: 25, suffix: '+', caption: 'Guarded by ToolDispatcher'},
+        {
+          label: 'BUILTIN TOOLS',
+          value: PUBLIC_BUILTIN_TOOLS_COUNT,
+          suffix: '+',
+          caption: 'Guarded by ToolDispatcher',
+        },
         {label: 'KEYRING VAULT', value: 100, suffix: '%', caption: 'Zero plaintext secrets'},
       ],
     },
     simulator: {
       windowTitle: 'cosmew — ~/workspace/api-service',
-      telemetryBar: 'SQLite WAL · Keyring OK · 14.5 KB Prompt',
+      telemetryBar: `SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL · Keyring OK · 14.5 KB Prompt`,
       replayStream: 'Replay',
       shiftTabHint: 'Press Shift+Tab or click badge to cycle mode',
       starsOn: 'Stars: ON',
@@ -251,56 +270,55 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
         {
           code: '01',
           icon: 'key',
-          tag: 'NHÀ CUNG CẤP & KEYRING',
+          tag: 'PROVIDERS & KEYRING',
           title: 'Direct model APIs. Zero external runtime lock-in.',
           description:
-            'Connect OpenAI, Anthropic, Gemini, Bedrock, Vertex, Azure, DeepSeek, OpenRouter, or custom gateways via ~/.cosmew/config.toml.',
-          detail: 'Keys live in the OS keyring or --env references — never plaintext files.',
+            'Connect OpenAI, Anthropic, Gemini 4 (xhigh/max), AWS Bedrock inference profiles, Vertex, Azure (2025-04-01-preview), xAI responses, DeepSeek, or custom gateways via ~/.cosmew/config.toml.',
+          detail: 'Native PDF attachments & OS keyring / --env secrets — never plaintext files.',
         },
         {
           code: '02',
           icon: 'shield',
           tag: 'PERMISSIONS & SANDBOX',
-          title: 'Claude-style modes with deterministic enforcement.',
+          title: 'Claude-style modes with hardened fail-closed boundaries.',
           description:
-            'Cycle default, acceptEdits, and plan with Shift+Tab. Repository settings that widen access stay ignored until SHA-256 trusted.',
-          detail: 'Optional macOS Seatbelt & Linux Bubblewrap with loopback proxy filtering.',
+            'Cycle default, acceptEdits, and plan with Shift+Tab. Policy-before-oracle checks, secret-file-write prompts, and SHA-256 repo trust keep untrusted repos contained.',
+          detail: 'Optional macOS Seatbelt & Linux Bubblewrap with Unix socket & loopback proxy isolation.',
         },
         {
           code: '03',
           icon: 'cpu',
-          tag: 'SUBAGENTS & /TASKS',
-          title: 'Delegate parallel work and inspect every child turn.',
+          tag: 'SUBAGENTS & CODE-INTEL',
+          title: 'Parallel subagents, lsp repoMap, and 16+ static outlines.',
           description:
-            'Spawn subagents, move long builds to the background with Ctrl+B, switch sibling agents live, and send follow-up instructions with i.',
+            'Delegate read-only or worker subagents with inherited budgets, inspect background /tasks via Ctrl+B, and navigate repos with .gitignore-aware lsp repoMap and UTF-16 BOM-safe edits.',
           detail: 'Finished task logs stay inspectable after restart without auto-replaying.',
         },
         {
           code: '04',
           icon: 'blocks',
-          tag: 'QUẢN LÝ MCP',
-          title: 'User-scoped MCP with OAuth and lazy tool_search.',
+          tag: 'MCP, HOOKS & /EXTENSIONS',
+          title: 'Unified /extensions hub, 20 hook events, and managed MCP.',
           description:
-            'Manage stdio and HTTP servers from ~/.cosmew/mcp.json, browse the official MCP Registry, and resolve auth via cosmew mcp doctor.',
+            'Manage stdio/HTTP MCP servers, user plugins (2-pass tar & fail-closed SRI), and cosmew hooks across 20 lifecycle events with fail-closed live-test guards.',
           detail: 'Large tool catalogs defer loading through tool_search and mcp_resource.',
         },
         {
           code: '05',
           icon: 'database',
           tag: 'DURABLE SESSIONS',
-          title: 'Resume, fork, compact, and track real context cost.',
-          description:
-            'SQLite storage preserves interrupted turns safely without blindly re-executing side effects. Measure usage per provider and session.',
-          detail: 'Run /usage, /context, and /doctor for live anti-over-optimization audits.',
+          title: `SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL, ${PUBLIC_AUTO_COMPACT_PCT}% auto-compaction, and cost audits.`,
+          description: `SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} storage preserves interrupted turns safely without re-running side effects, with ${PUBLIC_AUTO_COMPACT_PCT}% default auto-compaction tunable via COSMEW_AUTO_COMPACT_PCT.`,
+          detail: 'Run /usage, /context, and /doctor for live context-budget and quota diagnostics.',
         },
         {
           code: '06',
           icon: 'terminal',
-          tag: 'HEADLESS & SELF-UPDATE',
-          title: 'Scriptable CI automation and verified upgrades.',
+          tag: 'WEB, ACP & HEADLESS',
+          title: 'Loopback Web Companion, ACP control plane, and CI exec.',
           description:
-            'Drive single tasks with cosmew exec --json for streamed JSONL output or serve ACP over stdio. Upgrade binaries with cosmew update.',
-          detail: 'Standalone updates verify SHA256SUMS.txt before atomic replacement.',
+            'Drive CI with cosmew exec --json, open interactive cosmew web (CSP nonces, HttpOnly cookie, SSE Last-Event-ID, plans & questions), or connect editors via cosmew acp.',
+          detail: 'Fullscreen & --inline TUI modes plus SHA256SUMS.txt verified cosmew update.',
         },
       ],
     },
@@ -343,10 +361,19 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
           keys: '/plan · /chat · /review',
           action: 'Explore read-only, implement patches, or review working tree diffs.',
         },
-        {keys: '/tasks · /agents · /mcp', action: 'Inspect background shells, subagent transcripts, and MCP servers.'},
-        {keys: '/resume · /fork · /compact', action: 'Restore sessions, branch conversations, or compact context.'},
-        {keys: '/permissions · /sandbox', action: 'Audit allow/ask/deny rules and toggle OS containment.'},
-        {keys: '/usage · /context · /update', action: 'Inspect token attribution, budget alerts, and upgrade CLI.'},
+        {
+          keys: '/extensions · /hooks · /mcp',
+          action: 'Open the unified hub for MCP, plugins, 20 hook events, skills, and agents.',
+        },
+        {
+          keys: '/view · /config displayMode',
+          action: 'Toggle fullscreen or native-scrollback inline mode (--inline / --fullscreen).',
+        },
+        {
+          keys: '/resume · /fork · /compact',
+          action: `Restore SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} sessions, branch threads, or compact (${PUBLIC_AUTO_COMPACT_PCT}% auto default).`,
+        },
+        {keys: '/permissions · /sandbox · /usage', action: 'Audit rules, OS containment, context cost, and updates.'},
       ],
       shortcuts: [
         {keys: 'Shift+Tab', action: 'Cycle default -> acceptEdits -> plan'},
@@ -439,7 +466,7 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       logs: [
         '[00.04s] runtime  :: bun 1.4.4 + typescript contracts [OK]',
         '[00.14s] security :: ToolDispatcher + OS Keyring [SẴN SÀNG]',
-        '[00.26s] protocol :: contract v1.110 · mcp + subagents [CHẠY]',
+        `[00.26s] protocol :: contract v${PUBLIC_CONTRACT_VERSION} · sqlite v${PUBLIC_SQLITE_SCHEMA_VERSION} · ${PUBLIC_HOOK_EVENTS_COUNT} hooks [CHẠY]`,
       ],
     },
     nav: {
@@ -453,12 +480,12 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       langSwitchLabel: 'Chuyển sang Tiếng Anh',
     },
     hero: {
-      statusTag: 'BẢN XEM TRƯỚC · CONTRACT v1.110',
+      statusTag: `v${PUBLIC_RELEASE_VERSION} · CONTRACT v${PUBLIC_CONTRACT_VERSION}`,
       title: 'Người bạn đồng hành lập trình, ngay trong terminal.',
       titlePrefix: 'Người bạn đồng hành lập trình,',
       titleHighlight: 'ngay trong terminal.',
       subtitle:
-        'Cosmew là coding agent harness độc lập xây dựng trên TypeScript và Bun. Công cụ kết nối trực tiếp tới API model bạn chọn, tự vận hành vòng lặp agent, tool, phân quyền, sandbox OS, MCP và subagents trong một giao diện terminal toàn màn hình.',
+        'Cosmew là coding agent harness độc lập xây dựng trên TypeScript và Bun. Công cụ kết nối trực tiếp tới API model bạn chọn, tự vận hành vòng lặp agent, tool, phân quyền, sandbox OS, MCP, hooks và subagents trên cả TUI toàn màn hình hoặc inline, Local Web Companion và ACP.',
       primaryCta: 'Đọc Tài liệu',
       secondaryCta: 'Xem trên GitHub',
       installHeading: 'CÀI ĐẶT COSMEW',
@@ -466,15 +493,25 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       copiedLabel: 'Đã chép',
       copiedToast: 'Đã sao chép câu lệnh cài đặt vào bộ nhớ tạm.',
       numericStats: [
-        {label: 'CONTRACT', prefix: 'v1.', value: 110, caption: 'Kiểu sự kiện & schema chặt'},
+        {
+          label: 'CONTRACT',
+          prefix: 'v1.',
+          value: PUBLIC_CONTRACT_MINOR,
+          caption: `Sự kiện định kiểu & SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`,
+        },
         {label: 'NỀN TẢNG', value: 5, suffix: ' OS', caption: 'macOS, Linux & Windows'},
-        {label: 'CÔNG CỤ LÕI', value: 25, suffix: '+', caption: 'Đi qua chốt ToolDispatcher'},
+        {
+          label: 'CÔNG CỤ LÕI',
+          value: PUBLIC_BUILTIN_TOOLS_COUNT,
+          suffix: '+',
+          caption: 'Đi qua chốt ToolDispatcher',
+        },
         {label: 'LƯU KHÓA', value: 100, suffix: '%', caption: 'Tuyệt đối không plaintext'},
       ],
     },
     simulator: {
       windowTitle: 'cosmew — ~/workspace/api-service',
-      telemetryBar: 'SQLite WAL · Keyring OK · Prompt 14.5 KB',
+      telemetryBar: `SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL · Keyring OK · Prompt 14.5 KB`,
       replayStream: 'Chạy lại',
       shiftTabHint: 'Nhấn Shift+Tab hoặc bấm vào nhãn để xoay chế độ',
       starsOn: 'Sao nền: BẬT',
@@ -506,53 +543,53 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
           tag: 'NHÀ CUNG CẤP & KEYRING',
           title: 'Gọi trực tiếp API model. Không khoá chặt vào một hãng.',
           description:
-            'Kết nối OpenAI, Anthropic, Gemini, Bedrock, Vertex, Azure, DeepSeek, OpenRouter hoặc gateway riêng qua ~/.cosmew/config.toml.',
-          detail: 'API key lưu an toàn trong OS keyring hoặc biến môi trường --env, tuyệt đối không lưu chữ thường.',
+            'Kết nối OpenAI, Anthropic, Gemini 4 (xhigh/max), AWS Bedrock inference profiles, Vertex, Azure (2025-04-01-preview), xAI responses, DeepSeek hoặc gateway riêng qua ~/.cosmew/config.toml.',
+          detail:
+            'Hỗ trợ đính kèm PDF nguyên bản và lưu khóa trong OS keyring / --env, tuyệt đối không lưu chữ thường.',
         },
         {
           code: '02',
           icon: 'shield',
           tag: 'QUYỀN & SANDBOX',
-          title: 'Cơ chế phân quyền kiểu Claude Code với kiểm soát xác định.',
+          title: 'Phân quyền chuẩn Claude Code với hàng rào fail-closed gia cố.',
           description:
-            'Xoay vòng default, acceptEdits và plan bằng Shift+Tab. Cấu hình trong repo nếu nới quyền sẽ bị bỏ qua tới khi duyệt đúng mã SHA-256.',
-          detail: 'Tuỳ chọn bật macOS Seatbelt & Linux Bubblewrap kèm proxy lọc domain loopback.',
+            'Xoay vòng default, acceptEdits và plan bằng Shift+Tab. Kiểm duyệt policy-before-oracle, hỏi quyền secret-file-write và tin cậy repo theo mã SHA-256.',
+          detail: 'Tuỳ chọn macOS Seatbelt & Linux Bubblewrap có cách ly Unix socket và proxy lọc domain loopback.',
         },
         {
           code: '03',
           icon: 'cpu',
-          tag: 'SUBAGENTS & /TASKS',
-          title: 'Ủy quyền tác vụ song song và soi từng lượt chạy của agent con.',
+          tag: 'SUBAGENTS & CODE-INTEL',
+          title: 'Subagents song song, lsp repoMap và static outline 16+ ngôn ngữ.',
           description:
-            'Khởi tạo subagents, đẩy lệnh build chạy lâu xuống nền bằng Ctrl+B, chuyển qua lại giữa các agent con và gửi thêm chỉ thị bằng phím i.',
+            'Ủy quyền subagents có kế thừa ngân sách, theo dõi /tasks nền bằng Ctrl+B, quét repo với lsp repoMap tôn trọng .gitignore và giữ nguyên UTF-16 BOM khi sửa file.',
           detail: 'Nhật ký tác vụ đã xong vẫn xem lại được sau khi khởi động lại, không tự chạy lại ngầm.',
         },
         {
           code: '04',
           icon: 'blocks',
-          tag: 'QUẢN LÝ MCP',
-          title: 'Quản lý MCP cấp người dùng có OAuth và tool_search tải lười.',
+          tag: 'MCP, HOOKS & /EXTENSIONS',
+          title: 'Trung tâm /extensions hợp nhất, 20 sự kiện hook và MCP có quản lý.',
           description:
-            'Điều phối server stdio và HTTP từ ~/.cosmew/mcp.json, tra cứu MCP Registry chính thức và kiểm tra chẩn đoán qua cosmew mcp doctor.',
+            'Điều phối MCP stdio/HTTP, plugin người dùng (tar 2 pha & fail-closed SRI), và cosmew hooks trên 20 sự kiện vòng đời có chốt chặn live-test chưa duyệt.',
           detail: 'Danh mục tool lớn tự động tải lười qua tool_search và mcp_resource để tiết kiệm ngữ cảnh.',
         },
         {
           code: '05',
           icon: 'database',
           tag: 'PHIÊN BỀN VỮNG',
-          title: 'Khôi phục, rẽ nhánh, nén ngữ cảnh và đo chi phí thực.',
-          description:
-            'SQLite lưu trọn vẹn bằng chứng tool khi bị ngắt quãng mà không chạy lại tác vụ gây tác dụng phụ. Theo dõi chi phí và quota từng provider.',
-          detail: 'Dùng /usage, /context và /doctor để kiểm toán hiệu quả tối ưu token trực tiếp.',
+          title: `SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} WAL, tự nén ${PUBLIC_AUTO_COMPACT_PCT}% và kiểm toán chi phí.`,
+          description: `SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION} lưu trọn bằng chứng tool an toàn không chạy lại tác dụng phụ, tự động nén ở ngưỡng mặc định ${PUBLIC_AUTO_COMPACT_PCT}% tuỳ chỉnh qua COSMEW_AUTO_COMPACT_PCT.`,
+          detail: 'Dùng /usage, /context và /doctor để kiểm toán ngân sách ngữ cảnh và quota trực tiếp.',
         },
         {
           code: '06',
           icon: 'terminal',
-          tag: 'HEADLESS & TỰ CẬP NHẬT',
-          title: 'Tự động hoá CI/CD và nâng cấp có kiểm chứng SHA-256.',
+          tag: 'WEB, ACP & HEADLESS',
+          title: 'Web Companion loopback, ACP control plane và CLI tự động.',
           description:
-            'Chạy tác vụ tự động qua cosmew exec --json xuất luồng JSONL hoặc phục vụ giao thức ACP qua stdio. Tự nâng cấp gọn bằng cosmew update.',
-          detail: 'Bản binary độc lập đối chiếu chữ ký SHA256SUMS.txt trước khi thay thế nguyên tử.',
+            'Tự động hoá CI với cosmew exec --json, mở cosmew web tương tác (CSP nonces, cookie HttpOnly, SSE Last-Event-ID, plan & question) hoặc nối IDE qua cosmew acp.',
+          detail: 'Hỗ trợ cả TUI fullscreen & --inline cùng cập nhật xác thực SHA256SUMS.txt qua cosmew update.',
         },
       ],
     },
@@ -592,10 +629,22 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       commands: [
         {keys: '/login · /model · /effort', action: 'Đăng nhập tài khoản, đổi model và chỉnh mức độ suy luận.'},
         {keys: '/plan · /chat · /review', action: 'Khảo sát chỉ đọc, lập trình sửa code hoặc review thay đổi Git.'},
-        {keys: '/tasks · /agents · /mcp', action: 'Quản lý tiến trình nền, hội thoại subagent và máy chủ MCP.'},
-        {keys: '/resume · /fork · /compact', action: 'Mở lại phiên cũ, rẽ nhánh hội thoại hoặc nén ngữ cảnh.'},
-        {keys: '/permissions · /sandbox', action: 'Kiểm tra luật allow/ask/deny và bật tắt Sandbox OS.'},
-        {keys: '/usage · /context · /update', action: 'Xem thống kê token, giới hạn context và cập nhật phiên bản.'},
+        {
+          keys: '/extensions · /hooks · /mcp',
+          action: 'Mở trung tâm hợp nhất cho MCP, plugin, 20 sự kiện hook, skills và agents.',
+        },
+        {
+          keys: '/view · /config displayMode',
+          action: 'Chuyển đổi chế độ fullscreen hoặc inline cuộn terminal gốc (--inline / --fullscreen).',
+        },
+        {
+          keys: '/resume · /fork · /compact',
+          action: `Khôi phục phiên SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}, rẽ nhánh hoặc nén ngữ cảnh (mặc định tự nén ${PUBLIC_AUTO_COMPACT_PCT}%).`,
+        },
+        {
+          keys: '/permissions · /sandbox · /usage',
+          action: 'Kiểm tra luật quyền, Sandbox OS, chi phí token và cập nhật.',
+        },
       ],
       shortcuts: [
         {keys: 'Shift+Tab', action: 'Xoay vòng chế độ default -> acceptEdits -> plan'},

@@ -39,7 +39,7 @@ diff patch
 django jinja
 dns bind zone
 dockerfile docker
-dos bat cmd
+dos bat batch cmd
 dust dst
 ruby rb gemspec podspec thor irb
 erlang erl
@@ -51,7 +51,7 @@ gauss gss
 gcode nc
 gherkin feature
 go golang
-htmlbars hbs html.hbs html.handlebars
+handlebars hbs html.hbs html.handlebars htmlbars
 haskell hs
 haxe hx
 http https
@@ -94,7 +94,7 @@ rust rs
 scilab sci
 shell console
 smalltalk st
-sql_more mysql oracle
+sql mysql oracle sql_more
 stan stanfuncs
 stata do ado
 step21 p21 step stp
@@ -126,81 +126,82 @@ const embedded = new Map<string, string[]>([
   ['php', ['xml']],
   ['shell', ['bash']],
   ['handlebars', ['xml']],
-  ['htmlbars', ['xml']],
   ['django', ['xml']],
   ['twig', ['xml']],
 ]);
 const bundledLanguages: Readonly<Record<string, () => unknown>> = {
-  bash: () => require('highlight.js/lib/languages/bash.js'),
-  c: () => require('highlight.js/lib/languages/c.js'),
-  clojure: () => require('highlight.js/lib/languages/clojure.js'),
-  cmake: () => require('highlight.js/lib/languages/cmake.js'),
-  coffeescript: () => require('highlight.js/lib/languages/coffeescript.js'),
-  cpp: () => require('highlight.js/lib/languages/cpp.js'),
-  csharp: () => require('highlight.js/lib/languages/csharp.js'),
-  css: () => require('highlight.js/lib/languages/css.js'),
-  dart: () => require('highlight.js/lib/languages/dart.js'),
-  diff: () => require('highlight.js/lib/languages/diff.js'),
-  django: () => require('highlight.js/lib/languages/django.js'),
-  dockerfile: () => require('highlight.js/lib/languages/dockerfile.js'),
-  dos: () => require('highlight.js/lib/languages/dos.js'),
-  elixir: () => require('highlight.js/lib/languages/elixir.js'),
-  elm: () => require('highlight.js/lib/languages/elm.js'),
-  erlang: () => require('highlight.js/lib/languages/erlang.js'),
-  fortran: () => require('highlight.js/lib/languages/fortran.js'),
-  fsharp: () => require('highlight.js/lib/languages/fsharp.js'),
-  go: () => require('highlight.js/lib/languages/go.js'),
-  gradle: () => require('highlight.js/lib/languages/gradle.js'),
-  groovy: () => require('highlight.js/lib/languages/groovy.js'),
-  handlebars: () => require('highlight.js/lib/languages/handlebars.js'),
-  haskell: () => require('highlight.js/lib/languages/haskell.js'),
-  http: () => require('highlight.js/lib/languages/http.js'),
-  ini: () => require('highlight.js/lib/languages/ini.js'),
-  java: () => require('highlight.js/lib/languages/java.js'),
-  javascript: () => require('highlight.js/lib/languages/javascript.js'),
-  json: () => require('highlight.js/lib/languages/json.js'),
-  kotlin: () => require('highlight.js/lib/languages/kotlin.js'),
-  latex: () => require('highlight.js/lib/languages/latex.js'),
-  less: () => require('highlight.js/lib/languages/less.js'),
-  lisp: () => require('highlight.js/lib/languages/lisp.js'),
-  lua: () => require('highlight.js/lib/languages/lua.js'),
-  makefile: () => require('highlight.js/lib/languages/makefile.js'),
-  markdown: () => require('highlight.js/lib/languages/markdown.js'),
-  matlab: () => require('highlight.js/lib/languages/matlab.js'),
-  nginx: () => require('highlight.js/lib/languages/nginx.js'),
-  nix: () => require('highlight.js/lib/languages/nix.js'),
-  objectivec: () => require('highlight.js/lib/languages/objectivec.js'),
-  ocaml: () => require('highlight.js/lib/languages/ocaml.js'),
-  perl: () => require('highlight.js/lib/languages/perl.js'),
-  pgsql: () => require('highlight.js/lib/languages/pgsql.js'),
-  php: () => require('highlight.js/lib/languages/php.js'),
-  plaintext: () => require('highlight.js/lib/languages/plaintext.js'),
-  powershell: () => require('highlight.js/lib/languages/powershell.js'),
-  properties: () => require('highlight.js/lib/languages/properties.js'),
-  protobuf: () => require('highlight.js/lib/languages/protobuf.js'),
-  python: () => require('highlight.js/lib/languages/python.js'),
-  r: () => require('highlight.js/lib/languages/r.js'),
-  ruby: () => require('highlight.js/lib/languages/ruby.js'),
-  rust: () => require('highlight.js/lib/languages/rust.js'),
-  scala: () => require('highlight.js/lib/languages/scala.js'),
-  scheme: () => require('highlight.js/lib/languages/scheme.js'),
-  scss: () => require('highlight.js/lib/languages/scss.js'),
-  shell: () => require('highlight.js/lib/languages/shell.js'),
-  sql: () => require('highlight.js/lib/languages/sql.js'),
-  stylus: () => require('highlight.js/lib/languages/stylus.js'),
-  swift: () => require('highlight.js/lib/languages/swift.js'),
-  tcl: () => require('highlight.js/lib/languages/tcl.js'),
-  thrift: () => require('highlight.js/lib/languages/thrift.js'),
-  typescript: () => require('highlight.js/lib/languages/typescript.js'),
-  vala: () => require('highlight.js/lib/languages/vala.js'),
-  vbnet: () => require('highlight.js/lib/languages/vbnet.js'),
-  verilog: () => require('highlight.js/lib/languages/verilog.js'),
-  vhdl: () => require('highlight.js/lib/languages/vhdl.js'),
-  vim: () => require('highlight.js/lib/languages/vim.js'),
-  x86asm: () => require('highlight.js/lib/languages/x86asm.js'),
-  xml: () => require('highlight.js/lib/languages/xml.js'),
-  yaml: () => require('highlight.js/lib/languages/yaml.js'),
+  bash: () => require('highlight.js/lib/languages/bash'),
+  c: () => require('highlight.js/lib/languages/c'),
+  clojure: () => require('highlight.js/lib/languages/clojure'),
+  cmake: () => require('highlight.js/lib/languages/cmake'),
+  coffeescript: () => require('highlight.js/lib/languages/coffeescript'),
+  cpp: () => require('highlight.js/lib/languages/cpp'),
+  csharp: () => require('highlight.js/lib/languages/csharp'),
+  css: () => require('highlight.js/lib/languages/css'),
+  dart: () => require('highlight.js/lib/languages/dart'),
+  diff: () => require('highlight.js/lib/languages/diff'),
+  django: () => require('highlight.js/lib/languages/django'),
+  dockerfile: () => require('highlight.js/lib/languages/dockerfile'),
+  dos: () => require('highlight.js/lib/languages/dos'),
+  elixir: () => require('highlight.js/lib/languages/elixir'),
+  elm: () => require('highlight.js/lib/languages/elm'),
+  erlang: () => require('highlight.js/lib/languages/erlang'),
+  fortran: () => require('highlight.js/lib/languages/fortran'),
+  fsharp: () => require('highlight.js/lib/languages/fsharp'),
+  go: () => require('highlight.js/lib/languages/go'),
+  gradle: () => require('highlight.js/lib/languages/gradle'),
+  groovy: () => require('highlight.js/lib/languages/groovy'),
+  handlebars: () => require('highlight.js/lib/languages/handlebars'),
+  haskell: () => require('highlight.js/lib/languages/haskell'),
+  http: () => require('highlight.js/lib/languages/http'),
+  ini: () => require('highlight.js/lib/languages/ini'),
+  java: () => require('highlight.js/lib/languages/java'),
+  javascript: () => require('highlight.js/lib/languages/javascript'),
+  json: () => require('highlight.js/lib/languages/json'),
+  kotlin: () => require('highlight.js/lib/languages/kotlin'),
+  latex: () => require('highlight.js/lib/languages/latex'),
+  less: () => require('highlight.js/lib/languages/less'),
+  lisp: () => require('highlight.js/lib/languages/lisp'),
+  lua: () => require('highlight.js/lib/languages/lua'),
+  makefile: () => require('highlight.js/lib/languages/makefile'),
+  markdown: () => require('highlight.js/lib/languages/markdown'),
+  matlab: () => require('highlight.js/lib/languages/matlab'),
+  nginx: () => require('highlight.js/lib/languages/nginx'),
+  nix: () => require('highlight.js/lib/languages/nix'),
+  objectivec: () => require('highlight.js/lib/languages/objectivec'),
+  ocaml: () => require('highlight.js/lib/languages/ocaml'),
+  perl: () => require('highlight.js/lib/languages/perl'),
+  pgsql: () => require('highlight.js/lib/languages/pgsql'),
+  php: () => require('highlight.js/lib/languages/php'),
+  plaintext: () => require('highlight.js/lib/languages/plaintext'),
+  powershell: () => require('highlight.js/lib/languages/powershell'),
+  properties: () => require('highlight.js/lib/languages/properties'),
+  protobuf: () => require('highlight.js/lib/languages/protobuf'),
+  python: () => require('highlight.js/lib/languages/python'),
+  r: () => require('highlight.js/lib/languages/r'),
+  ruby: () => require('highlight.js/lib/languages/ruby'),
+  rust: () => require('highlight.js/lib/languages/rust'),
+  scala: () => require('highlight.js/lib/languages/scala'),
+  scheme: () => require('highlight.js/lib/languages/scheme'),
+  scss: () => require('highlight.js/lib/languages/scss'),
+  shell: () => require('highlight.js/lib/languages/shell'),
+  sql: () => require('highlight.js/lib/languages/sql'),
+  stylus: () => require('highlight.js/lib/languages/stylus'),
+  swift: () => require('highlight.js/lib/languages/swift'),
+  tcl: () => require('highlight.js/lib/languages/tcl'),
+  thrift: () => require('highlight.js/lib/languages/thrift'),
+  typescript: () => require('highlight.js/lib/languages/typescript'),
+  vala: () => require('highlight.js/lib/languages/vala'),
+  vbnet: () => require('highlight.js/lib/languages/vbnet'),
+  verilog: () => require('highlight.js/lib/languages/verilog'),
+  vhdl: () => require('highlight.js/lib/languages/vhdl'),
+  vim: () => require('highlight.js/lib/languages/vim'),
+  x86asm: () => require('highlight.js/lib/languages/x86asm'),
+  xml: () => require('highlight.js/lib/languages/xml'),
+  yaml: () => require('highlight.js/lib/languages/yaml'),
 };
+
+export const BUNDLED_HIGHLIGHT_LANGUAGES: readonly string[] = Object.freeze(Object.keys(bundledLanguages));
 
 function loadLanguage(language: string): boolean {
   if (known.has(language)) return !!engine?.getLanguage(language);
@@ -208,7 +209,7 @@ function loadLanguage(language: string): boolean {
   if (!/^[a-z0-9_-]+$/.test(language)) return false;
   try {
     const loader = Object.hasOwn(bundledLanguages, language) ? bundledLanguages[language] : undefined;
-    const grammar = loader ? loader() : require(`highlight.js/lib/languages/${language}.js`);
+    const grammar = loader ? loader() : require(`highlight.js/lib/languages/${language}`);
     engine ??= require('highlight.js/lib/core');
     engine!.registerLanguage(language, grammar as Parameters<typeof highlighter.registerLanguage>[1]);
     known.add(language);
@@ -217,6 +218,12 @@ function loadLanguage(language: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function hasHighlightLanguage(lang: string): boolean {
+  if (!lang) return false;
+  const label = lang.toLowerCase();
+  return loadLanguage(aliases.get(label) ?? label);
 }
 
 const entities = {'&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'"} as const;

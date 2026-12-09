@@ -2,7 +2,7 @@ import {readdirSync, readSync} from 'node:fs';
 import {basename, dirname, extname, join} from 'node:path';
 import {z} from 'zod';
 import type {Attachment} from '@cosmew/contracts';
-import {readDecision, type ToolDispatcherOptions} from '../context';
+import {readDecision, type ReadCursorReceipt, type ToolDispatcherOptions} from '../context';
 import {WorkspaceDenied, looksBinary, type ResolvedPath, type WorkspaceRoot} from '@cosmew/workspace';
 import {LIMITS, clipBytes} from '../limits';
 import {
@@ -14,7 +14,6 @@ import {
   validMedia,
 } from './read-media';
 import {renderNotebook} from './read-notebook';
-import type {ReadCursorReceipt} from '../read-cursor';
 
 export const readInput = z.strictObject({
   path: z.string().min(1).max(1024),

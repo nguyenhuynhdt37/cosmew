@@ -12,7 +12,7 @@ import {
 import {useClient} from '../../contexts/client';
 import {OpenDialogPrompt, OpenDialogSelect, type OpenDialogSelectOption, type OpenDialogStatusNotice} from '../../ui';
 import {isSensitiveEnvName} from './env-editor';
-import type {SetupProps} from './paste';
+import type {SetupProps} from './setup-types';
 import {DiscardForm, setupError, useSetupTask} from './setup-ui';
 
 export interface ReviewGroup {

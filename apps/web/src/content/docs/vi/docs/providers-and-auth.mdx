@@ -9,9 +9,15 @@ Cosmew không bao giờ gọi hay bọc các CLI coding agent bên ngoài. Mọi
 
 Qua lệnh `/login` trong TUI hoặc `cosmew providers add` trên terminal, Cosmew hỗ trợ:
 
-- Preset tích hợp sẵn cho **OpenAI** (Responses & Chat Completions), **Anthropic** (Messages), **Google Gemini**, **OpenRouter**, **Amazon Bedrock**, **Google Vertex AI**, **Azure OpenAI**, **DeepSeek** và **Ollama** chạy cục bộ (`http://127.0.0.1:11434/v1`).
+- Preset tích hợp sẵn cho **OpenAI** (Responses & Chat Completions, hỗ trợ Fast Mode cho dòng `gpt-5+` / `gpt-7+`), **Anthropic** (Messages, Fast Mode cho Claude 4+), **Google Gemini** (gồm dòng **Gemini 4** với mức suy luận `xhigh` / `max`), **xAI** (giao thức `responses`), **OpenRouter**, **Amazon Bedrock** (hỗ trợ `/inference-profiles` cross-region & application), **Google Vertex AI** (gồm Fast Mode cho `vertex-anthropic`), **Azure OpenAI / AI Foundry** (mặc định API version `2025-04-01-preview`, hỗ trợ cả `chat` và `responses`), **DeepSeek** và **Ollama** chạy cục bộ (`http://127.0.0.1:11434/v1`).
 - Danh mục **More providers (models.dev)** ngay trong `/login`, hiển thị số lượng model, địa chỉ API đích và biến môi trường gợi ý trước khi bạn nhập key.
 - Mọi gateway tương thích **OpenAI Chat/Responses, Anthropic Messages hoặc Gemini** lưu trong file cấp người dùng `~/.cosmew/config.toml` dưới mục `[model_providers.<id>]`.
+- Chuẩn hoá phân loại lỗi tràn ngữ cảnh `CONTEXT_LIMIT` xuyên suốt các adapter và tự làm mới thông tin xác thực một lần có kiểm soát (OAuth / Google ADC) khi gặp HTTP `401`.
+
+## Đính kèm PDF nguyên bản & Mức suy luận
+
+- **Đính kèm `application/pdf` nguyên bản:** Cả tin nhắn người dùng và kết quả công cụ đều hỗ trợ tệp PDF nguyên bản (`application/pdf`, tối đa 8 tệp đính kèm mỗi tin nhắn, giới hạn giải mã **20 MiB**/tệp) trên các giao thức hỗ trợ. Byte đính kèm của người dùng chỉ tồn tại tạm thời trong request, không bao giờ bị ghi vào SQLite journal.
+- **Các mức suy luận (reasoning effort):** Hỗ trợ đầy đủ `none`, `minimal`, `low`, `medium`, `high`, `xhigh` và `max` qua lệnh `/effort` hoặc cấu hình `[model_providers.<id>]` (bao gồm `xhigh`/`max` cho dòng Gemini 4 và các model Claude/OpenAI tương thích).
 
 ## Quy tắc an toàn thông tin xác thực
 
@@ -78,4 +84,4 @@ title = "gpt-5-mini"
 model = "gpt-5-mini"
 ```
 
-Khai báo tường minh `[agents.<role>].model` luôn ưu tiên hơn `small_model`; nếu model phụ không khả dụng trên tài khoản hiện tại hoặc gặp lỗi khi compaction / sinh tiêu đề, Cosmew tự động fallback êm về model chính của phiên mà không làm gián đoạn lượt chạy.
+Khai báo tường minh `[agents.<role>].model` luôn ưu tiên hơn `small_model`; nếu model phụ không khả dụng trên tài khoản hiện tại, không hỗ trợ mức reasoning effort yêu cầu, có cửa sổ nhỏ hơn lịch sử khi nén, hoặc gặp lỗi khi compaction / sinh tiêu đề, Cosmew tự động fallback êm về model chính của phiên mà không làm gián đoạn lượt chạy.

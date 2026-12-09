@@ -1,7 +1,75 @@
-# Danh mục dependency (Phase 0)
+# Danh mục dependency
 
-**Ngày tra cứu:** 2026-11-13  
-Các version là `latest` quan sát được trên npm registry vào ngày tra cứu, không phải phiên bản được chọn hay pin. `Needs verification` đánh dấu compatibility, release status hoặc product fit chưa xác minh. Catalog ghi evidence/candidate, không quyết định kiến trúc.
+## Giấy phép dự án & Kiểm kê Runtime Dependencies hiện hành (2026-12-09)
+
+- **Giấy phép dự án Cosmew:** **`MIT`** (`LICENSE` tại gốc repository; [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)).
+- **Kiểm định tự động:** Mọi external runtime dependency trong trường `dependencies` của tất cả `packages/*/package.json` và `apps/*/package.json` đều được đối chiếu tự động bởi `scripts/check-architecture.ts` với danh mục dưới đây. Mọi gói đều được cài qua `bun install --frozen-lockfile --ignore-scripts` (không chạy lifecycle script bên thứ ba).
+
+### 1. Core, CLI, Tools, Security, MCP, Models & TUI runtime dependencies
+
+| Package | Workspace consumer(s) | Declared version | Resolved (`bun.lock`) | License | Vai trò & phạm vi |
+| --- | --- | --- | --- | --- | --- |
+| `zod` | `@cosmew/contracts`, `@cosmew/tools` | `4.6.7` | `4.6.7` | MIT | Runtime schema validation thuần JS/TS (ngoại lệ external duy nhất trên `@cosmew/contracts`) |
+| `ai` | `@cosmew/models` | `7.0.173` | `7.0.173` | Apache-2.0 | Vercel AI SDK core primitives (stream/parse wire format; vòng lặp agent do `@cosmew/core` sở hữu) |
+| `@ai-sdk/openai` | `@cosmew/models` | `4.0.118` | `4.0.118` | Apache-2.0 | Adapter giao thức OpenAI Responses & Chat |
+| `@ai-sdk/anthropic` | `@cosmew/models` | `4.0.105` | `4.0.105` | Apache-2.0 | Adapter giao thức Anthropic Messages & Vertex-Anthropic |
+| `@ai-sdk/amazon-bedrock` | `@cosmew/models` | `5.0.142` | `5.0.142` | Apache-2.0 | Adapter AWS Bedrock Converse/EventStream & inference profiles |
+| `@ai-sdk/google` | `@cosmew/models` | `4.0.121` | `4.0.121` | Apache-2.0 | Adapter Google Gemini & Vertex AI Gemini |
+| `@ai-sdk/openai-compatible` | `@cosmew/models` | `3.0.92` | `3.0.92` | Apache-2.0 | Adapter cho provider OpenAI-compatible & custom `[model_providers.*]` |
+| `ajv` | `@cosmew/models`, `@cosmew/tools` | `8.20.0` | `8.20.0` | MIT | Kiểm định đồng bộ JSON Schema draft-07/2020-12 có giới hạn cho tool/MCP |
+| `@napi-rs/keyring` | `@cosmew/security` | `2.1.2` | `2.1.2` | MIT | N-API binding tới OS credential store (macOS Keychain, Linux Secret Service, Windows Credential Manager) |
+| `@modelcontextprotocol/sdk` | `@cosmew/mcp` | `1.32.2` | `1.32.2` | MIT | MCP client, stdio process-group transport, Streamable HTTP/SSE, OAuth PKCE/discovery, `roots`, `sampling/createMessage`, `elicitation/create` (form/URL), `resources`/templates, `prompts` & `list_changed` notifications |
+| `web-tree-sitter` | `@cosmew/tools` | `0.27.1` | `0.27.1` | MIT | WASM Tree-sitter parser runtime cho phân tích câu lệnh shell |
+| `tree-sitter-bash` | `@cosmew/tools` | `0.25.1` | `0.25.1` | MIT | Prebuilt `tree-sitter-bash.wasm` tách lệnh ghép và kiểm tra lệnh an toàn/nguy hiểm (không build native binding) |
+| `turndown` | `@cosmew/tools` | `7.2.5` | `7.2.5` | MIT | Chuyển đổi HTML tĩnh sang Markdown cho `web_fetch` (loại bỏ script/style/iframe) |
+| `@opentui/core` | `@cosmew/tui` | `0.9.9` | `0.9.9` | MIT | Zig native cell-buffer renderer & headless test renderer cho TUI |
+| `@opentui/solid` | `@cosmew/tui` | `0.9.9` | `0.9.9` | MIT | Universal JSX renderer/compiler binding Solid cho OpenTUI |
+| `solid-js` | `@cosmew/tui` | `1.9.12` | `1.9.12` | MIT | Signals, effects, contexts và lifecycle cho Solid TUI |
+| `marked` | `@cosmew/tui` | `18.1.2` | `18.1.2` | MIT | Tokenize GFM Markdown trong transcript TUI (không thực thi HTML) |
+| `highlight.js` | `@cosmew/tui` | `^11.11.1` | `11.12.0` | BSD-3-Clause | Highlight code fence và diff với lazy grammar loading (nâng từ `10.7.3` theo ADR 0194) |
+
+*(Dev-only dependencies của runtime packages: `@types/turndown@5.0.6` MIT trong `packages/tools`; `@types/bun@1.4.4` MIT, `prettier@3.9.10` MIT, `typescript@7.0.2` Apache-2.0 tại root `package.json`.)*
+
+### 2. Static Website & Bilingual Docs (`apps/web`, `@cosmew/web`) runtime/build dependencies
+
+Mọi gói dưới đây chỉ thuộc `apps/web/package.json` phục vụ build tĩnh HTML/CSS/JS (`apps/web/dist/`), hoàn toàn tách biệt và không bao giờ được CLI/TUI/core/security import:
+
+| Package | Declared version | Resolved (`bun.lock`) | License | Vai trò |
+| --- | --- | --- | --- | --- |
+| `astro` | `^7.4.14` | `7.4.14` | MIT | Static site generator (`output: 'static'`) |
+| `@astrojs/starlight` | `^0.43.2` | `0.43.2` | MIT | Framework tài liệu (Shiki, Expressive Code, MDX, Sitemap, i18next, Pagefind) |
+| `@astrojs/react` | `^7.1.9` | `7.1.9` | MIT | Tích hợp React islands cho các trang landing |
+| `react` | `^19.3.1` | `19.3.1` | MIT | Component runtime cho React islands trong `apps/web` |
+| `react-dom` | `^19.3.1` | `19.3.1` | MIT | DOM renderer cho React islands trong `apps/web` |
+| `oxc-transform-react` | `0.156.0` | `0.156.0` | MIT | Bộ biên dịch JSX/TSX React tốc độ cao bằng Oxc cho build pipeline `apps/web` |
+| `tailwindcss` | `^4.3.5` | `4.3.5` | MIT | Utility CSS v4 engine cho landing pages |
+| `@tailwindcss/vite` | `^4.3.5` | `4.3.5` | MIT | Vite plugin tích hợp Tailwind CSS v4 |
+| `tw-animate-css` | `^1.4.0` | `1.4.0` | MIT | Tiện ích animation CSS cho shadcn/ui v4 primitives |
+| `radix-ui` | `^1.8.2` | `1.8.2` | MIT | Accessible UI primitives |
+| `@radix-ui/react-icons` | `^1.3.2` | `1.3.2` | MIT | Bộ icon vector cho UI primitives & BentoCard |
+| `class-variance-authority` | `^0.7.1` | `0.7.1` | Apache-2.0 | Quản lý biến thể class CSS cho component UI |
+| `clsx` | `^2.1.1` | `2.1.1` | MIT | Ghép tên class CSS có điều kiện |
+| `tailwind-merge` | `^3.7.3` | `3.7.3` | MIT | Hợp nhất class Tailwind CSS tránh xung đột |
+| `lucide-react` | `^1.87.0` | `1.87.0` | ISC | Bộ icon vector cho React landing islands |
+| `motion` | `^15.0.1` | `15.0.1` | MIT | Hiệu ứng chuyển động tăng tốc phần cứng cho landing components |
+| `cobe` | `^2.1.0` | `2.1.0` | MIT | WebGL dotted globe visualization trên trang chủ |
+| `three` | `^0.187.0` | `0.187.0` | MIT | Đồ thị thực thi WebGL 3D tương tác trên trang chủ |
+| `sonner` | `^2.0.8` | `2.0.8` | MIT | Toast notifications cho tương tác demo & sao chép lệnh |
+| `cmdk` | `^1.1.1` | `1.1.1` | MIT | Hộp thoại tìm kiếm Command+K |
+| `canvas-confetti` | `^1.9.4` | `1.9.4` | ISC | Hiệu ứng confetti cho demo tương tác |
+| `@fontsource-variable/inter` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ biến đổi UI không chân hỗ trợ đầy đủ tiếng Việt |
+| `@fontsource-variable/jetbrains-mono` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ monospace cho terminal UI và đoạn mã |
+| `@fontsource-variable/space-grotesk` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ biến đổi tiêu đề hỗ trợ tiếng Việt |
+| `@fontsource/silkscreen` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ pixel đồng bộ với linh vật Cosmew |
+
+*(Dev-only dependencies đã tách sang `devDependencies` trong `apps/web/package.json`: `@types/canvas-confetti@^1.9.0`, `@types/react@^19.0.0`, `@types/react-dom@^19.0.0`, `@types/three@^0.187.0` — đều MIT.)*
+
+---
+
+## Lịch sử khảo sát Phase 0 (2026-11-13)
+
+**Ngày tra cứu lịch sử:** 2026-11-13
+Các version trong mục lịch sử này là `latest` quan sát được trên npm registry vào ngày tra cứu, không phải phiên bản được chọn hay pin. `Needs verification` đánh dấu compatibility, release status hoặc product fit chưa xác minh. Catalog ghi evidence/candidate, không quyết định kiến trúc.
 
 ## Candidate dependencies
 
@@ -162,7 +230,7 @@ Resolved and tested 2026-11-16: `oven/bun@sha256:1d22548f177f4ff38e0c15baa3c2c46
 - **Threat surface:** parses command text the model proposed; no I/O beyond reading the two WASM files from this package's `node_modules`. A load failure makes every command "unverified" (asks), never "safe".
 - **Purpose:** split compound shell commands and find dangerous sub-commands, as Codex does with tree-sitter-bash.
 
-### MCP HTTP SDK and HTML conversion (ADR 0044, added 2026-11-17)
+### MCP SDK and HTML conversion (ADR 0044, mở rộng bởi ADR 0068, 0102, 0119, 0121, 0168, 0169, 0192 & Phase 3)
 
 - **Direct pins / licenses:** `@modelcontextprotocol/sdk` **1.32.2** (MIT),
   `turndown` **7.2.5** (MIT), dev-only `@types/turndown` **5.0.6** (MIT).
@@ -171,19 +239,27 @@ Resolved and tested 2026-11-16: `oven/bun@sha256:1d22548f177f4ff38e0c15baa3c2c46
 - **Sources:** https://github.com/modelcontextprotocol/typescript-sdk,
   https://github.com/mixmark-io/turndown,
   https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/turndown.
-- **Install:** `bun install --ignore-scripts`; no dependency lifecycle code is run.
-  SDK server/auth dependencies are installed as upstream declares them but Cosmew
-  imports only client/Streamable HTTP entrypoints. No stdio/OAuth or sampling/root
-  services are exposed. Transitive packages retain their own licenses in installed
-  manifests; the lock records their identities, not a new authorization to execute.
-- **Threat surface:** SDK parses untrusted JSON-RPC/SSE and holds search credentials;
-  response streams are bounded, cancelled, redacted and disallow redirects/cookies.
+- **Install & actual usage:** `bun install --ignore-scripts`; no dependency lifecycle code is run.
+  Cosmew uses `@modelcontextprotocol/sdk` (`packages/mcp`) for the full user-scoped MCP client
+  stack: `Client` (`@modelcontextprotocol/sdk/client/index.js`), stdio process-group transport
+  (`StdioClientTransport`, `ReadBuffer`, `serializeMessage`), Streamable HTTP transport with
+  separated long-lived SSE stream handling (`StreamableHTTPClientTransport`), OAuth 2.1 PKCE
+  discovery/refresh (`@modelcontextprotocol/sdk/client/auth.js` & `shared/auth.js`), workspace
+  `roots` (`roots/list` + `notifications/roots/list_changed`), host-authorized
+  `sampling/createMessage`, `elicitation/create` (paginated `form` and URL-pinned `url`),
+  `resources`/templates (`mcp_resource`), `prompts` (`/mcp__server__prompt`), and debounced
+  `list_changed` notifications. Repository `.mcp.json`/`.cosmew/mcp.json` files are never auto-started.
+  Transitive packages retain their own licenses in installed manifests; the lock records their
+  identities, not a new authorization to execute.
+- **Threat surface:** SDK parses untrusted JSON-RPC/SSE and holds search/server credentials;
+  response streams are bounded per event/payload, cancelled cleanly, redacted, enforce
+  SSRF/private-IP blocking (including `https:` URL elicitation) and disallow ambient cookies.
   Turndown parses HTML using its inert DOM dependency (`@mixmark-io/domino`);
   it never evaluates scripts or fetches subresources. Markdown/text conversion
   removes scripts, styles, embedded frames/objects and templates.
-- **Compatibility evidence:** real local HTTP SDK and pinned Node/Bun HTTP transport
-  fixtures under Bun 1.4.4 on Darwin arm64. Other OS runtimes and live provider
-  endpoints remain **Needs verification**; passing fixtures are not live evidence.
+- **Compatibility evidence:** real local HTTP/SSE/stdio SDK fixtures under Bun 1.4.4 on Darwin arm64.
+  Other OS runtimes and live remote MCP servers remain **Needs verification**; passing fixtures
+  are not live evidence.
 
 ## TUI Solid + OpenTUI (ADR 0129 E2, 2026-11-29)
 
@@ -195,7 +271,7 @@ Direct dependencies pinned in `apps/tui/package.json`:
 | `@opentui/solid` | **0.9.9** | MIT | Universal JSX compiler/renderer binding; same upstream |
 | `solid-js` | **1.9.12** | MIT | Signals, effects, contexts and lifecycle; <https://github.com/solidjs/solid> |
 | `marked` | **18.1.2** | MIT | GFM tokenization, no HTML execution; <https://github.com/markedjs/marked> |
-| `highlight.js` | **10.7.3** | BSD-3-Clause | TUI code fence and diff highlighting. P6 uses the already locked engine with lazy grammar loading and removes `cli-highlight`. <https://github.com/highlightjs/highlight.js/tree/10.7.3> |
+| `highlight.js` | **`^11.11.1`** (resolved **`11.12.0`**) | BSD-3-Clause | TUI code fence and diff highlighting with lazy grammar loading (upgraded from `10.7.3` in ADR 0194). <https://github.com/highlightjs/highlight.js> |
 
 E2 removes direct `ink` 8.0.0, `react` 19.3.1, `@opentui/react` 0.9.9,
 `@types/react` 19.3.0 and `ink-testing-library` 4.0.0. `react-reconciler` was
@@ -249,30 +325,36 @@ Nguồn: `apps/tui/package.json`, package.json/README của các package đã c�
   gói binary. Linux với `/usr/sbin/lsof` hoặc `/usr/bin/lsof`: **Needs verification**.
   [Giấy phép lsof](https://spdx.org/licenses/lsof.html)
 
-## Public Website & Bilingual Docs (`@cosmew/web`, ADR 0172, 2026-12-05)
+## Public Website & Bilingual Docs (`@cosmew/web`, ADR 0172, cập nhật 2026-12-09 theo ADR 0194)
 
-Direct dependencies declared in `apps/web/package.json` (static site build only; never imported by CLI, TUI, core, or security packages):
+Direct dependencies declared in `apps/web/package.json` (static site build only; never imported by CLI, TUI, core, or security packages; `@types/canvas-confetti`, `@types/react`, `@types/react-dom`, `@types/three` moved to `devDependencies`):
 
-| Package | Version range | License | Role / source |
-| --- | --- | --- | --- |
-| `astro` | `^7.4.14` | MIT | Static site generator (`output: 'static'`) for landing pages and Astro components; <https://github.com/withastro/astro> |
-| `@astrojs/starlight` | `^0.43.2` | MIT | Documentation framework with built-in Shiki, Expressive Code, MDX, Sitemap, i18next, and Pagefind offline search; <https://github.com/withastro/starlight> |
-| `@astrojs/react` | `^7.1.9` | MIT | React islands integration for shadcn/ui and Magic UI landing components; <https://github.com/withastro/astro> |
-| `react`, `react-dom` | `^19.3.1` | MIT | Component runtime for interactive landing islands (`apps/web` only); <https://github.com/facebook/react> |
-| `tailwindcss`, `@tailwindcss/vite` | `^4.3.5` | MIT | Utility CSS v4 engine scoped to landing pages; <https://github.com/tailwindlabs/tailwindcss> |
-| `tw-animate-css` | `^1.4.0` | MIT | CSS animation utilities for shadcn/ui v4 primitives; <https://github.com/Wombosvideo/tw-animate-css> |
-| `radix-ui`, `@radix-ui/react-icons` | `^1.8.2` / `^1.3.2` | MIT | Accessible UI primitives and icons used by shadcn/ui and Magic UI BentoCard; <https://github.com/radix-ui/primitives> |
-| `class-variance-authority`, `clsx`, `tailwind-merge` | `^0.7.1` / `^2.1.1` / `^3.7.3` | Apache-2.0 / MIT | Variant class merging helpers for shadcn/ui components |
-| `lucide-react` | `^1.87.0` | ISC | Vector iconography for React landing islands; <https://github.com/lucide-icons/lucide> |
-| `motion` | `^15.0.1` | MIT | Hardware-accelerated animations for Magic UI components and split-shutter boot intro; <https://github.com/motiondivision/motion> |
-| `cobe` | `^2.1.0` | MIT | Lightweight WebGL dotted globe visualization for multi-platform global release targets; <https://github.com/shuding/cobe> |
-| `three`, `@types/three` | `^0.187.0` | MIT | Interactive 3D WebGL execution graph visualizing long-running task lifecycle and ToolDispatcher guardrails; <https://github.com/mrdoob/three.js> |
-| `sonner` | `^2.0.8` | MIT | Toast notifications for interactive clipboard copy, permission mode changes, and demo test feedback; <https://github.com/emilkowalski/sonner> |
-| `cmdk` | `^1.1.1` | MIT | Accessible Command+K palette powering `CommandDialog` search across docs and actions; <https://github.com/pacocoursey/cmdk> |
-| `canvas-confetti` | `^1.9.4` | ISC | Hardware-accelerated confetti celebration for interactive TUI test approvals; <https://github.com/catdad/canvas-confetti> |
-| `@fontsource-variable/space-grotesk` | `^5.3.0` | OFL-1.1 | Self-hosted variable display font with full Vietnamese diacritics; <https://github.com/fontsource/font-files> |
-| `@fontsource-variable/inter` | `^5.3.0` | OFL-1.1 | Self-hosted variable UI sans-serif font with Vietnamese support; <https://github.com/fontsource/font-files> |
-| `@fontsource-variable/jetbrains-mono` | `^5.3.0` | OFL-1.1 | Self-hosted variable monospace font for terminal UI and code; <https://github.com/fontsource/font-files> |
-| `@fontsource/silkscreen` | `^5.3.0` | OFL-1.1 | Self-hosted pixel accent font matching the Cosmew pixel mascot; <https://github.com/fontsource/font-files> |
+| Package | Version range | Resolved | License | Role / source |
+| --- | --- | --- | --- | --- |
+| `astro` | `^7.4.14` | `7.4.14` | MIT | Static site generator (`output: 'static'`) for landing pages and Astro components; <https://github.com/withastro/astro> |
+| `@astrojs/starlight` | `^0.43.2` | `0.43.2` | MIT | Documentation framework with built-in Shiki, Expressive Code, MDX, Sitemap, i18next, and Pagefind offline search; <https://github.com/withastro/starlight> |
+| `@astrojs/react` | `^7.1.9` | `7.1.9` | MIT | React islands integration for shadcn/ui and Magic UI landing components; <https://github.com/withastro/astro> |
+| `react` | `^19.3.1` | `19.3.1` | MIT | Component runtime for interactive landing islands (`apps/web` only); <https://github.com/facebook/react> |
+| `react-dom` | `^19.3.1` | `19.3.1` | MIT | DOM runtime for interactive landing islands (`apps/web` only); <https://github.com/facebook/react> |
+| `oxc-transform-react` | `0.156.0` | `0.156.0` | MIT | Oxc-powered React JSX/TSX transformer used by the `apps/web` static build pipeline; <https://github.com/oxc-project/oxc> |
+| `tailwindcss` | `^4.3.5` | `4.3.5` | MIT | Utility CSS v4 engine scoped to landing pages; <https://github.com/tailwindlabs/tailwindcss> |
+| `@tailwindcss/vite` | `^4.3.5` | `4.3.5` | MIT | Vite integration plugin for Tailwind CSS v4; <https://github.com/tailwindlabs/tailwindcss> |
+| `tw-animate-css` | `^1.4.0` | `1.4.0` | MIT | CSS animation utilities for shadcn/ui v4 primitives; <https://github.com/Wombosvideo/tw-animate-css> |
+| `radix-ui` | `^1.8.2` | `1.8.2` | MIT | Accessible UI primitives used by shadcn/ui; <https://github.com/radix-ui/primitives> |
+| `@radix-ui/react-icons` | `^1.3.2` | `1.3.2` | MIT | Icon set used by shadcn/ui and Magic UI BentoCard; <https://github.com/radix-ui/icons> |
+| `class-variance-authority` | `^0.7.1` | `0.7.1` | Apache-2.0 | Variant class builder for shadcn/ui components; <https://github.com/joe-bell/cva> |
+| `clsx` | `^2.1.1` | `2.1.1` | MIT | Conditional className helper; <https://github.com/lukeed/clsx> |
+| `tailwind-merge` | `^3.7.3` | `3.7.3` | MIT | Tailwind class conflict merger; <https://github.com/dcastil/tailwind-merge> |
+| `lucide-react` | `^1.87.0` | `1.87.0` | ISC | Vector iconography for React landing islands; <https://github.com/lucide-icons/lucide> |
+| `motion` | `^15.0.1` | `15.0.1` | MIT | Hardware-accelerated animations for Magic UI components and split-shutter boot intro; <https://github.com/motiondivision/motion> |
+| `cobe` | `^2.1.0` | `2.1.0` | MIT | Lightweight WebGL dotted globe visualization for multi-platform global release targets; <https://github.com/shuding/cobe> |
+| `three` | `^0.187.0` | `0.187.0` | MIT | Interactive 3D WebGL execution graph visualizing long-running task lifecycle and ToolDispatcher guardrails; <https://github.com/mrdoob/three.js> |
+| `sonner` | `^2.0.8` | `2.0.8` | MIT | Toast notifications for interactive clipboard copy, permission mode changes, and demo test feedback; <https://github.com/emilkowalski/sonner> |
+| `cmdk` | `^1.1.1` | `1.1.1` | MIT | Accessible Command+K palette powering `CommandDialog` search across docs and actions; <https://github.com/pacocoursey/cmdk> |
+| `canvas-confetti` | `^1.9.4` | `1.9.4` | ISC | Hardware-accelerated confetti celebration for interactive TUI test approvals; <https://github.com/catdad/canvas-confetti> |
+| `@fontsource-variable/space-grotesk` | `^5.3.0` | `5.3.0` | OFL-1.1 | Self-hosted variable display font with full Vietnamese diacritics; <https://github.com/fontsource/font-files> |
+| `@fontsource-variable/inter` | `^5.3.0` | `5.3.0` | OFL-1.1 | Self-hosted variable UI sans-serif font with Vietnamese support; <https://github.com/fontsource/font-files> |
+| `@fontsource-variable/jetbrains-mono` | `^5.3.0` | `5.3.0` | OFL-1.1 | Self-hosted variable monospace font for terminal UI and code; <https://github.com/fontsource/font-files> |
+| `@fontsource/silkscreen` | `^5.3.0` | `5.3.0` | OFL-1.1 | Self-hosted pixel accent font matching the Cosmew pixel mascot; <https://github.com/fontsource/font-files> |
 
 - **Install:** `bun install --ignore-scripts`; all build tooling executes at build time for static HTML/CSS/JS output (`apps/web/dist/`) with zero backend runtime secrets or OS privileges.

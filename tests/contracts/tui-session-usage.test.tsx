@@ -6,8 +6,8 @@ import {join} from 'node:path';
 import {Conversation} from '@cosmew/core';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import type {ModelPort, Usage} from '@cosmew/contracts';
-import {dialogFixture, selection} from '../../core/features/picker/test-fixture';
-import {openSolid, ENTER} from './solid-session';
+import {dialogFixture, selection} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {openSolid, ENTER} from '../../apps/tui/src/solid/testing/solid-session';
 
 test('measured usage reaches the native composer while the provider is still streaming', async () => {
   const root = mkdtempSync(join(tmpdir(), 'cosmew-usage-tui-'));

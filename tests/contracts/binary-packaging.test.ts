@@ -13,7 +13,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {buildBackendSpawnArgs} from '../../apps/cli/src/backend-host';
-import {BINARY_TARGETS, parseBuildBinaryCliArgs, stubUnavailableOpentuiMusl} from '../../scripts/build-binary';
+import {
+  assertTargetsBuildable,
+  BINARY_TARGETS,
+  formatBuildBinaryHelp,
+  parseBuildBinaryCliArgs,
+  resolveTargets,
+  stubUnavailableOpentuiMusl,
+} from '../../scripts/build-binary';
 import {
   generateWrapperBinSource,
   MAIN_NPM_PACKAGE,
@@ -111,12 +118,17 @@ describe('npm multi-platform staging and wrapper execution', () => {
       const mainPkg = JSON.parse(readFileSync(join(result.mainPackage.dir, 'package.json'), 'utf8')) as {
         name: string;
         version: string;
+        license?: string;
+        files?: string[];
         bin: Record<string, string>;
         optionalDependencies: Record<string, string>;
         scripts?: Record<string, string>;
       };
       expect(mainPkg.name).toBe('cosmew');
       expect(mainPkg.version).toBe('0.3.0');
+      expect(mainPkg.license).toBe('MIT');
+      expect(mainPkg.files).toContain('LICENSE');
+      expect(existsSync(join(result.mainPackage.dir, 'LICENSE'))).toBe(true);
       expect(mainPkg.bin).toEqual({cosmew: 'bin/cosmew.cjs'});
       expect(mainPkg.scripts).toBeUndefined();
       expect(mainPkg.optionalDependencies).toEqual({
@@ -132,14 +144,25 @@ describe('npm multi-platform staging and wrapper execution', () => {
         const platPkg = JSON.parse(readFileSync(join(platDir, 'package.json'), 'utf8')) as {
           name: string;
           version: string;
+          license?: string;
+          files?: string[];
           os: string[];
           cpu: string[];
+          libc?: string[];
           preferUnplugged: boolean;
         };
         expect(platPkg.name).toBe(spec.npmPackage);
         expect(platPkg.version).toBe('0.3.0');
+        expect(platPkg.license).toBe('MIT');
+        expect(platPkg.files).toContain('LICENSE');
+        expect(existsSync(join(platDir, 'LICENSE'))).toBe(true);
         expect(platPkg.os).toEqual([spec.platform]);
         expect(platPkg.cpu).toEqual([spec.arch]);
+        if (spec.platform === 'linux') {
+          expect(platPkg.libc).toEqual(['glibc']);
+        } else {
+          expect(platPkg.libc).toBeUndefined();
+        }
         expect(platPkg.preferUnplugged).toBe(true);
         expect(existsSync(join(platDir, 'bin', spec.filename))).toBe(true);
         expect(existsSync(join(platDir, 'skills', 'skill-creator', 'SKILL.md'))).toBe(true);
@@ -205,6 +228,46 @@ describe('npm multi-platform staging and wrapper execution', () => {
     expect(values.smoke).toBe(true);
     expect(values.checksum).toBe(false);
     expect(values.minify).toBe(true);
+  });
+
+  test('assertTargetsBuildable fails fast for --all without opt-in and help explains native matrix builds', () => {
+    const allTargets = resolveTargets({all: true});
+    expect(() =>
+      assertTargetsBuildable(allTargets, {
+        host: 'darwin-arm64',
+        platform: 'darwin',
+        arch: 'arm64',
+        all: true,
+        allowBrokenCrossCompile: false,
+      }),
+    ).toThrow(/\.github\/workflows\/release\.yml/);
+
+    const cross = assertTargetsBuildable(allTargets, {
+      host: 'darwin-arm64',
+      platform: 'darwin',
+      arch: 'arm64',
+      all: true,
+      allowBrokenCrossCompile: true,
+    });
+    expect(cross).toHaveLength(4);
+    expect(cross.some(t => t.key === 'darwin-arm64')).toBe(false);
+
+    expect(
+      assertTargetsBuildable([BINARY_TARGETS['linux-x64']], {
+        host: 'linux-x64',
+        platform: 'linux',
+        arch: 'x64',
+      }),
+    ).toEqual([]);
+
+    const help = formatBuildBinaryHelp();
+    expect(help).toContain('--all');
+    expect(help).toContain('--allow-broken-cross-compile');
+    expect(help).toContain('.github/workflows/release.yml');
+
+    const buildScriptSource = readFileSync(join(import.meta.dir, '../../scripts/build-binary.ts'), 'utf8');
+    expect(buildScriptSource).not.toContain('stubOptionalDevtools');
+    expect(buildScriptSource).not.toContain('react-devtools-core');
   });
 
   test('stubUnavailableOpentuiMusl stubs missing -musl OpenTUI bindings to cosmew-stub', () => {

@@ -1,5 +1,22 @@
 # Model provider port
 
+## Hợp đồng `1.113` & Tương đương Provider (ADR 0188, ADR 0193)
+
+[ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md) nâng `CONTRACT_VERSION` lên **`1.113`** và đồng bộ đầy đủ các giao thức provider (`chat`, `responses`, `anthropic`, `gemini`, `azure`, `bedrock`, `vertex`, `vertex-anthropic`):
+
+- **Native `application/pdf` xuyên suốt đường ống:** `messageSchema` chấp nhận tệp đính kèm `application/pdf` trên cả tin nhắn `role === 'user'` lẫn `tool` (tối đa 8 tệp đính kèm, base64 hợp lệ, `MAX_ATTACHMENT_BYTES = 20 MiB`; byte đính kèm của người dùng luôn tạm thời trong request, không ghi vào SQLite journal). Adapter chỉ chuyển tiếp PDF gốc cho giao thức hỗ trợ (`allowPdf`).
+- **Phân loại `CONTEXT_LIMIT` thống nhất đa provider:** `ProviderTransport` (`packages/models/src/http.ts`) và `protocol-wires.ts` chuẩn hóa phát hiện thông điệp tràn cửa sổ ngữ cảnh từ OpenAI, Anthropic, Gemini, Bedrock, Vertex, Azure, xAI và các gateway OpenAI-compatible sang đúng mã lỗi `FutrynError('CONTEXT_LIMIT')`, bảo đảm vòng lặp nén/khôi phục hoạt động nhất quán trên mọi provider.
+- **HTTP 401 short-lived token refresh & retry có kiểm soát:** Nguồn xác thực ngắn hạn (`command` token provider, OAuth, Google ADC / Service Account) cung cấp callback `invalidate` cho `ProviderTransport`. Khi gặp HTTP `401`, transport vô hiệu hóa cache token, nạp lại chứng chỉ mới và thử lại **đúng một lần**; lỗi 401 tiếp theo hoặc API key tĩnh trả `AUTH` ngay mà không lặp.
+- **AWS Bedrock `/inference-profiles`:** Ngoài `/foundation-models`, `ModelCatalog` và `ProviderTransport` hỗ trợ khám phá và gọi endpoint `/inference-profiles` (cross-region / application profiles) qua AWS SigV4 hoặc Bedrock Bearer cùng `cachePoint` (live tenant **Needs verification**).
+- **Azure OpenAI / AI Foundry (`2025-04-01-preview`):** Phiên bản API mặc định là `DEFAULT_AZURE_API_VERSION = '2025-04-01-preview'`, kiểm tra định dạng `YYYY-MM-DD` (kèm hậu tố tùy chọn), hỗ trợ cả endpoint v1/deployment (`responses` và `chat`) và xác thực Entra Bearer (live tenant **Needs verification**).
+- **Vertex-Anthropic `anthropic_beta`:** `protocol-wires.ts` hợp nhất và giữ nguyên mảng `anthropic_beta` hợp lệ trong payload gửi tới Google Vertex AI Anthropic thay vì ghi đè hoặc đánh rơi beta header/flags.
+- **xAI `responses`:** Preset tích hợp `xai` sử dụng giao thức `'responses'` (xác minh live API **Needs verification**).
+- **Gemini 4 `xhigh` / `max`:** `effort-wire.ts` và `protocol-wires.ts` hỗ trợ ánh xạ các mức `xhigh` và `max` cho các model Gemini 4 và các model quảng bá `xhigh` (mức chấp nhận live của từng model **Needs verification**).
+- **Anthropic fast mode narrowing + OpenAI `gpt-7+`:** `supportsFastMode` thu hẹp phạm vi Anthropic về dòng Claude 4+ (`/^claude-(?:opus|sonnet|haiku)-(?:[4-9]|[1-9]\d)(?:[.-]\d+)?(?:[-@].+)?$/i`), mở hỗ trợ cho `vertex-anthropic`, và mở rộng nhánh OpenAI từ `gpt-[56]` sang `gpt-([5-9]|[1-9]\d)` (bao gồm `gpt-7+`, tiếp tục loại trừ `-nano` và `-chat*`).
+- **Role & `small_model` routing ([ADR 0188](../adr/0188-small-model-and-role-routing.md), [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md)):** Cấu hình cấp người dùng `[model_routing]` trong `~/.cosmew/config.toml` định tuyến vai trò `small_model`, `compact`, `title` và subagent chỉ đọc (`explore`/`plan`) với cơ chế fallback an toàn về model chính khi `routedWindow < primaryWindow` không chứa đủ lịch sử mà không bỏ bớt hội thoại (`disallowHistoryOmission: true`).
+
+## Lịch sử mở rộng hợp đồng gần đây (1.40–1.104)
+
 Contract **1.104** adds `verifyAccount(signal?, {reuseRecent: true})` to the SDK. A durable cache
 hit returns `{ok: true, cached: true}` through the existing IPC method. Calls without the option retain
 the existing in-process verification behavior. The host injects `hasRecentAccountVerification` over
@@ -8,7 +25,7 @@ an `AccountVerificationKey` containing only account ID, auth generation, provide
 
 Contract **1.82** adds optional `Integration.modelsDev` with a snapshot model count and suggested environment-variable names. Both fields are display metadata. The integration's `provider` supplies the reviewed endpoint for first sign-in. [ADR 0144](../adr/0144-models-dev-provider-snapshot.md)
 
-Current contract is **1.43** (subagent controls and durable task history; [ADR 0089](../adr/0089-subagent-task-management.md); model wire formats unchanged). Contract **1.42** (background task command overlay; model wire formats unchanged). Contract **1.41** added provider-bound, bounded opaque replay state. It is internal continuation data, not UI text or execution authority; see [ADR 0082](../adr/0082-provider-reasoning-replay.md). Existing 1.40 reasoning-effort controls remain unchanged.
+Historical contract **1.43** (subagent controls and durable task history; [ADR 0089](../adr/0089-subagent-task-management.md); model wire formats unchanged). Contract **1.42** (background task command overlay; model wire formats unchanged). Contract **1.41** added provider-bound, bounded opaque replay state. It is internal continuation data, not UI text or execution authority; see [ADR 0082](../adr/0082-provider-reasoning-replay.md). Existing 1.40 reasoning-effort controls remain unchanged.
 
 Contract **1.40** introduced optional `Provider.reasoning`: `{supported?: boolean, efforts?: string[], models?: Record<modelId, {supported?: boolean, efforts?: string[]}>}`. This is user-level host configuration only, resolved by ModelCatalog into `ModelInfo.capabilities.reasoning` and `reasoningEfforts`. Per-model config > provider defaults > discovered metadata > unknown; explicit unsupported clears efforts. Levels are unique, non-empty, bounded (20 levels, 40 characters each; no whitespace/control characters or reserved `default`); unknown keys and contradictory declarations are rejected. Auto reset needs no declared levels; only explicit effort needs capabilities. Chat sends `reasoning_effort`, Responses sends `reasoning.effort` without requesting summaries on compatible endpoints; native OpenAI Responses keeps `auto`. Anthropic/Gemini return fixed `UNSUPPORTED` diagnostics naming the protocol. See [ADR 0078](../adr/0078-user-declared-reasoning-efforts.md); that slice was folded into the 1.40 rename.
 
