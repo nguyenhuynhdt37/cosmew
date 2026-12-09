@@ -4,7 +4,7 @@ export function nextTurn(): Promise<void> {
   return new Promise(resolve => setImmediate(() => queueMicrotask(resolve)));
 }
 
-/** Renderer-independent bounded wait, shared by Ink and native session harnesses. */
+/** Renderer-independent bounded wait shared by TUI session harnesses. */
 export async function waitForCondition<T>(check: () => T | undefined, timeoutMs: number): Promise<T | undefined> {
   const deadline = performance.now() + timeoutMs;
   for (let turn = 0; ; turn++) {

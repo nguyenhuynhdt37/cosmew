@@ -95,8 +95,17 @@ export function openCommandChoiceDialog(
   writeKey: boolean | undefined,
   width: () => number,
 ): Promise<{id: string; write: boolean} | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
   return new Promise(resolve => {
-    const cancel = () => resolve(undefined);
+    let settled = false;
+    const finish = (selection?: {id: string; write: boolean}, close = Boolean(selection)) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', cancel);
+      resolve(selection);
+      if (close && overlay.active?.id === 'command-choice') overlay.close();
+    };
+    const cancel = () => finish(undefined, true);
     signal.addEventListener('abort', cancel, {once: true});
     overlay.open('command-choice', () => (
       <CommandChoiceDialog
@@ -104,11 +113,7 @@ export function openCommandChoiceDialog(
         choices={choices}
         writeKey={writeKey}
         width={width()}
-        finish={selection => {
-          signal.removeEventListener('abort', cancel);
-          resolve(selection);
-          if (selection) overlay.close();
-        }}
+        finish={selection => finish(selection, Boolean(selection))}
       />
     ));
   });

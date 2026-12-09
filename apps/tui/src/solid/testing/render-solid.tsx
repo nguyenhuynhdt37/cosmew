@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {render, type JSX} from '@opentui/solid';
+export {createComponent, createSignal} from 'solid-js';
 import {createTestRenderer} from '@opentui/core/testing';
 import {ThemeEngine} from '../../theme/theme';
 import {ClientProvider, type CosmewClient} from '../contexts/client';

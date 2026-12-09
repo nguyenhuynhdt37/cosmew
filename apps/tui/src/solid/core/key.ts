@@ -37,7 +37,7 @@ const NAMED_KEYS = new Set([
   'delete',
 ]);
 
-/** Convert an OpenTUI KeyEvent directly into a Keystroke without going through Ink's Key shape. */
+/** Convert an OpenTUI KeyEvent directly into a Keystroke. */
 export function fromOpenTuiKey(event: KeyEvent): Keystroke | undefined {
   if (event.eventType === 'release') return undefined;
   const name = event.name.toLowerCase();

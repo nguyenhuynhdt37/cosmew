@@ -111,7 +111,7 @@ describe('SemVer parsing and install method detection', () => {
         modulePath: '/Users/dev/codes/cosmew/apps/cli/src/updater/detect.ts',
         realpath: id,
       }).method,
-    ).toBe('bun');
+    ).toBe('source');
 
     expect(
       detectInstallMethod({

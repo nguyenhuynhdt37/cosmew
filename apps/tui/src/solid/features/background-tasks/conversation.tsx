@@ -91,23 +91,30 @@ const composeCaches = new WeakMap<
   >
 >();
 
+function pruneComposeCache(
+  client: CosmewClient,
+  ownedCache: Map<string, {value: AgentComposeState; listeners: Set<() => void>}>,
+) {
+  const parent = client.activeSession()?.id ?? '';
+  for (const [id, item] of ownedCache) {
+    if (!client.toolsEnabled() || JSON.parse(id)[0] !== parent) {
+      item.value.pending?.abort();
+      item.value = {draft: '', composing: false, delivery: '', pending: null};
+      ownedCache.delete(id);
+      for (const listener of item.listeners) listener();
+    }
+  }
+}
+
 function useAgentCompose(client: CosmewClient, agentId: string) {
   let cache = composeCaches.get(client);
   if (!cache) {
     composeCaches.set(client, (cache = new Map()));
-    const ownedCache = cache;
-    client.onReactiveEvent(() => {
-      const parent = client.activeSession()?.id ?? '';
-      for (const [id, item] of ownedCache) {
-        if (!client.toolsEnabled() || JSON.parse(id)[0] !== parent) {
-          item.value.pending?.abort();
-          item.value = {draft: '', composing: false, delivery: '', pending: null};
-          ownedCache.delete(id);
-          for (const listener of item.listeners) listener();
-        }
-      }
-    });
   }
+  const ownedCache = cache;
+  pruneComposeCache(client, ownedCache);
+  const off = client.onReactiveEvent(() => pruneComposeCache(client, ownedCache));
+  onCleanup(off);
   const key = JSON.stringify([client.activeSession()?.id ?? '', agentId]);
   let entry = cache.get(key);
   if (!entry) {

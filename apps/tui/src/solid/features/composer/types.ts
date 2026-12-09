@@ -27,7 +27,6 @@ export interface ComposerOptions {
     remainingText: string;
     rejected?: string;
   } | null>;
-  onBackgroundTask?: () => void;
   onOpenBackgroundTasks?: (taskId?: string) => void;
   /** Ctrl+X Ctrl+S: the host transfers/interrupts the turn through SDK sendQueuedNow and drains the inbox. */
   onSendQueuedNow?: () => void;

@@ -2,6 +2,7 @@ import {dirname, resolve} from 'node:path';
 import {mkdir} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 import {FutrynError} from '@cosmew/contracts';
+import {killMcpChildren} from '@cosmew/mcp';
 import {
   CosmewIpcHost,
   createUnixSocketServer,
@@ -22,8 +23,8 @@ import {permissionFlagsToCliArgs} from './bootstrap/permission-flags';
 
 const PARENT_POLL_INTERVAL_MS = 500;
 const STDERR_TAIL_LIMIT = 4096;
-const CHILD_SHUTDOWN_TIMEOUT_MS = 350;
-const DEFAULT_CLOSE_TIMEOUT_MS = 500;
+export const CHILD_SHUTDOWN_TIMEOUT_MS = 2_500;
+export const DEFAULT_CLOSE_TIMEOUT_MS = 3_000;
 const POST_ACK_EXIT_WAIT_MS = 100;
 const SIGTERM_WAIT_MS = 200;
 const SIGKILL_WAIT_MS = 150;
@@ -132,15 +133,22 @@ async function initializeBackend(argv: string[]) {
 
 async function closeBackend(
   {app, mcpAbort, mcpConnect}: Awaited<ReturnType<typeof initializeBackend>>,
-  options: {ignoreDbCloseError?: boolean} = {},
+  options: {ignoreDbCloseError?: boolean; timeoutMs?: number} = {},
 ) {
   mcpAbort.abort();
+  const requestedBudget =
+    typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? Math.max(150, Math.floor(options.timeoutMs) - 150)
+      : CHILD_SHUTDOWN_TIMEOUT_MS;
+  const budgetMs = Math.min(CHILD_SHUTDOWN_TIMEOUT_MS, requestedBudget);
   try {
     await settleWithin(
       Promise.allSettled([mcpConnect, Promise.resolve().then(() => app.shutdownCommands())]),
-      CHILD_SHUTDOWN_TIMEOUT_MS,
+      budgetMs,
     );
   } finally {
+    // Reap any stubborn MCP stdio child/process-group that outlived the shutdown budget before ack/exit.
+    killMcpChildren();
     if (options.ignoreDbCloseError) {
       try {
         app.db.close();
@@ -206,11 +214,11 @@ async function runDetachedBackend(argv: string[]): Promise<void> {
     onSnapshotChanged: checkIdle,
     isBusy: busy,
     onIdleProtocolMismatch: stop,
-    onShutdown: async () => {
+    onShutdown: async shutdownOpts => {
       stopping = true;
       clearTimeout(idleTimer);
       try {
-        await closeBackend(initialized);
+        await closeBackend(initialized, {timeoutMs: shutdownOpts?.timeoutMs});
       } finally {
         try {
           removeMetadata?.();
@@ -354,8 +362,8 @@ export async function runBackendHost(argv: string[]): Promise<void> {
 
   host = new CosmewIpcHost(client, transport, {
     onBackgroundNotification: notification => void sendOsDesktopNotification(notification),
-    onShutdown: async () => {
-      await closeBackend(initialized, {ignoreDbCloseError: true});
+    onShutdown: async shutdownOpts => {
+      await closeBackend(initialized, {ignoreDbCloseError: true, timeoutMs: shutdownOpts?.timeoutMs});
       if (!shuttingDown) {
         shuttingDown = true;
         if (parentWatch) clearInterval(parentWatch);

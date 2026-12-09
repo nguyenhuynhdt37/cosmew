@@ -1,10 +1,10 @@
 import type {TextChunk} from '@opentui/core';
 import {graphemes, stringCells, wrapTextPreservingSpaces} from '../../core/ui/text-layout';
 
-/** Keep inline colours/attributes when inserting Ink-compatible soft line breaks. */
+/** Keep inline colours/attributes when inserting cell-accurate soft line breaks. */
 export function wrapStyledText(chunks: readonly TextChunk[], width: number): TextChunk[] {
   const source = chunks.map(chunk => chunk.text).join('');
-  // Ink leaves already fitting text untouched, including its original Unicode spelling.
+  // Leave already fitting text untouched, including its original Unicode spelling.
   if (source.split('\n').every(line => stringCells(line) <= width)) return chunks.map(chunk => ({...chunk}));
   const normalized = source.normalize();
   // NFC can consume multiple source code units. Keep the style cursor aligned

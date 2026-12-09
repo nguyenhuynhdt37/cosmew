@@ -5,6 +5,7 @@ import {lookup} from '../../../core/hooks/keymap/keymap';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {type Keystroke} from '../../../core/hooks/keymap/keystroke';
 import {insertText} from '../../../core/features/composer/logic';
+import {callClient} from '../../../client-call';
 import {graphemes} from '../../../input/text';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useKeyRouter, type ContextHandlers} from '../../contexts/keymap';
@@ -201,17 +202,14 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
       'chat:suspend': guarded(() => controls.bridge(options.onSuspend, 'terminal suspend bridge')),
       'chat:killAgents': guarded(controls.killAgents),
       'task:background': guarded(() => {
-        try {
-          if (options.onBackgroundTask) options.onBackgroundTask();
-          else
-            report(
-              client.backgroundCurrentTask()
-                ? 'Task moved to background.'
-                : 'No foreground task can be moved to background.',
-            );
-        } catch {
-          report('Task could not be moved to background.');
-        }
+        void (async () => {
+          try {
+            const moved = await callClient(client, 'backgroundCurrentTask');
+            report(moved ? 'Task moved to background.' : 'No foreground task can be moved to background.');
+          } catch {
+            report('Task could not be moved to background.');
+          }
+        })();
       }),
       'history:previous': guarded(() => {
         if (images.selectedImage() !== null) return;

@@ -216,7 +216,7 @@ export async function findMatchesAsync(
   return matches;
 }
 
-/** Keep Ink's highlight and measured prefix bounded even when a match is in a huge tool result. */
+/** Keep highlight and measured prefix bounded even when a match is in a huge tool result. */
 export function searchExcerpt(text: string, match: SearchMatch, width: number): SearchMatch & {text: string} {
   const budget = Math.max(120, width * 4);
   const head = Math.max(0, match.start - budget);

@@ -17,6 +17,7 @@ import {notifySelectionCopied} from './selection-copy';
 import {copyToClipboard} from '../clipboard';
 import type {Selection} from '@opentui/core';
 import {BYPASS_PERMISSIONS_WARNING, readOptimizationFlags, sanitizeNotificationText} from '@cosmew/contracts';
+import type {SurfaceScreenMode} from './contexts/display-mode';
 import type {SolidAppSlots} from './shell';
 
 export interface SolidRuntimeOptions extends FutrynTuiOptions {
@@ -96,6 +97,8 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   let terminalSuspended = false;
   const engine = options.themeEngine ?? new ThemeEngine({client: options.client, env: options.env});
   let renderer = prepared?.renderer;
+  let rendererClosedCleanly = false;
+  let currentSurface: SurfaceScreenMode = 'alternate-screen';
   let stopping = Boolean(options.signal?.aborted);
   let releaseRawMode = () => {};
   let stopKeybindings = () => {};
@@ -135,7 +138,14 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
           }
         } finally {
           renderer?.destroy();
-          await settleWithin(renderer?.closed, RENDERER_CLOSE_TIMEOUT_MS);
+          if (renderer?.closed) {
+            await settleWithin(
+              renderer.closed.then(() => {
+                rendererClosedCleanly = true;
+              }),
+              RENDERER_CLOSE_TIMEOUT_MS,
+            );
+          }
           resolveClosed();
         }
       }
@@ -181,6 +191,7 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
   if (interactive) {
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
+    process.on('SIGHUP', stop);
     options.signal?.addEventListener('abort', stop, {once: true});
   }
   try {
@@ -215,12 +226,16 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     if (stopping) return;
     const initialDisplayMode: DisplayMode =
       options.displayMode ?? (options.client.userPreferences?.().displayMode === 'inline' ? 'inline' : 'fullscreen');
+    currentSurface = initialDisplayMode === 'inline' ? 'split-footer' : 'alternate-screen';
     const tree = () => (
       <SolidApp
         client={options.client}
         themeEngine={engine}
         displayMode={initialDisplayMode}
-        onSurfaceChange={surface => output?.setBypass(surface !== 'alternate-screen')}
+        onSurfaceChange={surface => {
+          currentSurface = surface;
+          output?.setBypass(surface !== 'alternate-screen');
+        }}
         initialCommand={options.initialCommand}
         detachOnExit={detachOnExit}
         slots={
@@ -255,6 +270,13 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
         writeTranscript={text => {
           stdout.write(text);
         }}
+        writeTerminal={
+          interactive
+            ? sequence => {
+                writeTerminal(sequence);
+              }
+            : undefined
+        }
         onEditPlan={text => editDraft(text, true)}
         suspend={suspend}
         registerShutdown={shutdown => {
@@ -369,7 +391,11 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
     const selected = (selection: Selection) => {
       const text = selection.getSelectedText();
       if (!text) return;
-      void copyToClipboard(text, {terminal: sequence => stdout.write(sequence)}).then(copied => {
+      void copyToClipboard(text, {
+        terminal: sequence => {
+          writeTerminal(sequence);
+        },
+      }).then(copied => {
         if (copied && !finishing) notifySelectionCopied(owner, text);
       });
     };
@@ -396,10 +422,16 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
       output?.destroy();
       releaseRawMode();
       try {
-        if (interactive) await restoreTerminal(stdin, stdout);
+        if (interactive) {
+          const leaveAlternateScreen = Boolean(
+            renderer && (!rendererClosedCleanly || (backendFailure && currentSurface === 'alternate-screen')),
+          );
+          await restoreTerminal(stdin, stdout, {leaveAlternateScreen});
+        }
       } finally {
         process.off('SIGTERM', stop);
         process.off('SIGINT', stop);
+        process.off('SIGHUP', stop);
         options.signal?.removeEventListener('abort', stop);
       }
     }
@@ -437,14 +469,23 @@ export async function runSolidTui(options: SolidRuntimeOptions, prepared?: Prepa
 }
 
 /** Wrapping stdout removes OpenTUI's process.stdout identity check. Keep its
- * normal queued resize path, including while output is backpressured. */
-function watchOutputResize(renderer: CliRenderer, stdout: SolidRuntimeOptions['stdout']) {
+ * normal queued resize path across POSIX and Windows, including while output is backpressured. */
+export function watchOutputResize(renderer: Pick<CliRenderer, 'requestResize'>, stdout: SolidRuntimeOptions['stdout']) {
   if (stdout !== process.stdout) return () => {};
   const resize = () => renderer.requestResize(process.stdout.columns, process.stdout.rows);
-  process.on('SIGWINCH', resize);
-  return () => {
-    process.off('SIGWINCH', resize);
-  };
+  if (process.stdout.isTTY) {
+    process.stdout.on('resize', resize);
+    return () => {
+      process.stdout.off('resize', resize);
+    };
+  }
+  if (process.platform !== 'win32') {
+    process.on('SIGWINCH', resize);
+    return () => {
+      process.off('SIGWINCH', resize);
+    };
+  }
+  return () => {};
 }
 
 /** OpenTUI derives host-multiplexer capabilities from process.stdout identity.

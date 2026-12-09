@@ -1,4 +1,4 @@
-import {CONTEXT_COMPACTION_FRACTION, PERMISSION_MODE_LABELS, type TokenOptimizationAudit} from '@cosmew/contracts';
+import {PERMISSION_MODE_LABELS, effectiveAutoCompactThreshold, type TokenOptimizationAudit} from '@cosmew/contracts';
 import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
 import type {ReportKind} from './types';
 
@@ -348,6 +348,13 @@ export function reportRows(client: UsageClient, kind: ReportKind, draft = '', de
       ),
     ];
   }
+  const usableWindow = context.limitTokens != null ? Math.max(0, context.limitTokens - context.outputReserve) : null;
+  const autoCompactThreshold =
+    context.autoCompactThresholdTokens ?? (usableWindow != null ? effectiveAutoCompactThreshold(usableWindow) : null);
+  const autoCompactLine =
+    autoCompactThreshold != null && autoCompactThreshold > 0
+      ? `At ${count(autoCompactThreshold)} tokens${usableWindow && usableWindow > 0 ? ` (${Math.round((autoCompactThreshold / usableWindow) * 100)}% of usable window)` : ''}, automatic compaction tries to summarize older history. /compact runs on demand when idle.`
+      : `At ${Math.round(effectiveAutoCompactThreshold(100))}% of the usable context window, automatic compaction tries to summarize older history. /compact runs on demand when idle.`;
   const contextRows = [
     'CONTEXT WINDOW',
     `Model: ${status.selection?.modelId ?? 'None'}`,
@@ -383,7 +390,7 @@ export function reportRows(client: UsageClient, kind: ReportKind, draft = '', de
     `Measured at: ${context.lastMeasured?.measuredAt ?? 'Never'}`,
     'This historical measurement is not the next request estimate.',
     'Session cumulative token consumption is not context occupancy.',
-    `At ${CONTEXT_COMPACTION_FRACTION * 100}% of the context window, automatic compaction tries to summarize older history. /compact runs on demand when idle.`,
+    autoCompactLine,
     ...(context.tokenOptimization
       ? [
           '',
@@ -471,7 +478,9 @@ export function contextBlock(client: UsageClient, draft = ''): ContextBlock {
     Math.ceil(context.projectInstructionBytes / (context.estimateSource === 'history' ? 4 : 3)),
   );
   const messages = Math.max(0, context.estimateTokens - instructions);
-  const buffer = limit && context.autoCompact ? limit - Math.ceil(limit * CONTEXT_COMPACTION_FRACTION) : 0;
+  const usable = limit != null ? Math.max(0, limit - (context.outputReserve ?? 0)) : 0;
+  const threshold = context.autoCompactThresholdTokens ?? (limit != null ? effectiveAutoCompactThreshold(usable) : 0);
+  const buffer = limit && context.autoCompact ? Math.max(0, limit - Math.min(limit, threshold)) : 0;
   const used = [
     {kind: 'instructions' as const, label: 'Instructions', tokens: instructions},
     {

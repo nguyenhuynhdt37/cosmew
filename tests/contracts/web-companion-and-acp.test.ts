@@ -792,12 +792,12 @@ test('ACP polish exposes /status, /model, /diff read-only commands and completes
   const consentReq = await take(m => m.method === 'session/request_permission');
   send({id: consentReq.id, result: {outcome: {outcome: 'selected', optionId: 'allow_session'}}});
 
-  // Verify available_commands_update advertises /help, /status, /model, /diff, /compact.
+  // Verify available_commands_update advertises /help, /status, /model, /diff, /usage, /context, /compact.
   const commandsUpdate = messages.find(m => updateOf(m, 'available_commands_update'));
   expect(commandsUpdate).toBeDefined();
   const advertised = (commandsUpdate!.params?.update as {availableCommands: {name: string; input?: unknown}[]})
     .availableCommands;
-  expect(advertised.map(c => c.name)).toEqual(['help', 'status', 'model', 'diff', 'compact']);
+  expect(advertised.map(c => c.name)).toEqual(['help', 'status', 'model', 'diff', 'usage', 'context', 'compact']);
   expect(advertised.find(c => c.name === 'model')?.input).toBeUndefined();
   expect(advertised.find(c => c.name === 'compact')?.input).toBeDefined();
 

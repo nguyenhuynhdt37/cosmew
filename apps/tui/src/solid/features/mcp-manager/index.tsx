@@ -531,6 +531,7 @@ export function McpManagerDialog(
   };
 
   const handleRawPasteOnRoot = (raw: string): boolean => {
+    if (activeQuery().length > 0) return false;
     if (!looksLikeMcpSnippet(raw)) return false;
     openPaste(raw.replace(/\r\n?/g, '\n'), true);
     return true;
@@ -590,7 +591,8 @@ export function McpManagerDialog(
     },
     {
       id: 'paste',
-      chord: 'ctrl+v',
+      chord: '',
+      keybindLabel: 'ctrl+v',
       title: 'paste',
       onTrigger: triggerQuickPaste,
     },
@@ -638,7 +640,8 @@ export function McpManagerDialog(
     },
     {
       id: 'paste',
-      chord: 'ctrl+v',
+      chord: '',
+      keybindLabel: 'ctrl+v',
       title: 'paste',
       onTrigger: triggerQuickPaste,
     },
@@ -673,7 +676,8 @@ export function McpManagerDialog(
     },
     {
       id: 'paste',
-      chord: 'ctrl+v',
+      chord: '',
+      keybindLabel: 'ctrl+v',
       title: 'paste',
       onTrigger: triggerQuickPaste,
     },

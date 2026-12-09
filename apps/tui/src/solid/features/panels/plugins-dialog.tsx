@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch} from 'solid-js';
+import {createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, untrack} from 'solid-js';
 import type {
   InstalledPluginView,
   PluginCatalogItem,
@@ -154,7 +154,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
   });
 
   const [latestSnapshot, setLatestSnapshot] = createSignal<PluginSnapshot | null>(null);
-  let lastRevision = revision();
+  let lastRevision = untrack(revision);
 
   const snapshot = createMemo<PluginSnapshot>(() => {
     const rev = revision();
@@ -222,13 +222,15 @@ export function PluginsDialog(props: PluginsDialogProps) {
     registeredMarketplaces: registeredMarketplaceNames,
   });
 
+  let recommendedInFlight = false;
+  let lastRecommendedAttemptTab: VisiblePluginTab | undefined;
   const loadRecommendedCatalog = (force = false) => {
     if (!snapshot().supported) return;
-    if (!force && recommendedLoaded()) return;
-    setRecommendedLoaded(true);
+    if (!force && (recommendedLoaded() || recommendedInFlight)) return;
     recommendedController?.abort();
     const controller = new AbortController();
     recommendedController = controller;
+    recommendedInFlight = true;
     setBrowseLoading(true);
     void client
       .managePlugin({type: 'recommended'}, controller.signal)
@@ -236,17 +238,35 @@ export function PluginsDialog(props: PluginsDialogProps) {
         if (!mounted || controller.signal.aborted) return;
         if (res.ok && Array.isArray(res.entries)) {
           setRecommendedEntries(res.entries);
+          setRecommendedLoaded(true);
         }
       })
       .catch(() => undefined)
       .finally(() => {
-        if (mounted && !controller.signal.aborted) setBrowseLoading(false);
+        if (recommendedController === controller) {
+          recommendedInFlight = false;
+          if (mounted && !controller.signal.aborted) setBrowseLoading(false);
+        }
       });
   };
 
+  const isSupported = createMemo(() => snapshot().supported);
   createEffect(() => {
-    if (snapshot().supported && !recommendedLoaded()) {
+    const supported = isSupported();
+    const currentTab = tab();
+    if (!supported) {
+      lastRecommendedAttemptTab = undefined;
+      return;
+    }
+    if (recommendedLoaded()) return;
+    if (
+      lastRecommendedAttemptTab === undefined ||
+      (currentTab === 'Browse' && lastRecommendedAttemptTab !== 'Browse')
+    ) {
+      lastRecommendedAttemptTab = currentTab;
       loadRecommendedCatalog(false);
+    } else if (currentTab !== 'Browse') {
+      lastRecommendedAttemptTab = currentTab;
     }
   });
 

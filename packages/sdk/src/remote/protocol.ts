@@ -470,7 +470,7 @@ export type RemoteClientMessage =
   | {type: 'reverse-error'; id: string; error: SerializedError}
   | {type: 'set-ui-handlers'; permission: boolean; question: boolean; plan: boolean}
   | {type: 'client-focus'; focused: boolean}
-  | {type: 'shutdown'};
+  | {type: 'shutdown'; timeoutMs?: number};
 
 /** Messages sent from backend child process to UI (`RemoteCosmewClient`). */
 export type RemoteBackendMessage =

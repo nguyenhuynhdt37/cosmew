@@ -1,4 +1,4 @@
-import {closeSync, constants, openSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
+import {closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {parseArgs} from 'node:util';
@@ -7,9 +7,11 @@ import {
   FutrynError,
   GOAL_LIMITS,
   goalStartSpecSchema,
+  knownCostUSD,
   parseDurationMs,
   type HeadlessEvent,
   type PermissionPromptRequest,
+  type TurnStopReason,
 } from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
 import {terminalText} from '@cosmew/security';
@@ -90,15 +92,54 @@ anything are ignored here unless approved earlier in the TUI.
 Exit: 0 complete, 1 turn failure/cancelled/provider authentication, 2 no account or model selection/consent, 3 provider billing, 4 goal blocked or budget limited, 64 invalid arguments.
 `;
 
+const MAX_JSON_SCHEMA_BYTES = 256 * 1024;
+const COST_BUDGET_EPSILON = 1e-12;
+const BUDGET_STOP_REASONS = new Set<TurnStopReason>([
+  'budget_steps',
+  'budget_tool_calls',
+  'budget_tokens',
+  'budget_time',
+  'budget_cost',
+]);
+
+function invalidSchemaError(detail: string): FutrynError {
+  const err = new FutrynError('INVALID_INPUT');
+  err.message = `Invalid --json-schema: ${detail}`;
+  return err;
+}
+
 function loadJsonSchemaArg(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) throw new FutrynError('INVALID_INPUT');
-  if (!trimmed.startsWith('@')) return trimmed;
-  const filePath = resolve(trimmed.slice(1));
-  const fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  if (!trimmed) throw invalidSchemaError('value must not be empty.');
+  if (!trimmed.startsWith('@')) {
+    if (Buffer.byteLength(trimmed, 'utf8') > MAX_JSON_SCHEMA_BYTES) {
+      throw invalidSchemaError(`schema exceeds the ${MAX_JSON_SCHEMA_BYTES} byte size limit.`);
+    }
+    return trimmed;
+  }
+  const rawPath = trimmed.slice(1).trim();
+  if (!rawPath) throw invalidSchemaError('missing file path after "@".');
+  const filePath = resolve(rawPath);
+  const openFlags = constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0);
+  let fd: number;
   try {
+    fd = openSync(filePath, openFlags);
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException)?.code;
+    throw invalidSchemaError(`cannot open schema file${code ? ` (${code})` : ''}.`);
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) {
+      throw invalidSchemaError('path must refer to a regular file.');
+    }
+    if (stat.size > MAX_JSON_SCHEMA_BYTES) {
+      throw invalidSchemaError(`file exceeds the ${MAX_JSON_SCHEMA_BYTES} byte size limit.`);
+    }
     const content = readFileSync(fd, 'utf8');
-    if (Buffer.byteLength(content, 'utf8') > 256 * 1024) throw new FutrynError('INVALID_INPUT');
+    if (Buffer.byteLength(content, 'utf8') > MAX_JSON_SCHEMA_BYTES) {
+      throw invalidSchemaError(`file exceeds the ${MAX_JSON_SCHEMA_BYTES} byte size limit.`);
+    }
     return content;
   } finally {
     closeSync(fd);
@@ -281,8 +322,15 @@ export async function execCli(args: string[]): Promise<number> {
       if (!Number.isFinite(maxBudgetUsd) || maxBudgetUsd <= 0 || maxBudgetUsd > 1000)
         throw new FutrynError('INVALID_INPUT');
     }
-    const jsonSchema = values['json-schema'] !== undefined ? loadJsonSchemaArg(values['json-schema']) : undefined;
-    if (jsonSchema !== undefined) compileOutputJsonSchema(jsonSchema);
+    let jsonSchema: string | undefined;
+    if (values['json-schema'] !== undefined) {
+      jsonSchema = loadJsonSchemaArg(values['json-schema']);
+      try {
+        compileOutputJsonSchema(jsonSchema);
+      } catch (cause) {
+        throw invalidSchemaError(cause instanceof Error ? cause.message : String(cause));
+      }
+    }
     options = {
       prompt: positionals[0],
       goal: values.goal,
@@ -306,7 +354,9 @@ export async function execCli(args: string[]): Promise<number> {
       resume: values.resume,
       continueLatest: values.continue ?? false,
     };
-  } catch {
+  } catch (error) {
+    const detail = error instanceof Error && error.message.trim() ? terminalText(error.message.trim()) : undefined;
+    if (detail) process.stderr.write(`Error: ${detail}\n`);
     process.stderr.write(HELP);
     return 64;
   }
@@ -469,6 +519,7 @@ export async function runExec(
       return goal ? 1 : 2;
     }
     let reusedVerification = false;
+    let fallbackUsed = false;
     let firstModelFailure: ReturnType<typeof headlessSelectionFailure> | undefined;
     const client = app.createFutrynClient(
       options.workspace,
@@ -477,6 +528,8 @@ export async function runExec(
         exec: {
           onFirstModelFailure: failure => {
             if (!reusedVerification) return;
+            // Allow retryable network errors to fall back cleanly before latching a fatal first-model failure.
+            if (failure.reason === 'network' && options.fallbackModel && !fallbackUsed) return;
             firstModelFailure = headlessSelectionFailure(failure);
             return firstModelFailure.error;
           },
@@ -617,10 +670,105 @@ export async function runExec(
         }
       });
     });
-    let fallbackUsed = false;
+    const switchToFallbackModel = (errorCode: string): boolean => {
+      const raw = options.fallbackModel?.trim();
+      if (!raw) return false;
+      const status = client.status();
+      const currentSelection = status.selection;
+      const activeAccounts = status.accounts.filter(a => a.status !== 'logged-out');
+      const trySelect = (modelId: string, accountId: string | undefined): boolean => {
+        const effectiveAccountId = accountId ?? status.activeAccount?.id;
+        if (
+          currentSelection &&
+          currentSelection.modelId === modelId &&
+          (!effectiveAccountId || currentSelection.accountId === effectiveAccountId)
+        ) {
+          return false;
+        }
+        try {
+          client.selectModel(modelId, {
+            ...(effectiveAccountId ? {accountId: effectiveAccountId} : {}),
+            scope: 'session',
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      const colonIndex = raw.indexOf(':');
+      let switched = false;
+      if (colonIndex > 0 && colonIndex < raw.length - 1) {
+        const prefix = raw.slice(0, colonIndex).trim();
+        const candidateModel = raw.slice(colonIndex + 1).trim();
+        if (prefix && candidateModel) {
+          const byAliasOrId = activeAccounts.filter(a => a.alias === prefix || a.id === prefix);
+          const byProvider = activeAccounts
+            .filter(a => a.providerId === prefix && !byAliasOrId.includes(a))
+            .sort((a, b) => Number(b.id === status.activeAccount?.id) - Number(a.id === status.activeAccount?.id));
+          for (const candidate of [...byAliasOrId, ...byProvider]) {
+            if (trySelect(candidateModel, candidate.id)) {
+              switched = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!switched) {
+        switched = trySelect(raw, status.activeAccount?.id);
+      }
+      if (switched) {
+        process.stderr.write(
+          `Notice: primary model failed (${errorCode}); retrying once with fallback model ${app.redactor.text(raw)}.\n`,
+        );
+      }
+      return switched;
+    };
+
     try {
       if (goal?.success) {
         const stopGoalEvents = client.observeGoal(event => emit({type: 'goal', event}));
+        if (options.fallbackModel) {
+          const goalExecutor: NonNullable<Parameters<typeof client.setGoalTurnExecutor>[0]> = async (
+            prompt,
+            context,
+            turnSignal,
+          ) => {
+            const runDefault = async () => {
+              client.setGoalTurnExecutor(undefined);
+              try {
+                return await client.executeGoalTurn(prompt, context, turnSignal);
+              } finally {
+                client.setGoalTurnExecutor(goalExecutor);
+              }
+            };
+            const sessionId = client.activeSession()?.id;
+            const beforeRecord = sessionId ? client.getSession(sessionId) : undefined;
+            const beforeRecoveryTurns = beforeRecord?.recovery?.turns.length ?? 0;
+            const beforeMessages = beforeRecord?.messages.length ?? 0;
+            const result = await runDefault();
+            const retryableForFallback = result.errorCode === 'RATE_LIMIT' || result.errorCode === 'TRANSPORT';
+            if (retryableForFallback && !fallbackUsed && !turnSignal.aborted && !runSignal.aborted) {
+              const afterRecord = sessionId ? client.getSession(sessionId) : undefined;
+              const newRecoveryToolActivity = (afterRecord?.recovery?.turns ?? [])
+                .slice(beforeRecoveryTurns)
+                .some(turn => turn.events.some(e => e.data.type === 'tool.call' || e.data.type === 'tool.result'));
+              const newToolMessages = (afterRecord?.messages ?? [])
+                .slice(beforeMessages)
+                .some(message => message.role === 'tool');
+              const hadEvidenceTools =
+                (result.evidence?.modifiedFiles.length ?? 0) > 0 || (result.evidence?.openFailedChecks.length ?? 0) > 0;
+              if (!newRecoveryToolActivity && !newToolMessages && !hadEvidenceTools) {
+                if (switchToFallbackModel(result.errorCode!)) {
+                  fallbackUsed = true;
+                  return await runDefault();
+                }
+              }
+            }
+            return result;
+          };
+          client.setGoalTurnExecutor(goalExecutor);
+        }
         try {
           if (runSignal.aborted) throw new FutrynError('CANCELLED');
           timings?.mark('turnSubmittedMs');
@@ -639,46 +787,130 @@ export async function runExec(
           if (final?.status === 'blocked' || final?.status === 'budget_limited') return 4;
           return 1;
         } finally {
+          if (options.fallbackModel) client.setGoalTurnExecutor(undefined);
           stopGoalEvents();
         }
       }
+      let usedSteps = 0;
+      let usedCostUSD = 0;
+      let budgetExhaustedReason: TurnStopReason | undefined;
+      const hasExplicitBudget = options.maxTurns !== undefined || options.maxBudgetUsd !== undefined;
+
+      const sessionKnownCostUSD = (): number => {
+        const sessionId = client.activeSession()?.id;
+        if (!sessionId) return 0;
+        const record = client.getSession(sessionId);
+        if (!record) return 0;
+        return (
+          knownCostUSD(record.additionalUsage) +
+          (record.turns ?? []).reduce((sum, turn) => sum + knownCostUSD(turn.usage), 0)
+        );
+      };
+
+      const latestTurnStopReason = (): TurnStopReason | undefined => {
+        const sessionId = client.activeSession()?.id;
+        if (!sessionId) return undefined;
+        return client.getSession(sessionId)?.turns?.at(-1)?.stopReason;
+      };
+
+      const remainingBudget = (): {exhausted?: TurnStopReason; maxSteps?: number; maxCostUSD?: number} => {
+        if (options.maxTurns !== undefined) {
+          const leftSteps = options.maxTurns - usedSteps;
+          if (leftSteps <= 0) return {exhausted: 'budget_steps'};
+        }
+        if (options.maxBudgetUsd !== undefined) {
+          const leftCost = options.maxBudgetUsd - usedCostUSD;
+          if (leftCost <= COST_BUDGET_EPSILON) return {exhausted: 'budget_cost'};
+        }
+        return {
+          ...(options.maxTurns !== undefined ? {maxSteps: Math.max(1, options.maxTurns - usedSteps)} : {}),
+          ...(options.maxBudgetUsd !== undefined
+            ? {maxCostUSD: Math.max(Number.EPSILON, options.maxBudgetUsd - usedCostUSD)}
+            : {}),
+        };
+      };
+
+      const budgetExhaustedError = (reason: TurnStopReason): FutrynError => {
+        const err = new FutrynError('BUDGET');
+        err.message = `Stopped because the ${reason} budget was exhausted.`;
+        return err;
+      };
+
       const runTurn = async (message: string) => {
         let sawToolActivity = false;
         const execute = async () => {
+          const rem = remainingBudget();
+          if (rem.exhausted) {
+            budgetExhaustedReason ??= rem.exhausted;
+            return undefined;
+          }
+          if (hasExplicitBudget) {
+            client.setTurnBudget({
+              ...(rem.maxSteps !== undefined ? {maxSteps: rem.maxSteps} : {}),
+              ...(rem.maxCostUSD !== undefined ? {maxCostUSD: rem.maxCostUSD} : {}),
+            });
+          }
+          const costBefore = sessionKnownCostUSD();
           let text = '';
           let roundStart = 0;
           let roundHadTools = false;
+          let completedRounds = 0;
+          let roundInProgress = false;
           timings?.mark('turnSubmittedMs');
-          await runWithMcpClient(client, async () => {
-            for await (const event of client.sendMessage(message, {
-              signal: runSignal,
-              ...(options.maxBudgetUsd !== undefined ? {maxEstimatedCostUSD: options.maxBudgetUsd} : {}),
-            })) {
-              if (event.type === 'started') {
-                // Text-only continuations extend the answer, including splits inside a JSON value.
-                // A tool round is commentary leading into a fresh answer.
-                if (roundHadTools) text = '';
-                roundStart = text.length;
-                roundHadTools = false;
+          try {
+            await runWithMcpClient(client, async () => {
+              for await (const event of client.sendMessage(message, {
+                signal: runSignal,
+                ...(rem.maxCostUSD !== undefined ? {maxEstimatedCostUSD: rem.maxCostUSD} : {}),
+              })) {
+                if (event.type === 'started') {
+                  if (roundInProgress) completedRounds++;
+                  roundInProgress = true;
+                  // Text-only continuations extend the answer, including splits inside a JSON value.
+                  // A tool round is commentary leading into a fresh answer.
+                  if (roundHadTools) text = '';
+                  roundStart = text.length;
+                  roundHadTools = false;
+                }
+                if (event.type === 'responseDiscarded') {
+                  text = text.slice(0, roundStart);
+                  if (event.reason === 'retry') {
+                    roundInProgress = false;
+                  } else if (event.reason === 'preempted' && roundInProgress) {
+                    completedRounds++;
+                    roundInProgress = false;
+                  }
+                }
+                if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
+                  roundHadTools = true;
+                  sawToolActivity = true;
+                }
+                if (event.type === 'textDelta') {
+                  if (compiledSchema && event.source !== undefined) {
+                    process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
+                  } else text += event.text;
+                }
+                if (event.type === 'completed' && roundInProgress) {
+                  completedRounds++;
+                  roundInProgress = false;
+                }
+                if (event.type === 'lesson.learned' && !options.json) process.stderr.write(event.message + '\n');
+                if (event.type === 'context.compacted' && !options.json)
+                  process.stderr.write(
+                    `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
+                  );
+                emit(event);
               }
-              if (event.type === 'responseDiscarded') text = text.slice(0, roundStart);
-              if (event.type === 'toolCallComplete' || event.type === 'toolResult') {
-                roundHadTools = true;
-                sawToolActivity = true;
-              }
-              if (event.type === 'textDelta') {
-                if (compiledSchema && event.source !== undefined) {
-                  process.stderr.write(app.redactor.text(event.text.trim()) + '\n');
-                } else text += event.text;
-              }
-              if (event.type === 'lesson.learned' && !options.json) process.stderr.write(event.message + '\n');
-              if (event.type === 'context.compacted' && !options.json)
-                process.stderr.write(
-                  `[context compacted (${event.strategy}): ~${event.tokensBefore} -> ~${event.tokensAfter} tokens]\n`,
-                );
-              emit(event);
+            });
+          } finally {
+            usedSteps += completedRounds;
+            const deltaCost = sessionKnownCostUSD() - costBefore;
+            if (Number.isFinite(deltaCost) && deltaCost > 0) usedCostUSD += deltaCost;
+            const stopReason = latestTurnStopReason();
+            if (stopReason && BUDGET_STOP_REASONS.has(stopReason)) {
+              budgetExhaustedReason ??= stopReason;
             }
-          });
+          }
           return text;
         };
         try {
@@ -692,16 +924,9 @@ export async function runExec(
             !sawToolActivity &&
             !runSignal.aborted &&
             retryableForFallback &&
-            options.fallbackModel !== client.status().selection?.modelId
+            switchToFallbackModel(error.code)
           ) {
             fallbackUsed = true;
-            process.stderr.write(
-              `Notice: primary model failed (${error.code}); retrying once with fallback model ${app.redactor.text(options.fallbackModel)}.\n`,
-            );
-            client.selectModel(options.fallbackModel, {
-              accountId: client.status().activeAccount?.id,
-              scope: 'session',
-            });
             return await execute();
           }
           throw error;
@@ -723,9 +948,17 @@ export async function runExec(
         try {
           while (!runSignal.aborted) {
             let queued = client.takeQueuedMessage();
+            const running = client.backgroundTasks().filter(task => task.status === 'running');
+            if (queued === undefined && !running.length) break;
+            const exhausted = budgetExhaustedReason ?? remainingBudget().exhausted;
+            if (exhausted) {
+              budgetExhaustedReason ??= exhausted;
+              if (running.length) {
+                await Promise.all(running.map(task => client.stopBackgroundTask(task.id, {notifyParent: false})));
+              }
+              break;
+            }
             if (queued === undefined) {
-              const running = client.backgroundTasks().filter(task => task.status === 'running');
-              if (!running.length) break;
               if (running.every(task => task.kind === 'shell' && task.tty)) {
                 // With only interactive terminals left, no one in exec can supply their input.
                 await Promise.all(running.map(task => client.stopBackgroundTask(task.id, {notifyParent: false})));
@@ -736,7 +969,8 @@ export async function runExec(
               }
             }
             if (queued !== undefined) {
-              finalText = await runTurn(queued);
+              const nextText = await runTurn(queued);
+              if (nextText !== undefined) finalText = nextText;
               continue;
             }
             // Pipe shells and background subagents still deliver through the durable inbox.
@@ -757,7 +991,7 @@ export async function runExec(
         if (runSignal.aborted) throw new FutrynError('CANCELLED');
         return finalText;
       };
-      let finalText = await drainBackgroundTasks(await runTurn(options.prompt!));
+      let finalText = await drainBackgroundTasks((await runTurn(options.prompt!)) ?? '');
       if (compiledSchema) {
         const checkOutput = () => {
           const extracted = extractStructuredJson(finalText);
@@ -768,14 +1002,21 @@ export async function runExec(
         };
         let checked = checkOutput();
         if (!checked.ok && !runSignal.aborted) {
-          finalText = await drainBackgroundTasks(
-            await runTurn(
-              `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
-            ),
+          const exhausted = budgetExhaustedReason ?? remainingBudget().exhausted;
+          if (exhausted) {
+            budgetExhaustedReason ??= exhausted;
+            throw budgetExhaustedError(exhausted);
+          }
+          const repaired = await runTurn(
+            `Your previous answer did not satisfy the required JSON Schema (${checked.reason}). Return ONLY a valid raw JSON value matching the schema, with no prose or markdown fences.`,
           );
+          if (repaired !== undefined) {
+            finalText = await drainBackgroundTasks(repaired);
+          }
           checked = checkOutput();
         }
         if (!checked.ok) {
+          if (budgetExhaustedReason) throw budgetExhaustedError(budgetExhaustedReason);
           const err = new FutrynError('PROTOCOL');
           err.message = `Structured output failed JSON Schema validation: ${checked.reason}`;
           throw err;
@@ -786,6 +1027,14 @@ export async function runExec(
       const text = app.redactor.text(finalText);
       if (options.outputLastMessage) writeLastMessage(options.outputLastMessage, text);
       if (!options.json) writeStdout(text + '\n');
+      const finalStopReason = latestTurnStopReason();
+      const budgetStop =
+        budgetExhaustedReason ??
+        (finalStopReason && BUDGET_STOP_REASONS.has(finalStopReason) ? finalStopReason : undefined);
+      if (budgetStop) {
+        failed(budgetExhaustedError(budgetStop));
+        return 4;
+      }
       emit({type: 'turn.completed'});
       return 0;
     } catch (error) {
@@ -801,6 +1050,7 @@ export async function runExec(
             ? error
             : new FutrynError('STORAGE'),
       );
+      if (!runSignal.aborted && error instanceof FutrynError && error.code === 'BUDGET') return 4;
       return goal && !runSignal.aborted && error instanceof FutrynError && error.code === 'INVALID_INPUT' ? 64 : 1;
     } finally {
       unsubscribe();

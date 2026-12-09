@@ -70,6 +70,7 @@ export interface SolidShellProps {
   onSuspend?: () => void | Promise<void>;
   suspend?: (work: () => void | Promise<void>) => Promise<void>;
   writeTranscript?: (text: string) => void;
+  writeTerminal?: (sequence: string) => void;
   setTerminalTitle?: (title: string) => void;
   detachOnExit?: boolean;
   registerShutdown?: (shutdown: () => Promise<void>) => void;
@@ -411,6 +412,7 @@ export function SolidShell(props: SolidShellProps) {
     externalEditor,
     runSuspended,
     onEdit: props.onEdit,
+    writeTerminal: props.writeTerminal,
     checkForUpdate: props.checkForUpdate,
     runUpdate: props.runUpdate,
     onUpdateCheckResult: result => applyUpdateCheckResult(result, true),

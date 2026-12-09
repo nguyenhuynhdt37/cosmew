@@ -307,73 +307,78 @@ for (const [width, rows] of sizes) {
   }
 
   test(`UX audit first run and composer at ${dimensions}`, async () => {
-    await withShell(
-      async ui => {
-        const theme = await capture(ui, 'onboarding-theme', 'Choose a theme');
-        expect(theme).toContain('Step 1 of 4');
-        expect(theme).toContain('Enter select · s skip (Auto)');
-        expect(theme).toContain('run /theme');
-        await ui.press(ENTER);
-        const auth = await capture(ui, 'onboarding-auth', 'Skip for now');
-        for (const text of ['Step 2 of 4', 'Search providers', 'Skip for now', 'Enter to select'])
-          expect(auth).toContain(text);
-        await ui.press(ENTER);
-        const security = await capture(ui, 'onboarding-security', 'Security notes');
-        for (const text of ['Step 3 of 4', 'Cosmew can make mistakes.', 'Enter to continue'])
-          expect(security).toContain(text);
-        await ui.press(ENTER);
-        const gate = await capture(ui, 'startup-gate', 'Accessing workspace:');
-        for (const text of [
-          'Step 4 of 4',
-          '/fixture',
-          'read, edit, and run files',
-          'Trust grants no tool permissions.',
-          '❯ No, exit',
-          'Yes, I trust this folder',
-        ]) {
-          expect(gate).toContain(text);
-        }
-        await ui.press(UP);
-        await ui.press(ENTER);
-        const welcome = await capture(ui, 'welcome', 'No account connected');
-        expect(welcome).toContain('/login to connect an account');
-      },
-      auditFixture({}, true),
-      {consent: false, skipOnboarding: false},
-    );
-    await withShell(async ui => {
-      const empty = await capture(ui, 'empty-prompt', 'Suggestion · Explain this codebase');
-      expect(empty).toContain('? help');
-      expect(empty.split('\n').at(-1)).toContain('sample-model');
+    const fixedClock = spyOn(Date, 'now').mockReturnValue(Date.parse(auditTime) + 9 * 24 * 60 * 60 * 1000);
+    try {
+      await withShell(
+        async ui => {
+          const theme = await capture(ui, 'onboarding-theme', 'Choose a theme');
+          expect(theme).toContain('Step 1 of 4');
+          expect(theme).toContain('Enter select · s skip (Auto)');
+          expect(theme).toContain('run /theme');
+          await ui.press(ENTER);
+          const auth = await capture(ui, 'onboarding-auth', 'Skip for now');
+          for (const text of ['Step 2 of 4', 'Search providers', 'Skip for now', 'Enter to select'])
+            expect(auth).toContain(text);
+          await ui.press(ENTER);
+          const security = await capture(ui, 'onboarding-security', 'Security notes');
+          for (const text of ['Step 3 of 4', 'Cosmew can make mistakes.', 'Enter to continue'])
+            expect(security).toContain(text);
+          await ui.press(ENTER);
+          const gate = await capture(ui, 'startup-gate', 'Accessing workspace:');
+          for (const text of [
+            'Step 4 of 4',
+            '/fixture',
+            'read, edit, and run files',
+            'Trust grants no tool permissions.',
+            '❯ No, exit',
+            'Yes, I trust this folder',
+          ]) {
+            expect(gate).toContain(text);
+          }
+          await ui.press(UP);
+          await ui.press(ENTER);
+          const welcome = await capture(ui, 'welcome', 'No account connected');
+          expect(welcome).toContain('/login to connect an account');
+        },
+        auditFixture({}, true),
+        {consent: false, skipOnboarding: false},
+      );
+      await withShell(async ui => {
+        const empty = await capture(ui, 'empty-prompt', 'Suggestion · Explain this codebase');
+        expect(empty).toContain('? help');
+        expect(empty.split('\n').at(-1)).toContain('sample-model');
 
-      await ui.type('/mo');
-      const commands = await capture(ui, 'autocomplete-slash', 'Commands · 2 matches');
-      expect(commands).toContain('❯ /model');
-      expect(commands).toContain('enter run');
-      expect(commands).toContain(width === 40 ? '↑/↓ · esc' : '↑/↓ select · esc dismiss');
-      await ui.press(ESC);
-      await ui.press('\x15');
+        await ui.type('/mo');
+        const commands = await capture(ui, 'autocomplete-slash', 'Commands · 2 matches');
+        expect(commands).toContain('❯ /model');
+        expect(commands).toContain('enter run');
+        expect(commands).toContain(width === 40 ? '↑/↓ · esc' : '↑/↓ select · esc dismiss');
+        await ui.press(ESC);
+        await ui.press('\x15');
 
-      await ui.type('Review @src/par');
-      const files = await capture(ui, 'autocomplete-at', 'Files · 3 matches');
-      expect(files).toContain('src/parser.test.ts');
-      expect(files).toContain('enter insert');
-      await ui.press(ESC);
-      await ui.press('\x15');
+        await ui.type('Review @src/par');
+        const files = await capture(ui, 'autocomplete-at', 'Files · 3 matches');
+        expect(files).toContain('src/parser.test.ts');
+        expect(files).toContain('enter insert');
+        await ui.press(ESC);
+        await ui.press('\x15');
 
-      await ui.type('$rev');
-      const skills = await capture(ui, 'autocomplete-skills', 'Skills · 1 match');
-      expect(skills).toContain('❯ $review');
-      expect(skills).toContain('enter insert');
-      await ui.press(ESC);
-      await ui.press('\x15');
+        await ui.type('$rev');
+        const skills = await capture(ui, 'autocomplete-skills', 'Skills · 1 match');
+        expect(skills).toContain('❯ $review');
+        expect(skills).toContain('enter insert');
+        await ui.press(ESC);
+        await ui.press('\x15');
 
-      await ui.type('Review the parser');
-      await ui.handleKey('Ctrl+J');
-      await ui.type('Check the tests');
-      const multiline = await capture(ui, 'composer-multiline', 'Multiline · line 2/2');
-      expect(multiline).toContain('Check the tests');
-    });
+        await ui.type('Review the parser');
+        await ui.handleKey('Ctrl+J');
+        await ui.type('Check the tests');
+        const multiline = await capture(ui, 'composer-multiline', 'Multiline · line 2/2');
+        expect(multiline).toContain('Check the tests');
+      });
+    } finally {
+      fixedClock.mockRestore();
+    }
   });
 
   test(`UX audit live and completed transcript at ${dimensions}`, async () => {
@@ -748,51 +753,56 @@ for (const [width, rows] of sizes) {
       },
     });
     fixture.client.createSession();
-    await withShell(async ui => {
-      await ui.type('?');
-      const help = await capture(ui, 'help', width < 96 ? 'Shortcuts · Esc close' : '! for shell mode');
-      expect(help).toContain('ctrl+g');
-      expect(help).not.toMatch(/toctrl|inputctrl/);
-      await ui.press(ESC);
-      await ui.press(ESC);
-      await ui.press(ESC);
-      const rewind = await capture(ui, 'rewind', 'Rewind');
-      expect(rewind).toContain('Current state');
-      expect(rewind).toContain('Enter review restore options');
-      await ui.press(UP);
-      await ui.press(ENTER);
-      const restore = await capture(ui, 'rewind-confirm', 'Rewind · Restore options');
-      for (const text of [
-        'Review the parser limit',
-        '1. Restore code and conversation',
-        '2. Restore conversation only',
-        '3. Restore code only',
-        '4. Summarize from here',
-        '5. Never mind',
-        'Esc back',
-      ]) {
-        expect(restore).toContain(text);
-      }
-      await ui.press(ESC);
-      await ui.press(ESC);
-      if (!notify) throw new Error('No scheduled job observer');
-      notify(jobFailed);
-      const notice = await capture(ui, 'notice', /Scheduled\s+parser check failed/);
-      expect(notice).toContain('⚠ Scheduled parser check failed.');
-      expect(notice).toContain('parser-check');
-      await ui.handleKey('Ctrl+B');
-      const toast = await capture(ui, 'toast', /No foreground task can be moved/);
-      expect(toast.match(/No foreground task can be moved/g)).toHaveLength(1);
-      expect(toast).toContain('ℹ No foreground task');
-      await ui.type('Draft to recover');
-      await ui.handleKey('Ctrl+C');
-      await capture(ui, 'deleted-text-hint', 'ctrl+y to paste deleted text');
-      await ui.handleKey('Ctrl+Y');
-      expect(ui.frame()).toContain('Draft to recover');
-      await ui.handleKey('Ctrl+C');
-      await ui.handleKey('Ctrl+C');
-      await capture(ui, 'exit-confirmation', 'Ctrl+C again to exit');
-    }, fixture);
+    const fixedClock = spyOn(Date, 'now').mockReturnValue(Date.parse(auditTime) + 9 * 24 * 60 * 60 * 1000);
+    try {
+      await withShell(async ui => {
+        await ui.type('?');
+        const help = await capture(ui, 'help', width < 96 ? 'Shortcuts · Esc close' : '! for shell mode');
+        expect(help).toContain('ctrl+g');
+        expect(help).not.toMatch(/toctrl|inputctrl/);
+        await ui.press(ESC);
+        await ui.press(ESC);
+        await ui.press(ESC);
+        const rewind = await capture(ui, 'rewind', 'Rewind');
+        expect(rewind).toContain('Current state');
+        expect(rewind).toContain('Enter review restore options');
+        await ui.press(UP);
+        await ui.press(ENTER);
+        const restore = await capture(ui, 'rewind-confirm', 'Rewind · Restore options');
+        for (const text of [
+          'Review the parser limit',
+          '1. Restore code and conversation',
+          '2. Restore conversation only',
+          '3. Restore code only',
+          '4. Summarize from here',
+          '5. Never mind',
+          'Esc back',
+        ]) {
+          expect(restore).toContain(text);
+        }
+        await ui.press(ESC);
+        await ui.press(ESC);
+        if (!notify) throw new Error('No scheduled job observer');
+        notify(jobFailed);
+        const notice = await capture(ui, 'notice', /Scheduled\s+parser check failed/);
+        expect(notice).toContain('⚠ Scheduled parser check failed.');
+        expect(notice).toContain('parser-check');
+        await ui.handleKey('Ctrl+B');
+        const toast = await capture(ui, 'toast', /No foreground task can be moved/);
+        expect(toast.match(/No foreground task can be moved/g)).toHaveLength(1);
+        expect(toast).toContain('ℹ No foreground task');
+        await ui.type('Draft to recover');
+        await ui.handleKey('Ctrl+C');
+        await capture(ui, 'deleted-text-hint', 'ctrl+y to paste deleted text');
+        await ui.handleKey('Ctrl+Y');
+        expect(ui.frame()).toContain('Draft to recover');
+        await ui.handleKey('Ctrl+C');
+        await ui.handleKey('Ctrl+C');
+        await capture(ui, 'exit-confirmation', 'Ctrl+C again to exit');
+      }, fixture);
+    } finally {
+      fixedClock.mockRestore();
+    }
   });
 
   for (const [code, cause, action, retryAfter] of [

@@ -9,6 +9,16 @@ type ObjectValue = Record<string, unknown>;
 export const object = (value: unknown): ObjectValue | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as ObjectValue) : undefined;
 
+const requestKey = (id: string | number) => (typeof id === 'number' ? `n:${id}` : `s:${id}`);
+
+function isBlankBuffer(buf: Buffer): boolean {
+  for (let i = 0; i < buf.length; i++) {
+    const byte = buf[i]!;
+    if (byte !== 0x20 && byte !== 0x09 && byte !== 0x0d && byte !== 0x0a) return false;
+  }
+  return true;
+}
+
 export class RpcError extends Error {
   constructor(
     readonly code: number,
@@ -55,16 +65,23 @@ export class AcpConnection {
     });
   }
 
-  async drain(): Promise<void> {
-    if (this.output.writableNeedDrain) await once(this.output, 'drain', {signal: this.signal});
+  async drain(signal?: AbortSignal): Promise<void> {
+    const waitSignal = signal ? AbortSignal.any([this.signal, signal]) : this.signal;
+    if (this.output.writableNeedDrain) await once(this.output, 'drain', {signal: waitSignal});
   }
 
   /** After-response callbacks publish notifications only once the client knows the session ID. */
   async run(
-    handle: (method: string, params: unknown, afterReply: (callback: () => void) => void) => unknown,
+    handle: (
+      method: string,
+      params: unknown,
+      afterReply: (callback: () => void, onReplyFailed?: () => void) => void,
+      requestSignal: AbortSignal,
+    ) => unknown,
     signal?: AbortSignal,
   ): Promise<void> {
     const active = new Set<Promise<void>>();
+    const inflight = new Map<string, Set<AbortController>>();
     const disconnect = () => {
       this.lifecycle.abort();
       this.input.destroy();
@@ -74,6 +91,7 @@ export class AcpConnection {
     if (signal?.aborted) disconnect();
     try {
       for await (const line of readLines(this.input)) {
+        if (line !== undefined && isBlankBuffer(line)) continue;
         const message = this.parse(line);
         if (!message) continue;
         if (!Object.hasOwn(message, 'method')) {
@@ -83,23 +101,68 @@ export class AcpConnection {
         }
         const id = message.id as Id | undefined;
         if (id === undefined) {
-          if (message.method === 'session/cancel') handle('session/cancel', message.params, () => {});
+          if (message.method === '$/cancel_request') {
+            const cancelParams = object(message.params);
+            const rawTarget =
+              cancelParams && Object.hasOwn(cancelParams, 'requestId') ? cancelParams.requestId : cancelParams?.id;
+            if (typeof rawTarget === 'string' || (typeof rawTarget === 'number' && Number.isSafeInteger(rawTarget))) {
+              const controllers = inflight.get(requestKey(rawTarget));
+              if (controllers) {
+                for (const controller of controllers) controller.abort();
+              }
+            }
+          } else if (message.method === 'session/cancel') {
+            handle('session/cancel', message.params, () => {}, this.signal);
+          }
           continue;
         }
         if (active.size >= MAX_ACTIVE_REQUESTS) {
           this.error(id, new RpcError(-32603, 'Too many concurrent ACP requests'));
           continue;
         }
+        const controller = new AbortController();
+        const requestSignal = AbortSignal.any([this.signal, controller.signal]);
+        const key = typeof id === 'string' || typeof id === 'number' ? requestKey(id) : undefined;
+        if (key !== undefined) {
+          let set = inflight.get(key);
+          if (!set) {
+            set = new Set();
+            inflight.set(key, set);
+          }
+          set.add(controller);
+        }
         const callbacks: (() => void)[] = [];
+        const failCallbacks: (() => void)[] = [];
+        const runFailCallbacks = () => {
+          for (const callback of failCallbacks) {
+            try {
+              callback();
+            } catch {
+              // Best-effort cleanup when the response was not sent.
+            }
+          }
+        };
         const request = Promise.resolve()
-          .then(() => handle(message.method as string, message.params, callback => callbacks.push(callback)))
+          .then(() =>
+            handle(
+              message.method as string,
+              message.params,
+              (callback, onReplyFailed) => {
+                callbacks.push(callback);
+                if (onReplyFailed) failCallbacks.push(onReplyFailed);
+              },
+              requestSignal,
+            ),
+          )
           .then(result => {
             // Provider verification can register credentials after this request was read.
             if (typeof id === 'string' && this.redact(id) !== id) {
+              runFailCallbacks();
               this.error(null, new RpcError(-32600, 'Invalid JSON-RPC request ID'));
               return;
             }
             if (!this.write({id, result: redactJsonValue(result ?? {}, this.redact)})) {
+              runFailCallbacks();
               this.error(id, new RpcError(-32603, 'ACP response exceeds the transport limit'));
               return;
             }
@@ -114,15 +177,29 @@ export class AcpConnection {
             }
           })
           .catch(error => {
+            runFailCallbacks();
             this.error(id, error instanceof RpcError ? error : new RpcError(-32603, 'Internal ACP error'));
           })
-          .finally(() => active.delete(request));
+          .finally(() => {
+            if (key !== undefined) {
+              const set = inflight.get(key);
+              if (set) {
+                set.delete(controller);
+                if (set.size === 0) inflight.delete(key);
+              }
+            }
+            active.delete(request);
+          });
         active.add(request);
       }
     } catch (error) {
       if (!this.signal.aborted) throw error;
     } finally {
       this.lifecycle.abort();
+      for (const set of inflight.values()) {
+        for (const controller of set) controller.abort();
+      }
+      inflight.clear();
       for (const settle of this.pending.values()) settle();
       await Promise.allSettled(active);
       this.output.off('error', disconnect);

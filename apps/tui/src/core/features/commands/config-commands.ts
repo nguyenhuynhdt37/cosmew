@@ -4,6 +4,8 @@ import {callClient} from '../../../client-call';
 import {themeSelection} from '../../../theme/theme';
 import type {CommandAction} from './types';
 
+const activeUpdates = new WeakSet<object>();
+
 export const configHandlers = {
   sandbox: async ({host, args}) => {
     if (!args) host.open('sandbox');
@@ -26,10 +28,30 @@ export const configHandlers = {
       else host.notice('Usage: /mcp [installed|browse|add|import] · or run cosmew mcp --help for CLI subcommands.');
       return;
     }
+    if (def.overlay === 'hooks' && args) {
+      const sub = args.trim().toLowerCase();
+      if (['configured', 'templates', 'browse', 'search', 'add', 'import', 'events'].includes(sub)) {
+        host.open('hooks', sub);
+      } else {
+        host.notice('Usage: /hooks [configured|templates|browse|search|add|import|events]');
+      }
+      return;
+    }
+    if (def.overlay === 'extensions' && args) {
+      const sub = args.trim().toLowerCase();
+      if (['mcp', 'plugins', 'plugin', 'hooks', 'hook', 'skills', 'skill', 'agents', 'agent'].includes(sub)) {
+        host.open('extensions', sub);
+      } else {
+        host.notice('Usage: /extensions [mcp|plugins|hooks|skills|agents]');
+      }
+      return;
+    }
     // `/cost` and `/stats` are the Stats tab of the usage panel.
     if (def.overlay === 'settings' && args) {
       if (args === '--help') {
-        host.notice('Usage: /config key=value [...]. Supported keys: theme, mode, syntaxHighlighting, sidebar.');
+        host.notice(
+          'Usage: /config key=value [...]. Supported keys: theme, mode, syntaxHighlighting, sidebar, displayMode.',
+        );
         return;
       }
       const pairs = args.split(/\s+/);
@@ -52,6 +74,10 @@ export const configHandlers = {
           else if (key === 'syntaxHighlighting' || key === 'sidebar') {
             if (!['true', 'false'].includes(value)) throw new CosmewError('INVALID_INPUT');
             await callClient(client, 'updateAppearance', {[key]: value === 'true'});
+          } else if (key === 'displayMode') {
+            if (value !== 'inline' && value !== 'fullscreen') throw new CosmewError('INVALID_INPUT');
+            if (host.setDisplayMode) await host.setDisplayMode(value);
+            else await callClient(client, 'updateUserPreferences', {displayMode: value});
           } else {
             host.notice(`Unsupported /config key "${key}". Use /config to inspect supported settings.`);
             continue;
@@ -71,7 +97,8 @@ export const configHandlers = {
         }
       }
     } else {
-      host.open(def.overlay === 'usage' && (typed === '/cost' || typed === '/stats') ? 'cost' : def.overlay!);
+      const route = def.overlay === 'usage' && (typed === '/cost' || typed === '/stats') ? 'cost' : def.overlay!;
+      host.open(route, args || undefined);
     }
   },
   model: async ({host, args}) => {
@@ -182,8 +209,8 @@ export const configHandlers = {
     const checkOnly = tokens.includes('check') || tokens.includes('--check');
     const force = tokens.includes('--force');
     const versionToken = tokens.find(t => !t.startsWith('-') && t !== 'check');
-    await host.beforeWork?.();
     if (checkOnly) {
+      await host.beforeWork?.();
       if (!host.checkForUpdate) {
         host.notice('Update check is unavailable in this host. Run `cosmew update --check` from your terminal.');
         return;
@@ -208,7 +235,13 @@ export const configHandlers = {
       host.notice('Self-update is unavailable in this host. Run `cosmew update` from your terminal.');
       return;
     }
+    if (activeUpdates.has(host.client)) {
+      host.notice('An update is already in progress. Wait for it to finish before running /update again.');
+      return;
+    }
+    activeUpdates.add(host.client);
     try {
+      await host.beforeWork?.();
       const result = await host.runUpdate({
         ...(versionToken ? {targetVersion: versionToken} : {}),
         force,
@@ -217,6 +250,8 @@ export const configHandlers = {
       host.notice(result.message);
     } catch (error) {
       host.notice(`Update failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      activeUpdates.delete(host.client);
     }
   },
   backend: ({host, args}) => {

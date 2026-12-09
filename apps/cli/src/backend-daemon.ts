@@ -13,7 +13,9 @@ import {
   renameSync,
   unlinkSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
+import {createConnection} from 'node:net';
 import {dirname, resolve} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
 import {
@@ -29,12 +31,97 @@ import {
 } from '@cosmew/sdk';
 import {defaultStateDirectory} from './bootstrap/paths';
 import {parsePermissionFlags, permissionFlagsToCliArgs} from './bootstrap/permission-flags';
-import {isCompiledBunfsPath, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
+import {
+  DEFAULT_CLOSE_TIMEOUT_MS,
+  isCompiledBunfsPath,
+  type BackendProcessHandle,
+  type SpawnBackendProcessOptions,
+} from './backend-host';
 
 export const DEFAULT_IDLE_TIMEOUT_MS = 300_000;
 const HANDSHAKE_TIMEOUT_MS = 15_000;
 const RETRY_DELAY_MS = 30;
+const SOCKET_PROBE_TIMEOUT_MS = 100;
 const STARTUP_ERROR_PREFIX = 'COSMEW_BACKEND_STARTUP_ERROR ';
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === 'EPERM';
+  }
+}
+
+function probeSocketAddress(socketPath: string): string {
+  const maxBytes = process.platform === 'darwin' || process.platform.endsWith('bsd') ? 103 : 107;
+  if (
+    process.platform === 'darwin' &&
+    Buffer.byteLength(socketPath) > maxBytes &&
+    /^\/private\/(tmp|var)\//.test(socketPath)
+  ) {
+    return socketPath.slice('/private'.length);
+  }
+  return socketPath;
+}
+
+/**
+ * Directly probe whether any listener accepts connections on `socketPath` (owned by the current user).
+ * Used only while holding the launch flock to distinguish a live daemon in the brief listen->chmod
+ * window from a dead stale socket left behind after a crash before `chmodSync(0o600)`.
+ */
+function probeUnixSocket(
+  socketPath: string,
+  timeoutMs = SOCKET_PROBE_TIMEOUT_MS,
+): Promise<'refused' | 'alive' | 'unknown'> {
+  return new Promise(resolveProbe => {
+    const socket = createConnection({path: probeSocketAddress(socketPath)});
+    let settled = false;
+    const finish = (result: 'refused' | 'alive' | 'unknown') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolveProbe(result);
+    };
+    const timer = setTimeout(() => finish('unknown'), timeoutMs);
+    timer.unref?.();
+    socket.once('connect', () => finish('alive'));
+    socket.once('error', error => {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      finish(code === 'ECONNREFUSED' || code === 'ENOENT' ? 'refused' : 'unknown');
+    });
+  });
+}
+
+function reclaimStaleSocket(socketPath: string, metadataPath: string, before: Stats): boolean {
+  const current = lstatSync(socketPath, {throwIfNoEntry: false});
+  if (
+    !current?.isSocket() ||
+    current.uid !== process.getuid?.() ||
+    current.dev !== before.dev ||
+    current.ino !== before.ino
+  ) {
+    return false;
+  }
+  // A successful bind owns this inode until close. Reclaim only a dead endpoint
+  // that still has the identity we probed. Remove its metadata before exposing the name.
+  const metadata = readMetadata(metadataPath);
+  if (metadata?.dev === before.dev && metadata.ino === before.ino) {
+    try {
+      unlinkSync(metadataPath);
+    } catch (failure) {
+      if ((failure as NodeJS.ErrnoException).code !== 'ENOENT') throw failure;
+    }
+  }
+  try {
+    unlinkSync(socketPath);
+  } catch (failure) {
+    if ((failure as NodeJS.ErrnoException).code !== 'ENOENT') throw failure;
+  }
+  return true;
+}
 
 /** Keep the lock inode across exits. The kernel releases it even if a launcher is killed. */
 async function lockLaunch(path: string, deadline: number, signal?: AbortSignal): Promise<() => void> {
@@ -233,21 +320,33 @@ export async function connectOrSpawnDetachedBackend(
       transport = await connectUnixSocketClient(socketPath, {timeoutMs: Math.max(1, deadline - Date.now())});
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'EAGAIN') return;
-      if (code !== 'ECONNREFUSED') throw error;
-      const current = lstatSync(socketPath, {throwIfNoEntry: false});
-      if (current?.isSocket() && current.dev === before.dev && current.ino === before.ino) {
-        // A successful bind owns this inode until close. Reclaim only a refused endpoint
-        // that still has the identity we probed. Remove its metadata before exposing the name.
-        const metadata = readMetadata(metadataPath);
-        if (metadata?.dev === before.dev && metadata.ino === before.ino) unlinkSync(metadataPath);
-        try {
-          unlinkSync(socketPath);
-        } catch (failure) {
-          if ((failure as NodeJS.ErrnoException).code !== 'ENOENT') throw failure;
-        }
+      if (code === 'ENOENT') return;
+      if (code === 'ECONNREFUSED') {
+        reclaimStaleSocket(socketPath, metadataPath, before);
+        return;
       }
-      return;
+      // If a prior daemon crashed between `listen()` (mode 0700 or default umask) and `chmodSync(0600)`,
+      // `connectUnixSocketClient` reports `EAGAIN` or an unexpected-mode error. Under the launch flock,
+      // verify socket ownership + dead PID/refused listener before reclaiming so we never deadlock.
+      const ownSocket = before.isSocket() && before.uid === process.getuid?.();
+      const nonPrivateMode = ownSocket && (before.mode & 0o777) !== 0o600;
+      if (code === 'EAGAIN' || nonPrivateMode) {
+        if (!ownSocket) throw error;
+        const childRunning = Boolean(child && !childExited);
+        if (code === 'EAGAIN' && childRunning) return;
+        const metadata = readMetadata(metadataPath);
+        const liveMetadataOwner =
+          metadata !== undefined &&
+          metadata.dev === before.dev &&
+          metadata.ino === before.ino &&
+          isProcessAlive(metadata.pid);
+        if (!liveMetadataOwner && (await probeUnixSocket(socketPath)) === 'refused') {
+          reclaimStaleSocket(socketPath, metadataPath, before);
+          return;
+        }
+        if (code === 'EAGAIN') return;
+      }
+      throw error;
     }
 
     let client: RemoteCosmewClient;
@@ -319,7 +418,7 @@ export async function connectOrSpawnDetachedBackend(
         else if (connected) process.kill(metadata.pid, signal);
       },
       detach,
-      async close(timeoutMs = 500) {
+      async close(timeoutMs = DEFAULT_CLOSE_TIMEOUT_MS) {
         try {
           await client.shutdown(timeoutMs);
         } catch {

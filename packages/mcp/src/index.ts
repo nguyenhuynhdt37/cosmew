@@ -32,6 +32,7 @@ export {
 export {parseMcpConfig, qualifiedMcpName, type McpConfigParse, type McpServerSpec} from './config';
 export {
   McpHub,
+  killMcpChildren,
   type McpHubOptions,
   type McpServerStatus,
   type McpSnapshot,

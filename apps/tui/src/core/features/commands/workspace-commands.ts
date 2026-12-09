@@ -8,6 +8,58 @@ import {
 import {callClient} from '../../../client-call';
 import type {CommandAction, CommandHost} from './types';
 
+interface QuotedToken {
+  value: string;
+  quoted: boolean;
+}
+
+function tokenizeQuotedArgs(raw: string): {tokens: QuotedToken[]; unclosedQuote?: string} {
+  const tokens: QuotedToken[] = [];
+  let current = '';
+  let inToken = false;
+  let wasQuoted = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < raw.length) {
+        const next = raw[i + 1]!;
+        if (next === '"' || next === '\\') {
+          current += next;
+          i++;
+          continue;
+        }
+      }
+      if (ch === quote) {
+        quote = null;
+        continue;
+      }
+      current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+      wasQuoted = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push({value: current, quoted: wasQuoted});
+        current = '';
+        inToken = false;
+        wasQuoted = false;
+      }
+      continue;
+    }
+    current += ch;
+    inToken = true;
+  }
+  if (quote) return {tokens, unclosedQuote: quote};
+  if (inToken) tokens.push({value: current, quoted: wasQuoted});
+  return {tokens};
+}
+
 export const workspaceHandlers = {
   login: async ({host, args}) => {
     if (args) {
@@ -33,11 +85,16 @@ export const workspaceHandlers = {
       );
       return;
     }
-    const savePrefix = /^--save\s+(.+)$/.exec(args);
-    const saveSuffix = /^(.+?)\s+--save$/.exec(args);
+    const trimmed = args.trim();
+    if (trimmed === '--save') {
+      host.notice('Usage: /add-dir [--save] <path>');
+      return;
+    }
+    const savePrefix = /^--save(?:\s+(.*))?$/.exec(trimmed);
+    const saveSuffix = /^(.+?)\s+--save$/.exec(trimmed);
     const persist = Boolean(savePrefix || saveSuffix);
-    const rawTarget = (savePrefix?.[1] ?? saveSuffix?.[1] ?? args).trim().replace(/^["']|["']$/g, '');
-    if (!rawTarget) {
+    const rawTarget = (savePrefix?.[1] ?? saveSuffix?.[1] ?? trimmed).trim().replace(/^["']|["']$/g, '');
+    if (!rawTarget || rawTarget === '--save') {
       host.notice('Usage: /add-dir [--save] <path>');
       return;
     }
@@ -183,26 +240,92 @@ export const workspaceHandlers = {
       return;
     }
     if (verb === 'install' || verb === 'add') {
-      if (restTokens.length === 0) {
+      const rawRest = args.trim().slice(verb.length).trim();
+      if (!rawRest) {
         host.open('plugins', 'install');
+        return;
+      }
+      const installUsage =
+        'Usage: /plugin install <path|owner/repo|npm:pkg|plugin@marketplace> [--ref REF] [--subpath DIR]';
+      const parsedArgs = tokenizeQuotedArgs(rawRest);
+      if (parsedArgs.unclosedQuote) {
+        host.notice(`Unclosed quote in /plugin install arguments. ${installUsage}`);
         return;
       }
       let sourcePath = '';
       let ref: string | undefined;
       let subpath: string | undefined;
-      for (let i = 0; i < restTokens.length; i++) {
-        const tok = restTokens[i]!;
-        if ((tok === '--ref' || tok === '--branch') && restTokens[i + 1]) {
-          ref = restTokens[++i];
-        } else if ((tok === '--subpath' || tok === '--path') && restTokens[i + 1]) {
-          subpath = restTokens[++i];
+      let marketplace: string | undefined;
+      const list = parsedArgs.tokens;
+      const readFlagValue = (
+        inlineValue: string | undefined,
+        idx: number,
+      ): {value?: string; nextIdx: number; missing: boolean} => {
+        if (inlineValue !== undefined) {
+          return inlineValue ? {value: inlineValue, nextIdx: idx, missing: false} : {nextIdx: idx, missing: true};
+        }
+        const nextTok = list[idx + 1];
+        if (!nextTok || (!nextTok.quoted && nextTok.value.startsWith('--')) || !nextTok.value) {
+          return {nextIdx: idx, missing: true};
+        }
+        return {value: nextTok.value, nextIdx: idx + 1, missing: false};
+      };
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i]!;
+        const tok = entry.value;
+        if (!entry.quoted && tok.startsWith('--')) {
+          const eq = tok.indexOf('=');
+          const flag = eq >= 0 ? tok.slice(0, eq) : tok;
+          const inlineValue = eq >= 0 ? tok.slice(eq + 1) : undefined;
+          if (flag === '--ref' || flag === '--branch') {
+            const read = readFlagValue(inlineValue, i);
+            if (read.missing) {
+              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              return;
+            }
+            ref = read.value;
+            i = read.nextIdx;
+          } else if (flag === '--subpath' || flag === '--path') {
+            const read = readFlagValue(inlineValue, i);
+            if (read.missing) {
+              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              return;
+            }
+            subpath = read.value;
+            i = read.nextIdx;
+          } else if (flag === '--marketplace') {
+            const read = readFlagValue(inlineValue, i);
+            if (read.missing) {
+              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              return;
+            }
+            marketplace = read.value;
+            i = read.nextIdx;
+          } else if (flag === '--scope') {
+            const read = readFlagValue(inlineValue, i);
+            if (read.missing) {
+              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              return;
+            }
+            if (read.value!.toLowerCase() !== 'user') {
+              host.notice(`Unsupported --scope "${read.value}". Cosmew plugins are installed in user scope.`);
+              return;
+            }
+            i = read.nextIdx;
+          } else {
+            host.notice(`Unknown option "${flag}". ${installUsage}`);
+            return;
+          }
         } else if (!sourcePath) {
           sourcePath = tok;
         }
       }
       if (!sourcePath) {
-        host.notice('Usage: /plugin install <path|owner/repo|npm:pkg|plugin@marketplace> [--ref REF] [--subpath DIR]');
+        host.notice(installUsage);
         return;
+      }
+      if (marketplace && !/[/:@\\]/.test(sourcePath)) {
+        sourcePath = `${sourcePath}@${marketplace}`;
       }
       const res = await client.managePlugin(
         {type: 'install', sourcePath, ...(ref ? {ref} : {}), ...(subpath ? {subpath} : {})},

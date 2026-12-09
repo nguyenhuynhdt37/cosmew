@@ -952,25 +952,33 @@ export function startup(
     pluginManager,
     connectMcp: (signal?: AbortSignal) => mcpManager.connect(signal),
     shutdownCommands: async () => {
-      await Promise.allSettled([...sessionHookShutdowns].map(shutdown => shutdown()));
+      const hookShutdowns = [...sessionHookShutdowns];
       sessionHookShutdowns.clear();
-      runtimeWarmupAbort.abort();
-      await Promise.allSettled(runtimeWarmups);
-      await shutdownMetadata();
-      await Promise.allSettled([...subagentShutdowns].map(shutdown => shutdown()));
+      const childShutdowns = [...subagentShutdowns];
       subagentShutdowns.clear();
-      await Promise.allSettled([...languageServerManagers].map(manager => manager.shutdown()));
+      const lspManagers = [...languageServerManagers];
       languageServerManagers.clear();
-      await webSearch.close();
-      await mcpHub.close();
-      await Promise.allSettled([...sandboxProxies].map(proxy => proxy.stop()));
+      const proxies = [...sandboxProxies];
       sandboxProxies.clear();
-      try {
-        await commandRuntimes.shutdown();
-      } finally {
-        for (const tasks of backgroundTaskRegistries) tasks.flushUpdates();
-        backgroundTaskRegistries.clear();
-      }
+      const registries = [...backgroundTaskRegistries];
+      backgroundTaskRegistries.clear();
+      const flushTasks = () => {
+        for (const tasks of registries) tasks.flushUpdates();
+      };
+      runtimeWarmupAbort.abort();
+      await Promise.allSettled([
+        ...hookShutdowns.map(shutdown => shutdown()),
+        ...runtimeWarmups,
+        shutdownMetadata(),
+        ...childShutdowns.map(shutdown => shutdown()),
+        ...lspManagers.map(manager => manager.shutdown()),
+        webSearch.close(),
+        mcpHub.close(),
+        ...proxies.map(proxy => proxy.stop()),
+        Promise.resolve()
+          .then(() => commandRuntimes.shutdown())
+          .finally(flushTasks),
+      ]);
     },
   };
 }

@@ -210,7 +210,7 @@ function wireSafeSessionResult(method: string, result: unknown): unknown {
 }
 
 export interface CosmewIpcHostOptions {
-  onShutdown?: () => Promise<void> | void;
+  onShutdown?: (options?: {timeoutMs?: number}) => Promise<void> | void;
   detachOnDisconnect?: boolean;
   onClientsChanged?: (count: number) => void;
   onSnapshotChanged?: () => void;
@@ -375,6 +375,12 @@ export class CosmewIpcHost {
       if (!this.options.detachOnDisconnect) {
         void this.dispose();
         return;
+      }
+      const prefix = `${connection.id}:`;
+      for (const [key, controllers] of this.activeCalls) {
+        if (!key.startsWith(prefix)) continue;
+        this.activeCalls.delete(key);
+        for (const controller of controllers) controller.abort();
       }
       for (const [id, pending] of this.pendingReverse) {
         if (pending.connection !== connection) continue;
@@ -773,7 +779,9 @@ export class CosmewIpcHost {
         return;
       }
       case 'shutdown': {
-        if (!this.options.detachOnDisconnect || (this.clients.size === 1 && !this.busy())) await this.dispose();
+        if (!this.options.detachOnDisconnect || (this.clients.size === 1 && !this.busy())) {
+          await this.dispose(message.timeoutMs);
+        }
         try {
           connection.transport.send({type: 'shutdown-ack'});
         } catch {
@@ -828,15 +836,26 @@ export class CosmewIpcHost {
 
     if (message.method === 'setScheduledTurnExecutor') {
       try {
-        const {args} = this.decodeArgs(connection, message.id, message.args);
-        const executor = args[0] as ((...cbArgs: unknown[]) => Promise<unknown>) | undefined;
-        if (executor) {
-          this.client.setScheduledTurnExecutor(async (job, iteration, signal) => {
-            if (signal.aborted) throw new CosmewError('CANCELLED');
-            return (await executor(job, iteration)) as {text?: string; costUSD?: number};
-          });
-        } else {
+        const callback = message.args[0];
+        if (
+          callback &&
+          typeof callback === 'object' &&
+          '__cosmewWire' in callback &&
+          callback.__cosmewWire === 'callback' &&
+          typeof callback.callbackId === 'string'
+        ) {
+          const target = callback.callbackId;
+          this.client.setScheduledTurnExecutor(
+            async (job, iteration, signal) =>
+              (await this.invokeReverse(connection, target, [job, iteration, signal], signal)) as {
+                text?: string;
+                costUSD?: number;
+              },
+          );
+        } else if (callback === undefined || decodeWireValue(callback) === undefined) {
           this.client.setScheduledTurnExecutor(undefined);
+        } else {
+          throw new CosmewError('INVALID_INPUT');
         }
         this.send(connection, {type: 'result', id: message.id, value: encodeWireValue(undefined)});
       } catch (error) {
@@ -1053,7 +1072,7 @@ export class CosmewIpcHost {
     this.sendStream(message);
   }
 
-  async dispose(): Promise<void> {
+  async dispose(timeoutMs?: number): Promise<void> {
     if (this.closed) return;
     for (const [id, stream] of this.activeStreams) {
       stream.flush();
@@ -1097,7 +1116,7 @@ export class CosmewIpcHost {
     try {
       if (this.client.goal?.()?.status === 'active') this.client.pauseGoal('Paused on backend shutdown.');
     } finally {
-      await this.options.onShutdown?.();
+      await this.options.onShutdown?.(timeoutMs === undefined ? undefined : {timeoutMs});
     }
   }
 }

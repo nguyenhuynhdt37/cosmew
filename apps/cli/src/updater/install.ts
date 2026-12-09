@@ -27,9 +27,12 @@ import {detectInstallMethod, hostReleaseAssetName, isNewerVersion, parseSemver, 
 
 const DEFAULT_GITHUB_RELEASE_BASE = 'https://github.com/nguyenhuynhdt37/cosmew/releases/download';
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
+const MAX_SHA256SUMS_BYTES = 256 * 1024;
+const MAX_REDIRECT_HOPS = 5;
 const PACKAGE_MANAGER_TIMEOUT_MS = 180_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const SHA256_LINE_RE = /^([a-fA-F0-9]{64})\s+\*?(.+)$/;
+const WIN32_UNSAFE_CMD_ARG_RE = /[\s\r\n\0&|<>^%!"'`;()]/;
 
 export type CommandRunner = (request: {
   command: string;
@@ -83,20 +86,59 @@ export function packageManagerUpgradeCommand(
   targetVersion: string,
   packageName = COSMEW_NPM_PACKAGE,
   platform: NodeJS.Platform = process.platform,
+  registry?: string,
 ): {command: string; args: string[]} {
   const spec = `${packageName}@${targetVersion}`;
+  const normalizedRegistry = registry?.trim().replace(/\/+$/, '');
+  const registryArgs =
+    normalizedRegistry && normalizedRegistry !== DEFAULT_NPM_REGISTRY ? [`--registry=${normalizedRegistry}`] : [];
   switch (method) {
     case 'npm':
-      return {command: resolvePackageManagerExecutable('npm', platform), args: ['install', '-g', spec]};
+      return {
+        command: resolvePackageManagerExecutable('npm', platform),
+        args: ['install', '-g', ...registryArgs, spec],
+      };
     case 'bun':
-      return {command: 'bun', args: ['add', '-g', spec]};
+      return {command: 'bun', args: ['add', '-g', ...registryArgs, spec]};
     case 'pnpm':
-      return {command: resolvePackageManagerExecutable('pnpm', platform), args: ['add', '-g', spec]};
+      return {command: resolvePackageManagerExecutable('pnpm', platform), args: ['add', '-g', ...registryArgs, spec]};
     case 'yarn':
-      return {command: resolvePackageManagerExecutable('yarn', platform), args: ['global', 'add', spec]};
+      return {
+        command: resolvePackageManagerExecutable('yarn', platform),
+        args: ['global', 'add', ...registryArgs, spec],
+      };
     case 'homebrew':
       return {command: 'brew', args: ['upgrade', packageName]};
   }
+}
+
+/**
+ * Build a `spawn(..., {shell: false})` invocation safe across POSIX and Windows.
+ * On `win32`, directly spawning `.cmd`/`.bat` with `{shell: false}` fails with `EINVAL` (CVE-2024-27980),
+ * so batch shims are launched via `ComSpec` (`/d /s /c`) only after strict argument validation.
+ */
+export function buildCommandSpawnInvocation(request: {
+  command: string;
+  args: readonly string[];
+  platform?: NodeJS.Platform;
+  env?: Record<string, string | undefined>;
+}): {command: string; args: string[]} {
+  const platform = request.platform ?? process.platform;
+  const baseCommand = request.command.replace(/\.cmd$/i, '');
+  const resolvedCommand = resolvePackageManagerExecutable(baseCommand, platform);
+  if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolvedCommand)) {
+    for (const token of [resolvedCommand, ...request.args]) {
+      if (!token || WIN32_UNSAFE_CMD_ARG_RE.test(token)) {
+        throw new Error(`Refusing to spawn Windows batch command with unsafe argument: ${token}`);
+      }
+    }
+    const comspec = (request.env ?? process.env).ComSpec?.trim() || 'cmd.exe';
+    return {
+      command: comspec,
+      args: ['/d', '/s', '/c', resolvedCommand, ...request.args],
+    };
+  }
+  return {command: resolvedCommand, args: [...request.args]};
 }
 
 export function parseSha256Sums(text: string): Map<string, string> {
@@ -120,13 +162,18 @@ export async function defaultRunCommand(
     signal?: AbortSignal;
     timeoutMs: number;
     platform?: NodeJS.Platform;
+    env?: Record<string, string | undefined>;
   },
   spawnImpl: typeof spawn = spawn,
 ): Promise<{exitCode: number; stdout: string; stderr: string}> {
+  const invocation = buildCommandSpawnInvocation({
+    command: request.command,
+    args: request.args,
+    platform: request.platform,
+    env: request.env,
+  });
   return new Promise((resolvePromise, rejectPromise) => {
-    const baseCommand = request.command.replace(/\.cmd$/i, '');
-    const command = resolvePackageManagerExecutable(baseCommand, request.platform);
-    const child = spawnImpl(command, request.args, {
+    const child = spawnImpl(invocation.command, invocation.args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
     });
@@ -187,18 +234,18 @@ export async function defaultRunCommand(
   });
 }
 
-async function readBoundedBytes(response: Response, maxBytes: number): Promise<Buffer> {
+async function readBoundedBytes(response: Response, maxBytes: number, label = 'Downloaded binary'): Promise<Buffer> {
   const lengthHeader = response.headers.get('content-length');
   if (lengthHeader) {
     const declared = Number(lengthHeader);
     if (Number.isFinite(declared) && declared > maxBytes) {
-      throw new Error(`Downloaded binary exceeds maximum allowed size (${maxBytes} bytes).`);
+      throw new Error(`${label} exceeds maximum allowed size (${maxBytes} bytes).`);
     }
   }
   const reader = response.body?.getReader();
   if (!reader) {
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throw new Error(`Downloaded binary exceeds maximum allowed size.`);
+    if (bytes.byteLength > maxBytes) throw new Error(`${label} exceeds maximum allowed size (${maxBytes} bytes).`);
     return bytes;
   }
   const chunks: Uint8Array[] = [];
@@ -209,11 +256,52 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<B
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel().catch(() => {});
-      throw new Error(`Downloaded binary exceeds maximum allowed size (${maxBytes} bytes).`);
+      throw new Error(`${label} exceeds maximum allowed size (${maxBytes} bytes).`);
     }
     chunks.push(value);
   }
   return Buffer.concat(chunks, total);
+}
+
+async function fetchReleaseWithSafeRedirects(
+  initialUrl: string,
+  options: {fetcher: FetchLike; headers: Record<string, string>; signal: AbortSignal},
+): Promise<Response> {
+  let url = initialUrl;
+  for (let hop = 0; ; hop++) {
+    const currentUrl = new URL(url);
+    const response = await options.fetcher(currentUrl.toString(), {
+      method: 'GET',
+      headers: options.headers,
+      redirect: 'manual',
+      signal: options.signal,
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      await response.body?.cancel().catch(() => {});
+      if (!location) {
+        throw new Error(`Release download redirect missing Location header (HTTP ${response.status}).`);
+      }
+      if (hop >= MAX_REDIRECT_HOPS) {
+        throw new Error(`Too many redirects (more than ${MAX_REDIRECT_HOPS}) while downloading release.`);
+      }
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, currentUrl);
+      } catch {
+        throw new Error(`Invalid redirect location while downloading release: ${location}`);
+      }
+      if (currentUrl.protocol === 'https:' && nextUrl.protocol !== 'https:') {
+        throw new Error(`Refusing insecure redirect downgrade from https: to ${nextUrl.protocol}`);
+      }
+      if (!isAllowedRegistryUrl(nextUrl.toString())) {
+        throw new Error(`Refusing disallowed redirect target while downloading release: ${nextUrl.toString()}`);
+      }
+      url = nextUrl.toString();
+      continue;
+    }
+    return response;
+  }
 }
 
 /**
@@ -243,29 +331,34 @@ export async function replaceStandaloneBinary(options: {
   const buildSignal = (timeoutMs: number) =>
     options.signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), options.signal]) : AbortSignal.timeout(timeoutMs);
 
-  const sumsRes = await fetcher(`${baseUrl}/${encodeURIComponent(tag)}/SHA256SUMS.txt`, {
-    method: 'GET',
-    headers: {'user-agent': `cosmew/${CLI_VERSION}`},
+  const headers = {'user-agent': `cosmew/${CLI_VERSION}`};
+  const sumsRes = await fetchReleaseWithSafeRedirects(`${baseUrl}/${encodeURIComponent(tag)}/SHA256SUMS.txt`, {
+    fetcher,
+    headers,
     signal: buildSignal(15_000),
   });
   if (!sumsRes.ok) {
     throw new Error(`Failed to fetch SHA256SUMS.txt for ${tag} (HTTP ${sumsRes.status}).`);
   }
-  const sums = parseSha256Sums(await sumsRes.text());
+  const sumsBytes = await readBoundedBytes(sumsRes, MAX_SHA256SUMS_BYTES, 'SHA256SUMS.txt');
+  const sums = parseSha256Sums(sumsBytes.toString('utf8'));
   const expectedSha = sums.get(assetName);
   if (!expectedSha) {
     throw new Error(`SHA256SUMS.txt for ${tag} does not list ${assetName}.`);
   }
 
-  const binRes = await fetcher(`${baseUrl}/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`, {
-    method: 'GET',
-    headers: {'user-agent': `cosmew/${CLI_VERSION}`},
-    signal: buildSignal(DOWNLOAD_TIMEOUT_MS),
-  });
+  const binRes = await fetchReleaseWithSafeRedirects(
+    `${baseUrl}/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`,
+    {
+      fetcher,
+      headers,
+      signal: buildSignal(DOWNLOAD_TIMEOUT_MS),
+    },
+  );
   if (!binRes.ok) {
     throw new Error(`Failed to download ${assetName} for ${tag} (HTTP ${binRes.status}).`);
   }
-  const bytes = await readBoundedBytes(binRes, MAX_BINARY_BYTES);
+  const bytes = await readBoundedBytes(binRes, MAX_BINARY_BYTES, 'Downloaded binary');
   const actualSha = createHash('sha256').update(bytes).digest('hex');
   if (actualSha !== expectedSha) {
     throw new Error(
@@ -381,6 +474,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
     wrapperPath: options.wrapperPath,
     modulePath: options.modulePath,
     platform: options.platform,
+    env,
   });
   const method: InstallMethod = options.method && options.method !== 'auto' ? options.method : detected.method;
 
@@ -461,7 +555,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
     };
   }
 
-  const runner: CommandRunner = options.runner ?? (req => defaultRunCommand({...req, platform: options.platform}));
+  const runner: CommandRunner = options.runner ?? (req => defaultRunCommand({...req, platform: options.platform, env}));
   try {
     let commandDisplay: string | undefined;
     if (method === 'standalone') {
@@ -475,11 +569,21 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
         signal: options.signal,
       });
     } else {
+      if (method !== 'homebrew' && !isAllowedRegistryUrl(registry)) {
+        return {
+          status: 'failed',
+          currentVersion,
+          targetVersion,
+          installMethod: method,
+          message: `Unsupported update registry URL: ${registry}`,
+        };
+      }
       const cmd = packageManagerUpgradeCommand(
         method,
         targetVersion,
         COSMEW_NPM_PACKAGE,
         options.platform ?? process.platform,
+        registry,
       );
       commandDisplay = [cmd.command, ...cmd.args].join(' ');
       const res = await runner({

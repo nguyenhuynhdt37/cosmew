@@ -96,6 +96,19 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
     },
   );
 
+  // While busy, allow a parent studio's Select-level cancel handler (rank 6) to abort in-flight work,
+  // while blocking SolidShell's Chat-level useOverlayDismissals (rank 3) from dismissing the overlay mid-save.
+  createKeybindings(
+    {
+      Chat: {
+        'chat:cancel': () => {},
+      },
+    },
+    {
+      isActive: () => Boolean(props.busy),
+    },
+  );
+
   const confirmText = () => safeText(props.confirmLabel ?? 'Confirm');
   const cancelText = () => safeText(props.cancelLabel ?? 'Cancel');
   const confirmToneColor = () => ui.color(props.confirmTone ?? 'accent');
@@ -142,19 +155,20 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
     );
   };
 
-  const footerPrimary = (): OpenDialogFooterAction[] =>
-    props.busy
-      ? [{id: 'busy', title: props.busyText ?? 'Working…', disabled: true}]
-      : [
-          {id: 'cancel', title: cancelText().toLowerCase(), keybind: 'esc', onTrigger: () => choose('cancel')},
-          {
-            id: 'confirm',
-            title: confirmText().toLowerCase(),
-            keybind: 'enter',
-            tone: props.confirmTone ?? 'accent',
-            onTrigger: () => choose('confirm'),
-          },
-        ];
+  const footerPrimary = (): OpenDialogFooterAction[] => {
+    if (props.busy) return [{id: 'busy', title: props.busyText ?? 'Working…', disabled: true}];
+    const focused = active();
+    return [
+      {id: 'cancel', title: cancelText().toLowerCase(), keybind: 'esc', onTrigger: () => choose('cancel')},
+      {
+        id: focused,
+        title: (focused === 'confirm' ? confirmText() : cancelText()).toLowerCase(),
+        keybind: 'enter',
+        tone: focused === 'confirm' ? (props.confirmTone ?? 'accent') : undefined,
+        onTrigger: () => choose(focused),
+      },
+    ];
+  };
 
   return (
     <OpenDialogLayout

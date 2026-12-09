@@ -22,7 +22,7 @@ export function activityIds(item: Item): string[] {
 export function liveTail(text: string, rows: number, width = 80): string {
   const lineLimit = Math.max(1, Math.floor(rows));
   // Two UTF-16 units per cell accommodate astral characters without passing a huge
-  // single paragraph to Markdown/Ink on every delta. The source item stays intact.
+  // single paragraph to the Markdown renderer on every delta. The source item stays intact.
   const characterLimit = lineLimit * Math.max(1, Math.floor(width)) * 2;
   let lineStart = 0;
   let scan = text.length;

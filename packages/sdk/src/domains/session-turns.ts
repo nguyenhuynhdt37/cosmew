@@ -2,6 +2,7 @@ import {
   CosmewError,
   EMPTY_TOKEN_OPTIMIZATION_AUDIT,
   auditTokenOptimization,
+  effectiveAutoCompactThreshold,
   turnBudgetSchema,
   type Attachment,
   type BackgroundTask,
@@ -1035,11 +1036,15 @@ export class SessionTurnsController {
     const last = observation?.context ?? null;
     const limit = preview?.limitTokens ?? last?.limitTokens ?? status.activeModel?.contextLimit ?? null;
     const reserve = preview?.outputReserve ?? 0;
+    const usableWindow = limit != null ? Math.max(0, limit - reserve) : 0;
+    const autoCompactThresholdTokens =
+      preview?.autoCompactThresholdTokens ?? (limit != null ? effectiveAutoCompactThreshold(usableWindow) : null);
     const tokenOptimization =
       preview?.tokenOptimization ??
       (this.currentSessionState ? this.auditContext(history) : EMPTY_TOKEN_OPTIMIZATION_AUDIT);
     return {
       autoCompact: this.host.userPreferences().autoCompact,
+      autoCompactThresholdTokens,
       estimateTokens: estimate,
       estimateMethod: preview
         ? 'Cosmew request estimate (about 3 UTF-8 bytes/token)'

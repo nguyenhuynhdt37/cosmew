@@ -1007,6 +1007,7 @@ async function main() {
             initialCommand: group ? `/${group}${action ? ' ' + action : ''}` : undefined,
             account: str(options, 'account'),
             model: str(options, 'model'),
+            ...(display.mode ? {displayMode: display.mode} : {}),
             continueLatest: options.continue === true && !str(options, 'resume'),
           });
         } else if (group === 'exit') {

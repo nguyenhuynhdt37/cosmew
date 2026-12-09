@@ -2,6 +2,7 @@
 import {createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {
+  CosmewError,
   HOOK_EVENTS,
   type HookEventName,
   type HookHandlerDefinition,
@@ -129,6 +130,8 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
 
   const [snapshot, setSnapshot] = createSignal<HooksManagerSnapshot | undefined>(undefined);
   const [unsupported, setUnsupported] = createSignal(false);
+  const [loadError, setLoadError] = createSignal('');
+  const [initialLoading, setInitialLoading] = createSignal(false);
   const [activeTab, setActiveTab] = createSignal<HooksMainTab>(toMainTab(props.initialTab));
   const [defaultBaseTab, setDefaultBaseTab] = createSignal<HooksMainTab>(toMainTab(props.initialTab));
   const [stack, setStack] = createSignal<readonly HooksStackFrame[]>(
@@ -249,11 +252,14 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       });
   };
 
-  onMount(() => {
+  const loadInitialSnapshot = () => {
     if (typeof client.hooksManager !== 'function') {
       setUnsupported(true);
       return;
     }
+    if (initialLoading()) return;
+    setLoadError('');
+    setInitialLoading(true);
     void client
       .hooksManager()
       .then(snap => {
@@ -262,6 +268,8 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
           setUnsupported(true);
           return;
         }
+        setUnsupported(false);
+        setLoadError('');
         setSnapshot(snap);
 
         // Smart Default View: when initialTab is omitted and no hooks are configured, land straight in Templates.
@@ -278,10 +286,21 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
 
         runBackgroundImportScan(false);
       })
-      .catch(() => {
+      .catch(error => {
         if (!mounted) return;
-        setUnsupported(true);
+        if (error instanceof CosmewError && error.code === 'UNSUPPORTED') {
+          setUnsupported(true);
+          return;
+        }
+        setLoadError(describeDialogError(error));
+      })
+      .finally(() => {
+        if (mounted) setInitialLoading(false);
       });
+  };
+
+  onMount(() => {
+    loadInitialSnapshot();
   });
 
   createEffect(() => {
@@ -367,7 +386,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
     target: HookTestTarget,
     opts: {live: boolean; sampleInput?: Partial<HookInput>},
   ): Promise<HookTestResult | undefined> => {
-    if (typeof client.manageHooks !== 'function') return undefined;
+    if (task.busy() || typeof client.manageHooks !== 'function') return undefined;
     setMessage('');
     const action: HookManagementAction =
       target.kind === 'saved'
@@ -386,32 +405,46 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
             live: opts.live,
             ...(opts.sampleInput ? {sampleInput: opts.sampleInput} : {}),
           };
-    try {
-      const result = await client.manageHooks(action);
-      if (!mounted) return undefined;
-      if (result.snapshot?.supported) setSnapshot(result.snapshot);
-      if (!result.ok && result.message && !result.testResult) {
-        setNoticeTone('error');
-        setMessage(safeText(result.message));
+    let testResult: HookTestResult | undefined;
+    const operation = new AbortController();
+    activeMutationController = operation;
+    await task.run(async signal => {
+      const abort = () => operation.abort();
+      signal.addEventListener('abort', abort, {once: true});
+      try {
+        const result = await client.manageHooks(action, operation.signal);
+        if (!mounted || operation.signal.aborted) return;
+        if (result.snapshot?.supported) setSnapshot(result.snapshot);
+        if (!result.ok && result.message && !result.testResult) {
+          setNoticeTone('error');
+          setMessage(safeText(result.message));
+        }
+        testResult = result.testResult;
+      } catch (error) {
+        if (mounted) {
+          setNoticeTone('error');
+          setMessage(operation.signal.aborted ? 'Cancelled.' : describeDialogError(error));
+        }
+      } finally {
+        signal.removeEventListener('abort', abort);
+        if (activeMutationController === operation) activeMutationController = undefined;
       }
-      return result.testResult;
-    } catch (error) {
-      if (mounted) {
-        setNoticeTone('error');
-        setMessage(describeDialogError(error));
-      }
-      return undefined;
-    }
+    });
+    return testResult;
   };
 
   const runValidateHook = (hook: ManagedHookView) => {
     if (task.busy() || typeof client.manageHooks !== 'function') return;
     setMessage('');
     setProgress('Validating hook…');
-    void task.run(async () => {
+    const operation = new AbortController();
+    activeMutationController = operation;
+    void task.run(async signal => {
+      const abort = () => operation.abort();
+      signal.addEventListener('abort', abort, {once: true});
       try {
-        const res = await client.manageHooks({type: 'validate', id: hook.id});
-        if (!mounted) return;
+        const res = await client.manageHooks({type: 'validate', id: hook.id}, operation.signal);
+        if (!mounted || operation.signal.aborted) return;
         if (res.snapshot?.supported) setSnapshot(res.snapshot);
         pushFrame({
           kind: 'validate',
@@ -424,9 +457,11 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       } catch (error) {
         if (mounted) {
           setNoticeTone('error');
-          setMessage(describeDialogError(error));
+          setMessage(operation.signal.aborted ? 'Cancelled.' : describeDialogError(error));
         }
       } finally {
+        signal.removeEventListener('abort', abort);
+        if (activeMutationController === operation) activeMutationController = undefined;
         if (mounted) setProgress('');
       }
     });
@@ -436,17 +471,31 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
     if (typeof client.manageHooks !== 'function') {
       return {candidates: [], problems: ['Hook management is not supported on this backend.']};
     }
-    try {
-      const result = await client.manageHooks({type: 'parse-snippet', text});
-      if (!mounted) return {candidates: [], problems: []};
-      if (result.snapshot?.supported) setSnapshot(result.snapshot);
-      return {
-        candidates: result.candidates ?? [],
-        problems: result.problems ?? (result.ok ? [] : [result.message ?? 'Could not parse snippet.']),
-      };
-    } catch (error) {
-      return {candidates: [], problems: [describeDialogError(error)]};
-    }
+    let parsed: {candidates: HookImportCandidate[]; problems: string[]} = {candidates: [], problems: []};
+    const operation = new AbortController();
+    activeMutationController = operation;
+    await task.run(async signal => {
+      const abort = () => operation.abort();
+      signal.addEventListener('abort', abort, {once: true});
+      try {
+        const result = await client.manageHooks({type: 'parse-snippet', text}, operation.signal);
+        if (!mounted || operation.signal.aborted) return;
+        if (result.snapshot?.supported) setSnapshot(result.snapshot);
+        parsed = {
+          candidates: result.candidates ?? [],
+          problems: result.problems ?? (result.ok ? [] : [result.message ?? 'Could not parse snippet.']),
+        };
+      } catch (error) {
+        parsed = {
+          candidates: [],
+          problems: [operation.signal.aborted ? 'Cancelled.' : describeDialogError(error)],
+        };
+      } finally {
+        signal.removeEventListener('abort', abort);
+        if (activeMutationController === operation) activeMutationController = undefined;
+      }
+    });
+    return parsed;
   };
 
   const switchTab = (next: HooksMainTab) => {
@@ -805,17 +854,55 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       <Show
         when={snapshot()}
         fallback={
-          <OpenDialogSelect
-            title="Hooks"
-            options={[]}
-            loading={!unsupported()}
-            loadingText="Loading hooks…"
-            emptyText="Hook management is not supported by this backend."
-            filterable={false}
-            width={size.width}
-            embedded={props.embedded}
-            onClose={closeDialog}
-          />
+          <Show
+            when={loadError()}
+            fallback={
+              <OpenDialogSelect
+                title="Hooks"
+                options={[]}
+                loading={!unsupported()}
+                loadingText="Loading hooks…"
+                emptyText="Hook management is not supported by this backend."
+                filterable={false}
+                width={size.width}
+                embedded={props.embedded}
+                onClose={closeDialog}
+              />
+            }
+          >
+            {err => (
+              <OpenDialogSelect
+                title="Hooks"
+                options={[
+                  {
+                    id: 'retry',
+                    value: 'retry',
+                    title: 'Retry loading hooks',
+                    description: 'Re-fetch lifecycle hooks snapshot from backend',
+                    footer: 'Retry',
+                    footerTone: 'accent',
+                  },
+                ]}
+                loading={initialLoading()}
+                loadingText="Loading hooks…"
+                notice={{text: err(), tone: 'error'}}
+                filterable={false}
+                selectLabel="retry"
+                keybinds={[
+                  {
+                    id: 'retry',
+                    chord: 'ctrl+r',
+                    title: 'retry',
+                    onTrigger: () => loadInitialSnapshot(),
+                  },
+                ]}
+                onSelect={() => loadInitialSnapshot()}
+                width={size.width}
+                embedded={props.embedded}
+                onClose={closeDialog}
+              />
+            )}
+          </Show>
         }
       >
         {currentSnap => (

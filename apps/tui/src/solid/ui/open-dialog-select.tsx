@@ -164,14 +164,17 @@ function matchesChord(
   input: string,
   key: {ctrl?: boolean; meta?: boolean; shift?: boolean; super?: boolean},
 ): boolean {
+  if (!chord) return false;
   const parts = chord.toLowerCase().split('+');
   const main = parts[parts.length - 1] ?? '';
+  if (!main) return false;
   const needCtrl = parts.includes('ctrl');
   const needAlt = parts.includes('alt') || parts.includes('meta');
   const needShift = parts.includes('shift');
   if (Boolean(key.ctrl) !== needCtrl) return false;
   if (Boolean(key.meta) !== needAlt) return false;
-  if (needShift && !key.shift) return false;
+  const strictShift = needCtrl || needAlt || main === 'space' || /^[a-z0-9]$/.test(main);
+  if (strictShift ? needShift !== Boolean(key.shift) : needShift && !key.shift) return false;
   if (main === 'space') return input === ' ';
   return input.toLowerCase() === main;
 }
@@ -680,10 +683,9 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
   function ListViewport() {
     const bodyRows = useOpenDialogBodyRows();
     const extraSearchRow = () => (filterable() && !searchInTitle() ? 2 : 0);
-    const listBudget = createMemo(() => {
-      const budget = Math.max(3, bodyRows() - extraSearchRow() - 1);
-      setViewportRows(budget);
-      return budget;
+    const listBudget = createMemo(() => Math.max(3, bodyRows() - extraSearchRow() - 1));
+    createEffect(() => {
+      setViewportRows(listBudget());
     });
 
     const activeRowPos = createMemo(() => {
@@ -691,28 +693,28 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
       return displayRows().findIndex(row => row.kind === 'option' && row.flatIndex === idx);
     });
 
-    const [scrollTop, setScrollTop] = createSignal(0);
+    const windowBounds = createMemo<{start: number; end: number; above: number; below: number}>(
+      prev => {
+        const rows = displayRows();
+        const total = rows.length;
+        const budget = listBudget();
+        if (total <= budget) return {start: 0, end: total, above: 0, below: 0};
 
-    const windowBounds = createMemo(() => {
-      const rows = displayRows();
-      const total = rows.length;
-      const budget = listBudget();
-      if (total <= budget) return {start: 0, end: total, above: 0, below: 0};
-
-      // Reserve 1 row for subtle overflow indicator when needed.
-      const visibleCount = Math.max(2, budget - 1);
-      let start = Math.max(0, Math.min(scrollTop(), Math.max(0, total - visibleCount)));
-      const target = activeRowPos();
-      if (target >= 0) {
-        const minTarget = target > 0 && rows[target - 1]?.kind === 'category' ? target - 1 : target;
-        if (minTarget < start) start = minTarget;
-        else if (target >= start + visibleCount) start = target - visibleCount + 1;
-      }
-      start = Math.max(0, Math.min(start, Math.max(0, total - visibleCount)));
-      if (start !== scrollTop()) setScrollTop(start);
-      const end = Math.min(total, start + visibleCount);
-      return {start, end, above: start, below: Math.max(0, total - end)};
-    });
+        // Reserve 1 row for subtle overflow indicator when needed.
+        const visibleCount = Math.max(2, budget - 1);
+        let start = Math.max(0, Math.min(prev.start, Math.max(0, total - visibleCount)));
+        const target = activeRowPos();
+        if (target >= 0) {
+          const minTarget = target > 0 && rows[target - 1]?.kind === 'category' ? target - 1 : target;
+          if (minTarget < start) start = minTarget;
+          else if (target >= start + visibleCount) start = target - visibleCount + 1;
+        }
+        start = Math.max(0, Math.min(start, Math.max(0, total - visibleCount)));
+        const end = Math.min(total, start + visibleCount);
+        return {start, end, above: start, below: Math.max(0, total - end)};
+      },
+      {start: 0, end: 0, above: 0, below: 0},
+    );
 
     const visibleSlice = createMemo(() => displayRows().slice(windowBounds().start, windowBounds().end));
     const rowPadding = () => inset();

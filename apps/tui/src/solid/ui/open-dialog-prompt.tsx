@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
+import {createEffect, createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {usePaste} from '@opentui/solid';
 import {readClipboardText} from '../../clipboard';
@@ -70,12 +70,14 @@ function matchPromptChord(
   if (!chord) return false;
   const parts = chord.toLowerCase().split('+');
   const main = parts[parts.length - 1] ?? '';
+  if (!main) return false;
   const needCtrl = parts.includes('ctrl');
   const needMeta = parts.includes('alt') || parts.includes('meta');
   const needShift = parts.includes('shift');
   if (Boolean(key.ctrl) !== needCtrl) return false;
   if (Boolean(key.meta) !== needMeta) return false;
-  if (needShift && !key.shift) return false;
+  const strictShift = needCtrl || needMeta || main === 'space' || /^[a-z0-9]$/.test(main);
+  if (strictShift ? needShift !== Boolean(key.shift) : needShift && !key.shift) return false;
   return input.toLowerCase() === main;
 }
 
@@ -85,21 +87,35 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false && !props.busy);
   const maxLength = () => props.maxLength ?? (props.multiline ? 32768 : 2048);
-  const initialText = safeText(props.initialValue ?? '');
+  const normalizePromptText = (raw: string) =>
+    props.multiline
+      ? clampGraphemeLength(safeText(raw).replace(/\r\n?/g, '\n'), maxLength())
+      : clampGraphemeLength(safeText(raw).replace(/[\r\n]/g, ''), maxLength());
+  const initialText = normalizePromptText(props.initialValue ?? '');
   const [edit, setEdit] = createSignal<CursorEditState>({text: initialText, cursor: initialText.length});
+  let lastInitialValue = initialText;
+  let dirty = false;
+
+  createEffect(() => {
+    const nextInitial = normalizePromptText(props.initialValue ?? '');
+    if (nextInitial === lastInitialValue) return;
+    lastInitialValue = nextInitial;
+    if (!dirty) {
+      setEdit({text: nextInitial, cursor: nextInitial.length});
+    }
+  });
 
   const inset = () => openDialogInset(props.width);
   const fieldWidth = () => Math.max(16, props.width - inset() * 2 - 4);
 
   const commitEdit = (next: CursorEditState) => {
+    dirty = true;
     setEdit(next);
     props.onChange?.(next.text);
   };
 
   const setValue = (raw: string) => {
-    const clean = props.multiline
-      ? clampGraphemeLength(safeText(raw).replace(/\r\n?/g, '\n'), maxLength())
-      : clampGraphemeLength(safeText(raw).replace(/[\r\n]/g, ''), maxLength());
+    const clean = normalizePromptText(raw);
     commitEdit({text: clean, cursor: clean.length});
   };
 
@@ -185,6 +201,19 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
     },
   );
 
+  // While busy, keep parent Select-level cancel handlers (rank 6) reachable while trapping Esc before
+  // SolidShell's Chat-level useOverlayDismissals (rank 3) can dismiss the active overlay mid-save.
+  createKeybindings(
+    {
+      Chat: {
+        'chat:cancel': () => {},
+      },
+    },
+    {
+      isActive: () => Boolean(props.busy),
+    },
+  );
+
   createKeybindings(
     {},
     {
@@ -232,14 +261,38 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
     return sliceCursorWindow(raw, cursorPos, fieldWidth());
   });
 
-  const renderedMultiline = createMemo(() => {
-    const cur = edit();
-    const raw = cur.text;
-    const lines = raw.split('\n');
-    const maxPreview = 10;
-    const preview = lines.slice(0, maxPreview);
-    return {preview, hidden: Math.max(0, lines.length - maxPreview)};
-  });
+  const renderedMultiline = createMemo(
+    (prev: {startLine: number; preview: string[]; hiddenAbove: number; hiddenBelow: number}) => {
+      const cur = edit();
+      const raw = cur.text;
+      const at = snapCursor(raw, cur.cursor);
+      const lines = raw.split('\n');
+      const beforeCursor = raw.slice(0, at);
+      const lastNl = beforeCursor.lastIndexOf('\n');
+      const cursorLine = beforeCursor.split('\n').length - 1;
+      const cursorCol = lastNl >= 0 ? at - lastNl - 1 : at;
+      const maxPreview = 10;
+      const maxStart = Math.max(0, lines.length - maxPreview);
+      let startLine = Math.max(0, Math.min(prev.startLine, maxStart));
+      if (cursorLine < startLine) startLine = cursorLine;
+      else if (cursorLine >= startLine + maxPreview) startLine = cursorLine - maxPreview + 1;
+      startLine = Math.max(0, Math.min(startLine, maxStart));
+      const endLine = Math.min(lines.length, startLine + maxPreview);
+      const width = fieldWidth();
+      const preview = lines.slice(startLine, endLine).map((line, offset) => {
+        const lineIndex = startLine + offset;
+        if (lineIndex !== cursorLine) return line || ' ';
+        return sliceCursorWindow(line, cursorCol, width);
+      });
+      return {
+        startLine,
+        preview,
+        hiddenAbove: startLine,
+        hiddenBelow: Math.max(0, lines.length - endLine),
+      };
+    },
+    {startLine: 0, preview: [], hiddenAbove: 0, hiddenBelow: 0},
+  );
 
   const secondaryFooter = (): OpenDialogFooterAction[] =>
     (props.actions ?? []).map(action => ({
@@ -334,18 +387,20 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
               </Show>
             }
           >
+            <Show when={renderedMultiline().hiddenAbove > 0}>
+              <Text color={theme.color('foregroundMuted')}>
+                {`… ${renderedMultiline().hiddenAbove} line${renderedMultiline().hiddenAbove === 1 ? '' : 's'} above`}
+              </Text>
+            </Show>
             <For each={renderedMultiline().preview}>
-              {(line, idx) => (
+              {line => (
                 <Text color={theme.color('foreground')} wrap="truncate-end">
-                  {line || ' '}
-                  <Show when={idx() === renderedMultiline().preview.length - 1 && renderedMultiline().hidden === 0}>
-                    <Text color={ui.color('accent')}>{'▏'}</Text>
-                  </Show>
+                  {line}
                 </Text>
               )}
             </For>
-            <Show when={renderedMultiline().hidden > 0}>
-              <Text color={theme.color('foregroundMuted')}>{`… +${renderedMultiline().hidden} more lines pasted`}</Text>
+            <Show when={renderedMultiline().hiddenBelow > 0}>
+              <Text color={theme.color('foregroundMuted')}>{`… +${renderedMultiline().hiddenBelow} more lines`}</Text>
             </Show>
           </Show>
         </Box>

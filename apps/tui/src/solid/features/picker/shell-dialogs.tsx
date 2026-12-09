@@ -18,6 +18,7 @@ import {HelpDialog} from '../help';
 import {SessionsDialog} from '../sessions';
 import {BackgroundTasksDialog} from '../background-tasks';
 import {AgentsDialog} from '../agents';
+import {ExtensionsDialog, type ExtensionTab} from '../extensions';
 import {SkillsDialog} from '../skills';
 import {MemoryDialog} from '../memory';
 import {HooksDialog, McpDialog, PluginsDialog, RewindDialog} from '../panels';
@@ -129,6 +130,34 @@ export function useFeatureDialogs(options: {
         ));
       case 'background-tasks':
         return show(route, () => <BackgroundTasksDialog width={options.width()} initialTaskId={args} />);
+      case 'extensions': {
+        const sub = args?.trim().toLowerCase();
+        const initialTab: ExtensionTab =
+          sub === 'plugins' || sub === 'plugin'
+            ? 'Plugins'
+            : sub === 'hooks' || sub === 'hook'
+              ? 'Hooks'
+              : sub === 'skills' || sub === 'skill'
+                ? 'Skills'
+                : sub === 'agents' || sub === 'agent'
+                  ? 'Agents'
+                  : 'MCP';
+        skillOverrides = {};
+        return show(route, () => (
+          <ExtensionsDialog
+            width={options.width()}
+            initialTab={initialTab}
+            onSkillChange={changes => {
+              skillOverrides = changes;
+            }}
+            onFlushSkills={flushSkillOverrides}
+            onOpenPermissions={() => {
+              void open('permissions');
+            }}
+            onClose={options.closePanel}
+          />
+        ));
+      }
       case 'mcp': {
         const sub = args?.trim().toLowerCase();
         const initialTab =
@@ -367,7 +396,7 @@ export function useFeatureDialogs(options: {
   });
   const close = async () => {
     const id = overlay.active?.id;
-    if (id === 'skills' && !(await flushSkillOverrides())) {
+    if ((id === 'skills' || id === 'extensions') && !(await flushSkillOverrides())) {
       return;
     }
     if (id?.startsWith('plan:')) options.cancelTurn();

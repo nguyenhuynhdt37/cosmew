@@ -299,9 +299,14 @@ export function ConnectDialog(input: ConnectDialogProps) {
   createEffect(() => {
     if (!state().authChallenge?.autoComplete || state().step !== 'busy') return;
     const id = state().authChallenge!.id;
+    let polling = false;
+    let disposed = false;
     const timer = setInterval(async () => {
+      if (polling || disposed) return;
+      polling = true;
       try {
         const progress = await callClient(client, 'providerAuthProgress', id);
+        if (disposed) return;
         setState(s => {
           if (s.step !== 'busy' || s.authChallenge?.id !== id) return s;
           const authorizationURL = progress.authorizationURL ?? s.authChallenge.authorizationURL;
@@ -324,10 +329,15 @@ export function ConnectDialog(input: ConnectDialogProps) {
         });
       } catch {
         /* Challenge may have been consumed. */
+      } finally {
+        polling = false;
       }
     }, 250);
     (timer as {unref?: () => void}).unref?.();
-    onCleanup(() => clearInterval(timer));
+    onCleanup(() => {
+      disposed = true;
+      clearInterval(timer);
+    });
   });
 
   const execute = (work: (signal: AbortSignal) => Promise<void> | void) =>

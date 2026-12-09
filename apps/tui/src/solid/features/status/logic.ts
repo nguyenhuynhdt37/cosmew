@@ -1,4 +1,4 @@
-import {CONTEXT_COMPACTION_FRACTION, type PermissionMode} from '@cosmew/contracts';
+import {effectiveAutoCompactThreshold, type PermissionMode} from '@cosmew/contracts';
 import type {FutrynClient} from '@cosmew/sdk';
 export {compactShortcutLine, fitShortcutWidths, twoColumnShortcutRows} from '../../../core/features/status/logic';
 /** Ten cells, same marks as the context report, so a percent is a bar instead of a buried number. */
@@ -64,7 +64,12 @@ export function contextLeft(context: ReturnType<FutrynClient['context']>): numbe
     return null;
   const usable = measured.limitTokens - context.outputReserve;
   if (usable <= 0) return null;
-  const threshold = usable * CONTEXT_COMPACTION_FRACTION;
+  const sameLimit = context.limitTokens == null || context.limitTokens === measured.limitTokens;
+  const threshold =
+    sameLimit && context.autoCompactThresholdTokens != null && context.autoCompactThresholdTokens > 0
+      ? context.autoCompactThresholdTokens
+      : effectiveAutoCompactThreshold(usable);
+  if (threshold <= 0) return null;
   const left = Math.max(0, Math.min(100, Math.floor(((threshold - measured.usedTokens) / threshold) * 100)));
   return left < 20 ? left : null;
 }

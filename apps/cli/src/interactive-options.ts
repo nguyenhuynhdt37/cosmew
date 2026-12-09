@@ -200,12 +200,12 @@ export function extractSubcommand(args: readonly string[]): {name: RoutedSubcomm
       return undefined;
     }
     if (arg.startsWith('-') && arg.length > 1) {
-      if (arg === '-C' || arg === '-o') {
+      if (arg === '-C' || arg === '-o' || arg === '-p') {
         if (i + 1 >= args.length) return undefined;
         i++;
         continue;
       }
-      if ((arg.startsWith('-C') || arg.startsWith('-o')) && arg.length > 2) continue;
+      if ((arg.startsWith('-C') || arg.startsWith('-o') || arg.startsWith('-p')) && arg.length > 2) continue;
       if (/^-[hvVc]+$/.test(arg)) continue;
       return undefined;
     }

@@ -20,7 +20,7 @@ export function trackFrames<T extends {lastFrame(): string | undefined; frames: 
   return view;
 }
 
-/** Drain native paints as well as SDK promise work; no Ink renderer participates. */
+/** Drain native paints as well as SDK promise work for Solid test harnesses. */
 export function trackSolidFlush(flush: () => Promise<void>, snapshot: () => unknown): () => void {
   views.set(flush, snapshot);
   return () => views.delete(flush);

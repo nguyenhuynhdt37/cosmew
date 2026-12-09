@@ -1,4 +1,4 @@
-/** Strip terminal commands and control bytes before they reach Ink. Preserve text newlines. */
+/** Strip terminal commands and control bytes before rendering. Preserve text newlines. */
 export function safeText(text: string): string {
   return text
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, '')
@@ -122,7 +122,7 @@ export function emphasizeDigits(text: string): {text: string; bold: boolean}[] {
     .map(part => ({text: part, bold: /^\d+$/.test(part)}));
 }
 
-/** Plain, hard word wrapping retaining spaces at row boundaries, as Ink's trim:false does. */
+/** Plain, hard word wrapping retaining spaces at row boundaries (no trailing trim). */
 export function wrapTextPreservingSpaces(source: string, width: number): string {
   const limit = Math.max(1, Math.floor(width));
   return source

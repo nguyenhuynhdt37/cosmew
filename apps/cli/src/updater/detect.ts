@@ -67,7 +67,12 @@ export function compareSemver(a: string, b: string): number {
     if (ai === bi) continue;
     const aNum = /^\d+$/.test(ai);
     const bNum = /^\d+$/.test(bi);
-    if (aNum && bNum) return Number(ai) < Number(bi) ? -1 : 1;
+    if (aNum && bNum) {
+      const an = Number(ai);
+      const bn = Number(bi);
+      if (an === bn) continue;
+      return an < bn ? -1 : 1;
+    }
     if (aNum !== bNum) return aNum ? -1 : 1;
     return ai < bi ? -1 : 1;
   }
@@ -115,6 +120,9 @@ function classifyPackagePath(normalized: string): InstallMethod | undefined {
   ) {
     return 'yarn';
   }
+  if (normalized.includes('/node_modules/cosmew/') || normalized.includes('/node_modules/cosmew-')) {
+    return 'npm';
+  }
   if (
     normalized.startsWith('/opt/homebrew/') ||
     normalized.includes('/homebrew/cellar/') ||
@@ -122,9 +130,6 @@ function classifyPackagePath(normalized: string): InstallMethod | undefined {
     normalized.includes('/linuxbrew/')
   ) {
     return 'homebrew';
-  }
-  if (normalized.includes('/node_modules/cosmew/') || normalized.includes('/node_modules/cosmew-')) {
-    return 'npm';
   }
   return undefined;
 }
@@ -150,8 +155,30 @@ export function detectInstallMethod(options: DetectInstallOptions = {}): Detecte
   const modulePath = options.modulePath ?? import.meta.path;
   const isCompiledBinary = isCompiledBunfsPath(modulePath);
 
-  const candidates = [wrapperPath, rawWrapper, execPath, rawExec].filter((v): v is string => Boolean(v));
-  for (const candidate of candidates) {
+  const wrapperCandidates = [wrapperPath, rawWrapper].filter((v): v is string => Boolean(v));
+  for (const candidate of wrapperCandidates) {
+    const detected = classifyPackagePath(normalizePosix(candidate));
+    if (detected) {
+      return {method: detected, execPath, wrapperPath, isCompiledBinary};
+    }
+  }
+
+  if (!isCompiledBinary) {
+    const resolvedModule = safeRealpath(modulePath, resolver);
+    for (const candidate of [resolvedModule, modulePath]) {
+      const detected = classifyPackagePath(normalizePosix(candidate));
+      if (detected) {
+        return {method: detected, execPath, wrapperPath, isCompiledBinary};
+      }
+    }
+    if (wrapperPath) {
+      return {method: 'npm', execPath, wrapperPath, isCompiledBinary};
+    }
+    return {method: 'source', execPath, wrapperPath, isCompiledBinary};
+  }
+
+  const execCandidates = [execPath, rawExec].filter((v): v is string => Boolean(v));
+  for (const candidate of execCandidates) {
     const detected = classifyPackagePath(normalizePosix(candidate));
     if (detected) {
       return {method: detected, execPath, wrapperPath, isCompiledBinary};
@@ -160,10 +187,6 @@ export function detectInstallMethod(options: DetectInstallOptions = {}): Detecte
 
   if (wrapperPath) {
     return {method: 'npm', execPath, wrapperPath, isCompiledBinary};
-  }
-
-  if (!isCompiledBinary) {
-    return {method: 'source', execPath, wrapperPath, isCompiledBinary};
   }
 
   return {method: 'standalone', execPath, wrapperPath, isCompiledBinary};

@@ -3,8 +3,14 @@ import {isFileChangeTool, type ModelEvent, type PlanState, type ToolResult} from
 import {object} from './rpc';
 
 type ChunkKind = 'agent_message_chunk' | 'agent_thought_chunk' | 'user_message_chunk';
+type StreamChunkKind = 'agent_message_chunk' | 'agent_thought_chunk';
 type Update = {sessionUpdate: string} & Record<string, unknown>;
 const CHUNK_SIZE = 16 * 1024;
+
+export interface TextRedactionStream {
+  push(chunk: string): string;
+  finish(): string;
+}
 
 export const textBlock = (text: string) => ({type: 'text', text});
 export const textContent = (text: string) => ({type: 'content', content: textBlock(text)});
@@ -85,14 +91,25 @@ function receiptDiffs(workspace: string, result: ToolResult) {
 /** Translate SDK events and buffer consecutive text deltas for one prompt. */
 export class TurnUpdates {
   private text = '';
-  private kind: ChunkKind = 'agent_message_chunk';
+  private kind: StreamChunkKind = 'agent_message_chunk';
   private timer?: ReturnType<typeof setTimeout>;
   private readonly tools = new Map<string, string>();
+  private readonly streams: Record<StreamChunkKind, TextRedactionStream>;
 
   constructor(
     private readonly workspace: string,
     private readonly send: (update: Update) => void,
-  ) {}
+    private readonly createTextStream?: () => TextRedactionStream,
+  ) {
+    this.streams = {
+      agent_message_chunk: this.newStream(),
+      agent_thought_chunk: this.newStream(),
+    };
+  }
+
+  private newStream(): TextRedactionStream {
+    return this.createTextStream ? this.createTextStream() : {push: chunk => chunk, finish: () => ''};
+  }
 
   flush(): void {
     clearTimeout(this.timer);
@@ -101,19 +118,46 @@ export class TurnUpdates {
     this.text = '';
   }
 
-  finish(): void {
+  private finalizeKind(kind: StreamChunkKind): void {
+    const tail = this.streams[kind].finish();
+    this.streams[kind] = this.newStream();
+    if (tail) this.enqueue(kind, tail);
+  }
+
+  finalize(): void {
+    const current = this.kind;
+    const other: StreamChunkKind = current === 'agent_message_chunk' ? 'agent_thought_chunk' : 'agent_message_chunk';
+    this.finalizeKind(current);
     this.flush();
+    this.finalizeKind(other);
+    this.flush();
+  }
+
+  finish(): void {
+    this.finalize();
     for (const toolCallId of this.tools.values())
       this.send({sessionUpdate: 'tool_call_update', toolCallId, status: 'failed'});
     this.tools.clear();
   }
 
-  private append(kind: ChunkKind, text: string): void {
+  private enqueue(kind: StreamChunkKind, text: string): void {
+    if (!text) return;
     if (this.kind !== kind || this.text.length + text.length > CHUNK_SIZE) this.flush();
     this.kind = kind;
     this.text += text;
     if (this.text.length >= CHUNK_SIZE) this.flush();
     else this.timer ??= setTimeout(() => this.flush(), 50);
+  }
+
+  private append(kind: StreamChunkKind, text: string): void {
+    if (!text) return;
+    if (this.kind !== kind) {
+      this.finalizeKind(this.kind);
+      this.flush();
+      this.kind = kind;
+    }
+    const safe = this.streams[kind].push(text);
+    this.enqueue(kind, safe);
   }
 
   event(event: ModelEvent): void {
@@ -128,9 +172,11 @@ export class TurnUpdates {
         clearTimeout(this.timer);
         this.timer = undefined;
         this.text = '';
+        this.streams.agent_message_chunk = this.newStream();
+        this.streams.agent_thought_chunk = this.newStream();
         break;
       case 'toolCallComplete': {
-        this.flush();
+        this.finalize();
         const {call} = event;
         const kind = toolKind(call.name);
         const input = object(call.input);
@@ -158,7 +204,7 @@ export class TurnUpdates {
         break;
       }
       case 'toolResult': {
-        this.flush();
+        this.finalize();
         const {result} = event;
         let toolCallId = this.tools.get(result.callId);
         if (toolCallId) this.tools.delete(result.callId);
@@ -184,6 +230,9 @@ export class TurnUpdates {
         });
         break;
       }
+      case 'completed':
+        this.finalize();
+        break;
       case 'context':
         if (event.context.usedTokens != null && event.context.limitTokens != null) {
           this.flush();

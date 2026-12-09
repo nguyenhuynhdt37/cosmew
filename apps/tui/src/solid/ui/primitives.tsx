@@ -90,7 +90,7 @@ export interface TextProps extends Omit<NativeTextProps, 'children'> {
   strikethrough?: boolean;
   dimColor?: boolean;
   inverse?: boolean;
-  /** Keep Ink's trim:false whitespace behavior for all content (enabled by default). */
+  /** Preserve leading and trailing whitespace for all content (enabled by default). */
   preserveWhitespace?: boolean;
   wrap?: 'wrap' | 'truncate' | 'truncate-end' | 'truncate-middle' | 'truncate-start';
 }
@@ -149,7 +149,7 @@ export function Text(props: TextProps) {
     if (typeof local.ref === 'function') local.ref(node);
     // Measure the source, rather than the soft-broken paint buffer. Native word
     // wrapping omits boundary spaces from its intrinsic width; retaining them
-    // here keeps flex layout and later reflows consistent with Ink.
+    // here keeps flex layout and later reflows consistent across terminal widths.
     let measuredWidth: number | undefined;
     // Native measurement may acknowledge dirty flags before paint. Track source
     // mutation independently so measuring never hides a text/style update.

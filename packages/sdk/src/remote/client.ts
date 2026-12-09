@@ -290,12 +290,16 @@ export class RemoteCosmewClient {
   setUiHandlers(handlers: RemoteUiHandlers): void {
     this.uiHandlers = {...handlers};
     if (this.closed || this.exited) return;
-    this.transport.send({
-      type: 'set-ui-handlers',
-      permission: typeof handlers.onPermissionPrompt === 'function',
-      question: typeof handlers.onQuestionPrompt === 'function',
-      plan: typeof handlers.onPlanApproval === 'function',
-    });
+    try {
+      this.transport.send({
+        type: 'set-ui-handlers',
+        permission: typeof handlers.onPermissionPrompt === 'function',
+        question: typeof handlers.onQuestionPrompt === 'function',
+        plan: typeof handlers.onPlanApproval === 'function',
+      });
+    } catch {
+      // Transport may already be closing during teardown.
+    }
   }
 
   /** Subscribes to `backend.exited` notifications emitted when the backend child process exits or crashes. */
@@ -336,7 +340,7 @@ export class RemoteCosmewClient {
           resolve();
         };
         try {
-          this.transport.send({type: 'shutdown'});
+          this.transport.send({type: 'shutdown', timeoutMs});
         } catch {
           clearTimeout(timer);
           this.shutdownWaiter = null;
@@ -359,6 +363,19 @@ export class RemoteCosmewClient {
     return this.invokeRpc(method, args) as Promise<Awaited<ReturnType<FutrynClient[K]>>>;
   }
 
+  private rejectActiveStreams(error: Error): void {
+    for (const stream of this.activeStreams.values()) {
+      stream.cleanup();
+      stream.ended = true;
+      stream.error = error;
+      while (stream.rejectWaiters.length) {
+        stream.rejectWaiters.shift()!(error);
+      }
+      stream.waiters.length = 0;
+    }
+    this.activeStreams.clear();
+  }
+
   private disposeLocal(): void {
     this.unsubscribeMessage();
     this.unsubscribeExit();
@@ -368,7 +385,11 @@ export class RemoteCosmewClient {
       pending.reject(error);
     }
     this.pendingCalls.clear();
+    this.rejectActiveStreams(error);
+    this.metadataRefreshes.clear();
     this.callbacks.clear();
+    this.scheduledExecutorCallbackId = null;
+    this.goalExecutorCallbackId = null;
     this.abortReverseCalls();
     this.channelListeners.clear();
     this.snapshotListeners.clear();
@@ -404,17 +425,11 @@ export class RemoteCosmewClient {
     }
     this.pendingCalls.clear();
 
-    for (const [, stream] of this.activeStreams) {
-      stream.cleanup();
-      stream.ended = true;
-      stream.error = error;
-      while (stream.rejectWaiters.length) {
-        stream.rejectWaiters.shift()!(error);
-      }
-      stream.waiters.length = 0;
-    }
-    this.activeStreams.clear();
+    this.rejectActiveStreams(error);
+    this.metadataRefreshes.clear();
     this.callbacks.clear();
+    this.scheduledExecutorCallbackId = null;
+    this.goalExecutorCallbackId = null;
     this.abortReverseCalls();
     this.snapshotListeners.clear();
 
@@ -645,11 +660,19 @@ export class RemoteCosmewClient {
         value = await fn(...args);
       }
       if (!this.closed && !this.exited) {
-        this.transport.send({type: 'reverse-result', id: message.id, value: encodeWireValue(value)});
+        try {
+          this.transport.send({type: 'reverse-result', id: message.id, value: encodeWireValue(value)});
+        } catch {
+          // Transport may already be closing during teardown.
+        }
       }
     } catch (error) {
       if (!this.closed && !this.exited) {
-        this.transport.send({type: 'reverse-error', id: message.id, error: serializeError(error)});
+        try {
+          this.transport.send({type: 'reverse-error', id: message.id, error: serializeError(error)});
+        } catch {
+          // Transport may already be closing during teardown.
+        }
       }
     } finally {
       this.reverseControllers.delete(message.id);
@@ -768,18 +791,21 @@ export class RemoteCosmewClient {
     }
     return this.snapshotValue(this.snapshot.backgroundTasks);
   }
+  async backgroundCurrentTaskAsync(): Promise<BackgroundTask | undefined> {
+    if (this.closed || this.exited) return undefined;
+    const task = (await this.invokeRpc('backgroundCurrentTask', [])) as BackgroundTask | undefined;
+    if (this.closed || this.exited) return task ?? undefined;
+    const next = task ?? undefined;
+    if (!Bun.deepEquals(this.snapshot.backgroundCurrentTask, next, true)) {
+      this.snapshot.backgroundCurrentTask = next;
+      this.notifySnapshotListeners(new Set(['backgroundCurrentTask']));
+    }
+    return next ? this.snapshotValue(next) : undefined;
+  }
   backgroundCurrentTask(): BackgroundTask | undefined {
     if (this.closed || this.exited) return undefined;
     if (!this.isForegroundActive()) return undefined;
-    void (this.invokeRpc('backgroundCurrentTask', []) as Promise<BackgroundTask | undefined>)
-      .then(task => {
-        if (this.closed || this.exited) return;
-        const next = task ?? undefined;
-        if (Bun.deepEquals(this.snapshot.backgroundCurrentTask, next, true)) return;
-        this.snapshot.backgroundCurrentTask = next;
-        this.notifySnapshotListeners(new Set(['backgroundCurrentTask']));
-      })
-      .catch(() => undefined);
+    void this.backgroundCurrentTaskAsync().catch(() => undefined);
     return this.snapshotValue(this.snapshot.backgroundCurrentTask);
   }
   status(projectScoped = false): ReturnType<FutrynClient['status']> {
@@ -806,6 +832,33 @@ export class RemoteCosmewClient {
       messages: base.messages + 1,
     };
   }
+  private sendExecutorRegistration(
+    method: 'setScheduledTurnExecutor' | 'setGoalTurnExecutor',
+    callbackId: string | null,
+    args: WireValue[],
+    clearField: (expectedId: string) => void,
+  ): void {
+    const id = `call-${++this.callSeq}`;
+    if (callbackId) {
+      this.pendingCalls.set(id, {
+        resolve: () => {},
+        reject: () => {
+          this.callbacks.delete(callbackId);
+          clearField(callbackId);
+        },
+        cleanup: () => {},
+      });
+    }
+    try {
+      this.transport.send({type: 'call', id, method, args});
+    } catch {
+      this.pendingCalls.delete(id);
+      if (callbackId) {
+        this.callbacks.delete(callbackId);
+        clearField(callbackId);
+      }
+    }
+  }
   setScheduledTurnExecutor(
     executor:
       | ((job: ScheduledJobView, iteration: number, signal: AbortSignal) => Promise<{text?: string; costUSD?: number}>)
@@ -819,46 +872,50 @@ export class RemoteCosmewClient {
     if (executor) {
       const cbId = `sched-${++this.callbackSeq}`;
       this.scheduledExecutorCallbackId = cbId;
-      this.callbacks.set(cbId, (job: unknown, iteration: unknown) =>
-        executor(job as ScheduledJobView, iteration as number, new AbortController().signal),
+      this.callbacks.set(cbId, (job: unknown, iteration: unknown, signal: unknown) =>
+        executor(
+          job as ScheduledJobView,
+          iteration as number,
+          signal instanceof AbortSignal ? signal : new AbortController().signal,
+        ),
       );
-      const id = `call-${++this.callSeq}`;
-      this.transport.send({
-        type: 'call',
-        id,
-        method: 'setScheduledTurnExecutor',
-        args: [{__cosmewWire: 'callback', callbackId: cbId}],
-      });
+      this.sendExecutorRegistration(
+        'setScheduledTurnExecutor',
+        cbId,
+        [{__cosmewWire: 'callback', callbackId: cbId}],
+        expectedId => {
+          if (this.scheduledExecutorCallbackId === expectedId) this.scheduledExecutorCallbackId = null;
+        },
+      );
     } else {
-      const id = `call-${++this.callSeq}`;
-      this.transport.send({
-        type: 'call',
-        id,
-        method: 'setScheduledTurnExecutor',
-        args: [{__cosmewWire: 'undefined'}],
-      });
+      this.sendExecutorRegistration('setScheduledTurnExecutor', null, [{__cosmewWire: 'undefined'}], () => {});
     }
   }
   setGoalTurnExecutor(executor?: Parameters<FutrynClient['setGoalTurnExecutor']>[0]): void {
     if (this.goalExecutorCallbackId) this.callbacks.delete(this.goalExecutorCallbackId);
     this.goalExecutorCallbackId = null;
     if (this.closed || this.exited) return;
-    const id = `call-${++this.callSeq}`;
     if (!executor) {
-      this.transport.send({type: 'call', id, method: 'setGoalTurnExecutor', args: []});
+      this.sendExecutorRegistration('setGoalTurnExecutor', null, [], () => {});
       return;
     }
     const callbackId = `goal-${++this.callbackSeq}`;
     this.goalExecutorCallbackId = callbackId;
     this.callbacks.set(callbackId, (prompt, context, signal) =>
-      executor(prompt as string, context as {goal: GoalView; turn: number}, signal as AbortSignal),
+      executor(
+        prompt as string,
+        context as {goal: GoalView; turn: number},
+        signal instanceof AbortSignal ? signal : new AbortController().signal,
+      ),
     );
-    this.transport.send({
-      type: 'call',
-      id,
-      method: 'setGoalTurnExecutor',
-      args: [{__cosmewWire: 'callback', callbackId}],
-    });
+    this.sendExecutorRegistration(
+      'setGoalTurnExecutor',
+      callbackId,
+      [{__cosmewWire: 'callback', callbackId}],
+      expectedId => {
+        if (this.goalExecutorCallbackId === expectedId) this.goalExecutorCallbackId = null;
+      },
+    );
   }
   refreshModelMetadata(
     options: NonNullable<Parameters<FutrynClient['refreshModelMetadata']>[0]> = {},
@@ -873,11 +930,15 @@ export class RemoteCosmewClient {
 
     const key = `${accountId}:${modelId}`;
     if (this.metadataRefreshes.has(key)) return this.metadataRefreshes.get(key) ?? undefined;
-    const pending = (
-      this.invokeRpc('refreshModelMetadata', [{...options, accountId, modelId}]) as Promise<void>
-    ).finally(() => {
-      this.metadataRefreshes.set(key, null);
-    });
+    const pending = (this.invokeRpc('refreshModelMetadata', [{...options, accountId, modelId}]) as Promise<void>).then(
+      () => {
+        if (this.metadataRefreshes.get(key) === pending) this.metadataRefreshes.set(key, null);
+      },
+      error => {
+        if (this.metadataRefreshes.get(key) === pending) this.metadataRefreshes.delete(key);
+        throw error;
+      },
+    );
     this.metadataRefreshes.set(key, pending);
     return pending;
   }

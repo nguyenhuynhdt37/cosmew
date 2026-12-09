@@ -40,7 +40,7 @@ import {
 } from '../../../core/features/transcript/viewport-logic';
 export {TRANSCRIPT_ITEM_GAP} from '../../../core/features/transcript/viewport-logic';
 
-/** Logical row offsets share Ink's estimates; native measured heights replace them after layout. */
+/** Logical row offsets start from deterministic estimates; native measured heights replace them after layout. */
 export function useTranscriptViewport(input: {
   items: Accessor<readonly TranscriptItem[]>;
   width: Accessor<number>;

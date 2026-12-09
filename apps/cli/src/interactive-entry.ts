@@ -5,7 +5,7 @@ import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcess
 import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
 import {checkForUpdateQuietly, peekCachedUpdate, runSelfUpdate} from './updater';
 
-const BACKEND_SHUTDOWN_MS = 500;
+const BACKEND_SHUTDOWN_MS = 900;
 
 export interface BackendTuiOptions {
   permissionArgs?: readonly string[];

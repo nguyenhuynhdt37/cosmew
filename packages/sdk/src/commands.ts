@@ -17,6 +17,7 @@ export type CommandOverlay =
   | 'mcp'
   | 'hooks'
   | 'plugins'
+  | 'extensions'
   | 'rewind'
   | 'undo';
 export type CommandHandler =
@@ -202,7 +203,6 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     handler: 'overlay',
     overlay: 'context',
     aliases: [],
-    arguments: 'optional',
     title: 'Context Window',
     description: 'Model limits, output reserve, measured or estimated context',
     category: 'Navigation',
@@ -294,6 +294,19 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     title: 'Update Cosmew',
     description: 'Check for or install a newer Cosmew release (/update [check|<version>])',
     category: 'Providers & Models',
+  },
+  {
+    command: '/extensions',
+    handler: 'overlay',
+    overlay: 'extensions',
+    aliases: [],
+    arguments: 'optional',
+    duringRequest: true,
+    argumentsDuringRequest: true,
+    title: 'Extensions Hub',
+    description:
+      'Manage MCP servers, plugins, hooks, skills, and agents in one tabbed hub (/extensions [mcp|plugins|hooks|skills|agents])',
+    category: 'Workspace & Security',
   },
   {
     command: '/mcp',
@@ -745,7 +758,9 @@ export function parseSlashCommand(raw: string): ParsedSlashCommand {
   const entries = [...SLASH_COMMANDS, ...LEGACY_COMMANDS]
     .flatMap(definition => [definition.command, ...definition.aliases].map(name => ({name, definition})))
     .sort((a, b) => b.name.length - a.name.length);
-  const entry = entries.find(({name}) => lower === name || lower.startsWith(name + ' '));
+  const entry = entries.find(
+    ({name}) => lower === name || (lower.startsWith(name) && /\s/.test(lower[name.length] ?? '')),
+  );
   if (!entry)
     return {
       args: '',

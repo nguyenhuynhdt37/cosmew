@@ -125,7 +125,7 @@ export function isReserved(stroke: Keystroke): boolean {
 export function isPrintable(stroke: Keystroke): boolean {
   return !stroke.ctrl && !stroke.alt && !stroke.super && (stroke.key === 'space' || [...stroke.key].length === 1);
 }
-/** Translate Ink's decoded key; undefined for releases and for multi-character (pasted) input. */
+/** Translate a decoded terminal key; undefined for releases and for multi-character (pasted) input. */
 export function fromInk(input: string, key: Key): Keystroke | undefined {
   if (key.eventType === 'release') return undefined;
   const stroke: Keystroke = {key: '', ctrl: key.ctrl, alt: key.meta, shift: key.shift, super: key.super};
@@ -143,7 +143,7 @@ export function fromInk(input: string, key: Key): Keystroke | undefined {
   else if (key.backspace) stroke.key = 'backspace';
   else if (key.delete) stroke.key = 'delete';
   else if (input === '\n' && !key.ctrl) {
-    // Ink decodes the line feed (Ctrl+J) as plain text.
+    // Line feed (Ctrl+J) may arrive decoded as plain text.
     stroke.ctrl = true;
     stroke.key = 'j';
   } else if (input === ' ') stroke.key = 'space';

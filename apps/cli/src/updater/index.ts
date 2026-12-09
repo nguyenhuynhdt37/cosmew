@@ -32,9 +32,12 @@ export {
   type UserUpdatePreferences,
 } from './check';
 export {
+  buildCommandSpawnInvocation,
+  defaultRunCommand,
   packageManagerUpgradeCommand,
   parseSha256Sums,
   replaceStandaloneBinary,
+  resolvePackageManagerExecutable,
   retireIdleDetachedBackends,
   runSelfUpdate,
   type CommandRunner,

@@ -48,6 +48,7 @@ export interface ShellCommandsOptions {
   externalEditor: (initial: string, markdown?: boolean) => Promise<string | undefined>;
   runSuspended: (work: () => void | Promise<void>) => Promise<boolean>;
   onEdit?: (draft: string) => Promise<string | undefined>;
+  writeTerminal?: (sequence: string) => void;
   checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
   runUpdate?: (options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateResult>;
   onUpdateCheckResult?: (result: TuiUpdateCheck | null) => void;
@@ -183,10 +184,18 @@ export function useShellCommands(options: ShellCommandsOptions) {
           if (text && --index === 0) return text;
         }
       },
-      copyText: async text =>
-        !!text &&
-        !!process.stdout.isTTY &&
-        copyToClipboard(text, {terminal: sequence => process.stdout.write(sequence)}),
+      copyText: async text => {
+        if (!text) return false;
+        const terminalWrite =
+          options.writeTerminal ??
+          (process.stdout.isTTY
+            ? (sequence: string) => {
+                process.stdout.write(sequence);
+              }
+            : undefined);
+        if (!terminalWrite) return false;
+        return copyToClipboard(text, {terminal: terminalWrite});
+      },
       choose: (title, choices, writeKey) =>
         openCommandChoiceDialog(overlay, abort.signal, title, choices, writeKey, options.terminalColumns),
       beforeWork: async () => {

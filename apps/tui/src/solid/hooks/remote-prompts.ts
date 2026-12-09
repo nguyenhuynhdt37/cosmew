@@ -34,8 +34,10 @@ export function installRemotePrompts(client: CosmewClient): () => void {
   });
   let stopExit = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
+  let pruning = false;
   const watch = () => {
     timer ??= setInterval(() => {
+      if (pruning) return;
       void prune();
     }, 250);
   };
@@ -150,12 +152,13 @@ export function installRemotePrompts(client: CosmewClient): () => void {
     },
   });
   const prune = async () => {
-    if (!active) return;
+    if (!active || pruning) return;
     if (!permissions.size && !questions.size && !plans.size) {
       clearInterval(timer);
       timer = undefined;
       return;
     }
+    pruning = true;
     try {
       // Query the backend rather than interpreting a possibly older pushed snapshot.
       await remote.call('listPendingPermissions');
@@ -180,6 +183,8 @@ export function installRemotePrompts(client: CosmewClient): () => void {
         }
     } catch {
       /* Backend exit/disposal rejects outstanding handlers. */
+    } finally {
+      pruning = false;
     }
   };
   // Backend cancellation may arrive after the last interaction event. Prune only
@@ -190,13 +195,19 @@ export function installRemotePrompts(client: CosmewClient): () => void {
     active = false;
     finish();
     clearInterval(timer);
+    timer = undefined;
     stopIntercepting();
     for (const entries of [permissions, questions, plans]) {
       for (const entry of entries.values()) entry.reject(cancelled());
       entries.clear();
     }
-    remote.setUiHandlers({});
-    stopExit();
+    try {
+      remote.setUiHandlers({});
+    } catch {
+      // Transport may already be closing during teardown.
+    } finally {
+      stopExit();
+    }
   };
   stopExit = remote.onBackendExited(dispose);
   return dispose;

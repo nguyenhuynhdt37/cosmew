@@ -8,7 +8,7 @@ export interface TextLineProps extends Omit<TextProps, 'children'> {
   children: string;
   width?: number;
 }
-/** Ink owns grapheme/cell measurement and ANSI-aware wrapping (string-width/wrap-ansi). */
+/** Single-box sanitized text line with grapheme-aware wrapping. */
 export function TextLine(props: TextLineProps) {
   return (
     <Box width={props.width === undefined ? undefined : Math.max(1, props.width)} minWidth={0}>

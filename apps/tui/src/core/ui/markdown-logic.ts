@@ -48,7 +48,7 @@ export function inlineRuns(tokens: Token[], style?: InlineStyle, depth = 0): Wra
 
 /**
  * Common long Markdown answers consist of short paragraphs, headings and single-line code fences.
- * Each supported block is known to consume one Ink row. Fall back to the regular layout for blocks
+ * Each supported block is known to consume one terminal row. Fall back to the regular layout for blocks
  * whose exact height depends on wrapping, nested structure or a multi-line code renderer.
  */
 export function singleLineBlocks(tokens: Token[], width: number): (Token | null)[] | undefined {

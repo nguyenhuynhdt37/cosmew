@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, Match, Show, Switch} from 'solid-js';
+import {createMemo, createSignal, Match, onCleanup, Show, Switch} from 'solid-js';
 import type {SkillVisibility} from '@cosmew/contracts';
 import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
@@ -55,11 +55,30 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
   const [skillsFlushError, setSkillsFlushError] = createSignal('');
   const [pendingTab, setPendingTab] = createSignal<ExtensionTab>();
   const [headerHeight, setHeaderHeight] = createSignal(3);
+  const [flushingSkills, setFlushingSkills] = createSignal(false);
+  let mounted = true;
+  onCleanup(() => {
+    mounted = false;
+  });
+
+  const flushSkillsBeforeLeave = async (): Promise<boolean> => {
+    if (tab() !== 'Skills' || !props.onFlushSkills) return true;
+    if (flushingSkills()) return false;
+    setFlushingSkills(true);
+    try {
+      return await props.onFlushSkills();
+    } catch {
+      return false;
+    } finally {
+      if (mounted) setFlushingSkills(false);
+    }
+  };
 
   const selectTab = async (next: ExtensionTab) => {
-    if (next === tab() || subflowLocked() || fullscreenChild()) return;
+    if (flushingSkills() || next === tab() || subflowLocked() || fullscreenChild()) return;
     if (tab() === 'Skills' && props.onFlushSkills) {
-      const ok = await props.onFlushSkills();
+      const ok = await flushSkillsBeforeLeave();
+      if (!mounted) return;
       if (!ok) {
         setPendingTab(next);
         setSkillsFlushError('Could not save skill visibility.');
@@ -88,7 +107,7 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
       },
     },
     {
-      isActive: () => !subflowLocked() && !fullscreenChild(),
+      isActive: () => !subflowLocked() && !fullscreenChild() && !flushingSkills(),
       onKey: (input, key) => {
         if (key.eventType === 'release') return false;
         if (key.ctrl && key.tab) {
@@ -111,7 +130,20 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
   const innerRows = () => Math.max(1, size.visibleRows - (fullscreenChild() ? 0 : headerHeight()));
   const bg = () => theme.color('background');
   const fillViewport = () => Boolean(fullScreen() && availableRows());
-  const closeHub = () => (props.onClose ? props.onClose() : overlay.close());
+  const closeHub = async () => {
+    if (flushingSkills()) return;
+    if (tab() === 'Skills' && props.onFlushSkills) {
+      const ok = await flushSkillsBeforeLeave();
+      if (!mounted) return;
+      if (!ok) {
+        setSkillsFlushError('Could not save skill visibility.');
+        return;
+      }
+      setSkillsFlushError('');
+    }
+    if (props.onClose) props.onClose();
+    else overlay.close();
+  };
 
   const childAvailableRows = createMemo(() => {
     const rows = availableRows();
@@ -219,30 +251,30 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
                 <OpenDialogHeader
                   title="Extensions"
                   width={size.width}
-                  isActive={!subflowLocked()}
-                  onClose={closeHub}
+                  isActive={!subflowLocked() && !flushingSkills()}
+                  onClose={() => void closeHub()}
                 />
                 <OpenDialogTabs
                   tabs={HUB_TABS}
                   selected={tab()}
                   onSelect={next => void selectTab(next)}
                   width={innerWidth()}
-                  isActive={!subflowLocked()}
+                  isActive={!subflowLocked() && !flushingSkills()}
                 />
               </>
             }
           >
             <OpenDialogHeader
               width={size.width}
-              isActive={!subflowLocked()}
-              onClose={closeHub}
+              isActive={!subflowLocked() && !flushingSkills()}
+              onClose={() => void closeHub()}
               left={
                 <OpenDialogTabs
                   tabs={HUB_TABS}
                   selected={tab()}
                   onSelect={next => void selectTab(next)}
                   width={Math.max(16, innerWidth() - 6)}
-                  isActive={!subflowLocked()}
+                  isActive={!subflowLocked() && !flushingSkills()}
                 />
               }
             />
