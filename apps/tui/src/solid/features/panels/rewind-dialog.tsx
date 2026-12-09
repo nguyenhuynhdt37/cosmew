@@ -118,7 +118,7 @@ export function RewindDialog(
         signal,
       );
       if (!result.restored) {
-        task.setMessage(`Restore failed${result.code ? `: ${result.code}` : '.'}`);
+        task.setMessage(result.message ?? `Restore failed${result.code ? `: ${result.code}` : '.'}`);
         return;
       }
       router.close();

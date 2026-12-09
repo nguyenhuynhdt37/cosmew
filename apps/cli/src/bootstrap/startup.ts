@@ -369,6 +369,7 @@ export function startup(
         ...(wiring.sessionStartSource ? {sessionStartSource: wiring.sessionStartSource} : {}),
         ...(wiring.subagent ? {subagent: wiring.subagent} : {}),
         autoCompact: () => appearanceStore.readPreferences().autoCompact,
+        providerId: account.providerId,
         resolveCompactionModel: wiring.resolveCompactionModel ?? (() => resolveCompactionModelFor(selection)),
         contextLimit: () => cachedModel(account, selection.modelId)?.contextLimit ?? null,
         outputLimit: () => cachedModel(account, selection.modelId)?.outputLimit ?? null,

@@ -40,6 +40,8 @@ Xây dựng module gọn nhẹ, 0 dependency ngoài, nối trực tiếp vào `A
     - `Cache-Control: no-store`
   - **Bounded Body & Mandatory Redaction:** Giới hạn body POST cứng `256 KiB` (kiểm cả `Content-Length` và đếm byte stream thực tế, trả `413` nếu vượt). Toàn bộ text stream (`app.redactor.stream()` chống rò rỉ secret bị cắt ngang chunk) và mọi JSON/SSE payload đi qua `redactJsonValue(..., text => app.redactor.text(text))`.
   - **Bề mặt API tối giản:** `GET /`, `GET /api/status`, `GET /api/sessions`, `POST /api/sessions`, `GET /api/sessions/:id/messages`, `GET /api/diff`, `GET /api/events` (SSE), `POST /api/prompt`, `POST /api/cancel`, `POST /api/permissions/:id`.
+  - **Đồng ý cấp quyền thư mục:** Workspace chưa được tin cậy mở ở chế độ chat-only. Banner gọi `POST /api/trust` với `allow_session` để bật tool trong phiên web hoặc `allow_always` để lưu cùng kho folder consent của TUI và ACP. Endpoint dùng cùng kiểm tra Host, Origin, Fetch Metadata và Bearer/cookie như các POST khác.
+  - **Khởi tạo listener:** Bind thành công trước khi thay đổi trạng thái client hoặc đăng ký heartbeat và listener. Nếu khởi tạo thất bại, dọn tài nguyên đã tạo và phục hồi chế độ quyền và trạng thái tool của client.
   - **Bảo toàn bất biến quyền:** Mọi tool vẫn đi 100% qua `ToolDispatcher`; `POST /api/permissions/:id` chỉ chấp nhận `once | session | deny` cho đúng `approvalId` đang pending và thuộc tập `decisions` do `ApprovalRequest` cho phép (từ chối `always`, không duyệt `settings.trust` của repository qua web, không bao giờ tự vào `bypassPermissions`).
 - **Single-Page UI (`ui.ts`):**
   - HTML/CSS/JS thuần, 0 external CDN/font/script.

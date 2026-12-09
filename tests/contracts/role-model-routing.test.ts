@@ -787,7 +787,6 @@ test('routed compaction with a smaller context window falls back to primary inst
     {role: 'assistant' as const, content: `Reply ${index}: ` + 'analysis '.repeat(320)},
   ]).flat();
 
-  let fallbackTriggered = false;
   const result = await summarizeWithCompactionRouting({
     model: primaryModel,
     selection: primarySelection,
@@ -815,20 +814,16 @@ test('routed compaction with a smaller context window falls back to primary inst
     },
     visible,
     window: 32_000,
-    onPrimaryFallback: () => {
-      fallbackTriggered = true;
-    },
   });
 
   expect(result.text).toBe('Complete primary handoff with full history.');
-  expect(fallbackTriggered).toBe(true);
   expect(routedRequests).toHaveLength(0);
   expect(primaryRequests).toHaveLength(1);
   expect(primaryRequests[0]!.messages.some(m => m.content.includes('Older exchanges omitted'))).toBe(false);
   expect(primaryRequests[0]!.messages.some(m => m.content.includes('Turn 0:'))).toBe(true);
 });
 
-test('compaction PreModelRequest/PostModelRequest hooks report routed model id and accumulate usage across primary fallback', async () => {
+test('compaction PreModelRequest/PostModelRequest hooks identify each provider and guard both routed and fallback requests', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cosmew-compact-hooks-routing-'));
   const db = openPrivateDatabase(dir);
   cleanups.push(() => {
@@ -839,6 +834,7 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
   const hookCalls: Array<{
     event: string;
     model?: string;
+    providerId?: string;
     samplingKind?: string;
     modelRequestStatus?: string;
     tokenUsage?: {inputTokens: number; outputTokens: number; totalTokens: number};
@@ -847,11 +843,15 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
   const mainSelection = {accountId: crypto.randomUUID(), modelId: 'main-opus'};
   const routedSelection = {accountId: mainSelection.accountId, modelId: 'compact-mini'};
   let failRoutedAfterUsage = false;
+  let blockedProvider: string | undefined;
+  let routedRequests = 0;
+  let primaryRequests = 0;
 
   const primaryModel: ModelPort = {
     async *stream(request) {
       const isCompact = request.messages.at(-1)?.content.startsWith(COMPACTION_PROMPT.slice(0, 30));
       if (isCompact) {
+        primaryRequests++;
         yield {type: 'textDelta', text: 'Primary fallback compact summary.'};
         yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 500, outputTokens: 80, costUSD: null}};
         return;
@@ -866,6 +866,7 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
 
   const routedModel: ModelPort = {
     async *stream() {
+      routedRequests++;
       if (failRoutedAfterUsage) {
         yield {type: 'usage', usage: {inputTokens: 120, outputTokens: 15, costUSD: null}};
         throw new FutrynError('PROTOCOL');
@@ -880,8 +881,9 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
 
   const conv = new Conversation(mainSelection, primaryModel, store, undefined, undefined, undefined, undefined, {
     contextLimit: () => 16_000,
+    providerId: 'primary-provider',
     sleep: async () => {},
-    resolveCompactionModel: () => ({model: routedModel, selection: routedSelection, providerId: 'fixture'}),
+    resolveCompactionModel: () => ({model: routedModel, selection: routedSelection, providerId: 'compact-provider'}),
     hooks: {
       snapshot: () => ({supported: true, hooks: []}),
       async run(input) {
@@ -889,11 +891,19 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
           hookCalls.push({
             event: input.event,
             model: input.model,
+            providerId: input.providerId,
             samplingKind: input.samplingKind,
             modelRequestStatus: 'modelRequestStatus' in input ? input.modelRequestStatus : undefined,
             tokenUsage: 'tokenUsage' in input ? input.tokenUsage : undefined,
           });
         }
+        if (
+          input.event === 'PreModelRequest' &&
+          input.samplingKind === 'compaction' &&
+          blockedProvider &&
+          input.providerId === blockedProvider
+        )
+          return {action: 'block', reason: 'Provider blocked by policy', events: []};
         return {action: 'continue', events: []};
       },
     },
@@ -913,6 +923,7 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
     {
       event: 'PreModelRequest',
       model: 'compact-mini',
+      providerId: 'compact-provider',
       samplingKind: 'compaction',
       modelRequestStatus: undefined,
       tokenUsage: undefined,
@@ -920,6 +931,7 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
     {
       event: 'PostModelRequest',
       model: 'compact-mini',
+      providerId: 'compact-provider',
       samplingKind: 'compaction',
       modelRequestStatus: 'completed',
       tokenUsage: {inputTokens: 90, outputTokens: 20, totalTokens: 110},
@@ -932,7 +944,7 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
     }
   }
 
-  // 2) Routed compaction emits usage then fails -> fallback to primary accumulates usage and reports main-opus on Post.
+  // 2) Routed compaction emits usage then fails -> each Post reports usage for its own target.
   failRoutedAfterUsage = true;
   hookCalls.length = 0;
   const second = await conv.compact();
@@ -941,6 +953,23 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
     {
       event: 'PreModelRequest',
       model: 'compact-mini',
+      providerId: 'compact-provider',
+      samplingKind: 'compaction',
+      modelRequestStatus: undefined,
+      tokenUsage: undefined,
+    },
+    {
+      event: 'PostModelRequest',
+      model: 'compact-mini',
+      providerId: 'compact-provider',
+      samplingKind: 'compaction',
+      modelRequestStatus: 'failed',
+      tokenUsage: {inputTokens: 120, outputTokens: 15, totalTokens: 135},
+    },
+    {
+      event: 'PreModelRequest',
+      model: 'main-opus',
+      providerId: 'primary-provider',
       samplingKind: 'compaction',
       modelRequestStatus: undefined,
       tokenUsage: undefined,
@@ -948,9 +977,38 @@ test('compaction PreModelRequest/PostModelRequest hooks report routed model id a
     {
       event: 'PostModelRequest',
       model: 'main-opus',
+      providerId: 'primary-provider',
       samplingKind: 'compaction',
       modelRequestStatus: 'completed',
-      tokenUsage: {inputTokens: 620, outputTokens: 95, totalTokens: 715},
+      tokenUsage: {inputTokens: 500, outputTokens: 80, totalTokens: 580},
     },
+  ]);
+  expect(second.usage?.breakdown).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({providerId: 'compact-provider', modelId: 'compact-mini', inputTokens: 120}),
+      expect.objectContaining({providerId: 'primary-provider', modelId: 'main-opus', inputTokens: 500}),
+    ]),
+  );
+
+  blockedProvider = 'compact-provider';
+  hookCalls.length = 0;
+  await conv.compact();
+  expect(routedRequests).toBe(2);
+  expect(primaryRequests).toBe(2);
+  expect(hookCalls.map(({event, providerId}) => [event, providerId])).toEqual([
+    ['PreModelRequest', 'compact-provider'],
+    ['PreModelRequest', 'primary-provider'],
+    ['PostModelRequest', 'primary-provider'],
+  ]);
+
+  blockedProvider = 'primary-provider';
+  hookCalls.length = 0;
+  await conv.compact();
+  expect(routedRequests).toBe(3);
+  expect(primaryRequests).toBe(2);
+  expect(hookCalls.map(({event, providerId}) => [event, providerId])).toEqual([
+    ['PreModelRequest', 'compact-provider'],
+    ['PostModelRequest', 'compact-provider'],
+    ['PreModelRequest', 'primary-provider'],
   ]);
 });

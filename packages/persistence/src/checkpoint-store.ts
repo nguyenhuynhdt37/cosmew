@@ -183,9 +183,17 @@ export class CheckpointStore {
     if (records.some(record => !record.restorable))
       return {files: [], reason: 'Session checkpoint baseline is unavailable or redacted.'};
     const files = new Map<string, {path: string; before: string | null}>();
-    for (const record of records)
-      for (const change of record.changes)
-        if (!files.has(change.path)) files.set(change.path, {path: change.path, before: change.before});
+    const omitted = new Set<string>();
+    for (const record of records) {
+      for (const change of record.changes) {
+        if (change.unrestorable || change.before === undefined) {
+          omitted.add(change.path);
+          files.delete(change.path);
+        } else if (!omitted.has(change.path) && !files.has(change.path)) {
+          files.set(change.path, {path: change.path, before: change.before});
+        }
+      }
+    }
     return {files: [...files.values()]};
   }
   workspaceDiffSnapshot(
@@ -227,6 +235,10 @@ export class CheckpointStore {
       const previous = record.changes.find(c => c.path === change.path);
       if (previous) {
         if (previous.root !== change.root) record.untrackedEffects = true;
+        if (change.unrestorable) {
+          previous.unrestorable = change.unrestorable;
+          delete previous.before;
+        }
         previous.afterHash = change.afterHash;
         previous.afterMode = change.afterMode;
         previous.additions += change.additions;
@@ -328,7 +340,11 @@ export class CheckpointStore {
   }
 
   acceptsRedo(changes: CheckpointFile[]): boolean {
-    return !this.hasSecret(changes) && Buffer.byteLength(JSON.stringify(changes)) <= MAX_CHECKPOINT_BYTES - 1024;
+    return (
+      changes.every(change => !change.unrestorable && change.before !== undefined) &&
+      !this.hasSecret(changes) &&
+      Buffer.byteLength(JSON.stringify(changes)) <= MAX_CHECKPOINT_BYTES - 1024
+    );
   }
 
   /** Binaries sharing this private workspace database must wait for in-flight restores. */
@@ -471,6 +487,10 @@ export class CheckpointStore {
       for (const change of record.changes) {
         const previous = changes.get(change.path);
         if (previous) {
+          if (change.unrestorable) {
+            previous.unrestorable = change.unrestorable;
+            delete previous.before;
+          }
           previous.afterHash = change.afterHash;
           previous.afterMode = change.afterMode;
         } else changes.set(change.path, {...change});

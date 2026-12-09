@@ -31,6 +31,13 @@ export interface DetectedInstall {
 }
 
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const PACKAGE_VERSION_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/** Require a canonical SemVer package version before scheduling a Windows installer. */
+export function isCanonicalPackageVersion(version: string): boolean {
+  return PACKAGE_VERSION_RE.test(version) && parseSemver(version)?.prerelease.every(id => !/^0\d+$/.test(id)) === true;
+}
 
 export function parseSemver(raw: string): ParsedSemver | null {
   const match = SEMVER_RE.exec(raw.trim());

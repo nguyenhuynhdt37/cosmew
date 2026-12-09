@@ -121,6 +121,39 @@ describe('ADR 0189 — BubblewrapSandbox mount ordering & socket isolation (all 
     return {base, workspace, extra, home, scratch, state};
   }
 
+  test('mounts private Cargo home after the isolated tmpfs in both scratch modes', () => {
+    const f = makeFixture(realpathSync('/tmp'));
+    const cargo = join(f.scratch, 'cargo');
+    for (const name of ['bin', 'registry']) {
+      const target = join(f.home, '.cargo', name);
+      mkdirSync(target, {recursive: true});
+      mkdirSync(cargo, {recursive: true});
+      symlinkSync(target, join(cargo, name));
+    }
+    const credentials = join(f.home, '.cargo', 'credentials.toml');
+    writeFileSync(credentials, 'test-token');
+    const sandbox = new BubblewrapSandbox({
+      bwrap: '/usr/bin/bwrap',
+      workspace: f.workspace,
+      scratch: f.scratch,
+      home: f.home,
+      hideSecrets: true,
+      tmpRoot: realpathSync('/tmp'),
+      denied: [credentials],
+    });
+    for (const readOnly of [false, true]) {
+      const argv = sandbox.wrap(['/bin/true'], {mode: 'workspace-write', network: false}, f.workspace, readOnly);
+      const tmpfs = indexOfArgSequence(argv, ['--tmpfs', realpathSync('/tmp')]);
+      expect(tmpfs).toBeGreaterThan(-1);
+      const bind = indexOfArgSequence(argv, [readOnly ? '--ro-bind' : '--bind', cargo, cargo]);
+      expect(bind).toBeGreaterThan(tmpfs);
+      expect(hasArgSequence(argv, ['--ro-bind', f.home, f.home])).toBe(true);
+      expect(indexOfArgSequence(argv, ['--ro-bind', '/dev/null', credentials])).toBeGreaterThan(bind);
+      expect(bind).toBeLessThan(indexOfArgSequence(argv, ['--remount-ro', realpathSync('/tmp')]));
+      expect(hasArgSequence(argv, ['--bind', f.scratch, f.scratch])).toBe(false);
+    }
+  });
+
   test('mounts --tmpfs /tmp after --ro-bind / / and before all submounts, then remounts /tmp read-only and masks state read-only', () => {
     const f = makeFixture();
     const proxySocket = join(f.base, 'proxy.sock');

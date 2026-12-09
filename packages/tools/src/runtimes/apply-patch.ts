@@ -18,7 +18,7 @@ import {
   type ResolvedPath,
   type WriteTarget,
 } from '@cosmew/workspace';
-import {evaluateWrite} from '@cosmew/security';
+import {evaluateWrite, isSecretFile} from '@cosmew/security';
 import {sandboxConfig, type ToolDispatcherOptions, type ToolOutput} from '../context';
 import {
   additionalDirectories,
@@ -38,6 +38,17 @@ export interface PatchChange {
   moveFrom?: FileSnapshot;
   /** Existing source of an add whose destination aliases it on a case-insensitive volume. */
   recaseFrom?: PatchChange;
+}
+function secretChange(change: PatchChange): boolean {
+  return isSecretFile(change.snapshot.path) || !!(change.moveFrom && isSecretFile(change.moveFrom.path));
+}
+
+function lineCounts(diff: string) {
+  const lines = diff.split('\n');
+  return {
+    additions: lines.filter(line => line.startsWith('+') && !line.startsWith('+++')).length,
+    deletions: lines.filter(line => line.startsWith('-') && !line.startsWith('---')).length,
+  };
 }
 export interface DeferredPatchPlan {
   /** Targets located and checked against hard write boundaries before any disk content read. */
@@ -370,6 +381,9 @@ export class ApplyPatchRuntime {
   /** Trusted preimages use the same protected path checks, snapshot and approval as every edit. */
   verifyRestore(entries: CheckpointFile[], trustedRootsOnly = false): PatchPlan {
     const targets = entries.map(entry => {
+      if (entry.unrestorable === 'secret-file' || isSecretFile(entry.path))
+        throw new PatchError('SECRET_FILE_NOT_RESTORABLE', 'Secret files have no restorable checkpoint contents.');
+      if (entry.before === undefined) throw new PatchError('CHECKPOINT_CONFLICT', 'Checkpoint preimage is missing.');
       if (!trustedRootsOnly) return this.locate(entry.path);
       const target = locateWriteTarget(this.options.workspace, entry.path, additionalDirectories(this.options));
       if (
@@ -409,12 +423,13 @@ export class ApplyPatchRuntime {
       if (target.key !== snapshot.path) snapshot.identity = target.key;
       if (snapshot.hash !== entry.afterHash || (snapshot.content !== null && snapshot.mode !== entry.afterMode))
         throw new PatchError('CHECKPOINT_CONFLICT', `A file changed after the checkpoint. (${target.key})`);
+      const before = entry.before ?? null;
       return {
         snapshot,
-        after: entry.before,
+        after: before,
         mode: entry.beforeMode,
-        diff: unifiedDiff(target.key, snapshot.content, entry.before),
-        action: snapshot.content === null ? 'add' : entry.before === null ? 'delete' : 'update',
+        diff: unifiedDiff(target.key, snapshot.content, before),
+        action: snapshot.content === null ? 'add' : before === null ? 'delete' : 'update',
       };
     });
     const byPath = new Map(changes.map(change => [changeId(change.snapshot), change]));
@@ -440,16 +455,19 @@ export class ApplyPatchRuntime {
 
   /** Reverse only the actual writes, using the exact snapshots that the dispatcher approved. */
   inverse(plan: PatchPlan): CheckpointFile[] {
-    return this.changedFiles(plan).map(c => ({
+    return this.changedFiles(plan).map(c => this.checkpointFile(c, {additions: 0, deletions: 0}));
+  }
+
+  private checkpointFile(c: PatchChange, counts: {additions: number; deletions: number}): CheckpointFile {
+    return {
       path: changeId(c.snapshot),
       root: c.snapshot.base ?? this.options.workspace.root,
-      before: c.snapshot.content,
+      ...(secretChange(c) ? {unrestorable: 'secret-file' as const} : {before: c.snapshot.content}),
       beforeMode: c.snapshot.mode,
       afterHash: c.after === null ? null : contentHash(c.after),
       afterMode: c.after === null ? null : (c.mode ?? c.snapshot.mode),
-      additions: 0,
-      deletions: 0,
-    }));
+      ...counts,
+    };
   }
 
   /** Normalize a write target; external targets still require dispatcher authorization. */
@@ -511,8 +529,13 @@ export class ApplyPatchRuntime {
   }
 
   private plan(files: SecureFiles, changes: PatchChange[]): PatchPlan {
-    // No patch or diff size ceiling (Codex apply_patch); the approval shows the complete diff.
-    const diff = changes.map(c => c.diff).join('');
+    const diff = changes
+      .map(change => {
+        if (!secretChange(change)) return change.diff;
+        const {additions, deletions} = lineCounts(change.diff);
+        return `${changeId(change.snapshot)} (secret file): +${additions} -${deletions}\n`;
+      })
+      .join('');
     const scopeKey =
       'patch:' +
       contentHash(
@@ -580,12 +603,7 @@ export class ApplyPatchRuntime {
         afterMode: change.after === null ? null : (change.mode ?? change.snapshot.mode),
         beforeHash: change.snapshot.hash,
         afterHash: change.after === null ? null : contentHash(change.after),
-        ...(change.formatted
-          ? {
-              additions: change.diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).length,
-              deletions: change.diff.split('\n').filter(line => line.startsWith('-') && !line.startsWith('---')).length,
-            }
-          : {diff: change.diff}),
+        ...(change.formatted || secretChange(change) ? lineCounts(change.diff) : {diff: change.diff}),
       });
     };
     let code: string | undefined;
@@ -598,18 +616,7 @@ export class ApplyPatchRuntime {
       } else {
         const changes = this.changedFiles(plan);
         if (changes.length)
-          this.options.checkpoints?.capture(
-            changes.map(c => ({
-              path: changeId(c.snapshot),
-              root: c.snapshot.base ?? this.options.workspace.root,
-              before: c.snapshot.content,
-              beforeMode: c.snapshot.mode,
-              afterHash: c.after === null ? null : contentHash(c.after),
-              afterMode: c.after === null ? null : (c.mode ?? c.snapshot.mode),
-              additions: c.diff.split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).length,
-              deletions: c.diff.split('\n').filter(line => line.startsWith('-') && !line.startsWith('---')).length,
-            })),
-          );
+          this.options.checkpoints?.capture(changes.map(c => this.checkpointFile(c, lineCounts(c.diff))));
       }
       for (const change of plan.changes) {
         const id = changeId(change.snapshot);
@@ -655,7 +662,7 @@ export class ApplyPatchRuntime {
       remaining: code
         ? plan.changes.filter(c => !completed.has(changeId(c.snapshot))).map(c => changeId(c.snapshot))
         : [],
-      diffsOmitted: plan.changes.some(change => change.formatted),
+      diffsOmitted: plan.changes.some(change => change.formatted || secretChange(change)),
       ...(plan.formatNote ? {format: plan.formatNote} : {}),
     };
     plan.onAppliedChanges?.(receipt.changes);

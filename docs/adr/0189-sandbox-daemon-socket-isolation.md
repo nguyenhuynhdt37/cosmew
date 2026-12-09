@@ -28,7 +28,7 @@ Bài học bảo mật cốt lõi từ `codex-rs/linux-sandbox`: trên Linux, `-
 2. **`--tmpfs /tmp`** ngay sau `/proc`: thay toàn bộ host `/tmp` bằng một `tmpfs` rỗng riêng trong mount namespace của tiến trình con, làm biến mất hoàn toàn `/tmp/cosmew-run-<uid>` và mọi host socket khác trong `/tmp`.
 3. **Submounts cần thiết đứng SAU `--tmpfs /tmp`:**
    - Nếu `home` nằm dưới `/tmp/` và nằm ngoài `workspace`/`extraRoots` (ví dụ `probeHome` trong `runSandboxSelfTest` trên Linux): gắn `--ro-bind <home> <home>` trước `workspace` để đọc file thường trong `home` vẫn hoạt động trong khi `sensitiveHome` vẫn mask `.ssh`, `.aws`, ...
-   - `scratch/home`, `scratch/tmp` (`--bind` hoặc `--ro-bind` khi `readOnlyScratch`).
+   - `scratch/home`, `scratch/tmp` và `scratch/cargo` nếu có (`--bind` hoặc `--ro-bind` khi `readOnlyScratch`). Cargo home riêng chỉ liên kết đến `bin` và `registry` của toolchain. Các mount che đường dẫn nhạy cảm vẫn áp dụng sau các bind này.
    - `proxySocket` → `/tmp/cosmew-proxy.sock` (ADR 0123; đặt sau `workspace`/`extraRoots` nếu một root lộ `/tmp` để không bị che).
    - `workspace` (`--bind` ở `workspace-write`, `--ro-bind` ở `read-only`) và `extraRoots` (`--bind`).
 4. **Defense-in-depth sau khi bind roots:**

@@ -246,8 +246,28 @@ jobs:
             dist/bin/cosmew-windows-x64.zip
             dist/bin/SHA256SUMS.txt
           )
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          if published=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null); then
+            download_dir=$(mktemp -d)
+            trap 'rm -rf -- "$download_dir"' EXIT
+            missing=()
+            for asset in "${ASSETS[@]}"; do
+              name=${asset##*/}
+              if grep -Fxq -- "$name" <<< "$published"; then
+                gh release download "$TAG" --pattern "$name" --dir "$download_dir"
+                built_sha=$(sha256sum -- "$asset")
+                published_sha=$(sha256sum -- "$download_dir/$name")
+                if [[ "${built_sha%% *}" != "${published_sha%% *}" ]]; then
+                  printf 'Release %s asset %s has different SHA-256 hashes (published %s, build %s). Refusing to replace the published asset.\n' \
+                    "$TAG" "$name" "${published_sha%% *}" "${built_sha%% *}" >&2
+                  exit 1
+                fi
+              else
+                missing+=("$asset")
+              fi
+            done
+            if (( ${#missing[@]} )); then
+              gh release upload "$TAG" "${missing[@]}"
+            fi
           elif [[ "$EVENT_NAME" == "push" ]] || gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "Cosmew $TAG" \

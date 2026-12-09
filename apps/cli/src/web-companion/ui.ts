@@ -912,6 +912,11 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
     </aside>
 
     <section class="chat-column mobile-active" id="pane-chat">
+      <div class="auth-banner" id="folder-trust-banner">
+        <span>Chat-only. Trust this folder to enable workspace tools.</span>
+        <button id="trust-folder-session">Trust for this session</button>
+        <button id="trust-folder-always">Trust this folder and remember</button>
+      </div>
       <div class="auth-banner" id="auth-banner">
         <span>Session token required (exchanged for an HttpOnly cookie):</span>
         <input id="token-input" type="password" placeholder="Paste bearer token from cosmew web output" autocomplete="off">
@@ -1020,6 +1025,9 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
     fastModeBtn: document.getElementById('fast-mode-btn'),
     compactBtn: document.getElementById('compact-btn'),
     authBanner: document.getElementById('auth-banner'),
+    folderTrustBanner: document.getElementById('folder-trust-banner'),
+    trustFolderSession: document.getElementById('trust-folder-session'),
+    trustFolderAlways: document.getElementById('trust-folder-always'),
     tokenInput: document.getElementById('token-input'),
     tokenApplyBtn: document.getElementById('token-apply-btn'),
     messages: document.getElementById('messages'),
@@ -1058,6 +1066,8 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
   };
 
   const state = {
+    needsFolderTrust: false,
+    trustPending: false,
     authenticated: false,
     sessionId: null,
     busy: false,
@@ -1119,6 +1129,7 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
 
   function showAuthBanner(show) {
     els.authBanner.classList.toggle('visible', show);
+    els.folderTrustBanner.classList.toggle('visible', state.authenticated && state.needsFolderTrust);
     els.logoutBtn.classList.toggle('hidden', !state.authenticated);
   }
 
@@ -1129,6 +1140,9 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
     els.newSessionBtn.disabled = disabled;
     els.attachBtn.disabled = disabled;
     els.modeSelect.disabled = !state.authenticated;
+    els.folderTrustBanner.classList.toggle('visible', state.authenticated && state.needsFolderTrust);
+    els.trustFolderSession.disabled = disabled || state.trustPending;
+    els.trustFolderAlways.disabled = disabled || state.trustPending;
     els.modelSelect.disabled = disabled || !state.models.length;
     els.effortSelect.disabled = disabled || els.effortSelect.options.length <= 1;
     els.fastModeBtn.disabled = disabled || !state.fastModeSupported;
@@ -1347,6 +1361,7 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
     const nextSessionId = status.sessionId || null;
     state.sessionId = nextSessionId;
     state.busy = Boolean(status.busy);
+    state.needsFolderTrust = status.toolsEnabled === false;
     state.fastMode = Boolean(status.fastMode);
     state.fastModeSupported = Boolean(status.fastModeSupported);
     state.activeModelId = status.model || null;
@@ -2126,6 +2141,23 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
     await loadSessions();
   }
 
+  async function trustFolder(decision) {
+    if (state.trustPending) return;
+    state.trustPending = true;
+    syncActionButtons();
+    try {
+      const res = await apiFetch('/api/trust', {method: 'POST', body: JSON.stringify({decision})});
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not trust this folder');
+      applyStatus(data.status);
+    } catch (error) {
+      appendMessage('error', error.message || 'Could not trust this folder', 'error');
+    } finally {
+      state.trustPending = false;
+      syncActionButtons();
+    }
+  }
+
   async function updatePermissionMode(mode) {
     const res = await apiFetch('/api/mode', {
       method: 'POST',
@@ -2659,6 +2691,8 @@ export function renderWebCompanionHtml(options: RenderWebCompanionHtmlOptions = 
   els.mobileNavChat.addEventListener('click', () => selectMobileView('chat'));
   els.mobileNavInspector.addEventListener('click', () => selectMobileView('inspector'));
 
+  els.trustFolderSession.addEventListener('click', () => void trustFolder('allow_session'));
+  els.trustFolderAlways.addEventListener('click', () => void trustFolder('allow_always'));
   els.modeSelect.addEventListener('change', () => {
     const mode = els.modeSelect.value;
     if (mode === 'default' || mode === 'acceptEdits' || mode === 'plan') {

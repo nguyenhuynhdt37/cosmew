@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {WriteBoundaryError} from '@cosmew/workspace';
 import type {ToolHandler} from './types';
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
+import {PatchError} from '../patch/parser';
 import {ApplyPatchRuntime} from '../runtimes/apply-patch';
 
 /** Host-only discovery; invoking still uses the complete normal fs.write dispatcher lifecycle. */
@@ -34,6 +35,8 @@ export function restoreCheckpointHandler(options: ToolDispatcherOptions): ToolHa
           },
         };
       } catch (error) {
+        if (error instanceof PatchError && error.code === 'SECRET_FILE_NOT_RESTORABLE')
+          return {status: 'error', code: error.code, content: error.message};
         if (error instanceof WriteBoundaryError && ['PROTECTED_PATH', 'OUTSIDE_WORKSPACE'].includes(error.code))
           return {status: 'denied', code: 'DENIED', content: 'Restore target denied by workspace policy.'};
         return {

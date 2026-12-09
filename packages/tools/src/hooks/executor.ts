@@ -311,6 +311,7 @@ function buildHookPayloadJson(workspace: string, input: HookInput, redact: (text
     ...(input.sessionId ? {session_id: input.sessionId} : {}),
     ...(input.turnId ? {turn_id: input.turnId} : {}),
     ...(input.model ? {model: redact(input.model)} : {}),
+    ...(input.providerId ? {provider_id: redact(input.providerId)} : {}),
     ...(input.permissionMode ? {permission_mode: input.permissionMode} : {}),
     ...(input.toolName ? {tool_name: input.toolName} : {}),
     ...(input.toolUseId ? {tool_use_id: input.toolUseId} : {}),

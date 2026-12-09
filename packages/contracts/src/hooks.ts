@@ -270,6 +270,7 @@ export interface HookInput {
   turnId?: string;
   cwd?: string;
   model?: string;
+  providerId?: string;
   permissionMode?: string;
   toolName?: string;
   toolUseId?: string;

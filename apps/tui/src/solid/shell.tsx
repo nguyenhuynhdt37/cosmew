@@ -164,6 +164,9 @@ export function SolidShell(props: SolidShellProps) {
     if (result.status === 'updated' && result.targetVersion) {
       setDismissedUpdateVersion(undefined);
       setUpdateBanner({kind: 'updated', version: result.targetVersion});
+    } else if (result.status === 'scheduled') {
+      setDismissedUpdateVersion(result.targetVersion);
+      setUpdateBanner(undefined);
     } else if (result.status === 'up-to-date' && updateBanner()?.kind === 'available') {
       setUpdateBanner(undefined);
     }

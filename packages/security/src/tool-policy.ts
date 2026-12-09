@@ -84,6 +84,12 @@ const SECRET_NAMES = SECRET_FILE_RULES.map(
 );
 const SECRET_EXCEPTIONS = SECRET_FILE_EXCEPTIONS.map(name => new RegExp(`^${escape(name)}$`, 'i'));
 
+/** Match secret-file policy against a normalized or native path. */
+export function isSecretFile(path: string): boolean {
+  const name = path.split(/[\\/]/).at(-1) ?? '';
+  return SECRET_NAMES.some(pattern => pattern.test(name)) && !SECRET_EXCEPTIONS.some(pattern => pattern.test(name));
+}
+
 export interface ReadPolicyContext {
   /** Absolute path of Cosmew's own state directory (credentials metadata, sessions). */
   stateDirectory?: string;
@@ -142,7 +148,6 @@ export function evaluateRead(
   // Case-insensitive file systems (macOS/Windows default) open `.ENV` or `.Git/config` as the real
   // file, so every comparison ignores case; callers also pass on-disk casing via realpath.native.
   const segments = relativePath.toLowerCase().split('/');
-  const name = segments.at(-1) ?? '';
   const absolute = normalizePolicyPath(absolutePath).toLowerCase();
   // deny
   if (context.stateDirectory) {
@@ -155,7 +160,7 @@ export function evaluateRead(
   if (segments.includes('.git') || absolute.split('/').includes('.git'))
     return {effect: 'deny', reason: 'git-internals'};
   // ask
-  if (SECRET_NAMES.some(pattern => pattern.test(name)) && !SECRET_EXCEPTIONS.some(pattern => pattern.test(name))) {
+  if (isSecretFile(relativePath)) {
     return {effect: 'ask', reason: 'secret-file'};
   }
   // allow

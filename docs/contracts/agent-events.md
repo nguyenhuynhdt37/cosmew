@@ -1,5 +1,9 @@
 # Agent events và commands
 
+## Hợp đồng `1.114`
+
+Checkpoint bỏ nội dung cũ của file bí mật và báo rõ lý do khi không thể khôi phục file. Hook compaction nhận model và `provider_id` của mỗi đích, kể cả khi fallback. Reader vẫn hỗ trợ checkpoint và event cũ. [ADR 0191](../adr/0191-secret-file-writes-ask.md), [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md)
+
 ## Hợp đồng `1.113`, Lõi thực thi, SQLite `v17` & Control Plane (ADR 0193, ADR 0194)
 
 [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md) và [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md) nâng `CONTRACT_VERSION` từ `'1.112'` lên **`'1.113'`** (giữ toàn bộ các phiên bản lịch sử trong `HeadlessEvent['contractVersion']`), giữ nguyên **`REMOTE_IPC_PROTOCOL_VERSION = 6`** ([remote-ipc.md](remote-ipc.md)) và nâng SQLite lên **`user_version = 17`** (6 chỉ mục thứ cấp mới, `tool_audit` retention pruning `20,000` dòng, `recover()` read-first và kiểm tra WAL động; xem [sessions-and-storage.md](sessions-and-storage.md)).
@@ -27,11 +31,12 @@
 - **Tương thích ngược thụ động cho dữ liệu lịch sử:** 5 sự kiện journal SQLite cũ (`verification.started`, `verification.updated`, `verification.workspace`, `verification.qaProbe`, `verification.completed`) vẫn được giải mã dạng `passthrough` trong `executionEventDataSchema` và bỏ qua êm ái khi replay (`--resume`, trước hoặc sau `turn.finished`). Trường `result.verification` cũ trên `tool.result` và `inheritedContinuation` được lược bỏ êm ái khi nạp. Khóa `verification` trong `~/.cosmew/settings.json` và `sessionVerificationModes` trong bảng `settings` của SQLite cũ được bỏ qua êm ái khi đọc. Schema SQLite giữ nguyên.
 - **Cơ chế được bảo toàn:** `account_verifications` (`client.verifyAccount()`), xác thực tin cậy SHA-256 cho plugin và repository settings, `/goal` / `--goal`, hệ thống Learned Lessons (`lesson.completion`, `lesson.correction`, `textDelta {source: 'lesson-verification'}`), và nhóm mẫu hook `'verification'` không bị thay đổi.
 
-### Lịch sử phiên bản hợp đồng gần đây (1.86–1.113)
+### Lịch sử phiên bản hợp đồng gần đây (1.86–1.114)
 
 | Contract    | Nội dung chính                                                                                                              | Trạng thái      | Tham chiếu                                                                |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| `1.113`     | Native `application/pdf` cho user, `effectiveAutoCompactThreshold`, `supportsFastMode` (Claude 4+ & `gpt-7+`), SQLite `v17`, bất biến vòng lặp/compaction/ledger và Phase 4 Web/ACP control plane | Hiện hành | [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md) |
+| `1.114`     | Checkpoint bỏ nội dung file bí mật, thông báo lỗi restore, hook compaction theo từng provider/model | Hiện hành | [ADR 0191](../adr/0191-secret-file-writes-ask.md), [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md) |
+| `1.113`     | Native `application/pdf` cho user, `effectiveAutoCompactThreshold`, `supportsFastMode` (Claude 4+ & `gpt-7+`), SQLite `v17`, bất biến vòng lặp/compaction/ledger và Phase 4 Web/ACP control plane | Đã thay ở `1.114` | [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md) |
 | `1.112`     | Gỡ bỏ hoàn toàn Verification Engine; giữ giải mã thụ động cho journal và settings lịch sử                                   | Đã thay ở `1.113` | [ADR 0186](../adr/0186-remove-verification-feature.md)                    |
 | `1.111`     | Plugin Studio & Hooks Studio parity (`hooksManager`, `manageHooks`, `PluginManagementAction` mở rộng, `enabled?` trên hook) | Hiện hành       | [ADR 0184](../adr/0184-plugin-and-hooks-studio-parity.md)                 |
 | `1.110`     | Giao diện MCP Studio 4 tab (`McpCatalogRecipe`, `add.previewOriginName`, `AuthWizard`)                                      | Hiện hành       | [ADR 0175](../adr/0175-mcp-studio-gui-ux.md)                              |

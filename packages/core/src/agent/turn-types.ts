@@ -58,6 +58,7 @@ export const SAFETY_LIMITS = {
 export const estimateTokens = estimateContextTokens;
 
 export interface ConversationOptions {
+  providerId?: string;
   cacheKey?: () => string | undefined;
   forkedPromptPrefix?: () => ForkedPromptPrefix | undefined;
   workspaceRoot?: string;
@@ -188,7 +189,8 @@ export interface TurnRequest {
 /** Shared payload fields passed to every turn-scoped lifecycle hook. */
 export interface HookBasePayload {
   sessionId: string;
-  turnId: string;
+  turnId?: string;
+  providerId?: string;
   cwd?: string;
   model: string;
   agentId?: string;

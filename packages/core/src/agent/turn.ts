@@ -238,6 +238,7 @@ export class TurnRun {
       turnId: this.turn.id,
       cwd: host.options.workspaceRoot,
       model: host.selection.modelId,
+      providerId: host.options.providerId,
       ...(host.options.subagent
         ? {agentId: host.options.subagent.agentId, agentType: host.options.subagent.agentType}
         : {}),

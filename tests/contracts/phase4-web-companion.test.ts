@@ -1,4 +1,4 @@
-import {afterEach, expect, test} from 'bun:test';
+import {afterEach, expect, spyOn, test} from 'bun:test';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {createConnection} from 'node:net';
@@ -39,7 +39,7 @@ function initGitRepo(cwd: string) {
   execFileSync('git', ['commit', '-m', 'init'], {cwd, env, stdio: 'ignore'});
 }
 
-async function createFixtureApp(options?: {git?: boolean}) {
+async function createFixtureApp(options?: {git?: boolean; trusted?: boolean}) {
   const root = fixtureRoot();
   const cwd = join(root, 'workspace');
   const stateDir = join(root, 'state');
@@ -51,6 +51,7 @@ async function createFixtureApp(options?: {git?: boolean}) {
   let hang = false;
   let streamChunks: string[] = ['Hello ', 'from ', 'Cosmew!'];
   let streamCalls = 0;
+  const offeredTools: number[] = [];
 
   const stubCommandRuntime: CommandRuntime = {
     id: 'test-stub',
@@ -80,7 +81,7 @@ async function createFixtureApp(options?: {git?: boolean}) {
     fetch: (async (url, init) => {
       const request = new Request(url, init);
       if (request.method === 'GET') return Response.json({data: models});
-      const body = (await request.json()) as {stream?: boolean};
+      const body = (await request.json()) as {stream?: boolean; tools?: unknown[]};
       if (!body.stream) {
         return Response.json({
           ...wire,
@@ -89,6 +90,7 @@ async function createFixtureApp(options?: {git?: boolean}) {
         });
       }
       streamCalls++;
+      offeredTools.push(body.tools?.length ?? 0);
       const call = tool
         ? [
             {
@@ -158,6 +160,7 @@ async function createFixtureApp(options?: {git?: boolean}) {
   const setupClient = app.createFutrynClient(cwd);
   await setupClient.discoverModels();
   setupClient.selectModel('fixture-model');
+  if (options?.trusted !== false) setupClient.trustWorkspace();
 
   cleanup.push(async () => {
     await app.shutdownCommands();
@@ -166,6 +169,7 @@ async function createFixtureApp(options?: {git?: boolean}) {
 
   return {
     app,
+    offeredTools,
     root,
     cwd,
     get streamCalls() {
@@ -315,6 +319,119 @@ function startServer(
   cleanup.push(() => handle.close());
   return handle;
 }
+
+test('untrusted web workspace starts chat-only and prompts gain tools only after authenticated consent', async () => {
+  const fixture = await createFixtureApp({trusted: false});
+  const client = fixture.app.createFutrynClient(fixture.cwd);
+  let route!: (req: Request) => Response | Promise<Response>;
+  const bind = spyOn(Bun, 'serve').mockImplementation(options => {
+    route = options.fetch! as typeof route;
+    return {port: 43123, stop: async () => {}} as ReturnType<typeof Bun.serve>;
+  });
+  const handle = (() => {
+    try {
+      return startServer(fixture.app, fixture.cwd, {client});
+    } finally {
+      bind.mockRestore();
+    }
+  })();
+  const headers = {Authorization: `Bearer ${handle.token}`, 'Content-Type': 'application/json'};
+  const post = (path: string, body: object, requestHeaders: Record<string, string> = headers) =>
+    route(
+      new Request(handle.origin + path, {
+        method: 'POST',
+        headers: {Host: `127.0.0.1:${handle.port}`, ...requestHeaders},
+        body: JSON.stringify(body),
+      }),
+    );
+  const waitForIdle = async () => {
+    for (let i = 0; i < 100 && client.isSending(); i++) await Bun.sleep(5);
+    expect(client.isSending()).toBe(false);
+  };
+  const page = await route(new Request(handle.origin, {headers: {Host: `127.0.0.1:${handle.port}`}}));
+  const html = await page.text();
+  expect(html).toContain('Trust this folder');
+  const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)?.[1];
+  expect(script).toBeDefined();
+  expect(() => new Function(script!)).not.toThrow();
+  expect(client.toolsEnabled()).toBe(false);
+  expect((await post('/api/prompt', {text: 'Chat only'})).status).toBe(202);
+  await waitForIdle();
+  expect(fixture.offeredTools[0]).toBe(0);
+
+  const exchange = await post('/api/auth/session', {});
+  const Cookie = exchange.headers.get('set-cookie')!.split(';')[0]!;
+  const cookieHeaders = {Cookie, 'Content-Type': 'application/json'};
+  expect((await post('/api/trust', {decision: 'allow_always'}, {'Content-Type': 'application/json'})).status).toBe(401);
+  expect(
+    (await post('/api/trust', {decision: 'allow_always'}, {...cookieHeaders, 'Sec-Fetch-Site': 'same-site'})).status,
+  ).toBe(403);
+  expect(client.toolsEnabled()).toBe(false);
+
+  expect((await post('/api/trust', {decision: 'allow_session'}, cookieHeaders)).status).toBe(200);
+  expect(client.toolsEnabled()).toBe(true);
+  expect(client.workspaceTrusted()).toBe(false);
+  expect((await post('/api/prompt', {text: 'Use workspace tools'})).status).toBe(202);
+  await waitForIdle();
+  expect(fixture.offeredTools[1]).toBeGreaterThan(0);
+  expect((await post('/api/trust', {decision: 'allow_always'}, cookieHeaders)).status).toBe(200);
+  expect(fixture.app.createFutrynClient(fixture.cwd).workspaceTrusted()).toBe(true);
+  await handle.close();
+  expect(client.toolsEnabled()).toBe(false);
+});
+
+test('busy web bind throws without mutating the client or leaving listeners attached', async () => {
+  const fixture = await createFixtureApp();
+  const client = fixture.app.createFutrynClient(fixture.cwd);
+  client.setPermissionMode('acceptEdits');
+  const occupied = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: () => new Response()});
+  cleanup.push(() => occupied.stop(true));
+  const subscribe = spyOn(client, 'onInteractionEvent');
+  try {
+    expect(() =>
+      startWebCompanionServer(fixture.app, {
+        workspace: fixture.cwd,
+        port: occupied.port!,
+        client,
+        permissionMode: 'plan',
+      }),
+    ).toThrow();
+    expect(client.permissionMode()).toBe('acceptEdits');
+    expect(client.toolsEnabled()).toBe(false);
+    expect(client.userInputReady()).toBe(false);
+    expect(subscribe).not.toHaveBeenCalled();
+  } finally {
+    subscribe.mockRestore();
+  }
+});
+
+test('failed web listener startup leaves client state and subscriptions intact', async () => {
+  const fixture = await createFixtureApp();
+  const client = fixture.app.createFutrynClient(fixture.cwd);
+  client.setPermissionMode('acceptEdits');
+  const error = Object.assign(new Error('Address already in use'), {code: 'EADDRINUSE'});
+  const bind = spyOn(Bun, 'serve').mockImplementation(() => {
+    throw error;
+  });
+  const subscribe = spyOn(client, 'onInteractionEvent');
+  try {
+    expect(() =>
+      startWebCompanionServer(fixture.app, {
+        workspace: fixture.cwd,
+        port: 43123,
+        client,
+        permissionMode: 'plan',
+      }),
+    ).toThrow(error);
+    expect(client.permissionMode()).toBe('acceptEdits');
+    expect(client.toolsEnabled()).toBe(false);
+    expect(client.userInputReady()).toBe(false);
+    expect(subscribe).not.toHaveBeenCalled();
+  } finally {
+    subscribe.mockRestore();
+    bind.mockRestore();
+  }
+});
 
 test('Dynamic CSP nonces eliminate unsafe-inline, HTML enforces zero-innerHTML/zero-CDN/IME guard, and embedded JS parses cleanly', async () => {
   const fixture = await createFixtureApp();

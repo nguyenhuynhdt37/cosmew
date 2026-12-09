@@ -3,15 +3,17 @@ import {realpathSync, statSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {
   FutrynError,
+  type InteractionEvent,
   type PermissionPromptRequest,
   type PermissionResolutionScope,
   type PlanApprovalResolution,
+  type PlanProposal,
   type UserAnswers,
   type WorkspaceDiffBase,
   type WorkspaceDiffFile,
   type WorkspaceDiffReport,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {FutrynClient, ReactiveAgentEvent} from '@cosmew/sdk';
 import {redactJsonValue} from '../bootstrap/headless';
 import {runWithMcpClient} from '../bootstrap/mcp-interactions';
 import type {Application} from '../bootstrap/startup';
@@ -414,8 +416,6 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
     'Cache-Control': 'no-store',
   };
 
-  // Register the bearer token so it can never leak through any redacted payload or error.
-  app.redactor.register(token);
   const redact = (value: string) => app.redactor.text(value);
 
   const lifecycle = new AbortController();
@@ -455,6 +455,11 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
       },
     );
 
+  if (canonicalDirectory(client.workspace()) !== workspace) throw new FutrynError('INVALID_INPUT');
+  const initialTools = client.toolsEnabled();
+  const initialMode = client.permissionMode();
+  const initialUserInput = client.userInputReady();
+
   let selectedMode: WebPermissionMode | undefined = configuredMode;
 
   const enforceSafeMode = () => {
@@ -464,12 +469,6 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
       client.setPermissionMode('default');
     }
   };
-
-  client.setSettingsTrustPrompts(false);
-  client.setUserInputAvailable(true);
-  client.setPromptsAvailable(true);
-  client.setToolsEnabled(true);
-  enforceSafeMode();
 
   const isBusy = () => turnStarting || activeTurn !== undefined || client.isSending() || opInFlight;
 
@@ -625,7 +624,7 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
     return true;
   };
 
-  const stopInteraction = client.onInteractionEvent(event => {
+  const onInteraction = (event: InteractionEvent) => {
     if (event.type === 'permission.requested') {
       if (event.request.capability === 'settings.trust') {
         try {
@@ -647,22 +646,18 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
       });
       broadcast('status', buildStatus());
     }
-  });
+  };
 
-  const stopPlanProposed = client.onPlanProposed(proposal => {
+  const onPlanProposed = (proposal: PlanProposal) => {
     broadcast('planApproval', proposal);
     broadcast('status', buildStatus());
-  });
+  };
 
-  const stopBgTasks = client.onBackgroundTaskEvent(() => {
+  const onTasksUpdated = () => {
     broadcast('tasksUpdated', buildTasks());
-  });
+  };
 
-  const stopSubagentNotice = client.onSubagentNotice(() => {
-    broadcast('tasksUpdated', buildTasks());
-  });
-
-  const stopReactive = client.onReactiveEvent(event => {
+  const onReactive = (event: ReactiveAgentEvent) => {
     if (event.kind === 'plan.updated') {
       broadcast('planUpdated', {
         sessionId: client.activeSession()?.id ?? null,
@@ -699,13 +694,16 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
     ) {
       broadcast('status', buildStatus());
     }
-  });
+  };
 
-  const heartbeat = setInterval(() => {
-    if (closing) return;
-    broadcast('ping', {ts: Date.now()}, {replayable: false});
-  }, heartbeatMs);
-  if (typeof heartbeat.unref === 'function') heartbeat.unref();
+  const stopListeners: (() => void)[] = [];
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const stopObservers = () => {
+    clearInterval(heartbeat);
+    for (const timer of permissionExpiryTimers.values()) clearTimeout(timer);
+    permissionExpiryTimers.clear();
+    for (const stop of stopListeners.splice(0)) stop();
+  };
 
   let actualPort = requestedPort;
 
@@ -1482,6 +1480,31 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
 
   const handleGetTasks = (): Response => jsonResponse(200, buildTasks());
 
+  const handlePostTrust = async (req: Request): Promise<Response> => {
+    if (!isJsonContentType(req.headers.get('content-type'))) {
+      return jsonError(415, 'Content-Type must be application/json');
+    }
+    if (closing) return jsonError(503, 'Server is shutting down');
+    const {decision} = await readBoundedJsonBody(req, MAX_BODY_BYTES);
+    if (closing) return jsonError(503, 'Server is shutting down');
+    if (decision !== 'allow_session' && decision !== 'allow_always') {
+      return jsonError(400, 'decision must be one of: allow_session, allow_always');
+    }
+    if (isBusy()) return jsonError(409, 'Wait for the current operation to finish before trusting this folder.');
+    try {
+      if (canonicalDirectory(options.workspace) !== workspace || canonicalDirectory(client.workspace()) !== workspace) {
+        return jsonError(409, 'Workspace path changed.');
+      }
+      if (decision === 'allow_always') client.trustWorkspace();
+      else client.setToolsEnabled(true);
+      const status = buildStatus();
+      broadcast('status', status);
+      return jsonResponse(200, {status});
+    } catch {
+      return jsonError(400, 'Could not grant folder consent.');
+    }
+  };
+
   const handlePostMode = async (req: Request): Promise<Response> => {
     if (!isJsonContentType(req.headers.get('content-type'))) {
       return jsonError(415, 'Content-Type must be application/json');
@@ -1687,7 +1710,7 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
     return jsonResponse(200, {deleted: true, attachments});
   };
 
-  const server = Bun.serve({
+  const serverOptions = {
     hostname: LOOPBACK_HOST,
     port: requestedPort,
     idleTimeout: 0,
@@ -1758,6 +1781,7 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
           if (pathname === '/api/plan' && method === 'GET') return handleGetPlan();
           if (pathname === '/api/plan/approval' && method === 'POST') return await handlePostPlanApproval(req);
           if (pathname === '/api/tasks' && method === 'GET') return handleGetTasks();
+          if (pathname === '/api/trust' && method === 'POST') return await handlePostTrust(req);
           if (pathname === '/api/mode' && method === 'POST') return await handlePostMode(req);
           if (pathname === '/api/models' && method === 'GET') return handleGetModels();
           if (pathname === '/api/model' && method === 'POST') return await handlePostModel(req);
@@ -1791,9 +1815,44 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
         return jsonError(500, 'Internal server error');
       }
     },
-  });
+  };
 
-  actualPort = server.port ?? requestedPort;
+  const startListening = () => {
+    let listener: ReturnType<typeof Bun.serve> | undefined;
+    try {
+      // Bind before altering the client or starting observers. A failed bind leaves an attached
+      // client untouched, including its pending prompts and grants.
+      listener = Bun.serve(serverOptions);
+      actualPort = listener.port ?? requestedPort;
+      app.redactor.register(token);
+      const trusted = client.workspaceTrusted();
+      stopListeners.push(client.onInteractionEvent(onInteraction));
+      stopListeners.push(client.onPlanProposed(onPlanProposed));
+      stopListeners.push(client.onBackgroundTaskEvent(onTasksUpdated));
+      stopListeners.push(client.onSubagentNotice(onTasksUpdated));
+      stopListeners.push(client.onReactiveEvent(onReactive));
+      heartbeat = setInterval(() => {
+        if (!closing) broadcast('ping', {ts: Date.now()}, {replayable: false});
+      }, heartbeatMs);
+      heartbeat.unref?.();
+      enforceSafeMode();
+      client.setSettingsTrustPrompts(false);
+      if (trusted !== initialTools) client.setToolsEnabled(trusted);
+      client.setUserInputAvailable(true);
+      client.setPromptsAvailable(true);
+      return listener;
+    } catch (error) {
+      closing = true;
+      stopObservers();
+      lifecycle.abort();
+      if (listener) void listener.stop(true).catch(() => undefined);
+      if (client.toolsEnabled() !== initialTools) client.setToolsEnabled(initialTools);
+      if (client.permissionMode() !== initialMode) client.setPermissionMode(initialMode);
+      if (client.userInputReady() !== initialUserInput) client.setUserInputAvailable(initialUserInput);
+      throw error;
+    }
+  };
+  const server = startListening();
   const origin = `http://${LOOPBACK_HOST}:${actualPort}`;
   const url = `${origin}/#token=${token}`;
 
@@ -1801,9 +1860,7 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
     if (closePromise) return closePromise;
     closing = true;
     closePromise = (async () => {
-      clearInterval(heartbeat);
-      for (const timer of permissionExpiryTimers.values()) clearTimeout(timer);
-      permissionExpiryTimers.clear();
+      stopObservers();
       activeSessionCookies.clear();
       options.signal?.removeEventListener('abort', onExternalAbort);
       lifecycle.abort();
@@ -1827,17 +1884,12 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
       }
       for (const sse of [...sseClients]) sse.close();
       sseClients.clear();
-      stopInteraction();
-      stopPlanProposed();
-      stopBgTasks();
-      stopSubagentNotice();
-      stopReactive();
       try {
         await server.stop(true);
       } finally {
         if (activeTurn) await Promise.allSettled([activeTurn.done]);
-        if (!options.client) {
-          client.setUserInputAvailable(false);
+        if (!options.client) client.setUserInputAvailable(false);
+        if (!options.client || (!initialTools && client.toolsEnabled())) {
           client.setToolsEnabled(false);
           client.revokeToolGrants();
         }

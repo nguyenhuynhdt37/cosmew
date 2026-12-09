@@ -138,6 +138,8 @@ export interface SummarizeWithModelInput {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Maximum transient retries for `RATE_LIMIT`/`TRANSPORT` errors (default 1; 0 on routed fallback attempts). */
   maxTransientRetries?: number;
+  /** Invoked when the model stream is about to start. */
+  onDispatch?: () => void;
   /** Final request snapshot, exactly once even if validation, transport or cancellation fails. */
   onUsage?: (usage: Usage) => void;
 }
@@ -246,6 +248,7 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
   const streamSummary = async (effort: string | undefined) => {
     const instructions = useCachedPrefix ? prefix?.instructions : input.additionalInstructions?.();
     if (useCachedPrefix) input.onCachePrefix?.();
+    input.onDispatch?.();
     for await (const event of model.stream(
       {
         requestId: crypto.randomUUID(),
@@ -374,13 +377,22 @@ export function resolveDistinctCompactionTarget(
  * routed model falls back immediately to the session's primary model.
  */
 export async function summarizeWithCompactionRouting(
-  input: SummarizeWithModelInput & {
+  input: Omit<SummarizeWithModelInput, 'onUsage'> & {
+    providerId?: string;
     routedTarget?: CompactionModelTarget;
-    onRoutedUsage?: (usage: Usage, target: CompactionModelTarget) => void;
-    onPrimaryFallback?: (target: CompactionModelTarget) => void;
+    runAttempt?: (input: SummarizeWithModelInput, providerId?: string) => Promise<SummaryResult>;
+    onTargetUsage?: (usage: Usage, target: Pick<CompactionModelTarget, 'selection' | 'providerId'>) => void;
   },
 ): Promise<SummaryResult> {
-  const {routedTarget, onRoutedUsage, onPrimaryFallback, ...primary} = input;
+  const {providerId, routedTarget, runAttempt = summarizeWithModel, onTargetUsage, ...primary} = input;
+  const attempt = (request: SummarizeWithModelInput, provider?: string) =>
+    runAttempt(
+      {
+        ...request,
+        onUsage: usage => onTargetUsage?.(usage, {selection: request.selection, providerId: provider}),
+      },
+      provider,
+    );
   if (
     routedTarget &&
     (routedTarget.selection.accountId !== primary.selection.accountId ||
@@ -393,29 +405,31 @@ export async function summarizeWithCompactionRouting(
     const routedOutputLimit =
       routedTarget.info?.outputLimit && routedTarget.info.outputLimit > 0 ? routedTarget.info.outputLimit : undefined;
     try {
-      return await summarizeWithModel({
-        model: routedTarget.model,
-        selection: routedTarget.selection,
-        visible: primary.visible,
-        instructions: primary.instructions,
-        additionalInstructions: primary.additionalInstructions,
-        preserveEvidence: primary.preserveEvidence,
-        disallowHistoryOmission: routedWindow < primary.window,
-        window: routedWindow,
-        outputLimit: routedOutputLimit,
-        maxEstimatedCostUSD: primary.maxEstimatedCostUSD,
-        signal: primary.signal,
-        sleep: primary.sleep,
-        maxTransientRetries: 0,
-        onUsage: onRoutedUsage ? usage => onRoutedUsage(usage, routedTarget) : primary.onUsage,
-      });
+      return await attempt(
+        {
+          model: routedTarget.model,
+          selection: routedTarget.selection,
+          visible: primary.visible,
+          instructions: primary.instructions,
+          additionalInstructions: primary.additionalInstructions,
+          preserveEvidence: primary.preserveEvidence,
+          disallowHistoryOmission: routedWindow < primary.window,
+          window: routedWindow,
+          outputLimit: routedOutputLimit,
+          maxEstimatedCostUSD: primary.maxEstimatedCostUSD,
+          signal: primary.signal,
+          sleep: primary.sleep,
+          maxTransientRetries: 0,
+        },
+        routedTarget.providerId,
+      );
     } catch (error) {
-      if (isCompactionCancelled(error, primary.signal)) throw error;
+      if (isCompactionCancelled(error, primary.signal) || (error instanceof FutrynError && error.code === 'STORAGE'))
+        throw error;
       // Routed compaction model failed or lacked window capacity; fall back cleanly to the primary model.
-      onPrimaryFallback?.(routedTarget);
     }
   }
-  return await summarizeWithModel(primary);
+  return await attempt(primary, providerId);
 }
 
 /** Latest file-change receipts of `messages`, without diffs, as plain lines (Codex keeps tool state). */

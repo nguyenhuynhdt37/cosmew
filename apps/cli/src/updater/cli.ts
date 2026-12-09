@@ -25,7 +25,7 @@ Environment:
   COSMEW_UPDATE_CHANNEL     Override default dist-tag channel
 `;
 
-export async function updateCli(args: string[]): Promise<number> {
+export async function updateCli(args: string[], update = runSelfUpdate): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -96,7 +96,7 @@ export async function updateCli(args: string[]): Promise<number> {
     }
   }
 
-  const result = await runSelfUpdate({
+  const result = await update({
     targetVersion,
     channel: values.channel,
     method: method as InstallMethod | 'auto',

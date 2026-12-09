@@ -215,6 +215,51 @@ test('restore refuses changed files and permission mode, then restores added fil
   }
 });
 
+test('approved secret-file patches omit preimages and receipts and refuse file rewind', async () => {
+  const h = await harness();
+  try {
+    const file = join(h.root, '.env');
+    const secret = 'DB_PASSWORD=hunter2-unique';
+    writeFileSync(file, secret + '\n');
+    h.client.setPromptsAvailable(true);
+    const previews: (string | undefined)[] = [];
+    const stop = h.client.onInteractionEvent(event => {
+      if (event.type !== 'permission.requested') return;
+      previews.push(event.request.diffPreview);
+      h.client.resolvePermission(event.request.approvalId, event.request.scopeHash, 'once');
+    });
+    try {
+      await h.send('Add a feature flag', '*** Begin Patch\n*** Update File: .env\n@@\n+FEATURE=on\n*** End Patch');
+      expect(readFileSync(file, 'utf8')).toContain('FEATURE=on');
+      expect(previews).toHaveLength(1);
+      expect(JSON.stringify(previews)).not.toContain(secret);
+      const rows = h.app.db.query('SELECT * FROM turn_checkpoints').all();
+      expect(rows).toHaveLength(1);
+      expect(JSON.stringify(rows)).not.toContain(secret);
+      const journal = h.app.db.query('SELECT * FROM conversation_events').all();
+      expect(JSON.stringify(journal)).toContain('diffsOmitted');
+      expect(JSON.stringify(journal)).not.toContain(secret);
+      const checkpoint = h.client.checkpoints()[0]!;
+      expect(await h.client.undoLast()).toMatchObject({
+        restored: false,
+        code: 'FILES_UNAVAILABLE',
+        message: expect.stringContaining('Secret files cannot be restored'),
+      });
+      const outcome = await h.client.rewind({checkpointId: checkpoint.id, scope: 'code'});
+      expect(outcome).toMatchObject({restored: false, code: 'SECRET_FILE_NOT_RESTORABLE'});
+      expect(outcome.message).toContain('.env');
+      expect(readFileSync(file, 'utf8')).toContain('FEATURE=on');
+      expect(await h.client.rewind({checkpointId: checkpoint.id, scope: 'conversation'})).toMatchObject({
+        restored: true,
+      });
+    } finally {
+      stop();
+    }
+  } finally {
+    await h.cleanup();
+  }
+});
+
 test('checkpoint storage rejects secret preimages and cannot expose foreign workspace checkpoints', async () => {
   const h = await harness();
   try {

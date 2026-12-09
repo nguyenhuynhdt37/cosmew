@@ -12,6 +12,7 @@ import {
 } from '@cosmew/contracts';
 import type {CheckpointStore, RedoSnapshot, SqliteConversations} from '@cosmew/persistence';
 import type {CheckpointRestore, ToolDispatcher} from '@cosmew/tools';
+import {isSecretFile} from '@cosmew/security';
 
 interface HistoryPorts {
   db: Database;
@@ -113,6 +114,11 @@ export function oneStepHistory(ports: HistoryPorts) {
       if (input.checkpointId && target.id !== input.checkpointId)
         return failure('HISTORY_CHANGED', 'The conversation changed. Open /undo again.');
       const scope = input.scope ?? 'both';
+      if (scope === 'both' && target.changes.some(change => change.unrestorable || isSecretFile(change.path)))
+        return failure(
+          'FILES_UNAVAILABLE',
+          'Secret files cannot be restored because checkpoints omit their contents. Undo the conversation only.',
+        );
       if (scope === 'both' && !preview(target).canRestoreFiles)
         return failure('FILES_UNAVAILABLE', 'Some file changes can’t be restored. Undo the conversation only.');
 

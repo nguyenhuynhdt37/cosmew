@@ -76,9 +76,9 @@ function withEnv(vars: Record<string, string | undefined>, run: () => Promise<vo
   }
 }
 
-describe('Contracts 1.113: PDF user attachments, supportsFastMode, threshold helper & GoalRunner cleanup', () => {
-  test('CONTRACT_VERSION advances to 1.113 and user messages accept bounded valid PDF attachments', () => {
-    expect(CONTRACT_VERSION).toBe('1.113');
+describe('Contracts 1.114: PDF user attachments, supportsFastMode, threshold helper & GoalRunner cleanup', () => {
+  test('CONTRACT_VERSION advances to 1.114 and user messages accept bounded valid PDF attachments', () => {
+    expect(CONTRACT_VERSION).toBe('1.114');
 
     const pdfBase64 = Buffer.from('%PDF-1.4\n%minimal\n').toString('base64');
     const valid = messageSchema.safeParse({
@@ -729,7 +729,7 @@ describe('Compaction invariants, threshold alignment, retries, fallbacks & Cache
     expect(entries[1]!.uncachedInputTokens).toBe(0);
   });
 
-  test('TurnProjector auto-compaction PreModelRequest/PostModelRequest reports routed model and sums fallback usage', async () => {
+  test('TurnProjector auto-compaction PreModelRequest/PostModelRequest runs hooks for each target and reports per-target usage', async () => {
     const {store} = createSqliteStore('cosmew-auto-hook-routing-');
     const mainSelection = {accountId: crypto.randomUUID(), modelId: 'main-opus'};
     const routedSelection = {accountId: mainSelection.accountId, modelId: 'compact-fast'};
@@ -801,9 +801,16 @@ describe('Compaction invariants, threshold alignment, retries, fallbacks & Cache
       {event: 'PreModelRequest', model: 'compact-fast', samplingKind: 'compaction', tokenUsage: undefined},
       {
         event: 'PostModelRequest',
+        model: 'compact-fast',
+        samplingKind: 'compaction',
+        tokenUsage: {inputTokens: 150, outputTokens: 20, totalTokens: 170},
+      },
+      {event: 'PreModelRequest', model: 'main-opus', samplingKind: 'compaction', tokenUsage: undefined},
+      {
+        event: 'PostModelRequest',
         model: 'main-opus',
         samplingKind: 'compaction',
-        tokenUsage: {inputTokens: 550, outputTokens: 80, totalTokens: 630},
+        tokenUsage: {inputTokens: 400, outputTokens: 60, totalTokens: 460},
       },
     ]);
   });

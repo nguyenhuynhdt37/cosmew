@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {buildBackendSpawnArgs} from '../../apps/cli/src/backend-host';
@@ -494,3 +495,86 @@ describe('npm multi-platform staging and wrapper execution', () => {
     expect(seenTokens.size).toBe(3);
   });
 });
+
+test.skipIf(process.platform === 'win32')(
+  'release reruns verify published bytes before uploading missing assets',
+  async () => {
+    const workflow = readFileSync(
+      fileURLToPath(new URL('../../.github/workflows/release.yml', import.meta.url)),
+      'utf8',
+    );
+    const step = workflow.split('      - name: Create or update GitHub Release\n')[1]!.split('      - name:')[0]!;
+    const script = step.split('        run: |\n')[1]!;
+    await withTempDir(dir => {
+      const remote = join(dir, 'published');
+      const bin = join(dir, 'dist/bin');
+      mkdirSync(remote);
+      mkdirSync(bin, {recursive: true});
+      const assets = [
+        'cosmew-darwin-arm64',
+        'cosmew-darwin-x64',
+        'cosmew-linux-x64',
+        'cosmew-linux-arm64',
+        'cosmew-windows-x64.exe',
+        'cosmew-darwin-arm64.tar.gz',
+        'cosmew-darwin-x64.tar.gz',
+        'cosmew-linux-x64.tar.gz',
+        'cosmew-linux-arm64.tar.gz',
+        'cosmew-windows-x64.zip',
+        'SHA256SUMS.txt',
+      ];
+      const missing = 'cosmew-windows-x64.zip';
+      for (const asset of assets) {
+        writeFileSync(join(bin, asset), asset);
+        if (asset !== missing) writeFileSync(join(remote, asset), asset);
+      }
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/bash
+set -euo pipefail
+[[ "$1" == release ]]
+case "$2" in
+  view) (cd "$REMOTE" && printf '%s\n' *) ;;
+  download)
+    [[ "$4" == --pattern && "$6" == --dir ]]
+    cp "$REMOTE/$5" "$7/$5"
+    ;;
+  upload)
+    shift 3
+    printf '%s\n' "$@" >> "$UPLOAD_LOG"
+    for file in "$@"; do
+      [[ ! -e "$REMOTE/${'\$'}{file##*/}" ]]
+      cp "$file" "$REMOTE/"
+    done
+    ;;
+  *) exit 2 ;;
+esac
+`,
+        {mode: 0o700},
+      );
+      const log = join(dir, 'upload.log');
+      const run = () =>
+        spawnSync('bash', ['-c', script], {
+          cwd: dir,
+          env: {...process.env, PATH: dir + ':' + process.env.PATH, TAG: 'v0.5.1', REMOTE: remote, UPLOAD_LOG: log},
+          encoding: 'utf8',
+        });
+      writeFileSync(join(remote, 'cosmew-windows-x64.exe'), 'different published bytes');
+      const mismatch = run();
+      expect(mismatch.status).toBe(1);
+      expect(mismatch.stderr).toContain('cosmew-windows-x64.exe');
+      expect(mismatch.stderr).toContain('SHA-256');
+      expect(existsSync(log)).toBe(false);
+
+      writeFileSync(join(remote, 'cosmew-windows-x64.exe'), 'cosmew-windows-x64.exe');
+      const recover = run();
+      expect(recover.stderr).toBe('');
+      expect(recover.status).toBe(0);
+      expect(readFileSync(log, 'utf8').trim()).toBe('dist/bin/' + missing);
+
+      const repeat = run();
+      expect(repeat.status).toBe(0);
+      expect(readFileSync(log, 'utf8').trim()).toBe('dist/bin/' + missing);
+    });
+  },
+);

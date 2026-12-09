@@ -18,7 +18,9 @@ export interface CheckpointFile {
   path: string;
   /** Canonical working root that authorized the original patch. */
   root?: string;
-  before: string | null;
+  /** Absent for secret files. Null represents a path that did not exist. */
+  before?: string | null;
+  unrestorable?: 'secret-file';
   beforeMode: number;
   afterHash: string | null;
   afterMode: number | null;
@@ -36,6 +38,7 @@ export interface RewindOutcome {
   restored: boolean;
   sessionId?: string;
   code?: string;
+  message?: string;
   strategy?: 'model' | 'excerpt';
   fallback?: boolean;
 }

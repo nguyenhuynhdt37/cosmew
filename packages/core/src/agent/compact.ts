@@ -1,11 +1,4 @@
-import {
-  attributeUsage,
-  combineUsage,
-  FutrynError,
-  messageSchema,
-  type CompactionOutcome,
-  type Usage,
-} from '@cosmew/contracts';
+import {attributeUsage, combineUsage, FutrynError, messageSchema, type CompactionOutcome} from '@cosmew/contracts';
 import {estimateContextTokens, normalizeHistory} from '../context/builder';
 import {bindContinuationCursor, compactHistory, continuationHistory, useContextSnapshot} from '../context/compaction';
 import {
@@ -17,6 +10,7 @@ import {
   summarizeWithCompactionRouting,
 } from '../context/model-compaction';
 import {continuationCursor, deriveContinuationLedger} from '../context/continuation-ledger';
+import {compactionHookRunner} from './compaction-hooks';
 import {SAFETY_LIMITS, type TurnHost} from './turn-types';
 
 /**
@@ -89,38 +83,14 @@ export async function compactConversation(
 
   let failure = 'PROTOCOL';
   let usage: CompactionOutcome['usage'] = null;
-  let totalUsage: Usage | undefined;
-  let modelDispatched = false;
-  const routedTarget = resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel);
-  const modelHookBase = {...hookBase, model: routedTarget?.selection.modelId ?? host.selection.modelId};
-  const tokenUsageField = () =>
-    totalUsage && (totalUsage.inputTokens !== null || totalUsage.outputTokens !== null)
-      ? {
-          tokenUsage: {
-            inputTokens: totalUsage.inputTokens ?? 0,
-            outputTokens: totalUsage.outputTokens ?? 0,
-            totalTokens: (totalUsage.inputTokens ?? 0) + (totalUsage.outputTokens ?? 0),
-          },
-        }
-      : {};
   try {
-    if (host.options.hooks) {
-      const preModel = await host.options.hooks.run(
-        {...modelHookBase, event: 'PreModelRequest', samplingKind: 'compaction'},
-        signal,
-      );
-      signal?.throwIfAborted();
-      if (preModel.action === 'block') {
-        const err = new FutrynError('POLICY');
-        err.message = preModel.reason || 'Compaction model request blocked by PreModelRequest hook.';
-        throw err;
-      }
-    }
-    modelDispatched = true;
+    const hooks = host.options.hooks;
     const summary = await summarizeWithCompactionRouting({
       model: host.model,
       selection: host.selection,
-      routedTarget,
+      providerId: host.options.providerId,
+      routedTarget: resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel),
+      runAttempt: hooks ? compactionHookRunner(hooks, hookBase, []) : undefined,
       visible,
       instructions,
       additionalInstructions: host.options.additionalInstructions,
@@ -128,41 +98,17 @@ export async function compactConversation(
       outputLimit: host.options.outputLimit?.() ?? undefined,
       signal,
       sleep: host.options.sleep,
-      onPrimaryFallback: () => {
-        modelHookBase.model = host.selection.modelId;
-      },
-      onRoutedUsage: (reported, target) => {
-        totalUsage = totalUsage ? combineUsage(totalUsage, reported) : reported;
+      onTargetUsage: (reported, target) => {
         const attributed = attributeUsage(reported, {
           sessionId: host.id,
           accountId: target.selection.accountId,
-          ...(target.providerId ? {providerId: target.providerId} : {}),
+          providerId: target.providerId,
           modelId: target.selection.modelId,
         });
         usage = usage ? combineUsage(usage, attributed) : attributed;
         store.addUsage?.(host.id, attributed);
       },
-      onUsage: reported => {
-        totalUsage = totalUsage ? combineUsage(totalUsage, reported) : reported;
-        const attributed = attributeUsage(reported, {sessionId: host.id});
-        usage = usage ? combineUsage(usage, attributed) : attributed;
-        store.addUsage?.(host.id, attributed);
-      },
     });
-    if (host.options.hooks) {
-      await host.options.hooks
-        .run(
-          {
-            ...modelHookBase,
-            event: 'PostModelRequest',
-            samplingKind: 'compaction',
-            modelRequestStatus: 'completed',
-            ...tokenUsageField(),
-          },
-          signal,
-        )
-        .catch(() => undefined);
-    }
     const handoff = assembleHandoff(
       summary.text,
       visible,
@@ -182,19 +128,6 @@ export async function compactConversation(
     await runPostCompact();
     return {compacted: true, strategy: 'model', tokensBefore, tokensAfter, usage};
   } catch (error) {
-    if (modelDispatched && host.options.hooks) {
-      const cancelled = !!signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED');
-      await host.options.hooks
-        .run({
-          ...modelHookBase,
-          event: 'PostModelRequest',
-          samplingKind: 'compaction',
-          modelRequestStatus: cancelled ? 'cancelled' : 'failed',
-          errorCode: cancelled ? 'CANCELLED' : error instanceof FutrynError ? error.code : 'ERROR',
-          ...tokenUsageField(),
-        })
-        .catch(() => undefined);
-    }
     if (signal?.aborted || (error instanceof FutrynError && error.code === 'STORAGE')) throw error;
     failure = error instanceof FutrynError ? error.code : 'ERROR';
   }

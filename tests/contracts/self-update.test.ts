@@ -1,4 +1,7 @@
-import {describe, expect, test} from 'bun:test';
+import {EventEmitter} from 'node:events';
+import type {spawn} from 'node:child_process';
+import {updateCli} from '../../apps/cli/src/updater/cli';
+import {describe, expect, spyOn, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -21,6 +24,7 @@ import {
   peekCachedUpdate,
   readUpdateCache,
   readUserUpdatePreferences,
+  replaceStandaloneBinary,
   runSelfUpdate,
   writeUpdateCache,
 } from '../../apps/cli/src/updater';
@@ -425,6 +429,7 @@ describe('self-update execution (package managers, source, and SHA-256 standalon
         currentVersion: '0.2.0',
         targetVersion: '0.3.0',
         method: 'npm',
+        platform: 'linux',
         stateDirectory: dir,
         retireBackends: false,
         runner: async req => {
@@ -435,6 +440,97 @@ describe('self-update execution (package managers, source, and SHA-256 standalon
       expect(result.status).toBe('updated');
       expect(result.restartRequired).toBe(true);
       expect(invoked).toEqual([{command: 'npm', args: ['install', '-g', 'cosmew@0.3.0']}]);
+    });
+  });
+
+  test('schedules Windows package managers after this process exits and reports success in CLI output', async () => {
+    await withTempDir(async dir => {
+      const cases = [
+        ['npm', ['npm.cmd', 'install', '-g', 'cosmew@0.3.0']],
+        ['pnpm', ['pnpm.cmd', 'add', '-g', 'cosmew@0.3.0']],
+        ['yarn', ['yarn.cmd', 'global', 'add', 'cosmew@0.3.0']],
+        ['bun', ['add', '-g', 'cosmew@0.3.0']],
+      ] as const;
+      for (const [method, expectedArgv] of cases) {
+        const child = new EventEmitter();
+        let unrefed = false;
+        const spawnImpl = ((command: string, args: string[], options: Parameters<typeof spawn>[2]) => {
+          expect(command).toMatch(/powershell\.exe$/i);
+          expect(args).toEqual(expect.arrayContaining(['-NoProfile', '-NonInteractive']));
+          expect(args.at(-1)).toContain('Wait-Process -Id $ownerPid');
+          expect(options).toMatchObject({detached: true, windowsHide: true, shell: false});
+          expect(options?.env?.COSMEW_UPDATE_PID).toBe(String(process.pid));
+          expect(JSON.parse(options?.env?.COSMEW_UPDATE_ARGS ?? '{}').argv).toEqual(
+            method === 'bun' ? expectedArgv : ['/d', '/s', '/c', ...expectedArgv],
+          );
+          expect(options?.env?.COSMEW_UPDATE_COMMAND).toBe(method === 'bun' ? 'bun' : 'cmd.exe');
+          expect(options?.stdio).toEqual(['ignore', expect.any(Number), expect.any(Number)]);
+          queueMicrotask(() => child.emit('spawn'));
+          return Object.assign(child, {
+            unref: () => {
+              unrefed = true;
+            },
+          });
+        }) as unknown as typeof spawn;
+        const result = await runSelfUpdate({
+          currentVersion: '0.2.0',
+          targetVersion: '0.3.0',
+          method,
+          platform: 'win32',
+          stateDirectory: dir,
+          env: {},
+          spawnImpl,
+          runner: async () => {
+            throw new Error('Windows install must be detached');
+          },
+        });
+        expect(result).toMatchObject({status: 'scheduled', targetVersion: '0.3.0'});
+        expect(result.message).toContain('Quit all Cosmew windows');
+        expect(unrefed).toBe(true);
+        expect(existsSync(result.logPath!)).toBe(true);
+        if (method !== 'npm') continue;
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        try {
+          expect(await updateCli([], async () => result)).toBe(0);
+          expect(stdout.mock.calls[0]?.[0]).toBe(result.message + '\n');
+          expect(await updateCli(['--json'], async () => result)).toBe(0);
+          expect(JSON.parse(String(stdout.mock.calls[1]?.[0]))).toMatchObject({
+            status: 'scheduled',
+            logPath: result.logPath,
+          });
+        } finally {
+          stdout.mockRestore();
+        }
+      }
+    });
+  });
+
+  test('rejects unsafe Windows update inputs before launching a helper', async () => {
+    await withTempDir(async dir => {
+      for (const input of [
+        {targetVersion: '0.3.0&echo'},
+        {targetVersion: '0.3.0-alpha..1'},
+        {registry: 'http://registry.example'},
+        {registry: 'https://registry.example/a&b'},
+      ]) {
+        let spawned = false;
+        const result = await runSelfUpdate({
+          currentVersion: '0.2.0',
+          targetVersion: '0.3.0',
+          method: 'npm',
+          platform: 'win32',
+          stateDirectory: dir,
+          env: {},
+          ...input,
+          spawnImpl: (() => {
+            spawned = true;
+            throw new Error('unexpected spawn');
+          }) as typeof spawn,
+          runner: async () => ({exitCode: 0, stdout: '', stderr: ''}),
+        });
+        expect(result.status).toBe('failed');
+        expect(spawned).toBe(false);
+      }
     });
   });
 
@@ -449,6 +545,29 @@ describe('self-update execution (package managers, source, and SHA-256 standalon
       });
       expect(result.status).toBe('manual');
       expect(result.message).toContain('git pull');
+    });
+  });
+
+  test('standalone Windows swap preserves the old binary under its backup name', async () => {
+    await withTempDir(async dir => {
+      const execPath = join(dir, 'cosmew.exe');
+      const asset = 'cosmew-windows-x64.exe';
+      const binary = 'new binary';
+      writeFileSync(execPath, 'old binary');
+      await replaceStandaloneBinary({
+        targetVersion: '0.3.0',
+        execPath,
+        platform: 'win32',
+        arch: 'x64',
+        fetcher: async url =>
+          new Response(
+            String(url).endsWith('/SHA256SUMS.txt')
+              ? `${createHash('sha256').update(binary).digest('hex')}  ${asset}\n`
+              : binary,
+          ),
+      });
+      expect(readFileSync(execPath, 'utf8')).toBe(binary);
+      expect(readFileSync(execPath + '.old', 'utf8')).toBe('old binary');
     });
   });
 
@@ -564,5 +683,14 @@ describe('TUI /update and /upgrade slash commands', () => {
 
     await routeCommand(host, '/upgrade 0.3.0');
     expect(notices[1]).toContain('Updated Cosmew to v0.3.0 via npm.');
+    host.runUpdate = async () => ({
+      status: 'scheduled',
+      currentVersion: '0.2.0',
+      targetVersion: '0.3.0',
+      installMethod: 'npm',
+      message: 'Update to v0.3.0 scheduled. Quit all Cosmew windows to finish.',
+    });
+    await routeCommand(host, '/update');
+    expect(notices[2]).toContain('Quit all Cosmew windows');
   });
 });

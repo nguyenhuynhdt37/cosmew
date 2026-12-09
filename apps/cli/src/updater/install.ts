@@ -2,15 +2,18 @@ import {createHash, randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
   existsSync,
   lstatSync,
+  mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {dirname, join, resolve} from 'node:path';
+import {dirname, join, resolve, win32} from 'node:path';
 import {connectUnixSocketClient, type RemoteClientMessage} from '@cosmew/sdk';
 import {version as CLI_VERSION} from '../../package.json';
 import {defaultStateDirectory} from '../bootstrap/paths';
@@ -23,7 +26,14 @@ import {
   writeUpdateCache,
   type FetchLike,
 } from './check';
-import {detectInstallMethod, hostReleaseAssetName, isNewerVersion, parseSemver, type InstallMethod} from './detect';
+import {
+  detectInstallMethod,
+  hostReleaseAssetName,
+  isCanonicalPackageVersion,
+  isNewerVersion,
+  parseSemver,
+  type InstallMethod,
+} from './detect';
 
 const DEFAULT_GITHUB_RELEASE_BASE = 'https://github.com/nguyenhuynhdt37/cosmew/releases/download';
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
@@ -58,17 +68,19 @@ export interface RunSelfUpdateOptions {
   env?: Record<string, string | undefined>;
   fetcher?: FetchLike;
   runner?: CommandRunner;
+  spawnImpl?: typeof spawn;
   signal?: AbortSignal;
   retireBackends?: boolean;
 }
 
 export interface RunSelfUpdateResult {
-  status: 'updated' | 'up-to-date' | 'manual' | 'failed';
+  status: 'updated' | 'scheduled' | 'up-to-date' | 'manual' | 'failed';
   currentVersion: string;
   targetVersion?: string;
   installMethod: InstallMethod;
   message: string;
   command?: string;
+  logPath?: string;
   retiredBackends?: number;
   restartRequired?: boolean;
 }
@@ -139,6 +151,81 @@ export function buildCommandSpawnInvocation(request: {
     };
   }
   return {command: resolvedCommand, args: [...request.args]};
+}
+
+// The script is fixed. The package manager and argv travel through environment variables.
+const WINDOWS_UPDATE_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  '$ownerPid = [int] $env:COSMEW_UPDATE_PID',
+  'while (Get-Process -Id $ownerPid -ErrorAction SilentlyContinue) {',
+  '  Wait-Process -Id $ownerPid -ErrorAction SilentlyContinue',
+  '  Start-Sleep -Milliseconds 100',
+  '}',
+  // Windows backend processes use the same executable as the CLI. Wait for other
+  // instances of this installation, without blocking on an unrelated copy.
+  '$image = $env:COSMEW_UPDATE_IMAGE',
+  '$name = [System.IO.Path]::GetFileNameWithoutExtension($image)',
+  'while ($running = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $image })) {',
+  '  $running | Wait-Process -ErrorAction SilentlyContinue',
+  '  Start-Sleep -Milliseconds 100',
+  '}',
+  '$updateArgs = [string[]] (ConvertFrom-Json -InputObject $env:COSMEW_UPDATE_ARGS).argv',
+  '& $env:COSMEW_UPDATE_COMMAND @updateArgs',
+  'exit $LASTEXITCODE',
+].join('\n');
+
+async function scheduleWindowsUpdate(
+  request: {command: string; args: string[]},
+  stateDir: string,
+  execPath: string,
+  env: Record<string, string | undefined>,
+  spawnImpl: typeof spawn = spawn,
+  signal?: AbortSignal,
+): Promise<string> {
+  signal?.throwIfAborted();
+  const invocation = buildCommandSpawnInvocation({...request, platform: 'win32', env});
+  if (request.args.some(arg => !arg || WIN32_UNSAFE_CMD_ARG_RE.test(arg))) {
+    throw new Error('Refusing to schedule a Windows update with an unsafe argument.');
+  }
+  const powershell = win32.join(
+    env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  mkdirSync(stateDir, {recursive: true, mode: 0o700});
+  const logPath = join(stateDir, `update-${Date.now()}-${randomUUID()}.log`);
+  const log = openSync(logPath, 'wx', 0o600);
+  try {
+    await new Promise<void>((resolveSpawn, rejectSpawn) => {
+      const child = spawnImpl(
+        powershell,
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_UPDATE_SCRIPT],
+        {
+          detached: true,
+          windowsHide: true,
+          shell: false,
+          stdio: ['ignore', log, log],
+          env: {
+            ...env,
+            COSMEW_UPDATE_PID: String(process.pid),
+            COSMEW_UPDATE_IMAGE: execPath,
+            COSMEW_UPDATE_COMMAND: invocation.command,
+            COSMEW_UPDATE_ARGS: JSON.stringify({argv: invocation.args}),
+          },
+        },
+      );
+      child.once('error', rejectSpawn);
+      child.once('spawn', () => {
+        child.unref();
+        resolveSpawn();
+      });
+    });
+  } finally {
+    closeSync(log);
+  }
+  return logPath;
 }
 
 export function parseSha256Sums(text: string): Map<string, string> {
@@ -464,6 +551,7 @@ export async function retireIdleDetachedBackends(stateDirectory: string): Promis
 
 export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise<RunSelfUpdateResult> {
   const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
   const stateDir = resolve(options.stateDirectory ?? defaultStateDirectory(env));
   const prefs = readUserUpdatePreferences(stateDir, env);
   const currentVersion = options.currentVersion ?? CLI_VERSION;
@@ -555,7 +643,8 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
     };
   }
 
-  const runner: CommandRunner = options.runner ?? (req => defaultRunCommand({...req, platform: options.platform, env}));
+  const runner: CommandRunner =
+    options.runner ?? (req => defaultRunCommand({...req, platform, env}, options.spawnImpl));
   try {
     let commandDisplay: string | undefined;
     if (method === 'standalone') {
@@ -586,6 +675,29 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
         registry,
       );
       commandDisplay = [cmd.command, ...cmd.args].join(' ');
+      if (platform === 'win32' && method !== 'homebrew') {
+        if (!isCanonicalPackageVersion(targetVersion)) {
+          throw new Error('Windows package manager updates require a valid SemVer version.');
+        }
+        const logPath = await scheduleWindowsUpdate(
+          cmd,
+          stateDir,
+          detected.execPath,
+          env,
+          options.spawnImpl,
+          options.signal,
+        );
+        return {
+          status: 'scheduled',
+          currentVersion,
+          targetVersion,
+          installMethod: method,
+          command: commandDisplay,
+          logPath,
+          restartRequired: true,
+          message: `Update to v${targetVersion} scheduled. Quit all Cosmew windows to finish. Log: ${logPath}`,
+        };
+      }
       const res = await runner({
         command: cmd.command,
         args: cmd.args,

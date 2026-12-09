@@ -18,6 +18,12 @@ Ngày: 2026-12-09. Trạng thái: accepted (người dùng duyệt). Sửa đổ
 - Grant "session" của `fs.write` gắn với `scopeKey` (hash chính xác nội dung và đường dẫn patch), nên không bao giờ phủ lên patch/file khác. Dialog không đề nghị "Always" cho lý do này.
 - `ApplyPatchRuntime.verifyFile` chỉ ném `PROTECTED_PATH` khi `deny`; `revalidate` sau khi duyệt dùng cùng hàm nên đích còn bị deny (hoặc `writePolicy` deny mới) vẫn bị chặn.
 
+## Checkpoint và diff
+
+- Từ contract `1.114`, checkpoint của file bí mật chỉ chứa metadata và cờ `unrestorable: "secret-file"`. Trường `before` vắng mặt. Giá trị `null` trong checkpoint thông thường vẫn biểu thị file chưa tồn tại.
+- Diff preview và receipt chỉ hiển thị metadata thay đổi của file bí mật. Quy tắc này cũng áp dụng cho đích khi chuyển nội dung từ file bí mật.
+- Khi tập file cần khôi phục có file bí mật, code rewind và undo báo lý do trước khi ghi file. Người dùng có thể chọn chỉ khôi phục hội thoại. Checkpoint cũ vẫn đọc được và các mục có tên bí mật trong đó cũng bị chặn khi khôi phục. Quy tắc này có hiệu lực cho checkpoint mới và không xóa dữ liệu SQLite đã lưu từ trước.
+
 ## Kiểm thử
 
-`tests/security/permission-modes.test.ts` (nhóm `secret-named file writes`), `tests/security/file-edit.test.ts`, `tests/security/apply-patch.test.ts`, `tests/contracts/project-branding.test.ts`.
+`tests/contracts/checkpoints.test.ts` kiểm tra hàng SQLite, receipt và rewind của bản vá `.env` đã duyệt. `tests/security/permission-modes.test.ts` (nhóm `secret-named file writes`), `tests/security/file-edit.test.ts`, `tests/security/apply-patch.test.ts`, `tests/contracts/project-branding.test.ts`.

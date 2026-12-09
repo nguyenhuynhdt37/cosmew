@@ -325,6 +325,7 @@ function startServer(
   workspace: string,
   extra?: {permissionMode?: WebPermissionMode; port?: number; heartbeatMs?: number},
 ) {
+  app.createFutrynClient(workspace).trustWorkspace();
   const handle = startWebCompanionServer(app, {workspace, ...extra});
   cleanup.push(() => handle.close());
   return handle;

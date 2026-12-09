@@ -1,7 +1,6 @@
 import {
   FutrynError,
   attributeUsage,
-  combineUsage,
   estimateUtf8Tokens,
   isFileChangeTool,
   isSyntheticSystemNotification,
@@ -60,13 +59,12 @@ import {
   retainedUserBudget,
   retainRecentUserMessages,
   summarizeWithCompactionRouting,
-  type SummaryResult,
 } from '../context/model-compaction';
 import type {ReadVisibility} from '../context/read-visibility';
 import {budgetExhaustedNotice} from './guidance';
 import {artifactWork, recoveryContext} from './progress';
 import {offeredTools, requestContextTokens, requestInstructions, requestTools, toolGuidance} from './request-context';
-import {runWithModelHooks} from './turn-sampler';
+import {CompactionHookBlocked, compactionHookRunner} from './compaction-hooks';
 import type {TurnTools} from './turn-tools';
 import {
   SAFETY_LIMITS,
@@ -1439,84 +1437,48 @@ export class TurnProjector {
         ? [...visible, ...current]
         : visible;
     const input = preserveEvidence ? compactModelVisibleHistory(source) : this.modelVisibleHistory(source);
-    const routedTarget = resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel);
-    const compactionHookBase = {
-      ...ctx.hookBaseInput(),
-      model: routedTarget?.selection.modelId ?? host.selection.modelId,
-    };
-    let totalUsage: Usage | undefined;
+    const hooks = host.options.hooks;
     const hookNotices: ModelEvent[] = [];
-    const summary = await runWithModelHooks<SummaryResult | undefined>(
-      {
-        hooks: host.options.hooks,
-        baseInput: compactionHookBase,
-        samplingKind: 'compaction',
-        signal,
-        notices: hookNotices,
-        onBlocked: () => undefined,
+    const summary = await summarizeWithCompactionRouting({
+      model: host.model,
+      selection: host.selection,
+      providerId: host.options.providerId,
+      routedTarget: resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel),
+      runAttempt: hooks ? compactionHookRunner(hooks, ctx.hookBaseInput(), hookNotices) : undefined,
+      visible: input,
+      additionalInstructions: host.options.additionalInstructions,
+      cachePrefix,
+      onCachePrefix: cachePrefix?.cacheKey
+        ? () => host.cacheTracker.noteAttempt(host.selection, cachePrefix.cacheKey!, Date.now())
+        : undefined,
+      replay: this.replayProfile,
+      preserveEvidence,
+      window: this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens,
+      outputLimit: host.options.outputLimit?.() ?? undefined,
+      maxEstimatedCostUSD: request.maxEstimatedCostUSD,
+      reasoningEffort: request.reasoningEffort,
+      ...(this.forked?.usesReasoningEffort ? {supportsReasoning: true} : {}),
+      signal,
+      sleep: host.options.sleep,
+      onTargetUsage: (usage, target) => {
+        // Billing survives invalid summaries, stream failures and cancellation.
+        ctx.addCompactionUsage(
+          attributeUsage(usage, {
+            sessionId: host.id,
+            accountId: target.selection.accountId,
+            providerId: target.providerId,
+            modelId: target.selection.modelId,
+          }),
+        );
       },
-      async hookCtx => {
-        hookCtx.markDispatched();
-        try {
-          const out = await summarizeWithCompactionRouting({
-            model: host.model,
-            selection: host.selection,
-            routedTarget,
-            visible: input,
-            additionalInstructions: host.options.additionalInstructions,
-            cachePrefix,
-            onCachePrefix: cachePrefix?.cacheKey
-              ? () => host.cacheTracker.noteAttempt(host.selection, cachePrefix.cacheKey!, Date.now())
-              : undefined,
-            replay: this.replayProfile,
-            preserveEvidence,
-            window: this.modelWindow ?? SAFETY_LIMITS.unknownContextTokens,
-            outputLimit: host.options.outputLimit?.() ?? undefined,
-            maxEstimatedCostUSD: request.maxEstimatedCostUSD,
-            reasoningEffort: request.reasoningEffort,
-            ...(this.forked?.usesReasoningEffort ? {supportsReasoning: true} : {}),
-            signal,
-            sleep: host.options.sleep,
-            onPrimaryFallback: () => {
-              compactionHookBase.model = host.selection.modelId;
-            },
-            onRoutedUsage: (usage, target) => {
-              totalUsage = totalUsage ? combineUsage(totalUsage, usage) : usage;
-              // Billing survives invalid summaries, stream failures and cancellation.
-              ctx.addCompactionUsage(
-                attributeUsage(usage, {
-                  sessionId: host.id,
-                  accountId: target.selection.accountId,
-                  ...(target.providerId ? {providerId: target.providerId} : {}),
-                  modelId: target.selection.modelId,
-                }),
-              );
-            },
-            onUsage: usage => {
-              totalUsage = totalUsage ? combineUsage(totalUsage, usage) : usage;
-              // Billing survives invalid summaries, stream failures and cancellation.
-              ctx.addCompactionUsage(attributeUsage(usage, {sessionId: host.id}));
-            },
-          });
-          hookCtx.setOutcome({
-            status: 'completed',
-            usage: totalUsage,
-            postSignal: signal,
-          });
-          return out;
-        } catch (error) {
-          const cancelled = signal.aborted || (error instanceof FutrynError && error.code === 'CANCELLED');
-          hookCtx.setOutcome({
-            status: cancelled ? 'cancelled' : 'failed',
-            errorCode: cancelled ? 'CANCELLED' : error instanceof FutrynError ? error.code : 'ERROR',
-            ...(totalUsage ? {usage: totalUsage} : {}),
-          });
-          throw error;
-        }
-      },
-    ).finally(() => {
-      if (hookNotices.length) ctx.pushNotices(...hookNotices);
-    });
+    })
+      .catch(error => {
+        if (error instanceof CompactionHookBlocked) return undefined;
+        throw error;
+      })
+      .finally(() => {
+        if (hookNotices.length) ctx.pushNotices(...hookNotices);
+      });
     if (!summary) return undefined;
 
     const handoff = assembleHandoff(summary.text, input, store.loadPlan?.(host.id), store.loadPlanProposal?.(host.id));

@@ -7,7 +7,7 @@ Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ ch�
 
 ## Tự động hoá không giao diện (`cosmew exec`)
 
-Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.113"`, xem qua `cosmew --version --json`):
+Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.114"`, xem qua `cosmew --version --json`):
 
 ```sh
 cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \
@@ -109,10 +109,12 @@ cosmew update
 
 Cosmew tự nhận diện phương thức đã cài (`npm`, `bun`, `pnpm`, `yarn`, `homebrew`, `standalone` hoặc `source`):
 
-- Các bản cài qua package manager tự uỷ quyền cập nhật đúng trình quản lý gói đó.
+- Trên Windows, trình quản lý gói sẽ cập nhật khi các tiến trình Cosmew hiện tại đã thoát. Khi thấy thông báo đã lập lịch, đóng mọi cửa sổ Cosmew. Thông báo có đường dẫn log.
 - Bản binary độc lập kiểm chứng chữ ký trong `SHA256SUMS.txt` trước khi thay thế file chạy nguyên tử và gửi tín hiệu dừng êm các backend nhàn rỗi.
 - Các bản production đã phát hành (cài qua npm/trình quản lý gói hoặc binary biên dịch) hiển thị banner cập nhật bền vững và badge trên màn hình chào khi có phiên bản mới, đọc cache cục bộ ngay lập tức và làm mới nền bất đồng bộ mà không làm chậm khởi động; chạy từ mã nguồn dev hoặc môi trường test bỏ qua kiểm tra tự động.
 - Đặt `COSMEW_NO_UPDATE_CHECK=1` (hoặc `CI=true`, hoặc `"updates": {"autoCheck": false}` trong `~/.cosmew/settings.json`) để tắt kiểm tra cập nhật nền khi khởi động.
+
+Nếu đang dùng v0.5.0 trên Windows, hãy đóng Cosmew rồi chạy `npm install -g cosmew@latest` một lần để vượt qua lỗi `EINVAL` của trình tự cập nhật.
 
 ## Hướng dẫn xuất bản Website này (`apps/web`)
 

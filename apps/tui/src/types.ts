@@ -10,12 +10,13 @@ export interface TuiUpdateCheck {
 }
 
 export interface TuiUpdateResult {
-  status: 'updated' | 'up-to-date' | 'manual' | 'failed';
+  status: 'updated' | 'scheduled' | 'up-to-date' | 'manual' | 'failed';
   currentVersion: string;
   targetVersion?: string;
   installMethod: string;
   message: string;
   restartRequired?: boolean;
+  logPath?: string;
 }
 
 /** Options accepted by the interactive terminal host (`runInteractiveTui`). */

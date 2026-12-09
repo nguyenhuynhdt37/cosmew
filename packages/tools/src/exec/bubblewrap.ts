@@ -1,4 +1,4 @@
-import {existsSync, readdirSync, realpathSync, statSync, type Dirent} from 'node:fs';
+import {existsSync, lstatSync, readdirSync, realpathSync, statSync, type Dirent} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import type {CommandSandbox} from '@cosmew/contracts';
 import {evaluateRead, SECRET_FILE_EXCEPTIONS, SECRET_FILE_RULES, SENSITIVE_HOME_PATHS} from '@cosmew/security';
@@ -306,6 +306,9 @@ export class BubblewrapSandbox implements NativeSandbox {
     );
     const daemonTmpMaskArgs = this.daemonTmpMasks(roots, configuredTmp, canonicalTmp, maskedPaths, maskedDirs);
     const deniedFileArgs = this.deniedFiles(maskedPaths, maskedDirs);
+    const cargo = join(scratch, 'cargo');
+    const scratchBind = readOnlyScratch ? '--ro-bind' : '--bind';
+    const cargoBind = lstatSync(cargo, {throwIfNoEntry: false})?.isDirectory() ? [scratchBind, cargo, cargo] : [];
     const proxyBindArgs = proxySocket ? ['--bind', proxySocket, BWRAP_PROXY_SOCKET_GUEST] : [];
 
     return [
@@ -331,12 +334,13 @@ export class BubblewrapSandbox implements NativeSandbox {
       '--tmpfs',
       configuredTmp,
       ...homeUnderTmpBind,
-      readOnlyScratch ? '--ro-bind' : '--bind',
+      scratchBind,
       join(scratch, 'home'),
       join(scratch, 'home'),
-      readOnlyScratch ? '--ro-bind' : '--bind',
+      scratchBind,
       join(scratch, 'tmp'),
       join(scratch, 'tmp'),
+      ...cargoBind,
       ...(!rootExposesTmp ? proxyBindArgs : []),
       writeMode ? '--bind' : '--ro-bind',
       workspace.root,

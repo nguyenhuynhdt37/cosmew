@@ -71,7 +71,7 @@ Chốt chuẩn kiến trúc monorepo trong [docs/architecture/dependency-rules.m
 - **Cập nhật dependency có kiểm soát:**
   - Nâng `highlight.js` trong `apps/tui/package.json` từ `10.7.3` lên `^11.11.1` (phiên bản khóa `11.12.0`, giấy phép `BSD-3-Clause`) để khắc phục vòng đời cũ của nhánh 10.x trong khi giữ lazy grammar loading.
   - Chuyển toàn bộ `@types/*` trong `apps/web/package.json` (`@types/canvas-confetti`, `@types/react`, `@types/react-dom`, `@types/three`) sang `devDependencies`, đồng thời bổ sung đầy đủ mọi runtime dependency thực tế của `apps/web` (kể cả `oxc-transform-react@0.156.0`, MIT) vào [dependency-catalog.md](../delivery/dependency-catalog.md).
-- **Hardened Quality & Release CI:** Tích hợp kiểm tra kiến trúc (`scripts/check-architecture.ts`) cùng `typecheck`, `lint`, bộ test đầy đủ và kiểm định `bwrap` trên Linux trong `.github/workflows/quality.yml`; củng cố `.github/workflows/release.yml` theo hướng an toàn khi re-run (không ghi đè âm thầm binary đã phát hành làm lệch checksum giữa GitHub Release và npm OIDC Trusted Publishing).
+- **Hardened Quality & Release CI:** Tích hợp kiểm tra kiến trúc (`scripts/check-architecture.ts`) cùng `typecheck`, `lint`, bộ test đầy đủ và kiểm định `bwrap` trên Linux trong `.github/workflows/quality.yml`; khi chạy lại `.github/workflows/release.yml`, tải và so sánh SHA-256 của từng asset đã phát hành trước khi upload các asset còn thiếu. Nếu checksum khác, workflow dừng và báo asset nào khác.
 
 ## Hệ quả & Xác minh
 

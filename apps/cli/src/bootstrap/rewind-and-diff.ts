@@ -21,7 +21,7 @@ import type {AccountManager} from '@cosmew/models';
 import type {CheckpointStore, FileLessons, SqliteConversations, openPrivateDatabase} from '@cosmew/persistence';
 
 type PersistenceDb = ReturnType<typeof openPrivateDatabase>;
-import {evaluateRead, redactModel, terminalText, type Redactor} from '@cosmew/security';
+import {evaluateRead, isSecretFile, redactModel, terminalText, type Redactor} from '@cosmew/security';
 import type {CheckpointRestore, ToolDispatcher} from '@cosmew/tools';
 import {
   WorkspaceDenied,
@@ -335,6 +335,17 @@ export function createHistoryController(deps: {
           changes = deps.checkpointStore.restoration(id, sessionId, deps.canonicalWorkspace).changes;
         } catch {
           return {checkpointId: id, scope, restored: false, code: 'CHECKPOINT_CONFLICT'};
+        }
+        const secret = changes.find(change => change.unrestorable === 'secret-file' || isSecretFile(change.path));
+        if (secret) {
+          const path = terminalText(deps.redactor.text(secret.path));
+          return {
+            checkpointId: id,
+            scope,
+            restored: false,
+            code: 'SECRET_FILE_NOT_RESTORABLE',
+            message: `Secret file ${path} cannot be restored because checkpoints omit secret-file contents. Choose conversation-only rewind to continue.`,
+          };
         }
         const result = await restoreFiles(
           id,

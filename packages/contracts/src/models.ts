@@ -19,7 +19,7 @@ import type {ToolResult} from './tools';
 export {idSchema, modelIdSchema, selectionSchema, toolCallSchema, type Selection, type ToolCall};
 export type {Usage};
 
-export const CONTRACT_VERSION = '1.113' as const;
+export const CONTRACT_VERSION = '1.114' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
