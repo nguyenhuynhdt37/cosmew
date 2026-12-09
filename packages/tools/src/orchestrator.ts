@@ -255,7 +255,12 @@ export class ToolOrchestrator {
             if (changedLspRule) return {early: finish(changedLspRule)};
             if (!('kind' in nextPrepared) || nextPrepared.kind === 'deferred') {
               if (!('kind' in nextPrepared) && nextPrepared.status === 'denied')
-                audit({target: null, phase: 'decided', decision: 'deny', reason: 'write-boundary'});
+                audit({
+                  target: nextPrepared.target ?? null,
+                  phase: 'decided',
+                  decision: 'deny',
+                  reason: nextPrepared.code === 'MODE_RESTRICTED' ? 'mode-restricted' : 'write-boundary',
+                });
               if ('kind' in nextPrepared)
                 return {early: finish({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'})};
               return {early: finish(nextPrepared)};

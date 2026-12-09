@@ -564,6 +564,7 @@ export function startup(
       activeSessionId: () => client?.activeSession()?.id,
       getMode: () => client?.mode() ?? 'chat',
       getPermissionMode: () => client?.permissionMode() ?? 'default',
+      getPermissionRules: () => client?.permissionRules(),
       currentModelRouting: catalogs.currentModelRouting,
       resolveSubagentModel,
     });

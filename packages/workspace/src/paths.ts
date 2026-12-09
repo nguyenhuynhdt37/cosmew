@@ -1,5 +1,15 @@
-import {closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type Stats} from 'node:fs';
-import {isAbsolute, join, parse, relative, resolve, sep} from 'node:path';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+  type Stats,
+} from 'node:fs';
+import {basename, dirname, isAbsolute, join, parse, relative, resolve, sep} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 
 export interface ResolvedPath {
@@ -127,9 +137,50 @@ export interface WriteTarget {
 }
 
 /**
+ * Canonicalize the existing on-disk casing of project-relative segments (macOS/Windows
+ * case-insensitive volumes) so `Edit(...)` rules cannot be bypassed by alternate casing such as
+ * `SECRETS/new.txt` or `src/Config.ts`. Symlinks are refused immediately (matching `SecureFiles`
+ * `O_NOFOLLOW`) rather than falling through to external-target normalization.
+ */
+function canonicalizeProjectRelative(root: string, input: string): string {
+  const parts = input.split('/');
+  let current = root;
+  const resolved: string[] = [];
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]!;
+    const next = join(current, part);
+    let info: Stats;
+    try {
+      info = lstatSync(next);
+    } catch (error) {
+      const code = (error as {code?: string}).code ?? '';
+      if (code === 'ENOENT' || code === 'ENOTDIR') return [...resolved, ...parts.slice(index)].join('/');
+      throw new WorkspaceDenied('inaccessible');
+    }
+    if (info.isSymbolicLink()) throw new WorkspaceDenied('invalid-path');
+    let real: string;
+    try {
+      real = realpathSync.native(next);
+    } catch (error) {
+      const code = (error as {code?: string}).code ?? '';
+      if (code === 'ENOENT' || code === 'ENOTDIR') return [...resolved, ...parts.slice(index)].join('/');
+      throw new WorkspaceDenied('inaccessible');
+    }
+    if (!inside(root, real) || dirname(real) !== current) throw new WorkspaceDenied('invalid-path');
+    const actual = basename(real).normalize('NFC');
+    if (!actual || actual === '.' || actual === '..' || WRITE_PATH_UNSAFE.test(actual))
+      throw new WorkspaceDenied('invalid-path');
+    resolved.push(actual);
+    current = real;
+  }
+  return resolved.join('/');
+}
+
+/**
  * Where a write lands. A plain project-relative path (no leading `/`, no `.` or `..`) stays a
- * create-under-the-project and is not realpath'd, so a new file whose parent does not exist yet
- * still works. Absolute paths and `..` must land in the project or a granted directory.
+ * create-under-the-project while canonicalizing the on-disk casing of existing prefix/file entries
+ * so case-insensitive volumes cannot bypass path rules. Absolute paths and `..` must land in the
+ * project or a granted directory.
  */
 export function locateWriteTarget(
   workspace: WorkspaceRoot,
@@ -138,7 +189,8 @@ export function locateWriteTarget(
 ): WriteTarget {
   if (!input || input.length > 1024 || input.includes('\0')) throw new WorkspaceDenied('invalid-path');
   if (projectWritePath(input)) {
-    return {base: workspace.root, relative: input, key: input, absolute: join(workspace.root, input)};
+    const canonical = canonicalizeProjectRelative(workspace.root, input);
+    return {base: workspace.root, relative: canonical, key: canonical, absolute: join(workspace.root, canonical)};
   }
   const lexical = isAbsolute(input) ? resolve(input) : resolve(workspace.root, input);
   const roots = workingRoots(workspace.root, additional);

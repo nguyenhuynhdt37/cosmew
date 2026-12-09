@@ -35,12 +35,23 @@ export interface OpenDialogConfirmProps {
   onCancel: () => void;
 }
 
+function resolveDefaultFocus(
+  defaultFocus: 'confirm' | 'cancel' | undefined,
+  confirmTone: UiThemeToken | undefined,
+): 'confirm' | 'cancel' {
+  if (defaultFocus) return defaultFocus;
+  if (confirmTone === 'error' || confirmTone === 'warning' || confirmTone === 'bypass') return 'cancel';
+  return 'confirm';
+}
+
 /** Full-viewport confirmation dialog with OpenCode's left/right button focus, keyboard shortcuts, and 1-click mouse support. */
 export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
   const theme = useTheme();
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false && !props.busy);
-  const [active, setActive] = createSignal<'cancel' | 'confirm'>(props.defaultFocus ?? 'confirm');
+  const [active, setActive] = createSignal<'cancel' | 'confirm'>(
+    resolveDefaultFocus(props.defaultFocus, props.confirmTone),
+  );
   const [hovered, setHovered] = createSignal<'cancel' | 'confirm' | undefined>();
 
   const inset = () => openDialogInset(props.width);

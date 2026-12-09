@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {existsSync, renameSync} from 'node:fs';
+import {existsSync, lstatSync, renameSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
@@ -26,22 +26,40 @@ function databaseIsOpen(path: string): boolean {
   return probe.stdout.split(/\s+/).some(pid => pid && pid !== String(process.pid));
 }
 
+function safeLstat(path: string): ReturnType<typeof lstatSync> | undefined {
+  try {
+    return lstatSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Return `parent/.cosmew`, moving one legacy directory there when the canonical directory is absent.
- * Never merges two databases and never reads a leftover legacy directory after `.cosmew` exists.
+ * Never merges two databases, never follows symlinks, and never reads a leftover legacy directory after `.cosmew` exists.
  */
 export function adoptLegacyStateDirectory(parent: string): string {
   const target = join(parent, '.cosmew');
-  if (existsSync(target)) {
+  const targetStat = safeLstat(target);
+  if (targetStat) {
+    if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+      note('Ignored .cosmew because it is a symbolic link or not a regular directory.');
+      return target;
+    }
     for (const name of LEGACY_DIRECTORIES) {
-      if (existsSync(join(parent, name)))
+      if (safeLstat(join(parent, name)))
         note(`Left ${name} in place because .cosmew already exists. It is not read or merged.`);
     }
     return target;
   }
   for (const name of LEGACY_DIRECTORIES) {
     const legacy = join(parent, name);
-    if (!existsSync(legacy)) continue;
+    const legacyStat = safeLstat(legacy);
+    if (!legacyStat) continue;
+    if (legacyStat.isSymbolicLink() || !legacyStat.isDirectory()) {
+      note(`Ignored ${name} because it is a symbolic link or not a regular directory.`);
+      continue;
+    }
     if (databaseIsOpen(join(legacy, 'provider-auth.sqlite'))) {
       const error = new CosmewError('STORAGE');
       error.message = `Close other Cosmew processes before moving ${name} to .cosmew.`;

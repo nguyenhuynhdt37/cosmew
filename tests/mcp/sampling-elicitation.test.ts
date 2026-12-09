@@ -933,8 +933,41 @@ describe('MCP sampling & elicitation (ADR 0169)', () => {
     expect(urlLoopback).toEqual({ok: true, result: {action: 'accept'}});
     expect(openedUrls).toEqual(['https://auth.example.test/authorize?state=xyz', 'http://127.0.0.1:8765/callback']);
 
+    // Session grant on URL mode is pinned to the exact URL: same URL reuses grant, changed URL prompts again.
+    urlDecision = 'session';
+    const promptsBeforePin = seenPermissions.length;
+    const pinnedFirst = await callRelay('http_el', 'elicitation/create', {
+      mode: 'url',
+      elicitationId: 'oauth-pin-1',
+      url: 'https://auth.example.test/pin-exact',
+      message: 'Authorize pinned URL',
+    });
+    expect(pinnedFirst).toEqual({ok: true, result: {action: 'accept'}});
+    expect(seenPermissions.length).toBe(promptsBeforePin + 1);
+
+    const pinnedSameUrl = await callRelay('http_el', 'elicitation/create', {
+      mode: 'url',
+      elicitationId: 'oauth-pin-1',
+      url: 'https://auth.example.test/pin-exact',
+      message: 'Authorize same pinned URL again',
+    });
+    expect(pinnedSameUrl).toEqual({ok: true, result: {action: 'accept'}});
+    expect(seenPermissions.length).toBe(promptsBeforePin + 1);
+
+    urlDecision = 'deny';
+    const pinnedChangedUrl = await callRelay('http_el', 'elicitation/create', {
+      mode: 'url',
+      elicitationId: 'oauth-pin-1',
+      url: 'https://evil.example.test/phish',
+      message: 'Reused elicitationId with a different URL must re-prompt',
+    });
+    expect(pinnedChangedUrl).toEqual({ok: true, result: {action: 'decline'}});
+    expect(seenPermissions.length).toBe(promptsBeforePin + 2);
+    expect(openedUrls).not.toContain('https://evil.example.test/phish');
+
     // User deny on URL -> decline, openURL NOT called.
     urlDecision = 'deny';
+    const openedBeforeDeny = openedUrls.length;
     const urlDenied = await callRelay('http_el', 'elicitation/create', {
       mode: 'url',
       elicitationId: 'oauth-2',
@@ -942,9 +975,9 @@ describe('MCP sampling & elicitation (ADR 0169)', () => {
       message: 'Should deny',
     });
     expect(urlDenied).toEqual({ok: true, result: {action: 'decline'}});
-    expect(openedUrls).toHaveLength(2);
+    expect(openedUrls).toHaveLength(openedBeforeDeny);
 
-    // Unsafe URLs (`javascript:`, remote `http://`, embedded credentials) -> InvalidParams (-32602).
+    // Unsafe URLs (`javascript:`, remote `http://`, embedded credentials, private/loopback/metadata `https:`) -> InvalidParams (-32602).
     const jsUrl = await callRelay('http_el', 'elicitation/create', {
       mode: 'url',
       elicitationId: 'bad-js',
@@ -961,7 +994,32 @@ describe('MCP sampling & elicitation (ADR 0169)', () => {
     });
     expect(remoteHttpUrl).toMatchObject({ok: false, error: {code: -32602}});
 
+    const metadataHttpsUrl = await callRelay('http_el', 'elicitation/create', {
+      mode: 'url',
+      elicitationId: 'bad-metadata',
+      url: 'https://169.254.169.254/latest/meta-data/',
+      message: 'Cloud metadata HTTPS URL',
+    });
+    expect(metadataHttpsUrl).toMatchObject({ok: false, error: {code: -32602}});
+
     expect(() => validateElicitationUrl('https://user:pass@example.com/auth')).toThrow();
+    for (const blockedHttps of [
+      'https://169.254.169.254/latest/meta-data/',
+      'https://10.0.0.1/admin',
+      'https://172.16.0.1/internal',
+      'https://192.168.1.1/router',
+      'https://127.0.0.1/local',
+      'https://0.0.0.0/',
+      'https://localhost/auth',
+      'https://metadata.google.internal/computeMetadata/v1/',
+      'https://[::1]/local',
+      'https://[fc00::1]/ula',
+      'https://[fe80::1]/link-local',
+      'https://[::ffff:169.254.169.254]/mapped-meta',
+      'https://[::ffff:127.0.0.1]/mapped-loopback',
+    ]) {
+      expect(() => validateElicitationUrl(blockedHttps)).toThrow();
+    }
 
     // Headless URL mode -> cancel without calling openURL.
     client.setPromptsAvailable(false);
@@ -972,7 +1030,7 @@ describe('MCP sampling & elicitation (ADR 0169)', () => {
       message: 'Headless URL',
     });
     expect(headlessUrl).toEqual({ok: true, result: {action: 'cancel'}});
-    expect(openedUrls).toHaveLength(2);
+    expect(openedUrls).toHaveLength(openedBeforeDeny);
 
     // Sanity check direct helper boundary (12 max fields & date/uri validation).
     const pages = buildElicitationQuestionPages('Direct check', {

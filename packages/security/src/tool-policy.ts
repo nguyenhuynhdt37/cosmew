@@ -1,3 +1,5 @@
+import {realpathSync} from 'node:fs';
+import {basename, dirname, join, posix} from 'node:path';
 import {SANDBOX_MODE_RANK, type PermissionDecision} from '@cosmew/contracts';
 
 /**
@@ -89,6 +91,48 @@ export interface ReadPolicyContext {
 
 export const PROTECTED_STATE_READ_REASON = 'hannes-state';
 
+function normalizePolicyPath(raw: string): string {
+  const normalized = posix.normalize(raw.replace(/\\/g, '/'));
+  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+}
+
+function resolveNearestRealpath(raw: string): string | null {
+  try {
+    return realpathSync.native(raw);
+  } catch {
+    /* path may not exist on disk yet; fall back to nearest existing ancestor */
+  }
+  const tail: string[] = [];
+  let current = raw;
+  while (true) {
+    const parent = dirname(current);
+    if (parent === current) return null;
+    tail.unshift(basename(current));
+    current = parent;
+    try {
+      return join(realpathSync.native(current), ...tail);
+    } catch {
+      /* keep walking up */
+    }
+  }
+}
+
+function canonicalPolicyPaths(raw: string): string[] {
+  const logical = normalizePolicyPath(raw).toLowerCase();
+  const variants = [logical];
+  const real = resolveNearestRealpath(raw);
+  if (real) {
+    const normalizedReal = normalizePolicyPath(real).toLowerCase();
+    if (!variants.includes(normalizedReal)) variants.push(normalizedReal);
+  }
+  return variants;
+}
+
+function isWithinPolicyDirectory(target: string, directory: string): boolean {
+  if (directory === '/') return target.startsWith('/');
+  return target === directory || target.startsWith(directory + '/');
+}
+
 /** Decide one workspace-relative path (`/` separators) whose canonical absolute path is known. */
 export function evaluateRead(
   relativePath: string,
@@ -99,11 +143,14 @@ export function evaluateRead(
   // file, so every comparison ignores case; callers also pass on-disk casing via realpath.native.
   const segments = relativePath.toLowerCase().split('/');
   const name = segments.at(-1) ?? '';
-  const absolute = absolutePath.replace(/\\/g, '/').toLowerCase();
-  const state = context.stateDirectory?.replace(/\\/g, '/').toLowerCase();
+  const absolute = normalizePolicyPath(absolutePath).toLowerCase();
   // deny
-  if (state && (absolute === state || absolute.startsWith(state + '/'))) {
-    return {effect: 'deny', reason: PROTECTED_STATE_READ_REASON};
+  if (context.stateDirectory) {
+    const statePaths = canonicalPolicyPaths(context.stateDirectory);
+    const absolutePaths = canonicalPolicyPaths(absolutePath);
+    if (statePaths.some(state => absolutePaths.some(candidate => isWithinPolicyDirectory(candidate, state)))) {
+      return {effect: 'deny', reason: PROTECTED_STATE_READ_REASON};
+    }
   }
   if (segments.includes('.git') || absolute.split('/').includes('.git'))
     return {effect: 'deny', reason: 'git-internals'};

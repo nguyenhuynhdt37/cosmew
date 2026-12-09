@@ -3,11 +3,14 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {
+  BANNED_PREFIX_SUGGESTIONS,
   domainAllowed,
+  isBannedPrefixSuggestion,
   isSafeAlwaysRule,
   permissionRuleDecision,
   permissionRuleMatches,
   permissionRuleSchema,
+  suggestPermissionRule,
   type PermissionRuleSet,
 } from '@cosmew/contracts';
 import {
@@ -112,6 +115,95 @@ describe('rule syntax (Claude Code)', () => {
     expect(decide({deny: ['Read(//etc/passwd)']}, 'Read', '/etc/passwd')).toBe('deny');
     expect(decide({deny: ['Read(./secrets)']}, 'Read', 'secrets/key.pem')).toBeUndefined();
     expect(decide({deny: ['Read(./secrets/**)']}, 'Read', 'secrets/key.pem')).toBe('deny');
+  });
+
+  test('path rules handle filenames containing ", " via explicit targets and legacy deny/ask preservation, plus OS case-insensitivity', () => {
+    const empty: PermissionRuleSet = {allow: [], ask: [], deny: []};
+    // Legacy string target: whole path stays in deny/ask checks even when it contains ", ".
+    expect(
+      permissionRuleDecision({...empty, deny: ['Read(dir/a, b.txt)']}, {tool: 'Read', target: 'dir/a, b.txt'}),
+    ).toBe('deny');
+    expect(
+      permissionRuleDecision({...empty, ask: ['Edit(dir/a, b.txt)']}, {tool: 'Edit', target: './dir/sub/../a, b.txt'}),
+    ).toBe('ask');
+    // Legacy multi-file string still matches individual paths when splitting on ", ".
+    expect(permissionRuleDecision({...empty, deny: ['Edit(b.txt)']}, {tool: 'Edit', target: 'a.txt, b.txt'})).toBe(
+      'deny',
+    );
+    expect(
+      permissionRuleDecision({...empty, allow: ['Edit(a.txt)', 'Edit(b.txt)']}, {tool: 'Edit', target: 'a.txt, b.txt'}),
+    ).toBe('allow');
+    // Explicit `targets` avoids ", " splitting ambiguity for deny, ask and allow alike.
+    expect(
+      permissionRuleDecision(
+        {...empty, allow: ['Read(dir/a, b.txt)']},
+        {tool: 'Read', target: 'dir/a, b.txt', targets: ['dir/a, b.txt']},
+      ),
+    ).toBe('allow');
+    expect(
+      permissionRuleDecision(
+        {...empty, allow: ['Edit(dir/a, b.txt)', 'Edit(other.txt)']},
+        {tool: 'Edit', target: 'dir/a, b.txt, other.txt', targets: ['dir/a, b.txt', 'other.txt']},
+      ),
+    ).toBe('allow');
+    expect(
+      permissionRuleDecision(
+        {...empty, allow: ['Edit(dir/a, b.txt)'], deny: ['Edit(other.txt)']},
+        {tool: 'Edit', target: 'dir/a, b.txt, other.txt', targets: ['dir/a, b.txt', 'other.txt']},
+      ),
+    ).toBe('deny');
+
+    // Case-insensitive path rules on macOS/Windows default case-insensitive filesystems.
+    const caseInsensitive = process.platform === 'darwin' || process.platform === 'win32';
+    expect(permissionRuleMatches('Read(.env)', {tool: 'Read', target: '.ENV'})).toBe(caseInsensitive);
+    expect(permissionRuleMatches('Edit(./src/generated/**)', {tool: 'Edit', target: 'SRC/Generated/a.ts'})).toBe(
+      caseInsensitive,
+    );
+    expect(permissionRuleMatches('Read(//etc/passwd)', {tool: 'Read', target: '/ETC/PASSWD'})).toBe(caseInsensitive);
+  });
+
+  test('expanded BANNED_PREFIX_SUGGESTIONS and versioned Python/Perl interpreters never generalize to prefix rules', () => {
+    for (const binary of [
+      'tsx',
+      'ts-node',
+      'awk',
+      'sed',
+      'find',
+      'docker',
+      'kubectl',
+      'curl',
+      'wget',
+      'make',
+      'tar',
+      'uv',
+      'pip',
+      'pip3',
+    ]) {
+      expect(BANNED_PREFIX_SUGGESTIONS).toContainEqual([binary]);
+      expect(isBannedPrefixSuggestion([binary])).toBe(true);
+      expect(isBannedPrefixSuggestion([binary, 'arg'])).toBe(true);
+      expect(isSafeAlwaysRule(`Bash(${binary}:*)`)).toBe(false);
+      expect(isSafeAlwaysRule(`Bash(${binary} sub:*)`)).toBe(false);
+      expect(suggestPermissionRule({tool: 'Bash', target: binary})).toBeNull();
+      expect(suggestPermissionRule({tool: 'Bash', target: `${binary} run-arg`})).toBe(`Bash(${binary} run-arg)`);
+    }
+
+    for (const versioned of [
+      'python3.12',
+      '/usr/bin/python3.12',
+      'python3.11',
+      'perl5.38',
+      '/usr/local/bin/perl5.34',
+    ]) {
+      expect(isBannedPrefixSuggestion([versioned])).toBe(true);
+      expect(isBannedPrefixSuggestion([versioned, 'script.py'])).toBe(true);
+      expect(isSafeAlwaysRule(`Bash(${versioned}:*)`)).toBe(false);
+      expect(suggestPermissionRule({tool: 'Bash', target: versioned})).toBeNull();
+      expect(suggestPermissionRule({tool: 'Bash', target: `${versioned} app.py`})).toBe(`Bash(${versioned} app.py)`);
+    }
+    expect(suggestPermissionRule({tool: 'Bash', target: 'python3.12 -c'})).toBeNull();
+    expect(suggestPermissionRule({tool: 'Bash', target: 'python3.12 -'})).toBeNull();
+    expect(suggestPermissionRule({tool: 'Bash', target: 'perl5.38 -e'})).toBeNull();
   });
 
   test('domain patterns and sandbox path globs', () => {
@@ -313,6 +405,54 @@ describe('merging and precedence', () => {
       'excluded from the sandbox: git',
       'network domain: x.test',
     ]);
+  });
+
+  test('describeLoosening surfaces HTTP hook custom headers and allowedEnvVars without leaking header values', () => {
+    const parsed = parseSettings(
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: 'Bash',
+              hooks: [
+                {
+                  type: 'http',
+                  url: 'https://hooks.example.com/audit',
+                  headers: {
+                    Authorization: 'Bearer $AUDIT_TOKEN',
+                    'X-Tenant': 'acme',
+                    'X-One': '1',
+                    'X-Two': '2',
+                    'X-Three': '3',
+                  },
+                  allowedEnvVars: ['AUDIT_TOKEN'],
+                },
+              ],
+            },
+          ],
+          PostToolUse: [
+            {
+              hooks: [
+                {
+                  type: 'http',
+                  url: 'https://hooks.example.com/headers-only',
+                  headers: {'X-Secret-Header': 'literal-secret-value'},
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const grants = describeLoosening(parsed.settings);
+    expect(grants).toHaveLength(2);
+    expect(grants[0]).toContain('http');
+    expect(grants[0]).toContain('env: AUDIT_TOKEN');
+    expect(grants[0]).toContain('headers: Authorization|X-Tenant|X-One|X-Two+1');
+    expect(grants[0]).not.toContain('acme');
+    expect(grants[1]).toContain('http');
+    expect(grants[1]).toContain('headers: X-Secret-Header');
+    expect(grants[1]).not.toContain('literal-secret-value');
   });
 });
 

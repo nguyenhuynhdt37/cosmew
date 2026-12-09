@@ -1,5 +1,12 @@
 import {basename, dirname, join, resolve, sep} from 'node:path';
-import type {CheckpointFile} from '@cosmew/contracts';
+import {
+  normalizeRulePath,
+  permissionRuleMatches,
+  type CheckpointFile,
+  type PermissionDecision,
+  type PermissionRuleEffect,
+  type PermissionRuleSet,
+} from '@cosmew/contracts';
 import {
   SecureFiles,
   WorkspaceDenied,
@@ -8,12 +15,19 @@ import {
   locateWriteTarget,
   writePath,
   type FileSnapshot,
+  type ResolvedPath,
   type WriteTarget,
 } from '@cosmew/workspace';
 import {evaluateWrite} from '@cosmew/security';
-import {type ToolDispatcherOptions, type ToolOutput} from '../context';
-import {additionalDirectories, locateWorkspaceWriteTarget} from '../working-roots';
+import {sandboxConfig, type ToolDispatcherOptions, type ToolOutput} from '../context';
+import {
+  additionalDirectories,
+  locateWorkspaceWriteTarget,
+  outsideWorkingDirectories,
+  readTargetDecision,
+} from '../working-roots';
 import {PatchError, unifiedDiff, updateFile, type PatchOperation} from '../patch/parser';
+import type {ReadLedger} from './read-ledger';
 export interface PatchChange {
   snapshot: FileSnapshot;
   after: string | null;
@@ -25,6 +39,14 @@ export interface PatchChange {
   /** Existing source of an add whose destination aliases it on a case-insensitive volume. */
   recaseFrom?: PatchChange;
 }
+export interface DeferredPatchPlan {
+  /** Targets located and checked against hard write boundaries before any disk content read. */
+  targets: WriteTarget[];
+  /** Optional internal paths to attach if deferred materialization returns a PatchError. */
+  lessonPaths?: string[];
+  /** Materializes verified snapshots, hunks and guards only after policy & approval pass. */
+  materialize(): PatchPlan;
+}
 export interface PatchPlan {
   files: SecureFiles;
   changes: PatchChange[];
@@ -33,6 +55,101 @@ export interface PatchPlan {
   trustedRootsOnly?: boolean;
   formatNote?: string;
   onAppliedChanges?(changes: readonly {path: string}[]): void;
+  /**
+   * Present when at least one target must pass policy/approval before reading disk content
+   * (outside working roots, secret file, or Read ask/deny rule) to prevent existence/content/hash oracles.
+   */
+  deferred?: DeferredPatchPlan;
+}
+export function isReadOnlyWriteMode(options: ToolDispatcherOptions): boolean {
+  const config = sandboxConfig(options);
+  return Boolean(config.readOnly || config.permissionMode === 'plan' || options.analysisOnly?.());
+}
+/** Evaluate Read/Edit permission rules against a single target path without splitting on `", "`. */
+export function singlePathRuleDecision(
+  rules: PermissionRuleSet | undefined,
+  tool: 'Read' | 'Edit',
+  rawPath: string,
+): PermissionRuleEffect | undefined {
+  if (!rules) return undefined;
+  let normalPath: string | null;
+  if (!rawPath.startsWith('/')) {
+    normalPath = normalizeRulePath(rawPath);
+  } else if (/[\u0000-\u001f\u007f]/.test(rawPath)) {
+    normalPath = null;
+  } else {
+    const parts: string[] = [];
+    for (const part of rawPath.split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') parts.pop();
+      else parts.push(part);
+    }
+    normalPath = '/' + parts.join('/');
+  }
+  const candidates = normalPath !== null && normalPath !== rawPath ? [rawPath, normalPath] : [rawPath];
+  const any = (list: string[]) =>
+    candidates.some(target => list.some(rule => permissionRuleMatches(rule, {tool, target})));
+  if (any(rules.deny)) return 'deny';
+  if (any(rules.ask)) return 'ask';
+  if (
+    normalPath !== null &&
+    rules.allow.some(
+      rule =>
+        (!normalPath!.startsWith('/') || rule.includes('(//')) &&
+        permissionRuleMatches(rule, {tool, target: normalPath!}),
+    )
+  )
+    return 'allow';
+  return undefined;
+}
+/** Evaluate Edit rules for one target, keeping paths containing `", "` intact. */
+export function writeRuleForTarget(
+  options: ToolDispatcherOptions,
+  key: string,
+  absolute: string,
+): 'allow' | 'ask' | 'deny' | undefined {
+  const policy = options.writePolicy?.(key, absolute);
+  const rules = options.permissionRules?.();
+  if (!rules || !key.includes(', ')) return policy;
+  const exact = singlePathRuleDecision(rules, 'Edit', key);
+  if (policy === 'deny' || exact === 'deny') return 'deny';
+  if (policy === 'ask' || exact === 'ask') return 'ask';
+  return exact;
+}
+/** Read policy decision for a write target (used to block unauthorized pre-approval disk reads). */
+export function targetReadDecisionForWrite(options: ToolDispatcherOptions, target: WriteTarget): PermissionDecision {
+  const resolved: ResolvedPath = {
+    absolute: target.absolute,
+    relative: target.key,
+    kind: 'file',
+    root: target.base,
+  };
+  const decision = readTargetDecision(options, resolved);
+  if (decision.effect === 'deny') return decision;
+  const rules = options.permissionRules?.();
+  if (rules && target.key.includes(', ')) {
+    const exact = singlePathRuleDecision(rules, 'Read', target.key);
+    if (exact === 'deny') return {effect: 'deny', reason: 'project-read-rule'};
+    if (exact === 'ask' && decision.effect === 'allow') return {effect: 'ask', reason: 'project-read-rule'};
+  }
+  return decision;
+}
+/**
+ * True when reading `target` from disk before write authorization could act as an existence,
+ * content-matching or hash oracle (file outside working roots, secret file, or Read ask/deny rule).
+ */
+export function needsPreReadWriteAuth(
+  options: ToolDispatcherOptions,
+  target: WriteTarget,
+  ledger?: ReadLedger,
+  allowLedgerBypass = false,
+): boolean {
+  const read = targetReadDecisionForWrite(options, target);
+  if (read.effect === 'deny') return true;
+  if (read.effect === 'allow') return false;
+  if (options.grants.has('fs.read', target.absolute)) return false;
+  if (allowLedgerBypass && ledger && ledger.check(target.key, '') !== 'unread') return false;
+  return true;
 }
 const changeId = (snapshot: FileSnapshot): string => snapshot.identity ?? snapshot.path;
 const caseOnlyNames = (source: string, destination: string): boolean =>
@@ -47,6 +164,76 @@ export class ApplyPatchRuntime {
   available(): boolean {
     return SecureFiles.available();
   }
+  locateOperations(operations: PatchOperation[]): {
+    located: Map<string, WriteTarget>;
+    targets: WriteTarget[];
+    caseMoves: Map<string, string>;
+  } {
+    const located = new Map<string, WriteTarget>();
+    const targets: WriteTarget[] = [];
+    const caseMoves = new Map<string, string>();
+    for (const op of operations) {
+      const source = this.locate(op.path);
+      targets.push(source);
+      located.set(op.path, source);
+      if (op.kind !== 'update' || !op.move) continue;
+      const destination = this.locateMove(source, op.path, op.move);
+      targets.push(destination);
+      located.set(op.move, destination);
+      if (caseOnlyMove(source, destination)) caseMoves.set(destination.key, source.key);
+    }
+    return {located, targets, caseMoves};
+  }
+  /** Hard protected-path / deny-rule check without reading file contents. */
+  checkProtectedTargets(targets: readonly WriteTarget[]): void {
+    for (const target of targets) {
+      const writable = !outsideWorkingDirectories(this.options, target.absolute);
+      if (
+        evaluateWrite(target.relative, target.absolute, {
+          stateDirectory: this.options.stateDirectory,
+          writable,
+        }).effect === 'deny' ||
+        writeRuleForTarget(this.options, target.key, target.absolute) === 'deny'
+      )
+        throw new WriteBoundaryError('PROTECTED_PATH');
+    }
+  }
+  checkTargets(targets: WriteTarget[], caseMoves: ReadonlyMap<string, string> = new Map()): void {
+    this.checkLocated(targets, caseMoves);
+  }
+  /** Build a pre-authorization plan that does not read target contents from disk until approved. */
+  createDeferredPlan(
+    targets: WriteTarget[],
+    diff: string,
+    scopeKey: string,
+    materialize: () => PatchPlan,
+    lessonPaths?: string[],
+  ): PatchPlan {
+    const files = new SecureFiles(this.options.workspace);
+    const changes: PatchChange[] = targets.map(target => ({
+      snapshot: {
+        path: target.relative,
+        ...(target.base !== this.options.workspace.root ? {base: target.base} : {}),
+        ...(target.key !== target.relative ? {identity: target.key} : {}),
+        content: null,
+        hash: null,
+        dev: null,
+        ino: null,
+        mode: 0o644 & ~process.umask(),
+        parents: [],
+      },
+      after: null,
+      diff: '',
+      action: 'update',
+    }));
+    return {
+      files,
+      changes,
+      diff,
+      scopeKey,
+      deferred: {targets, ...(lessonPaths ? {lessonPaths} : {}), materialize},
+    };
+  }
   verify(operations: PatchOperation[]): PatchPlan {
     const files = new SecureFiles(this.options.workspace),
       changes: PatchChange[] = [];
@@ -54,19 +241,7 @@ export class ApplyPatchRuntime {
     // duplicate path in a single patch must be rejected before an approval is
     // requested; otherwise two operations could snapshot the same file and
     // produce a plan whose writes silently overlap.
-    const located = new Map<string, WriteTarget>();
-    const locatedTargets: WriteTarget[] = [];
-    const caseMoves = new Map<string, string>();
-    for (const op of operations) {
-      const source = this.locate(op.path);
-      locatedTargets.push(source);
-      located.set(op.path, source);
-      if (op.kind !== 'update' || !op.move) continue;
-      const destination = this.locateMove(source, op.path, op.move);
-      locatedTargets.push(destination);
-      located.set(op.move, destination);
-      if (caseOnlyMove(source, destination)) caseMoves.set(destination.key, source.key);
-    }
+    const {located, targets: locatedTargets, caseMoves} = this.locateOperations(operations);
     this.checkLocated(locatedTargets, caseMoves);
     const take = (path: string, exactName?: true) => {
       const target = located.get(path)!;
@@ -197,7 +372,10 @@ export class ApplyPatchRuntime {
     const targets = entries.map(entry => {
       if (!trustedRootsOnly) return this.locate(entry.path);
       const target = locateWriteTarget(this.options.workspace, entry.path, additionalDirectories(this.options));
-      if (target.key !== entry.path || target.base !== (entry.root ?? this.options.workspace.root))
+      if (
+        (target.key !== entry.path && target.key.toLowerCase() !== entry.path.toLowerCase()) ||
+        target.base !== (entry.root ?? this.options.workspace.root)
+      )
         throw new WriteBoundaryError('OUTSIDE_WORKSPACE');
       return target;
     });
@@ -215,6 +393,11 @@ export class ApplyPatchRuntime {
         throw new WriteBoundaryError('OUTSIDE_WORKSPACE');
       targets[index] = destination;
       caseMoves.set(destination.key, source.key);
+    }
+    if (trustedRootsOnly) {
+      for (const [index, entry] of entries.entries()) {
+        if (targets[index]!.key !== entry.path) throw new WriteBoundaryError('OUTSIDE_WORKSPACE');
+      }
     }
     this.checkLocated(targets, caseMoves);
     const files = new SecureFiles(this.options.workspace);
@@ -274,8 +457,11 @@ export class ApplyPatchRuntime {
     try {
       return locateWorkspaceWriteTarget(this.options, path);
     } catch (error) {
-      if (error instanceof WorkspaceDenied)
+      if (error instanceof WorkspaceDenied) {
+        if (error.reason === 'inaccessible' && isReadOnlyWriteMode(this.options))
+          throw new WriteBoundaryError('MODE_RESTRICTED');
         throw new WriteBoundaryError(error.reason === 'outside-workspace' ? 'OUTSIDE_WORKSPACE' : 'UNSAFE_PATH');
+      }
       throw error;
     }
   }
@@ -312,10 +498,13 @@ export class ApplyPatchRuntime {
         throw new PatchError('INVALID_PATCH', `Patch paths overlap or collide. (${target.key})`);
       exact.add(target.key);
       touched.set(collision, target.key);
+      const writable = !outsideWorkingDirectories(this.options, target.absolute);
       if (
-        evaluateWrite(target.relative, target.absolute, {stateDirectory: this.options.stateDirectory}).effect ===
-          'deny' ||
-        this.options.writePolicy?.(target.key, target.absolute) === 'deny'
+        evaluateWrite(target.relative, target.absolute, {
+          stateDirectory: this.options.stateDirectory,
+          writable,
+        }).effect === 'deny' ||
+        writeRuleForTarget(this.options, target.key, target.absolute) === 'deny'
       )
         throw new WriteBoundaryError('PROTECTED_PATH');
     }
@@ -360,14 +549,21 @@ export class ApplyPatchRuntime {
     for (const change of plan.changes) {
       const path = change.snapshot.path;
       const base = change.snapshot.base ?? this.options.workspace.root;
+      const absolute = join(base, path);
       if (
         plan.trustedRootsOnly &&
-        locateWriteTarget(this.options.workspace, join(base, path), additionalDirectories(this.options)).base !== base
+        locateWriteTarget(this.options.workspace, absolute, additionalDirectories(this.options)).base !== base
       )
         throw new WriteBoundaryError('OUTSIDE_WORKSPACE');
-      if (evaluateWrite(path, join(base, path), {stateDirectory: this.options.stateDirectory}).effect === 'deny')
+      const writable = !outsideWorkingDirectories(this.options, absolute);
+      if (
+        evaluateWrite(path, absolute, {
+          stateDirectory: this.options.stateDirectory,
+          writable,
+        }).effect === 'deny'
+      )
         throw new WriteBoundaryError('PROTECTED_PATH');
-      if (this.options.writePolicy?.(change.snapshot.identity ?? path, join(base, path)) === 'deny')
+      if (writeRuleForTarget(this.options, change.snapshot.identity ?? path, absolute) === 'deny')
         throw new WriteBoundaryError('PROTECTED_PATH');
       plan.files.revalidate(change.snapshot);
     }

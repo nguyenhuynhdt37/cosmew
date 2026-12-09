@@ -9,6 +9,8 @@ import {MAX_COMMAND_CHARS} from '@cosmew/security';
 import {createHash, randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {
+  accessSync,
+  constants as fsConstants,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -88,6 +90,48 @@ export interface NativeSandboxEnvironment {
   readonly socatPath: string | undefined;
 }
 
+function pathContains(parent: string, child: string): boolean {
+  if (parent === '/') return child.startsWith('/');
+  return child === parent || child.startsWith(parent + '/');
+}
+
+/**
+ * Pick the parent directory for the sandbox's private scratch dir. If `defaultTmp` resides inside
+ * `$XDG_RUNTIME_DIR`, fall back to `/tmp` (when writable and outside `$XDG_RUNTIME_DIR`) so scratch
+ * never forces Seatbelt/Bubblewrap to leave `$XDG_RUNTIME_DIR` unmasked (ADR 0189).
+ */
+export function selectScratchBaseDir(
+  os: NodeJS.Platform,
+  defaultTmp: string = tmpdir(),
+  xdgRuntimeDir: string | undefined = process.env.XDG_RUNTIME_DIR,
+): string {
+  if (os === 'win32') return defaultTmp;
+  const rawXdg = xdgRuntimeDir?.trim();
+  if (!rawXdg || !isAbsolute(rawXdg) || /[\x00-\x1f\x7f]/.test(rawXdg)) return defaultTmp;
+  const normalizedXdg = rawXdg.length > 1 ? rawXdg.replace(/\/+$/, '') : rawXdg;
+  const canonicalXdg = realPath(normalizedXdg);
+  const canonicalTmp = realPath(defaultTmp);
+  const insideXdg = (dir: string) => {
+    const resolved = realPath(dir);
+    return (
+      pathContains(normalizedXdg, dir) ||
+      pathContains(normalizedXdg, resolved) ||
+      pathContains(canonicalXdg, dir) ||
+      pathContains(canonicalXdg, resolved)
+    );
+  };
+  if (!insideXdg(defaultTmp) && !insideXdg(canonicalTmp)) return defaultTmp;
+  try {
+    if (!insideXdg('/tmp') && statSync('/tmp').isDirectory()) {
+      accessSync('/tmp', fsConstants.W_OK | fsConstants.X_OK);
+      return '/tmp';
+    }
+  } catch {
+    /* fall back to defaultTmp if /tmp is unavailable or unwritable */
+  }
+  return defaultTmp;
+}
+
 /** Initialize scratch directories, toolchain exceptions, and OS sandbox adapters for NativeCommandRuntime. */
 export function initNativeSandboxEnvironment(options: NativeRuntimeOptions): NativeSandboxEnvironment {
   const os = options.platform ?? process.platform;
@@ -103,7 +147,15 @@ export function initNativeSandboxEnvironment(options: NativeRuntimeOptions): Nat
   const canonicalStateDirectory = options.stateDirectory ? realPath(resolve(options.stateDirectory)) : undefined;
 
   // Canonical: Seatbelt matches real paths, and macOS temp directories live behind the /var symlink.
-  const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'fyn-exec-')));
+  const defaultTmp = tmpdir();
+  const scratchBase = selectScratchBaseDir(os, defaultTmp, process.env.XDG_RUNTIME_DIR);
+  let scratchDir: string;
+  try {
+    scratchDir = mkdtempSync(join(scratchBase, 'fyn-exec-'));
+  } catch {
+    scratchDir = mkdtempSync(join(defaultTmp, 'fyn-exec-'));
+  }
+  const scratch = realpathSync.native(scratchDir);
   mkdirSync(join(scratch, 'home'));
   mkdirSync(join(scratch, 'tmp'));
 
@@ -168,6 +220,7 @@ export function initNativeSandboxEnvironment(options: NativeRuntimeOptions): Nat
       scratch,
       home,
       hideSecrets: options.hideSecrets === true,
+      denied: deniedFiles,
     });
     serviceSandbox = new BubblewrapSandbox({
       bwrap,
@@ -176,6 +229,7 @@ export function initNativeSandboxEnvironment(options: NativeRuntimeOptions): Nat
       scratch,
       home,
       hideSecrets: true,
+      denied: deniedFiles,
     });
   } else {
     reason = unavailableReason(os);

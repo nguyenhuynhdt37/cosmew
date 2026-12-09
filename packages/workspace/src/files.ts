@@ -1,6 +1,7 @@
 import {readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import type {WorkspaceRoot} from './paths';
+import {gitArgs, gitEnvironment, trustedGitExecutable} from './trusted-git';
 
 export interface FileListing {
   /** Workspace-relative paths with `/` separators, sorted. */
@@ -11,23 +12,39 @@ export interface FileListing {
 
 /**
  * Repository configuration is untrusted: `core.fsmonitor` names a program Git runs while listing
- * files, so an opened repository could execute code outside the sandbox. Listing therefore turns
- * off fsmonitor and hooks, refuses implicit bare repositories and ignores inherited GIT_* variables
- * (the same policy as the /diff collector, ADR 0037).
+ * files, so an opened repository could execute code outside the sandbox. Listing therefore invokes
+ * the trusted system Git binary with fsmonitor/hooks/global-system config/protocols disabled and
+ * refuses implicit bare repositories (ADR 0037).
  */
-const SAFE_GIT_OPTIONS = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
-  '-c',
-  'safe.bareRepository=explicit',
-];
-const safeGitEnvironment = () => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
-  GIT_OPTIONAL_LOCKS: '0',
-  GIT_TERMINAL_PROMPT: '0',
-});
+function runTrustedGit(
+  workspace: WorkspaceRoot,
+  args: string[],
+  options: {stdin?: Buffer; stdout: 'pipe' | 'ignore'; stderr: 'pipe' | 'ignore'; literalPathspecs?: boolean},
+): {exitCode: number; stdout: string; stderr: string} | null {
+  const executable = trustedGitExecutable(workspace.root);
+  if (!executable) return null;
+  // `git check-ignore` rejects `--literal-pathspecs` (`pathspec magic not supported by this command`);
+  // keep every other hardened flag from `gitArgs`.
+  const argv = options.literalPathspecs
+    ? gitArgs({args})
+    : gitArgs({args}).filter(arg => arg !== '--literal-pathspecs');
+  try {
+    const result = Bun.spawnSync([executable, ...argv], {
+      cwd: workspace.root,
+      env: gitEnvironment(),
+      ...(options.stdin ? {stdin: options.stdin} : {}),
+      stdout: options.stdout,
+      stderr: options.stderr,
+    });
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout ? Buffer.from(result.stdout).toString('utf8') : '',
+      stderr: result.stderr ? Buffer.from(result.stderr).toString('utf8') : '',
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** Dependency, build and VCS directories never treated as project scopes (W1.5 security review). */
 export const VENDORED_DIRECTORIES: readonly string[] = [
@@ -50,13 +67,11 @@ export function ignoredDirectory(workspace: WorkspaceRoot, relative: string): bo
   if (relative === '.' || !relative) return false;
   const segments = relative.split('/');
   if (segments.some(segment => VENDORED_DIRECTORIES.includes(segment.toLowerCase()))) return true;
-  const git = Bun.spawnSync(['git', ...SAFE_GIT_OPTIONS, 'check-ignore', '-q', '--', `${relative}/`], {
-    cwd: workspace.root,
-    env: safeGitEnvironment(),
+  const git = runTrustedGit(workspace, ['check-ignore', '-q', '--', `${relative}/`], {
     stdout: 'ignore',
     stderr: 'ignore',
   });
-  return git.exitCode === 0;
+  return git?.exitCode === 0;
 }
 
 /**
@@ -75,22 +90,18 @@ export function ignoredDirectories(workspace: WorkspaceRoot, relatives: readonly
     else candidates.push(relative);
   }
   if (!candidates.length) return ignored;
-  const git = Bun.spawnSync(['git', ...SAFE_GIT_OPTIONS, 'check-ignore', '--stdin', '-z'], {
-    cwd: workspace.root,
-    env: {...safeGitEnvironment(), LC_ALL: 'C'},
+  const git = runTrustedGit(workspace, ['check-ignore', '--stdin', '-z'], {
     stdin: Buffer.from(candidates.map(item => `${item}/\0`).join(''), 'utf8'),
     stdout: 'pipe',
     stderr: 'pipe',
   });
+  if (!git) return ignored;
   if (git.exitCode === 0) {
-    for (const raw of Buffer.from(git.stdout).toString('utf8').split('\0')) {
+    for (const raw of git.stdout.split('\0')) {
       if (!raw) continue;
       ignored.add(raw.endsWith('/') ? raw.slice(0, -1) : raw);
     }
-  } else if (
-    git.exitCode !== 1 &&
-    !Buffer.from(git.stderr).toString('utf8').startsWith('fatal: not a git repository (')
-  ) {
+  } else if (git.exitCode !== 1 && !git.stderr.startsWith('fatal: not a git repository (')) {
     // Git aborts the whole batch on one bad path (e.g. beyond a symlink); never let that
     // un-ignore the others: check each candidate on its own, exactly like the per-path helper.
     for (const relative of candidates) if (ignoredDirectory(workspace, relative)) ignored.add(relative);
@@ -111,28 +122,18 @@ export function listWorkspaceFiles(
   const directory = options.directory === undefined ? undefined : workspace.resolve(options.directory);
   if (directory && directory.kind !== 'directory') return {files: [], incomplete: false};
   const prefix = directory && directory.relative !== '.' ? directory.relative : '';
-  const git = Bun.spawnSync(
-    [
-      'git',
-      ...SAFE_GIT_OPTIONS,
-      '--literal-pathspecs',
-      'ls-files',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-      '-z',
-      ...(prefix ? ['--', prefix + '/'] : []),
-    ],
+  const git = runTrustedGit(
+    workspace,
+    ['ls-files', '--cached', '--others', '--exclude-standard', '-z', ...(prefix ? ['--', prefix + '/'] : [])],
     {
-      cwd: workspace.root,
-      env: safeGitEnvironment(),
       stdout: 'pipe',
       stderr: 'ignore',
+      literalPathspecs: true,
     },
   );
-  if (git.exitCode === 0) {
-    const all = Buffer.from(git.stdout).toString('utf8').split('\0').filter(Boolean);
-    const files = [...new Set(all)].filter(path => !path.split('/').includes('.git')).sort();
+  if (git?.exitCode === 0) {
+    const all = git.stdout.split('\0').filter(Boolean);
+    const files = [...new Set(all)].filter(path => !path.split('/').some(part => part.toLowerCase() === '.git')).sort();
     return {files: files.slice(0, maxEntries), incomplete: files.length > maxEntries};
   }
   const files: string[] = [];
@@ -150,7 +151,7 @@ export function listWorkspaceFiles(
         incomplete = true;
         return;
       }
-      if (entry.name === '.git' || entry.isSymbolicLink()) continue;
+      if (entry.name.toLowerCase() === '.git' || entry.isSymbolicLink()) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) walk(join(dir, entry.name), rel);
       else if (entry.isFile()) files.push(rel);

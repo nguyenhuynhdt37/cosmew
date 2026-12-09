@@ -1,10 +1,12 @@
 import {afterEach, expect, test} from 'bun:test';
-import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {permissionRuleDecision} from '@cosmew/contracts';
 import {ToolDispatcher, DEFAULT_SANDBOX_CONFIG, type ApprovalDecision, type ApprovalRequest} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
+import {WorkspaceRoot, listWorkspaceFiles, locateWriteTarget} from '@cosmew/workspace';
 import {SessionGrants} from '@cosmew/security';
+import {candidateFiles} from '../../packages/tools/src/builtin/search';
 import {replaceText} from '../../packages/tools/src/handlers/file-edit';
 
 const cleanup: (() => void)[] = [];
@@ -174,4 +176,142 @@ test('an approved write to a secret-named file is applied, and a rule that turns
   const swapped = await call({path: '.netrc', content: 'machine x\n'});
   expect(swapped).toMatchObject({status: 'error', code: 'PROTECTED_PATH'});
   expect(existsSync(join(root, '.netrc'))).toBe(false);
+});
+
+test('P0-1: edit/multiedit/write refuse read-only modes and gate unread outside/secret files before revealing existence', async () => {
+  const outside = realpathSync.native(mkdtempSync(join(tmpdir(), 'futryn-edit-ext-')));
+  cleanup.push(() => rmSync(outside, {recursive: true, force: true}));
+  const existingOut = join(outside, 'exists.txt');
+  const missingOut = join(outside, 'missing.txt');
+  writeFileSync(existingOut, 'SECRET_BODY\n');
+
+  // 1. Plan mode returns MODE_RESTRICTED before touching disk (never NOT_FOUND or READ_REQUIRED).
+  const planRoot = mkdtempSync(join(tmpdir(), 'futryn-edit-plan-'));
+  cleanup.push(() => rmSync(planRoot, {recursive: true, force: true}));
+  writeFileSync(join(planRoot, '.env'), 'KEY=1\n');
+  const planRequests: ApprovalRequest[] = [];
+  const planTools = new ToolDispatcher({
+    workspace: new WorkspaceRoot(planRoot),
+    grants: new SessionGrants(),
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: 'plan'}),
+    redact: s => s,
+    approve: async r => {
+      planRequests.push(r);
+      return 'once';
+    },
+  });
+  const runPlan = (name: string, input: Record<string, unknown>) =>
+    planTools.invoke({id: crypto.randomUUID(), name, input});
+
+  for (const [name, input] of [
+    ['edit', {path: existingOut, old_string: 'SECRET_BODY', new_string: 'x'}],
+    ['edit', {path: missingOut, old_string: 'SECRET_BODY', new_string: 'x'}],
+    ['multiedit', {path: existingOut, edits: [{old_string: 'SECRET_BODY', new_string: 'x'}]}],
+    ['write', {path: existingOut, content: 'overwrite'}],
+    ['write', {path: missingOut, content: 'new'}],
+    ['write', {path: '.env', content: 'overwrite'}],
+    ['edit', {path: '.env', old_string: 'KEY=1', new_string: 'KEY=2'}],
+  ] as const) {
+    expect(await runPlan(name, {...input})).toMatchObject({status: 'denied', code: 'MODE_RESTRICTED'});
+  }
+  expect(planRequests).toHaveLength(0);
+
+  // 2. Denied write/edit on unread outside or secret files cannot distinguish existing vs missing.
+  const root = mkdtempSync(join(tmpdir(), 'futryn-edit-oracle-'));
+  cleanup.push(() => rmSync(root, {recursive: true, force: true}));
+  writeFileSync(join(root, '.env'), 'KEY=1\n');
+  mkdirSync(join(root, 'private'));
+  writeFileSync(join(root, 'private', 'secret.txt'), 'HIDDEN\n');
+  const requests: ApprovalRequest[] = [];
+  const tools = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: 'default'}),
+    readPolicy: rel => (rel.startsWith('private/') ? 'deny' : undefined),
+    redact: s => s,
+    approve: async r => {
+      requests.push(r);
+      return 'deny';
+    },
+  });
+  const call = (name: string, input: Record<string, unknown>) => tools.invoke({id: crypto.randomUUID(), name, input});
+
+  const wExisting = await call('write', {path: existingOut, content: 'x'});
+  const wMissing = await call('write', {path: missingOut, content: 'x'});
+  expect(wExisting).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(wMissing).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(wExisting.content).toBe(wMissing.content);
+
+  const eExisting = await call('edit', {path: existingOut, old_string: 'SECRET_BODY', new_string: 'x'});
+  const eMissing = await call('edit', {path: missingOut, old_string: 'SECRET_BODY', new_string: 'x'});
+  expect(eExisting).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(eMissing).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(eExisting.content).toBe(eMissing.content);
+
+  const wSecretExisting = await call('write', {path: '.env', content: 'x'});
+  const wSecretMissing = await call('write', {path: '.npmrc', content: 'x'});
+  expect(wSecretExisting).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(wSecretMissing).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(wSecretExisting.content).toBe(wSecretMissing.content);
+
+  // Read-denied path is refused with zero prompts and zero disk reads.
+  const beforeCount = requests.length;
+  expect(await call('edit', {path: 'private/secret.txt', old_string: 'HIDDEN', new_string: 'x'})).toMatchObject({
+    status: 'denied',
+    code: 'DENIED',
+  });
+  expect(requests).toHaveLength(beforeCount);
+});
+
+test('locateWriteTarget canonicalizes existing on-disk casing for Edit deny rules while preserving new leaf casing', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'futryn-casing-')));
+  cleanup.push(() => rmSync(root, {recursive: true, force: true}));
+  mkdirSync(join(root, 'secrets'));
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src', 'config.ts'), 'export const safe = true;\n');
+
+  const caseInsensitive = existsSync(join(root, 'SECRETS')) && existsSync(join(root, 'SRC', 'CONFIG.TS'));
+  const workspace = new WorkspaceRoot(root);
+  if (caseInsensitive) {
+    expect(locateWriteTarget(workspace, 'SECRETS/NewFile.txt').relative).toBe('secrets/NewFile.txt');
+    expect(locateWriteTarget(workspace, 'SRC/Config.ts').relative).toBe('src/config.ts');
+
+    const rules = {allow: [], ask: [], deny: ['Edit(secrets/**)', 'Edit(src/config.ts)']};
+    const requests: ApprovalRequest[] = [];
+    const tools = new ToolDispatcher({
+      workspace,
+      grants: new SessionGrants(),
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: 'acceptEdits'}),
+      permissionRules: () => rules,
+      writePolicy: rel => permissionRuleDecision(rules, {tool: 'Edit', target: rel}),
+      redact: s => s,
+      approve: async r => {
+        requests.push(r);
+        return 'once';
+      },
+    });
+    const call = (name: string, input: Record<string, unknown>) => tools.invoke({id: crypto.randomUUID(), name, input});
+
+    expect(await call('write', {path: 'SECRETS/new.txt', content: 'leaked'})).toMatchObject({
+      status: 'denied',
+      code: 'DENIED',
+    });
+    expect(await call('write', {path: 'src/Config.ts', content: 'hacked'})).toMatchObject({
+      status: 'denied',
+      code: 'DENIED',
+    });
+    expect(requests).toHaveLength(0);
+    expect(existsSync(join(root, 'secrets', 'new.txt'))).toBe(false);
+    expect(readFileSync(join(root, 'src', 'config.ts'), 'utf8')).toBe('export const safe = true;\n');
+  }
+
+  // Case-insensitive `.git` filtering in non-git walk and search candidateFiles.
+  const nonGit = realpathSync.native(mkdtempSync(join(tmpdir(), 'futryn-dotgit-case-')));
+  cleanup.push(() => rmSync(nonGit, {recursive: true, force: true}));
+  mkdirSync(join(nonGit, '.Git'));
+  writeFileSync(join(nonGit, '.Git', 'config'), '[core]\n');
+  writeFileSync(join(nonGit, 'visible.txt'), 'ok\n');
+  const ws = new WorkspaceRoot(nonGit);
+  expect(listWorkspaceFiles(ws).files).toEqual(['visible.txt']);
+  expect(candidateFiles(ws, ws.resolve('.'), '**/*', Date.now() + 5000).files).toEqual(['visible.txt']);
 });

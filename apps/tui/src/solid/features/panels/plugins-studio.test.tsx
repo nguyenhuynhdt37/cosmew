@@ -13,6 +13,7 @@ import {ThemeEngine} from '../../../theme/theme';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {LiveDialog} from '../../ui';
+import {PluginTrustConfirmDialog} from './plugin-detail';
 import {PluginsDialog} from './plugins-dialog';
 
 const ENTER = '\r';
@@ -347,7 +348,7 @@ describe('Plugins OpenCode Full-Viewport 1-Column UX', () => {
     }
   });
 
-  test('Browse Enter installs in 1 step, auto-opens SHA-256 Trust Confirm (Esc keeps paused, Enter approves), and Enter on installed opens Plugin Actions preserving Browse position', async () => {
+  test('Browse Enter installs in 1 step, auto-opens SHA-256 Trust Confirm (Esc/Enter default safely to Keep Paused, → + Enter approves), and Enter on installed opens Plugin Actions preserving Browse position', async () => {
     const actions: PluginManagementAction[] = [];
     const catalog = makeLargeCatalog(10);
     let installedPlugins: InstalledPluginView[] = [];
@@ -446,9 +447,18 @@ describe('Plugins OpenCode Full-Viewport 1-Column UX', () => {
       expect(actionsFrame).toContain('Configure Plugin MCP');
       expect(actionsFrame).toContain('Run Doctor');
 
-      // Select Approve / Review SHA-256 Trust → opens Confirm → Enter approves!
+      // Select Approve / Review SHA-256 Trust → opens Confirm defaulting safely to Keep Paused (Enter does NOT approve).
       await view.press(ENTER);
       expect(view.frame()).toContain('Approve SHA-256 Trust');
+      await view.press(ENTER);
+      await flushAsync(view);
+      expect(mutatingActions(actions).some(a => a.type === 'trust')).toBe(false);
+      expect(view.frame()).toContain('Approve / Review SHA-256 Trust');
+
+      // Re-open Confirm → explicitly move focus to Approve Trust (→) + Enter approves!
+      await view.press(ENTER);
+      expect(view.frame()).toContain('Approve SHA-256 Trust');
+      await view.press(RIGHT);
       await view.press(ENTER);
       await flushAsync(view);
 
@@ -592,7 +602,15 @@ describe('Plugins OpenCode Full-Viewport 1-Column UX', () => {
       expect(view.frame()).toContain('aaaa1111bbbb2222');
       expect(mutatingActions(actions).some(a => a.type === 'trust')).toBe(false);
 
-      // Confirm inside OpenDialogConfirm approves SHA-256 trust.
+      // Pressing Enter immediately defaults safely to Keep Paused (does NOT approve SHA-256 trust).
+      await view.press(ENTER);
+      await flushAsync(view);
+      expect(mutatingActions(actions).some(a => a.type === 'trust')).toBe(false);
+
+      // Re-open with Space and explicitly switch focus (→ + Enter) inside OpenDialogConfirm to approve SHA-256 trust.
+      await view.press(' ');
+      expect(view.frame()).toContain('Approve SHA-256 Trust');
+      await view.press(RIGHT);
       await view.press(ENTER);
       await flushAsync(view);
       expect(mutatingActions(actions)).toContainEqual({
@@ -753,9 +771,10 @@ describe('Plugins OpenCode Full-Viewport 1-Column UX', () => {
       await clickText(view, 'Configure MCP (github-mcp)');
       expect(openedMcp).toEqual(['github-mcp', 'github-mcp']);
 
-      // Ctrl+F runs first quick-fix (trust) → routes through SHA-256 Trust Confirm!
+      // Ctrl+F runs first quick-fix (trust) → routes through SHA-256 Trust Confirm (default Keep Paused; → + Enter approves)!
       await view.press(CTRL_F);
       expect(view.frame()).toContain('Approve SHA-256 Trust');
+      await view.press(RIGHT);
       await view.press(ENTER);
       await flushAsync(view);
       expect(mutatingActions(actions)).toContainEqual({
@@ -1289,6 +1308,89 @@ describe('Plugins OpenCode Full-Viewport 1-Column UX', () => {
       }
     } finally {
       await narrow.unmount();
+    }
+  });
+
+  test('PluginTrustConfirmDialog defaults focus safely to Keep Paused (Cancel) and requires explicit confirmation for untrusted and trust-changed plugins', async () => {
+    const themeEngine = await createColorTheme();
+    const cases: Array<{label: string; plugin: InstalledPluginView; expectedMessage: string; previousHash?: string}> = [
+      {
+        label: 'untrusted',
+        plugin: makePlugin({
+          id: 'untrusted-exec@official',
+          version: '1.0.0',
+          trustState: 'untrusted',
+          trustedHash: null,
+          contentHash: 'deadbeef0011223344556677',
+          grants: [{kind: 'hook', summary: 'PreToolUse(Bash): check.sh'}],
+        }),
+        expectedMessage: 'This plugin declares executable hooks, MCP servers, or LSP servers.',
+      },
+      {
+        label: 'trust-changed',
+        plugin: makePlugin({
+          id: 'changed-exec@official',
+          version: '1.1.0',
+          trustState: 'trust-changed',
+          trustedHash: '1111222233334444',
+          contentHash: '9999888877776666',
+          grants: [{kind: 'mcp', summary: 'stdio: remote-runner'}],
+        }),
+        expectedMessage: 'Plugin files changed on disk since previous approval.',
+        previousHash: '1111222233334444',
+      },
+    ];
+
+    for (const tc of cases) {
+      let confirmed = 0;
+      let cancelled = 0;
+      const view = await renderSolid(
+        () => (
+          <LiveDialog rows={28} fullScreen>
+            <PluginTrustConfirmDialog
+              plugin={tc.plugin}
+              width={100}
+              onConfirm={() => {
+                confirmed++;
+              }}
+              onCancel={() => {
+                cancelled++;
+              }}
+            />
+          </LiveDialog>
+        ),
+        {themeEngine, width: 100, rows: 28},
+      );
+      try {
+        const frame = view.frame();
+        expect(frame).toContain('Approve SHA-256 Trust');
+        expect(frame).toContain(tc.plugin.contentHash);
+        expect(frame).toContain(tc.expectedMessage);
+        if (tc.previousHash) {
+          expect(frame).toContain(`Previous trusted SHA-256: ${tc.previousHash}`);
+        }
+
+        // Pressing Enter immediately triggers Keep Paused (onCancel), NEVER onConfirm.
+        await view.press(ENTER);
+        expect(confirmed).toBe(0);
+        expect(cancelled).toBe(1);
+
+        // Explicitly moving focus with → then pressing Enter triggers onConfirm.
+        await view.press(RIGHT);
+        await view.press(ENTER);
+        expect(confirmed).toBe(1);
+        expect(cancelled).toBe(1);
+
+        // Pressing 'y' explicitly confirms and 'n' / Esc cancels.
+        await view.press('y');
+        expect(confirmed).toBe(2);
+        await view.press('n');
+        expect(cancelled).toBe(2);
+        await view.press(ESC);
+        expect(cancelled).toBe(3);
+      } finally {
+        await view.unmount();
+      }
     }
   });
 });

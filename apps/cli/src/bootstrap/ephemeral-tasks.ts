@@ -1,12 +1,14 @@
 import {
   CosmewError,
   attributeUsage,
+  permissionRuleDecision,
   type Account,
   type Message,
   type ModelInfo,
   type ModelPort,
   type ModelRequest,
   type PermissionMode,
+  type PermissionRuleSet,
   type Selection,
   type SessionRecord,
   type Usage,
@@ -37,6 +39,7 @@ export function createEphemeralTasks(deps: {
   activeSessionId: () => string | undefined;
   getMode: () => 'chat' | 'plan' | 'review';
   getPermissionMode: () => PermissionMode;
+  getPermissionRules?: () => PermissionRuleSet | undefined;
   currentModelRouting?: () => Omit<HostModelRoutingConfig, 'diagnostics'>;
   resolveSubagentModel?: (
     modelRef: string,
@@ -127,14 +130,23 @@ export function createEphemeralTasks(deps: {
     };
   };
 
+  const canWriteAutoMemory = (signal?: AbortSignal): boolean => {
+    if (signal?.aborted) return false;
+    if (!deps.toolsEnabled() || !deps.memoriesAutoExtract) return false;
+    if (['plan', 'review'].includes(deps.getMode())) return false;
+    if (deps.getPermissionMode() === 'plan') return false;
+    const rules = deps.getPermissionRules?.();
+    if (rules && permissionRuleDecision(rules, {tool: 'Tool', target: 'memory'}) === 'deny') {
+      return false;
+    }
+    return true;
+  };
+
   const afterTurnCompleted = async (
     {sessionId, selection, messages}: {sessionId: string; selection: Selection; messages: readonly Message[]},
     signal?: AbortSignal,
   ): Promise<string[]> => {
-    if (!deps.toolsEnabled() || !deps.memoriesAutoExtract) return [];
-    if (['plan', 'review'].includes(deps.getMode())) return [];
-    if (deps.getPermissionMode() === 'plan') return [];
-    if (signal?.aborted) return [];
+    if (!canWriteAutoMemory(signal)) return [];
     const account = deps.accounts.get(selection.accountId);
     if (account.status === 'logged-out') return [];
     const info = deps.cachedModel(account, selection.modelId);
@@ -156,8 +168,11 @@ export function createEphemeralTasks(deps: {
         }
       },
     });
+    // TOCTOU revalidation: mode, permissionMode, abort state, or Tool(memory) deny rules may have changed while awaiting extraction.
+    if (!canWriteAutoMemory(signal)) return [];
     const saved: string[] = [];
     for (const candidate of extracted.candidates) {
+      if (!canWriteAutoMemory(signal)) break;
       try {
         deps.memories().write(candidate);
         saved.push(candidate.name);

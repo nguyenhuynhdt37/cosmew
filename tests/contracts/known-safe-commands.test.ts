@@ -122,7 +122,7 @@ test.each([
   'whoami',
   'find . -name "*.ts"',
   'rg --files .',
-  'rg token',
+  'rg token file',
   'git status --short; ls -a',
   'git log -n 1',
   'git diff -- file',
@@ -134,6 +134,7 @@ test.each([
   'false || true && ls | head',
 ])('auto-allows known-safe command in default, acceptEdits and plan: %s', async cmd => {
   const f = fixture();
+  writeFileSync(join(f.root, 'file'), 'token\n');
   for (const mode of ['default', 'acceptEdits', 'plan'] as const) {
     f.config.permissionMode = mode;
     const result = await f.exec(cmd);

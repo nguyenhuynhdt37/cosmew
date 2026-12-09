@@ -133,9 +133,13 @@ describe('proxy decisions', () => {
     expect(result.body).toContain('private or local address');
     expect(f.site.hits).toEqual([]);
     expect(f.events.at(-1)).toMatchObject({allowed: false, reason: 'private-address'});
-    // Literal private and metadata addresses never get that far.
+    // Literal private and metadata addresses are rejected before decide() is ever called.
+    const askedBefore = f.asked.length;
     expect((await viaProxy(f.port, 'http://169.254.169.254/latest/meta-data')).status).toBe(403);
     expect((await viaProxy(f.port, 'http://127.0.0.1:8080/')).status).toBe(403);
+    expect((await viaProxy(f.port, 'http://[::1]:8080/')).status).toBe(403);
+    expect((await viaProxy(f.port, 'http://[::ffff:127.0.0.1]/')).status).toBe(403);
+    expect(f.asked.length).toBe(askedBefore);
   });
 
   test('malformed targets and non-proxy requests are rejected', async () => {

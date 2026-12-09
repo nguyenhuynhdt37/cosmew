@@ -33,9 +33,17 @@ const SENSITIVE_MEMORY_PATTERNS: readonly RegExp[] = [
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bglpat-[A-Za-z0-9_-]{20,}\b/,
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\bnpm_[A-Za-z0-9]{20,}\b/,
+  /\bpypi-AgEI[A-Za-z0-9_-]{20,}\b/,
+  /\bwhsec_[A-Za-z0-9_-]{16,}\b/,
+  /\bSG\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
   /\bAIza[0-9A-Za-z_-]{25,}\b/,
   /\bya29\.[0-9A-Za-z._-]{20,}\b/,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}\b/i,
+  /\bBasic\s+[A-Za-z0-9+/=]{16,}/,
+  /\bAuthorization:\s*Basic\s+[A-Za-z0-9+/=]{12,}/i,
+  /\b(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/[^/\s:@]+:[^/\s@]+@/i,
+  /\b(?:Set-)?Cookie:\s*[^\r\n]*\b[A-Za-z0-9_.-]*(?:session|sess|token|auth|jwt|sid|csrf|xsrf|secret|key)[A-Za-z0-9_.-]*\s*=\s*[^\s;]{6,}/i,
   /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
   /\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|password|passwd|db[_-]?pass)\s*[:=]\s*["']?[^\s"']{8,}/i,
 ];
@@ -204,15 +212,22 @@ export async function extractAutoMemories(options: AutoMemoryExtractionOptions):
         skippedExisting++;
         continue;
       }
-      const rawJoined = `${candidate.name}\n${candidate.description}\n${candidate.content}`;
+      const redactedName = redact(candidate.name);
       const redactedDesc = redact(candidate.description);
       const redactedContent = redact(candidate.content);
       const redactedMutated =
+        redactedName !== candidate.name ||
         redactedDesc !== candidate.description ||
         redactedContent !== candidate.content ||
+        redactedName.includes('[REDACTED]') ||
         redactedDesc.includes('[REDACTED]') ||
         redactedContent.includes('[REDACTED]');
-      if (looksLikeSensitiveMemory(rawJoined) || redactedMutated) {
+      if (
+        looksLikeSensitiveMemory(candidate.name) ||
+        looksLikeSensitiveMemory(candidate.description) ||
+        looksLikeSensitiveMemory(candidate.content) ||
+        redactedMutated
+      ) {
         rejectedSensitive++;
         continue;
       }

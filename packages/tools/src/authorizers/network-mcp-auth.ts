@@ -32,6 +32,76 @@ type PreparedState = Extract<PreparedTool, {kind: 'state' | 'question'}>;
 type PreparedAgent = Extract<PreparedTool, {kind: 'agent'}>;
 type PreparedMcp = Extract<PreparedTool, {kind: 'mcp'}>;
 
+function isWebAccessDeniedByRule(
+  options: ToolDispatcherOptions,
+  tool: string,
+  origin: string,
+  search: boolean,
+): boolean {
+  if (options.toolPolicy?.(tool) === 'deny') return true;
+  if (search && tool !== 'web_search' && options.toolPolicy?.('web_search') === 'deny') return true;
+  const rules = options.permissionRules?.();
+  if (!rules) return false;
+  if (permissionRuleDecision(rules, {tool: 'Tool', target: tool}) === 'deny') return true;
+  if (search) {
+    if (tool !== 'web_search' && permissionRuleDecision(rules, {tool: 'Tool', target: 'web_search'}) === 'deny')
+      return true;
+    return permissionRuleDecision(rules, {tool: 'WebSearch', target: 'web_search'}) === 'deny';
+  }
+  return permissionRuleDecision(rules, {tool: 'WebFetch', target: origin}) === 'deny';
+}
+
+function webRestriction(
+  options: ToolDispatcherOptions,
+  tool: string,
+  origin: string,
+  search: boolean,
+  audit: Audit,
+): ToolOutput | null {
+  if (sandboxConfig(options).permissionMode === 'plan') {
+    audit({target: origin, phase: 'decided', decision: 'deny', reason: 'web-plan-mode'});
+    return {
+      status: 'denied',
+      code: 'MODE_RESTRICTED',
+      content: 'Web access is denied in plan mode.',
+      target: origin,
+    };
+  }
+  if (isWebAccessDeniedByRule(options, tool, origin, search)) {
+    audit({target: origin, phase: 'decided', decision: 'deny', reason: 'web-policy'});
+    return {
+      status: 'denied',
+      code: 'DENIED',
+      content: 'Web access was denied by policy.',
+      target: origin,
+    };
+  }
+  return null;
+}
+
+function revalidateWeb(
+  options: ToolDispatcherOptions,
+  tool: string,
+  origin: string,
+  search: boolean,
+  viaSession: boolean,
+  audit: Audit,
+): ToolOutput | null {
+  const restricted = webRestriction(options, tool, origin, search, audit);
+  if (restricted) return restricted;
+  const capability = search ? 'network.search' : 'network.connect';
+  if (viaSession && !options.grants.has(capability, origin)) {
+    audit({target: origin, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+    return {
+      status: 'denied',
+      code: 'DENIED',
+      content: 'Web access approval was revoked before execution.',
+      target: origin,
+    };
+  }
+  return null;
+}
+
 async function authorizeWeb(
   runtime: AuthRuntime,
   tool: string,
@@ -57,6 +127,8 @@ async function authorizeWeb(
     };
   }
   const origin = target.origin;
+  const restricted = webRestriction(options, tool, origin, search, audit);
+  if (restricted) return {gate: restricted, viaSession: false};
   const previewQuery = new URLSearchParams();
   let masked = false;
   for (const [key, value] of target.searchParams) {
@@ -65,7 +137,7 @@ async function authorizeWeb(
     masked ||= visible !== value;
   }
   if (masked) target.search = previewQuery.toString();
-  return gateway.permission(
+  const result = await gateway.permission(
     {effect: 'ask', reason: search ? 'web-search' : 'web-fetch'},
     {
       tool,
@@ -85,6 +157,10 @@ async function authorizeWeb(
     'The user denied web access.',
     signal,
   );
+  if (result.gate) return result;
+  const revalidated = revalidateWeb(options, tool, origin, search, result.viaSession, audit);
+  if (revalidated) return {gate: revalidated, viaSession: false, scopeHash: result.scopeHash};
+  return result;
 }
 
 function isMcpCallDenied(options: ToolDispatcherOptions, tool: string, target: string): boolean {
@@ -382,6 +458,22 @@ export const webSearchPolicyHandler: PolicyHandler<PreparedWebSearch> = {
   authorize(runtime, state, prepared) {
     return authorizeWeb(runtime, state.call.name, prepared.target, true, state.audit, state.signal, prepared.query);
   },
+  revalidate(runtime, state, prepared, authorization) {
+    let origin: string;
+    try {
+      const target = new URL(prepared.target);
+      if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw new Error();
+      origin = target.origin;
+    } catch {
+      return state.finish({
+        status: 'denied',
+        code: 'DENIED',
+        content: 'Only public HTTP(S) URLs without credentials are supported.',
+      });
+    }
+    const denied = revalidateWeb(runtime.options, state.call.name, origin, true, authorization.viaSession, state.audit);
+    return denied ? state.finish(denied) : null;
+  },
 };
 
 export const webFetchPolicyHandler: PolicyHandler<PreparedWebFetch> = {
@@ -394,8 +486,47 @@ export const webFetchPolicyHandler: PolicyHandler<PreparedWebFetch> = {
       return 'handler' in route && route.handler === state.resolvedHandler;
     };
   },
-  authorize() {
-    return {gate: null, viaSession: false};
+  authorize(runtime, state, prepared) {
+    let origin: string;
+    try {
+      const target = new URL(prepared.url);
+      if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw new Error();
+      origin = target.origin;
+    } catch {
+      return {
+        gate: {
+          status: 'denied',
+          code: 'DENIED',
+          content: 'Only public HTTP(S) URLs without credentials are supported.',
+        },
+        viaSession: false,
+      };
+    }
+    const restricted = webRestriction(runtime.options, state.call.name, origin, false, state.audit);
+    return {gate: restricted, viaSession: false};
+  },
+  revalidate(runtime, state, prepared, authorization) {
+    let origin: string;
+    try {
+      const target = new URL(prepared.url);
+      if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) throw new Error();
+      origin = target.origin;
+    } catch {
+      return state.finish({
+        status: 'denied',
+        code: 'DENIED',
+        content: 'Only public HTTP(S) URLs without credentials are supported.',
+      });
+    }
+    const denied = revalidateWeb(
+      runtime.options,
+      state.call.name,
+      origin,
+      false,
+      authorization.viaSession,
+      state.audit,
+    );
+    return denied ? state.finish(denied) : null;
   },
 };
 

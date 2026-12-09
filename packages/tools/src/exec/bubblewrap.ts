@@ -1,7 +1,7 @@
-import {existsSync, readdirSync, realpathSync, statSync} from 'node:fs';
+import {existsSync, readdirSync, realpathSync, statSync, type Dirent} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import type {CommandSandbox} from '@cosmew/contracts';
-import {evaluateRead, SENSITIVE_HOME_PATHS} from '@cosmew/security';
+import {evaluateRead, SECRET_FILE_EXCEPTIONS, SECRET_FILE_RULES, SENSITIVE_HOME_PATHS} from '@cosmew/security';
 import {WorkspaceRoot, scanExecutionMasks, type MaskDecision} from '@cosmew/workspace';
 import type {NativeSandbox} from './native-sandbox';
 
@@ -39,6 +39,8 @@ export interface BubblewrapOptions {
   scratch: string;
   home: string;
   hideSecrets: boolean;
+  /** Exact files that are never readable or writable, even inside an exposed toolchain directory. */
+  denied?: readonly string[];
   /** Optional override for `$XDG_RUNTIME_DIR` masking; defaults to `process.env.XDG_RUNTIME_DIR`. */
   xdgRuntimeDir?: string;
   /** Optional override for host `/tmp` path (defaults to `'/tmp'`; used to test root-exposes-tmp deterministically). */
@@ -54,6 +56,27 @@ const GLOB_META = /[*?]/;
 const MAX_GLOB_ENTRIES = 10_000;
 const DAEMON_TMP_DIR_RE = /^cosmew-run-/i;
 const SYSTEM_ROOTS_NEVER_MASK = new Set(['/', '/tmp', '/var', '/run', '/private', '/private/tmp', '/private/var']);
+const PROTECTED_ROOT_SEGMENTS = new Set(['.git', '.cosmew', '.futryn', '.hannes']);
+const PROTECTED_ROOT_PREFIXES = ['.cosmew-patch-', '.futryn-patch-', '.hannes-patch-'];
+
+function hasProtectedSegment(path: string): boolean {
+  const segments = path.replace(/\\/g, '/').toLowerCase().split('/');
+  return segments.some(
+    seg => PROTECTED_ROOT_SEGMENTS.has(seg) || PROTECTED_ROOT_PREFIXES.some(prefix => seg.startsWith(prefix)),
+  );
+}
+
+function isSecretHomeFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (SECRET_FILE_EXCEPTIONS.some(ex => lower === ex.toLowerCase())) return false;
+  return SECRET_FILE_RULES.some(rule => {
+    const value = rule.value.toLowerCase();
+    if (rule.match === 'exact') return lower === value;
+    if (rule.match === 'prefix')
+      return value.endsWith('.') ? lower.startsWith(value) && lower.length > value.length : lower.startsWith(value);
+    return lower.endsWith(value);
+  });
+}
 
 function pathContains(parent: string, child: string): boolean {
   if (parent === '/') return child.startsWith('/');
@@ -190,6 +213,7 @@ export class BubblewrapSandbox implements NativeSandbox {
           if (!statSync(root).isDirectory()) continue;
           const extra = new WorkspaceRoot(root);
           if (seenRoots.has(extra.root)) continue;
+          if (this.isProtectedExtraRoot(root, extra.root)) continue;
           seenRoots.add(extra.root);
           extraRoots.push(extra);
         } catch {
@@ -265,8 +289,9 @@ export class BubblewrapSandbox implements NativeSandbox {
     );
     const homeUnderTmpBind = this.homeUnderTmpBind(canonicalHome, configuredTmp, canonicalTmp, roots);
     const maskedPaths = new Set<string>(hiddenDirectories);
-    const sensitiveHomeArgs = this.sensitiveHome(canonicalHome, roots, maskedPaths);
-    const stateMaskArgs = this.stateOutsideRoots(roots, maskedPaths);
+    const maskedDirs: string[] = [...hiddenDirectories];
+    const sensitiveHomeArgs = this.sensitiveHome(canonicalHome, roots, maskedPaths, maskedDirs);
+    const stateMaskArgs = this.stateOutsideRoots(roots, maskedPaths, maskedDirs);
     const xdgRuntimeMaskArgs = this.xdgRuntimeDirMask(
       [
         ...roots.map(root => root.root),
@@ -277,8 +302,10 @@ export class BubblewrapSandbox implements NativeSandbox {
         ...(proxySocket ? [proxySocket] : []),
       ],
       maskedPaths,
+      maskedDirs,
     );
-    const daemonTmpMaskArgs = this.daemonTmpMasks(roots, configuredTmp, canonicalTmp, maskedPaths);
+    const daemonTmpMaskArgs = this.daemonTmpMasks(roots, configuredTmp, canonicalTmp, maskedPaths, maskedDirs);
+    const deniedFileArgs = this.deniedFiles(maskedPaths, maskedDirs);
     const proxyBindArgs = proxySocket ? ['--bind', proxySocket, BWRAP_PROXY_SOCKET_GUEST] : [];
 
     return [
@@ -328,6 +355,7 @@ export class BubblewrapSandbox implements NativeSandbox {
       ...stateMaskArgs,
       ...xdgRuntimeMaskArgs,
       ...daemonTmpMaskArgs,
+      ...deniedFileArgs,
       ...denyReadTargets.flatMap(target =>
         target.directory
           ? ['--tmpfs', target.path, '--remount-ro', target.path]
@@ -365,8 +393,26 @@ export class BubblewrapSandbox implements NativeSandbox {
     return ['--ro-bind', canonicalHome, canonicalHome];
   }
 
-  /** Credential directories under the real home are hidden; the rest of the filesystem stays readable (ADR 0061). */
-  private sensitiveHome(canonicalHome: string, roots: readonly WorkspaceRoot[], maskedPaths: Set<string>): string[] {
+  private isProtectedExtraRoot(rawRoot: string, canonicalRoot: string): boolean {
+    const state = this.options.state;
+    const statePathsLower = state
+      ? [...new Set([state, canonicalOrRaw(state)])].map(p => p.replace(/\\/g, '/').toLowerCase())
+      : [];
+    for (const candidate of new Set([rawRoot, canonicalRoot])) {
+      if (hasProtectedSegment(candidate)) return true;
+      const lower = candidate.replace(/\\/g, '/').toLowerCase();
+      if (statePathsLower.some(statePath => pathContains(statePath, lower))) return true;
+    }
+    return false;
+  }
+
+  /** Credential directories and direct secret files under the real home are hidden (ADR 0061). */
+  private sensitiveHome(
+    canonicalHome: string,
+    roots: readonly WorkspaceRoot[],
+    maskedPaths: Set<string>,
+    maskedDirs: string[],
+  ): string[] {
     const candidates = new Set<string>();
     for (const rel of SENSITIVE_HOME_PATHS) {
       const candidate = join(canonicalHome, rel);
@@ -375,11 +421,25 @@ export class BubblewrapSandbox implements NativeSandbox {
       if (roots.some(root => pathContains(resolved, root.root))) continue;
       candidates.add(resolved);
     }
+    const workspaceRoot = roots[0]!.root;
+    let homeEntries: Dirent[] = [];
+    try {
+      homeEntries = readdirSync(canonicalHome, {withFileTypes: true});
+    } catch {
+      homeEntries = [];
+    }
+    for (const entry of homeEntries) {
+      if (!isSecretHomeFileName(entry.name)) continue;
+      const candidate = join(canonicalHome, entry.name);
+      const target = statTarget(candidate);
+      if (!target || target.directory) continue;
+      if (pathContains(workspaceRoot, candidate) || pathContains(workspaceRoot, target.path)) continue;
+      candidates.add(target.path);
+    }
     const sorted = [...candidates].sort((a, b) => a.length - b.length);
-    const maskedDirs: string[] = [];
     const out: string[] = [];
     for (const path of sorted) {
-      if (maskedDirs.some(dir => path.startsWith(dir + '/'))) continue;
+      if (maskedDirs.some(dir => pathContains(dir, path))) continue;
       if (maskedPaths.has(path)) continue;
       try {
         if (statSync(path).isDirectory()) {
@@ -392,6 +452,27 @@ export class BubblewrapSandbox implements NativeSandbox {
         }
       } catch {
         /* skip vanishing path */
+      }
+    }
+    return out;
+  }
+
+  private deniedFiles(maskedPaths: Set<string>, maskedDirs: string[]): string[] {
+    const denied = this.options.denied;
+    if (!denied?.length) return [];
+    const out: string[] = [];
+    for (const raw of denied) {
+      if (!raw || !existsSync(raw)) continue;
+      const target = statTarget(raw);
+      if (!target) continue;
+      if (maskedDirs.some(dir => pathContains(dir, target.path))) continue;
+      if (maskedPaths.has(target.path)) continue;
+      maskedPaths.add(target.path);
+      if (target.directory) {
+        maskedDirs.push(target.path);
+        out.push('--tmpfs', target.path, '--remount-ro', target.path);
+      } else {
+        out.push('--ro-bind', '/dev/null', target.path);
       }
     }
     return out;
@@ -419,23 +500,38 @@ export class BubblewrapSandbox implements NativeSandbox {
     return 'keep';
   }
 
-  private stateOutsideRoots(roots: readonly WorkspaceRoot[], maskedPaths: Set<string>): string[] {
+  private stateOutsideRoots(roots: readonly WorkspaceRoot[], maskedPaths: Set<string>, maskedDirs: string[]): string[] {
     const {state} = this.options;
     if (!state) return [];
     const resolvedState = canonicalOrRaw(state);
     const insideRoot = roots.some(root => pathContains(root.root, state) || pathContains(root.root, resolvedState));
     if (insideRoot) return [];
     const target = existsSync(state) ? resolvedState : state;
+    if (!existsSync(target)) return [];
+    if (maskedDirs.some(dir => pathContains(dir, target))) return [];
     if (maskedPaths.has(target)) return [];
-    maskedPaths.add(target);
-    return ['--tmpfs', target, '--remount-ro', target];
+    try {
+      const isDir = statSync(target).isDirectory();
+      maskedPaths.add(target);
+      if (isDir) {
+        maskedDirs.push(target);
+        return ['--tmpfs', target, '--remount-ro', target];
+      }
+      return ['--ro-bind', '/dev/null', target];
+    } catch {
+      return [];
+    }
   }
 
   /**
    * Mask `$XDG_RUNTIME_DIR` with a read-only tmpfs when it points to an existing directory outside
    * workspace/extraRoots/scratch/home/proxySocket, preventing AF_UNIX socket access there (ADR 0189).
    */
-  private xdgRuntimeDirMask(protectedPaths: readonly string[], maskedPaths: Set<string>): string[] {
+  private xdgRuntimeDirMask(
+    protectedPaths: readonly string[],
+    maskedPaths: Set<string>,
+    maskedDirs: string[],
+  ): string[] {
     const raw = (this.options.xdgRuntimeDir ?? process.env.XDG_RUNTIME_DIR)?.trim();
     if (!raw || !isAbsolute(raw) || /[\x00-\x1f\x7f]/.test(raw)) return [];
     const target = statTarget(raw);
@@ -448,6 +544,7 @@ export class BubblewrapSandbox implements NativeSandbox {
       if (pathContains(target.path, keep) || pathContains(target.path, canonicalKeep)) return [];
     }
     maskedPaths.add(target.path);
+    maskedDirs.push(target.path);
     return ['--tmpfs', target.path, '--remount-ro', target.path];
   }
 
@@ -461,6 +558,7 @@ export class BubblewrapSandbox implements NativeSandbox {
     configuredTmp: string,
     canonicalTmp: string,
     maskedPaths: Set<string>,
+    maskedDirs: string[],
   ): string[] {
     const exposedTmpDirs = new Set<string>();
     for (const candidate of new Set([configuredTmp, canonicalTmp])) {
@@ -501,6 +599,7 @@ export class BubblewrapSandbox implements NativeSandbox {
       if (maskedPaths.has(target.path)) continue;
       maskedPaths.add(target.path);
       if (target.directory) {
+        maskedDirs.push(target.path);
         out.push('--tmpfs', target.path, '--remount-ro', target.path);
       } else {
         out.push('--ro-bind', '/dev/null', target.path);

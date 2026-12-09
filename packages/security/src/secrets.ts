@@ -1,6 +1,6 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {FutrynError, credentialRefSchema, type CredentialRef, type CredentialVault} from '@cosmew/contracts';
-import {isBearerSecretToken, streamRedaction} from './stream-redaction';
+import {redactDynamicSecrets, streamRedaction} from './stream-redaction';
 
 const AUTH_SCHEME_VALUE = /^(?:Bearer|Basic|Digest|Token|ApiKey)\s+(.+)$/i;
 const URL_USER_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^/\s@]+)@/i;
@@ -85,11 +85,7 @@ export class Redactor {
     let result = value;
     for (const secret of [...this.secrets].sort((a, b) => b.length - a.length))
       result = result.split(secret).join('[REDACTED]');
-    return result
-      .replace(/\b(Bearer\s+)([^\s"']+)/gi, (match, prefix: string, token: string) =>
-        isBearerSecretToken(token) ? `${prefix}[REDACTED]` : match,
-      )
-      .replace(/\bsk-[\w-]+/g, '[REDACTED]');
+    return redactDynamicSecrets(result);
   }
   stream() {
     return streamRedaction(this.secrets);

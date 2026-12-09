@@ -81,6 +81,11 @@ const exceptions: Exception[] = [
     reason: 'Redact all historical environment prefixes and retain the internal supervisor label.',
   },
   {
+    files: /^packages\/tools\/src\/hooks\/executor\.ts$/,
+    tokens: /COSMEW\|FUTRYN\|HANNES/g,
+    reason: 'Block all historical internal environment prefixes in HTTP hook header expansion.',
+  },
+  {
     files: /^packages\/tools\/src\/exec\/seatbelt-profile\.ts$/,
     tokens: /futryn\|hannes/g,
     reason: 'Seatbelt must protect both legacy state roots and patch files.',

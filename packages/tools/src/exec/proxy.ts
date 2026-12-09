@@ -212,6 +212,22 @@ export class SandboxProxy {
     if (!target) return {status: 400, refusal: 'Invalid proxy target.'};
     if (this.sockets.size >= (this.options.maxConnections ?? 256))
       return {status: 503, refusal: 'Too many proxy connections.'};
+    // Reject literal private/loopback/link-local/metadata IP addresses before invoking `decide` so
+    // the user is never prompted and private IPs are never persisted into `allowedDomains`.
+    const literalFamily = isIP(target.host);
+    if (literalFamily !== 0) {
+      const literalAddr: ResolvedAddress = {address: target.host, family: literalFamily};
+      const literalAllowed = this.options.dial
+        ? isAllowedFixtureAddress(literalAddr, true)
+        : isPublicAddress(target.host);
+      if (!literalAllowed) {
+        report({...target, allowed: false, reason: 'private-address'});
+        return {
+          status: 403,
+          refusal: `${target.host} resolves to a private or local address; the sandbox proxy does not reach those. Local servers are reached directly (localhost).`,
+        };
+      }
+    }
     let allowed = false;
     try {
       allowed = await this.options.decide(target, signal);

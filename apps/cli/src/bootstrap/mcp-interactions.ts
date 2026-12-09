@@ -1,4 +1,5 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
+import {createHash} from 'node:crypto';
 import {realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
@@ -478,6 +479,7 @@ export function createMcpInteractionHandlers(deps: {
     }
     if (!client) return {action: 'cancel'};
     const allowRuleTarget = validMcpServerName(req.serverName);
+    const urlHash = createHash('sha256').update(req.url).digest('hex');
     let unavailable = false;
     const resolution = await client.requestPermission(
       {
@@ -495,7 +497,7 @@ export function createMcpInteractionHandlers(deps: {
         ruleTarget: allowRuleTarget ? elicitationTarget : null,
         requiresApproval: true,
         ignoreAllowRules: true,
-        scopeKey: `mcp-elicitation-url:${req.serverName}:${req.elicitationId}`,
+        scopeKey: `mcp-elicitation-url:${req.serverName}:${req.elicitationId}:${urlHash}`,
         decisions: ['once', 'session'],
         review: {
           target: req.url.slice(0, 8192),

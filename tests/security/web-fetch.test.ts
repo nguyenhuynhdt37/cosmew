@@ -508,3 +508,94 @@ test('parseFetchUrl rejects trailing-dot local/internal FQDNs and requestPinned 
     ),
   ).rejects.toMatchObject({code: 'TRANSPORT'});
 });
+
+test('web_fetch and web_search enforce plan mode and deny rules before existing session grants and during revalidation', async () => {
+  const grants = new SessionGrants();
+  let mode: 'default' | 'plan' = 'default';
+  let denyRules: string[] = [];
+  let searchCalls = 0;
+  let onApprove: (() => void) | undefined;
+  const requests: ApprovalRequest[] = [];
+  const dispatcher = new ToolDispatcher({
+    workspace: new WorkspaceRoot(process.cwd()),
+    grants,
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, permissionMode: mode, readOnly: false}),
+    permissionRules: () => ({allow: [], ask: [], deny: denyRules}),
+    web: {
+      searchEndpoint: 'https://search.example/api',
+      search: async () => {
+        searchCalls++;
+        return 'search-ok';
+      },
+    },
+    redact: s => s,
+    approve: async request => {
+      requests.push(request);
+      onApprove?.();
+      return 'session';
+    },
+  });
+
+  // 1. Grant session access for web_search, then hot-reload deny rule without clearing grants.
+  expect(await dispatcher.invoke({id: 'ws-1', name: 'web_search', input: {query: 'first'}})).toMatchObject({
+    status: 'ok',
+    content: 'search-ok',
+  });
+  expect(searchCalls).toBe(1);
+  expect(requests).toHaveLength(1);
+  expect(grants.has('network.search', 'https://search.example')).toBe(true);
+
+  denyRules = ['WebSearch'];
+  expect(await dispatcher.invoke({id: 'ws-2', name: 'web_search', input: {query: 'denied-by-rule'}})).toMatchObject({
+    status: 'denied',
+    code: 'DENIED',
+  });
+  expect(searchCalls).toBe(1);
+  expect(requests).toHaveLength(1);
+
+  // 2. Plan mode also overrides an existing session grant on web_search and web_fetch.
+  denyRules = [];
+  mode = 'plan';
+  expect(await dispatcher.invoke({id: 'ws-3', name: 'web_search', input: {query: 'denied-by-plan'}})).toMatchObject({
+    status: 'denied',
+    code: 'MODE_RESTRICTED',
+  });
+  expect(searchCalls).toBe(1);
+
+  grants.grant('network.connect', 'https://public.example');
+  expect(
+    await dispatcher.invoke({id: 'wf-1', name: 'web_fetch', input: {url: 'https://public.example/'}}),
+  ).toMatchObject({status: 'denied', code: 'MODE_RESTRICTED'});
+
+  // 3. Hot-reloaded WebFetch deny rule overrides an existing network.connect session grant.
+  mode = 'default';
+  denyRules = ['WebFetch(domain:public.example)'];
+  expect(
+    await dispatcher.invoke({id: 'wf-2', name: 'web_fetch', input: {url: 'https://public.example/page'}}),
+  ).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(requests).toHaveLength(1);
+
+  // 4. Mid-approval deny rule or plan switch is caught by revalidation before execution.
+  grants.clear();
+  denyRules = [];
+  mode = 'default';
+  onApprove = () => {
+    denyRules = ['WebSearch'];
+  };
+  expect(await dispatcher.invoke({id: 'ws-4', name: 'web_search', input: {query: 'raced-deny'}})).toMatchObject({
+    status: 'denied',
+    code: 'DENIED',
+  });
+  expect(searchCalls).toBe(1);
+
+  grants.clear();
+  denyRules = [];
+  onApprove = () => {
+    mode = 'plan';
+  };
+  expect(await dispatcher.invoke({id: 'ws-5', name: 'web_search', input: {query: 'raced-plan'}})).toMatchObject({
+    status: 'denied',
+    code: 'MODE_RESTRICTED',
+  });
+  expect(searchCalls).toBe(1);
+});

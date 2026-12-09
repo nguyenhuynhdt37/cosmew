@@ -231,6 +231,45 @@ function expandPluginDataDeep(value: unknown, pluginDataDir: string | undefined,
   return value;
 }
 
+function buildSandboxedHookEnv(
+  workspace: string,
+  input: HookInput,
+  hook: ConfiguredHook,
+  pluginDataDir: string | undefined,
+): Record<string, string> {
+  const env: Record<string, string> = {
+    COSMEW_HOOK_EVENT: input.event,
+    COSMEW_PROJECT_DIR: workspace,
+    CLAUDE_PROJECT_DIR: workspace,
+    CODEX_PROJECT_DIR: workspace,
+  };
+  if (input.sessionId) env.COSMEW_SESSION_ID = input.sessionId;
+  if (input.turnId) env.COSMEW_TURN_ID = input.turnId;
+  if (input.agentId) env.COSMEW_AGENT_ID = input.agentId;
+  if (hook.scope === 'plugin' && hook.pluginRoot) {
+    env.PLUGIN_ROOT = hook.pluginRoot;
+    env.CLAUDE_PLUGIN_ROOT = hook.pluginRoot;
+    env.CODEX_PLUGIN_ROOT = hook.pluginRoot;
+    env.COSMEW_PLUGIN_ROOT = hook.pluginRoot;
+  }
+  if (hook.scope === 'plugin' && pluginDataDir) {
+    env.PLUGIN_DATA = pluginDataDir;
+    env.CLAUDE_PLUGIN_DATA = pluginDataDir;
+    env.CODEX_PLUGIN_DATA = pluginDataDir;
+    env.COSMEW_PLUGIN_DATA = pluginDataDir;
+  }
+  return env;
+}
+
+function formatPosixEnvExports(env: Record<string, string>): string {
+  const assignments: string[] = [];
+  for (const [key, value] of Object.entries(env)) {
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(key) || value.includes('\u0000')) continue;
+    assignments.push(`${key}=${shellSingleQuote(value)}`);
+  }
+  return assignments.join(' ');
+}
+
 export function sanitizeHookEnv(
   workspace: string,
   input: HookInput,
@@ -248,26 +287,7 @@ export function sanitizeHookEnv(
       env[key] = value;
     }
   }
-  env.COSMEW_HOOK_EVENT = input.event;
-  env.COSMEW_PROJECT_DIR = workspace;
-  env.CLAUDE_PROJECT_DIR = workspace;
-  env.CODEX_PROJECT_DIR = workspace;
-  if (input.sessionId) env.COSMEW_SESSION_ID = input.sessionId;
-  if (input.turnId) env.COSMEW_TURN_ID = input.turnId;
-  if (input.agentId) env.COSMEW_AGENT_ID = input.agentId;
-  if (hook.scope === 'plugin' && hook.pluginRoot) {
-    env.PLUGIN_ROOT = hook.pluginRoot;
-    env.CLAUDE_PLUGIN_ROOT = hook.pluginRoot;
-    env.CODEX_PLUGIN_ROOT = hook.pluginRoot;
-    env.COSMEW_PLUGIN_ROOT = hook.pluginRoot;
-  }
-  if (hook.scope === 'plugin' && pluginDataDir) {
-    env.PLUGIN_DATA = pluginDataDir;
-    env.CLAUDE_PLUGIN_DATA = pluginDataDir;
-    env.CODEX_PLUGIN_DATA = pluginDataDir;
-    env.COSMEW_PLUGIN_DATA = pluginDataDir;
-  }
-  return env;
+  return {...env, ...buildSandboxedHookEnv(workspace, input, hook, pluginDataDir)};
 }
 
 function redactPayloadValue(value: unknown, redact: (text: string) => string, depth = 0): unknown {
@@ -813,6 +833,7 @@ function expandHttpHeaderEnvVars(
   return template
     .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (_match, braced, bare) => {
       const varName = (braced ?? bare) as string;
+      if (/^(?:COSMEW|FUTRYN|HANNES)_/i.test(varName)) return '';
       if (!allowedEnvVars.has(varName)) return '';
       const rawValue = sourceEnv[varName];
       return typeof rawValue === 'string' ? rawValue : '';
@@ -1237,7 +1258,13 @@ export class HookExecutor implements HookPort {
         bgTask = (async () => {
           try {
             if (settings.sandbox.enabled) {
-              await this.runSandboxed(effectiveHook, () => taskPayload, bgController.signal);
+              await this.runSandboxed(
+                effectiveHook,
+                taskInput,
+                () => taskPayload,
+                preparedDataDir,
+                bgController.signal,
+              );
             } else {
               await this.runDirect(effectiveHook, taskInput, taskPayload, preparedDataDir, bgController.signal);
             }
@@ -1262,7 +1289,7 @@ export class HookExecutor implements HookPort {
 
       this.options.beforeCommand?.();
       const raw = settings.sandbox.enabled
-        ? await this.runSandboxed(effectiveHook, getPayloadJson, signal)
+        ? await this.runSandboxed(effectiveHook, currentInput, getPayloadJson, preparedDataDir, signal)
         : await this.runDirect(effectiveHook, currentInput, getPayloadJson(), preparedDataDir, signal);
       if (signal?.aborted) throw new FutrynError('CANCELLED');
 
@@ -1525,7 +1552,7 @@ export class HookExecutor implements HookPort {
       sandboxed = settings.sandbox.enabled;
       this.options.beforeCommand?.();
       raw = settings.sandbox.enabled
-        ? await this.runSandboxed(effectiveHook, getPayloadJson, signal)
+        ? await this.runSandboxed(effectiveHook, input, getPayloadJson, preparedDataDir, signal)
         : await this.runDirect(effectiveHook, input, payloadJson, preparedDataDir, signal);
     }
 
@@ -2170,7 +2197,9 @@ export class HookExecutor implements HookPort {
 
   private async runSandboxed(
     hook: ConfiguredHook,
+    input: HookInput,
     getPayloadJson: () => string,
+    pluginDataDir: string | undefined,
     signal?: AbortSignal,
   ): Promise<RawHookRun> {
     const depthState = this.causalDepth.getStore();
@@ -2214,8 +2243,23 @@ export class HookExecutor implements HookPort {
         errorSummary: 'Skipped: sandbox runtime cannot enforce a confined mode for hooks.',
       };
     }
-    let stdout = '';
-    let stderr = '';
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    const appendBounded = (chunks: string[], currentBytes: number, text: string): number => {
+      if (currentBytes >= MAX_HOOK_OUTPUT_BYTES || !text) return currentBytes;
+      const remaining = MAX_HOOK_OUTPUT_BYTES - currentBytes;
+      const candidate = text.length > remaining + 1 ? text.slice(0, remaining + 1) : text;
+      const candidateBytes = Buffer.byteLength(candidate, 'utf8');
+      if (candidateBytes <= remaining && candidate.length === text.length) {
+        chunks.push(text);
+        return currentBytes + candidateBytes;
+      }
+      const clipped = clipBytes(candidate, remaining).text;
+      if (clipped) chunks.push(clipped);
+      return MAX_HOOK_OUTPUT_BYTES;
+    };
     const payloadJson = getPayloadJson();
     const timeoutMs = Math.min(1_800_000, Math.max(1000, Math.round(hook.timeoutMs)));
     const sandbox: CommandSandbox = {
@@ -2227,14 +2271,26 @@ export class HookExecutor implements HookPort {
     };
     const onOutput = (chunk: {stream: 'stdout' | 'stderr'; text: string}) => {
       if (chunk.stream === 'stdout') {
-        if (Buffer.byteLength(stdout) < MAX_HOOK_OUTPUT_BYTES) stdout += chunk.text;
-      } else if (Buffer.byteLength(stderr) < MAX_HOOK_OUTPUT_BYTES) {
-        stderr += chunk.text;
+        stdoutBytes = appendBounded(stdoutChunks, stdoutBytes, chunk.text);
+      } else {
+        stderrBytes = appendBounded(stderrChunks, stderrBytes, chunk.text);
       }
     };
+    const envExports = formatPosixEnvExports(buildSandboxedHookEnv(this.options.workspace, input, hook, pluginDataDir));
     const runViaStdin = hasPipeStdinRuntime(runtime);
+    const stdinCommand = envExports ? `export ${envExports}\n${hook.command}` : hook.command;
+    if (runViaStdin && stdinCommand.length > MAX_COMMAND_CHARS) {
+      return {
+        exitCode: null,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        errorSummary: 'Hook command exceeds sandbox command length limit.',
+      };
+    }
+    const envPrefix = envExports ? `export ${envExports}; ` : '';
     const wrapCommand = (json: string) =>
-      `printf '%s' ${shellSingleQuote(json)} | sh -c ${shellSingleQuote(hook.command)}`;
+      `${envPrefix}printf '%s' ${shellSingleQuote(json)} | sh -c ${shellSingleQuote(hook.command)}`;
     let fallbackCommand: string | undefined;
     if (!runViaStdin) {
       fallbackCommand = wrapCommand(payloadJson);
@@ -2256,7 +2312,7 @@ export class HookExecutor implements HookPort {
       const outcome = runViaStdin
         ? await runtime.runWithStdin(
             {
-              command: hook.command,
+              command: stdinCommand,
               cwd: this.options.workspace,
               timeoutMs,
               maxOutputBytes: MAX_HOOK_OUTPUT_BYTES,
@@ -2289,6 +2345,8 @@ export class HookExecutor implements HookPort {
           errorSummary: 'Skipped: sandbox failed to launch hook.',
         };
       }
+      let stdout = stdoutChunks.join('');
+      const stderr = stderrChunks.join('');
       if (!stdout && !stderr && outcome.output) stdout = outcome.output;
       return {
         exitCode: outcome.exitCode,

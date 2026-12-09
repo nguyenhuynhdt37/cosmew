@@ -1633,8 +1633,20 @@ export function copyPluginDirectorySafe(
 
   const parent = dirname(destinationDir);
   mkdirSync(parent, {recursive: true, mode: 0o700});
-  const stagingDir = `${destinationDir}.staging-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const stagingDir = `${destinationDir}.staging-${suffix}`;
+  const backupDir = `${destinationDir}.backup-${suffix}`;
   mkdirSync(stagingDir, {recursive: true, mode: 0o700});
+  const pathEntryExists = (targetPath: string): boolean => {
+    try {
+      lstatSync(targetPath);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let movedOldToBackup = false;
+  let movedStagingToDest = false;
   try {
     for (const file of scanned.files) {
       const destFile = join(stagingDir, file.relPath);
@@ -1651,13 +1663,42 @@ export function copyPluginDirectorySafe(
     // Validate the materialized staging directory strictly (zero symlinks allowed) before touching destination.
     parsePluginDirectory(stagingDir, expectedFinalId, {rejectAllSymlinks: true});
 
-    if (existsSync(destinationDir)) {
-      rmSync(destinationDir, {recursive: true, force: true});
+    if (pathEntryExists(destinationDir)) {
+      renameSync(destinationDir, backupDir);
+      movedOldToBackup = true;
     }
     renameSync(stagingDir, destinationDir);
-    return parsePluginDirectory(destinationDir, expectedFinalId, {rejectAllSymlinks: true});
+    movedStagingToDest = true;
+
+    const finalParsed = parsePluginDirectory(destinationDir, expectedFinalId, {rejectAllSymlinks: true});
+    if (movedOldToBackup && pathEntryExists(backupDir)) {
+      try {
+        rmSync(backupDir, {recursive: true, force: true});
+      } catch {
+        /* best effort cleanup of backup after verified swap */
+      }
+    }
+    return finalParsed;
   } catch (error) {
-    rmSync(stagingDir, {recursive: true, force: true});
+    if (movedStagingToDest && pathEntryExists(destinationDir)) {
+      try {
+        rmSync(destinationDir, {recursive: true, force: true});
+      } catch {
+        /* best effort cleanup of failed destination */
+      }
+    }
+    if (movedOldToBackup && pathEntryExists(backupDir) && !pathEntryExists(destinationDir)) {
+      try {
+        renameSync(backupDir, destinationDir);
+      } catch {
+        /* keep backupDir on disk if restore fails */
+      }
+    }
+    try {
+      rmSync(stagingDir, {recursive: true, force: true});
+    } catch {
+      /* best effort cleanup of staging directory */
+    }
     throw error;
   }
 }

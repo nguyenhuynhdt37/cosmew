@@ -351,7 +351,7 @@ export function PluginTrustConfirmDialog(props: {
       confirmLabel="Approve Trust"
       cancelLabel="Keep Paused"
       confirmTone="warning"
-      defaultFocus="confirm"
+      defaultFocus="cancel"
       busy={props.busy}
       busyText={props.busyText ?? 'Approving SHA-256 trust…'}
       width={props.width}

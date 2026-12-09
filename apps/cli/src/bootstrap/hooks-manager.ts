@@ -54,6 +54,13 @@ interface IndexedPluginHook {
   configured: ConfiguredHook;
 }
 
+interface ResolvedHookRecord {
+  configured: ConfiguredHook;
+  scope: HookSettingsScope | 'plugin';
+  trusted: boolean;
+  trustReason?: string;
+}
+
 function createCosmewError(code: ErrorCode, message: string): FutrynError {
   const error = new FutrynError(code);
   error.message = message;
@@ -235,11 +242,36 @@ export class HooksManager {
     return signatures;
   }
 
-  private findConfiguredById(id: string): ConfiguredHook | undefined {
+  private findHookRecordById(id: string): ResolvedHookRecord | undefined {
     const stored = this.listStoredHooks().find(entry => entry.id === id);
-    if (stored) return stored.configured;
+    if (stored) {
+      const trusted = stored.scope === 'user' || stored.trusted;
+      return {
+        configured: stored.configured,
+        scope: stored.scope,
+        trusted,
+        ...(!trusted
+          ? {
+              trustReason: `Cannot run live test on untrusted ${stored.scope} hook "${id}". Approve SHA-256 trust in /permissions before running a live test (dry-run is still allowed).`,
+            }
+          : {}),
+      };
+    }
     const plugin = this.listPluginHooks().find(entry => entry.id === id);
-    return plugin?.configured;
+    if (plugin) {
+      const trusted = plugin.trustState === 'trusted';
+      return {
+        configured: plugin.configured,
+        scope: 'plugin',
+        trusted,
+        ...(!trusted
+          ? {
+              trustReason: `Cannot run live test on untrusted plugin hook "${id}" (plugin "${plugin.pluginId}" is ${plugin.trustState}). Approve SHA-256 trust in /plugins before running a live test (dry-run is still allowed).`,
+            }
+          : {}),
+      };
+    }
+    return undefined;
   }
 
   snapshot(): HooksManagerSnapshot {
@@ -510,11 +542,18 @@ export class HooksManager {
       case 'test': {
         let configured: ConfiguredHook;
         if (action.id !== undefined) {
-          const found = this.findConfiguredById(action.id);
+          const found = this.findHookRecordById(action.id);
           if (!found) {
             throw createCosmewError('NOT_FOUND', `Hook "${action.id}" was not found.`);
           }
-          configured = found;
+          if (action.live === true && !found.trusted) {
+            throw createCosmewError(
+              'POLICY',
+              found.trustReason ??
+                `Cannot run live test on untrusted hook "${action.id}". Approve SHA-256 trust first (dry-run is still allowed).`,
+            );
+          }
+          configured = found.configured;
         } else {
           if (!action.event || !(HOOK_EVENTS as readonly string[]).includes(action.event)) {
             throw createCosmewError('INVALID_INPUT', 'Testing an unsaved hook requires a valid event name.');
@@ -560,11 +599,11 @@ export class HooksManager {
       case 'validate': {
         const targets: Array<{id: string; configured: ConfiguredHook}> = [];
         if (action.id !== undefined) {
-          const found = this.findConfiguredById(action.id);
+          const found = this.findHookRecordById(action.id);
           if (!found) {
             throw createCosmewError('NOT_FOUND', `Hook "${action.id}" was not found.`);
           }
-          targets.push({id: action.id, configured: found});
+          targets.push({id: action.id, configured: found.configured});
         } else {
           for (const entry of this.listStoredHooks()) {
             targets.push({id: entry.id, configured: entry.configured});

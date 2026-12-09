@@ -15,7 +15,7 @@ Futryn followed Codex: `sandbox_mode` (`read-only | workspace-write | danger-ful
 1. **Permission modes** (Shift+Tab, `/permissions`, `--permission-mode`, `permissions.defaultMode`): `default`, `acceptEdits`, `plan`, `bypassPermissions`.
    - `default`: reads are free; file edits ask; commands ask unless a rule allows them or they run inside the OS sandbox with `sandbox.autoAllowBashIfSandboxed` (default true); secret-looking reads ask.
    - `acceptEdits`: edits inside the working directory are approved; everything else as `default`.
-   - `plan`: edits, commands, network and `dangerouslyDisableSandbox` are refused whatever an allow rule says; reads and web/MCP asks stay.
+   - `plan`: read-only local mode — edits, commands, network (`web_fetch`, `web_search`, sandbox network proxy), MCP tools, and `dangerouslyDisableSandbox` are refused whatever an allow rule says; only local reads stay (secret-looking reads still ask).
    - `bypassPermissions` (`--dangerously-skip-permissions`, with a warning): skips ordinary prompts and secret reads; explicit ask rules still prompt (contract 1.62, ADR 0117). External command cwd approval is required while sandboxing remains enabled; bypass with trusted sandbox off permits it without a cwd-only prompt. It can only be entered by starting in it (it joins the Shift+Tab cycle only then). The OS sandbox (when enabled), deny rules and the hard path denials (`.git`, Futryn state) still apply.
    - Shift+Tab cycles `default -> acceptEdits -> plan`. The mode is session-only and resets with the session; an account switch resets it as before (ADR 0009/0029).
    - Order of decision: deny rule > plan refusal > ask rule > allow rule > mode table (`permissionModeDecision`, contracts). `PermissionKind` is now `read | secret | edit | sandboxed-command | command | escalation | network | other`.
@@ -106,3 +106,7 @@ Historical ADR 0092 behavior (superseded by ADR 0117 for bypass with sandbox off
 
 
 Contract 1.62 ([ADR 0117](0117-bypass-external-cwd.md)): bypass with trusted sandbox off does not prompt solely for an external command cwd (including owned terminal input). Explicit ask rules remain interactive in bypass. Default/acceptEdits and sandbox-on external cwd retain their existing approval gate. See ADR 0117 for upstream evidence and runtime verification limits.
+
+## Update 2026-12-09: `plan` mode hard-refuses network & MCP
+
+Synchronized the `plan` mode specification with `AGENTS.md` and [ADR 0192](0192-security-hardening-and-trust-invariants.md): in `plan` mode, network access (`web_fetch`, `web_search`, and the sandbox network proxy), file edits, shell commands, `dangerouslyDisableSandbox`, and MCP tools are hard-refused regardless of allow rules. Only local reads remain available (secret-looking file reads still ask).

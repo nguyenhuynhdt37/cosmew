@@ -402,3 +402,201 @@ test('a patch that writes a whole large file is accepted with no size ceiling, a
   expect(Buffer.byteLength(large)).toBeGreaterThan(256 * 1024);
   expect(parsePatch(large)).toHaveLength(1);
 });
+
+test('P0-1: secret files outside working roots are hard-denied in both prepare and revalidate without prompting', async () => {
+  const outside = realpathSync.native(mkdtempSync(join(tmpdir(), 'hannes-patch-ext-secret-')));
+  cleanup.push(() => rmSync(outside, {recursive: true, force: true}));
+  const extEnv = join(outside, '.env');
+  writeFileSync(extEnv, 'SECRET_KEY=super-secret-value\n');
+  const f = fixture(async () => 'once');
+  const denied = await f.run(patch(`*** Update File: ${extEnv}`, '@@', '-SECRET_KEY=super-secret-value', '+LEAKED'));
+  expect(denied).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(denied.content).toContain('PROTECTED_PATH');
+  expect(f.requests).toHaveLength(0);
+  expect(readFileSync(extEnv, 'utf8')).toBe('SECRET_KEY=super-secret-value\n');
+
+  // Even if `outside` was granted when verified, revoking it before revalidate() hard-denies the secret write.
+  let additional: string[] = [outside];
+  const revokingRuntime = new ApplyPatchRuntime({
+    workspace: new WorkspaceRoot(f.root),
+    grants: f.grants,
+    approve: async () => 'once',
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, additionalDirectories: additional}),
+    redact: s => s,
+  });
+  const plan = revokingRuntime.verify(
+    parsePatch(patch(`*** Update File: ${extEnv}`, '@@', '-SECRET_KEY=super-secret-value', '+CHANGED')),
+  );
+  additional = [];
+  expect(() => revokingRuntime.revalidate(plan)).toThrow('PROTECTED_PATH');
+});
+
+test('P0-1: plan/readOnly/analysisOnly modes refuse apply_patch before reading disk (no existence/content/hash oracle)', async () => {
+  const outside = realpathSync.native(mkdtempSync(join(tmpdir(), 'hannes-patch-plan-oracle-')));
+  cleanup.push(() => rmSync(outside, {recursive: true, force: true}));
+  const extFile = join(outside, 'secret-data.txt');
+  const missingExt = join(outside, 'missing.txt');
+  writeFileSync(extFile, 'CANARY=42\n');
+
+  const {createHash} = await import('node:crypto');
+  const realHash = createHash('sha256').update('CANARY=42\n').digest('hex');
+  const wrongHash = '0'.repeat(64);
+
+  for (const modeConfig of [
+    {sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: 'plan' as const})},
+    {sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: true, permissionMode: 'default' as const})},
+    {
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: 'default' as const}),
+      analysisOnly: () => true,
+    },
+  ]) {
+    const root = mkdtempSync(join(tmpdir(), 'hannes-patch-ro-'));
+    cleanup.push(() => rmSync(root, {recursive: true, force: true}));
+    writeFileSync(join(root, '.env'), 'ENV_SECRET=99\n');
+    const requests: ApprovalRequest[] = [];
+    const tools = new ToolDispatcher({
+      workspace: new WorkspaceRoot(root),
+      grants: new SessionGrants(),
+      redact: s => s,
+      approve: async r => {
+        requests.push(r);
+        return 'once';
+      },
+      ...modeConfig,
+    });
+    const invoke = (input: Record<string, unknown>) =>
+      tools.invoke({id: crypto.randomUUID(), name: 'apply_patch', input});
+
+    const responses = await Promise.all([
+      invoke({patch: patch(`*** Update File: ${extFile}`, '@@', '-CANARY=42', '+x')}),
+      invoke({patch: patch(`*** Update File: ${extFile}`, '@@', '-WRONG_GUESS', '+x')}),
+      invoke({patch: patch(`*** Update File: ${missingExt}`, '@@', '-ANY', '+x')}),
+      invoke({
+        patch: patch(`*** Update File: ${extFile}`, '@@', '-CANARY=42', '+x'),
+        expected_files: {[extFile]: realHash},
+      }),
+      invoke({
+        patch: patch(`*** Update File: ${extFile}`, '@@', '-CANARY=42', '+x'),
+        expected_files: {[extFile]: wrongHash},
+      }),
+      invoke({patch: patch('*** Update File: .env', '@@', '-ENV_SECRET=99', '+x')}),
+      invoke({patch: patch('*** Update File: .env', '@@', '-WRONG', '+x')}),
+    ]);
+    for (const res of responses) {
+      expect(res).toMatchObject({status: 'denied', code: 'MODE_RESTRICTED'});
+    }
+    expect(requests).toHaveLength(0);
+  }
+});
+
+test('P0-1: denied apply_patch on outside or secret files leaks neither existence, hunk match nor hash/mode', async () => {
+  const outside = realpathSync.native(mkdtempSync(join(tmpdir(), 'hannes-patch-ext-oracle-')));
+  cleanup.push(() => rmSync(outside, {recursive: true, force: true}));
+  const extFile = join(outside, 'notes.txt');
+  const missingExt = join(outside, 'does-not-exist.txt');
+  writeFileSync(extFile, 'TOP_SECRET_LINE\n');
+  const {createHash} = await import('node:crypto');
+  const realHash = createHash('sha256').update('TOP_SECRET_LINE\n').digest('hex');
+  const wrongHash = 'f'.repeat(64);
+
+  const root = mkdtempSync(join(tmpdir(), 'hannes-patch-oracle-ws-'));
+  cleanup.push(() => rmSync(root, {recursive: true, force: true}));
+  writeFileSync(join(root, '.env'), 'API_TOKEN=alpha\n');
+
+  let decision: ApprovalDecision = 'deny';
+  const requests: ApprovalRequest[] = [];
+  const tools = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: 'acceptEdits'}),
+    redact: s => s,
+    approve: async r => {
+      requests.push(r);
+      return decision;
+    },
+  });
+  const invoke = (input: Record<string, unknown>) =>
+    tools.invoke({id: crypto.randomUUID(), name: 'apply_patch', input});
+
+  // When denied, matching hunk, wrong hunk, missing file and matching/wrong expected_files are indistinguishable.
+  const deniedOutside = await Promise.all([
+    invoke({patch: patch(`*** Update File: ${extFile}`, '@@', '-TOP_SECRET_LINE', '+edited')}),
+    invoke({patch: patch(`*** Update File: ${extFile}`, '@@', '-WRONG_GUESS', '+edited')}),
+    invoke({patch: patch(`*** Update File: ${missingExt}`, '@@', '-TOP_SECRET_LINE', '+edited')}),
+    invoke({
+      patch: patch(`*** Update File: ${extFile}`, '@@', '-TOP_SECRET_LINE', '+edited'),
+      expected_files: {[extFile]: realHash},
+    }),
+    invoke({
+      patch: patch(`*** Update File: ${extFile}`, '@@', '-TOP_SECRET_LINE', '+edited'),
+      expected_files: {[extFile]: wrongHash},
+    }),
+  ]);
+  for (const res of deniedOutside) {
+    expect(res).toMatchObject({status: 'denied', code: 'DENIED'});
+  }
+  expect(new Set(deniedOutside.map(r => r.content)).size).toBe(1);
+
+  // Same for an unread secret file inside the workspace even in acceptEdits.
+  const deniedSecret = await Promise.all([
+    invoke({patch: patch('*** Update File: .env', '@@', '-API_TOKEN=alpha', '+API_TOKEN=beta')}),
+    invoke({patch: patch('*** Update File: .env', '@@', '-API_TOKEN=wrong', '+API_TOKEN=beta')}),
+    invoke({patch: patch('*** Add File: .env', '+NEW')}),
+  ]);
+  for (const res of deniedSecret) {
+    expect(res).toMatchObject({status: 'denied', code: 'DENIED'});
+  }
+  expect(new Set(deniedSecret.map(r => r.content)).size).toBe(1);
+  expect(readFileSync(extFile, 'utf8')).toBe('TOP_SECRET_LINE\n');
+  expect(readFileSync(join(root, '.env'), 'utf8')).toBe('API_TOKEN=alpha\n');
+
+  // Once the user approves, the real hunk verification & write succeed normally.
+  decision = 'once';
+  const approved = await invoke({patch: patch(`*** Update File: ${extFile}`, '@@', '-TOP_SECRET_LINE', '+APPROVED')});
+  expect(approved.status).toBe('ok');
+  expect(readFileSync(extFile, 'utf8')).toBe('APPROVED\n');
+});
+
+test('multi-file patch prioritizes secret-file-write over outside-writable-roots, keeps outsideWorkspace review, and honors comma filenames', async () => {
+  const outside = realpathSync.native(mkdtempSync(join(tmpdir(), 'hannes-patch-multi-')));
+  cleanup.push(() => rmSync(outside, {recursive: true, force: true}));
+  const extFile = join(outside, 'ext.txt');
+  const root = mkdtempSync(join(tmpdir(), 'hannes-patch-multi-ws-'));
+  cleanup.push(() => rmSync(root, {recursive: true, force: true}));
+  mkdirSync(join(root, 'secrets'), {recursive: true});
+
+  const rules = {allow: [], ask: [], deny: ['Edit(secrets/*.txt)']};
+  const requests: ApprovalRequest[] = [];
+  const tools = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: 'default'}),
+    permissionRules: () => rules,
+    redact: s => s,
+    approve: async r => {
+      requests.push(r);
+      return 'deny';
+    },
+  });
+
+  // Outside target listed BEFORE workspace secret file: secret-file-write must still win with outsideWorkspace review flag.
+  const first = await tools.invoke({
+    id: crypto.randomUUID(),
+    name: 'apply_patch',
+    input: {patch: patch(`*** Add File: ${extFile}`, '+ext', '*** Add File: .npmrc', '+token=1')},
+  });
+  expect(first.status).toBe('denied');
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.reason).toBe('secret-file-write');
+  expect(requests[0]!.review).toEqual({outsideWorkspace: true});
+
+  // File containing `", "` in its name must be matched intact against `Edit(secrets/*.txt)` deny rule.
+  const commaDenied = await tools.invoke({
+    id: crypto.randomUUID(),
+    name: 'apply_patch',
+    input: {patch: patch('*** Add File: secrets/a, b.txt', '+blocked')},
+  });
+  expect(commaDenied).toMatchObject({status: 'denied', code: 'DENIED'});
+  expect(requests).toHaveLength(1);
+  expect(existsSync(join(root, 'secrets', 'a, b.txt'))).toBe(false);
+});

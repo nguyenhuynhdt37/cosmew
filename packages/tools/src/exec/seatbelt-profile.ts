@@ -66,8 +66,44 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 const caseInsensitive = (text: string) =>
   [...text].map(ch => (/[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : escapeRegex(ch))).join('');
 
-const quote = (text: string) => JSON.stringify(text);
+function encodeSbplString(text: string): string {
+  let out = '"';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    const code = text.charCodeAt(i);
+    if (ch === '\\') out += '\\\\';
+    else if (ch === '"') out += '\\"';
+    else if (code === 0x0a) out += '\\n';
+    else if (code === 0x0d) out += '\\r';
+    else if (code === 0x09) out += '\\t';
+    else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, '0')}`;
+    else out += ch;
+  }
+  return out + '"';
+}
+
+const quote = (text: string) => encodeSbplString(text);
 const subpath = (path: string) => `(subpath ${quote(path)})`;
+
+/**
+ * Emit an SBPL regex literal. Raw `#"..."` regex tokens in macOS TinyScheme cannot represent `"`
+ * (even `\"` closes the literal) or control bytes; when present, emit an escaped Scheme string
+ * literal `"..."`, which `(regex ...)` accepts natively and unescapes before POSIX ERE compile.
+ */
+export function sbplRegexLiteral(regex: string): string {
+  if (!/["\x00-\x1f\x7f]/.test(regex)) return `#"${regex}"`;
+  return encodeSbplString(regex);
+}
+
+const PROTECTED_ROOT_SEGMENTS = new Set(['.git', '.cosmew', '.futryn', '.hannes']);
+const PROTECTED_ROOT_PREFIXES = ['.cosmew-patch-', '.futryn-patch-', '.hannes-patch-'];
+
+function hasProtectedSegment(path: string): boolean {
+  const segments = path.replace(/\\/g, '/').toLowerCase().split('/');
+  return segments.some(
+    seg => PROTECTED_ROOT_SEGMENTS.has(seg) || PROTECTED_ROOT_PREFIXES.some(prefix => seg.startsWith(prefix)),
+  );
+}
 
 /**
  * Fallback Unix socket directory used by `backend-daemon` when `<stateDir>/run/backend-*.sock`
@@ -268,17 +304,37 @@ export class SeatbeltSandbox implements NativeSandbox {
     ];
     if (sandbox.mode === 'workspace-write') {
       const roots = this.writableRoots(sandbox);
-      rules.push(`(allow file-write* ${roots.map(subpath).join(' ')})`);
-      // Codex forbids only WRITING `.git`; reading it stays allowed (git status, next build).
-      for (const root of roots)
-        rules.push(`(deny file-write* (regex #"^${escapeRegex(root)}/(.*/)?\\.[gG][iI][tT](/|$)"))`);
+      if (roots.length > 0) {
+        rules.push(`(allow file-write* ${roots.map(subpath).join(' ')})`);
+        // Codex forbids only WRITING `.git`; reading it stays allowed (git status, next build).
+        for (const root of roots) {
+          rules.push(
+            `(deny file-write* (regex ${sbplRegexLiteral(`^${escapeRegex(root)}/(.*/)?\\.[gG][iI][tT](/|$)`)}))`,
+          );
+        }
+      }
     }
     void workspace;
     return rules;
   }
 
+  private isProtectedWritableRoot(candidate: string, statePathsLower: readonly string[]): boolean {
+    const variants = [candidate];
+    const resolved = realPath(candidate);
+    if (resolved && resolved !== candidate) variants.push(resolved);
+    for (const path of variants) {
+      if (hasProtectedSegment(path)) return true;
+      const lower = path.replace(/\\/g, '/').toLowerCase();
+      if (statePathsLower.some(statePath => pathContains(statePath, lower))) return true;
+    }
+    return false;
+  }
+
   private writableRoots(sandbox: CommandSandbox): string[] {
-    return [...new Set([this.options.workspace, ...(sandbox.writableRoots ?? [])])];
+    const statePathsLower = this.protectedStatePaths().map(path => path.replace(/\\/g, '/').toLowerCase());
+    return [...new Set([this.options.workspace, ...(sandbox.writableRoots ?? [])])].filter(
+      root => !this.isProtectedWritableRoot(root, statePathsLower),
+    );
   }
 
   private skillRules(): string[] {
@@ -308,10 +364,10 @@ export class SeatbeltSandbox implements NativeSandbox {
     for (const root of this.writableRoots(sandbox)) {
       const r = escapeRegex(root);
       rules.push(
-        `(deny file-read* file-write* (regex #"^${r}/(.*/)?\\.(${PROTECTED_STATE_NAMES})(/|$)") (regex #"^${r}/(.*/)?\\.(${PROTECTED_STATE_NAMES})-patch-"))`,
+        `(deny file-read* file-write* (regex ${sbplRegexLiteral(`^${r}/(.*/)?\\.(${PROTECTED_STATE_NAMES})(/|$)`)}) (regex ${sbplRegexLiteral(`^${r}/(.*/)?\\.(${PROTECTED_STATE_NAMES})-patch-`)}))`,
       );
       rules.push(
-        `(deny file-read* file-write* (regex #"^${r}/(.*/)?\\.(${ciNames})(/|$)") (regex #"^${r}/(.*/)?\\.(${ciNames})${ciPatch}"))`,
+        `(deny file-read* file-write* (regex ${sbplRegexLiteral(`^${r}/(.*/)?\\.(${ciNames})(/|$)`)}) (regex ${sbplRegexLiteral(`^${r}/(.*/)?\\.(${ciNames})${ciPatch}`)}))`,
       );
     }
     rules.push(...this.skillRules());
@@ -331,7 +387,7 @@ export class SeatbeltSandbox implements NativeSandbox {
     }
     // Always hide backend-daemon fallback socket directories under `/tmp/cosmew-run-*` (ADR 0189).
     rules.push(
-      `(deny file-read* file-write* (regex #${quote(DAEMON_TMP_RUN_REGEX)}) (regex #${quote(DAEMON_TMP_RUN_CI_REGEX)}))`,
+      `(deny file-read* file-write* (regex ${sbplRegexLiteral(DAEMON_TMP_RUN_REGEX)}) (regex ${sbplRegexLiteral(DAEMON_TMP_RUN_CI_REGEX)}))`,
     );
     const xdgRuntimePaths = this.protectedXdgRuntimePaths(sandbox);
     if (xdgRuntimePaths.length > 0) {
@@ -365,8 +421,8 @@ export class SeatbeltSandbox implements NativeSandbox {
     // When workspace === home, still guard direct secret files directly under $HOME so user
     // dotfiles ($HOME/.env, $HOME/.npmrc, ...) are not left wide open.
     const names = secretPatterns();
-    const exceptions = names.except.map(r => `(require-not (regex #"${r}"))`).join(' ');
-    const denyPattern = names.deny.map(r => `(regex #"${r}")`).join(' ');
+    const exceptions = names.except.map(r => `(require-not (regex ${sbplRegexLiteral(r)}))`).join(' ');
+    const denyPattern = names.deny.map(r => `(regex ${sbplRegexLiteral(r)})`).join(' ');
     const homeBases = realHome && realHome !== home ? [home, realHome] : [home];
     for (const baseHome of homeBases) {
       const homeAnchor = baseHome === '/' ? '' : escapeRegex(baseHome);
@@ -374,33 +430,35 @@ export class SeatbeltSandbox implements NativeSandbox {
       const workspaceContainsHome = baseHome.startsWith(prefixOf(workspace));
       if (workspaceEqualsHome) {
         rules.push(
-          `(deny file-read* file-write* (require-all (regex #"^${homeAnchor}/[^/]+$") (require-any ${denyPattern}) ${exceptions}))`,
+          `(deny file-read* file-write* (require-all (regex ${sbplRegexLiteral(`^${homeAnchor}/[^/]+$`)}) (require-any ${denyPattern}) ${exceptions}))`,
         );
       } else if (workspaceContainsHome) {
         rules.push(
-          `(deny file-read* file-write* (require-all (regex #"^${homeAnchor}/") (require-any ${denyPattern}) ${exceptions}))`,
+          `(deny file-read* file-write* (require-all (regex ${sbplRegexLiteral(`^${homeAnchor}/`)}) (require-any ${denyPattern}) ${exceptions}))`,
         );
       } else {
         rules.push(
-          `(deny file-read* file-write* (require-all (regex #"^${homeAnchor}/") (require-not ${subpath(workspace)}) (require-any ${denyPattern}) ${exceptions}))`,
+          `(deny file-read* file-write* (require-all (regex ${sbplRegexLiteral(`^${homeAnchor}/`)}) (require-not ${subpath(workspace)}) (require-any ${denyPattern}) ${exceptions}))`,
         );
       }
     }
     if (secrets) {
-      const projectNames = secrets.deny.map(r => `(regex #"${r}")`).join(' ');
-      const projectExceptions = secrets.except.map(r => `(require-not (regex #"${r}"))`).join(' ');
+      const projectNames = secrets.deny.map(r => `(regex ${sbplRegexLiteral(r)})`).join(' ');
+      const projectExceptions = secrets.except.map(r => `(require-not (regex ${sbplRegexLiteral(r)}))`).join(' ');
       rules.push(
-        `(deny file-read* file-write* (require-all (regex #"^${ws}/") (require-any ${projectNames}) ${projectExceptions}))`,
+        `(deny file-read* file-write* (require-all (regex ${sbplRegexLiteral(`^${ws}/`)}) (require-any ${projectNames}) ${projectExceptions}))`,
       );
     }
     const denyRead = sandbox.denyRead ?? [];
     if (denyRead.length)
       rules.push(
-        `(deny file-read* file-write* ${denyRead.map(glob => `(regex #"${globToSbplRegex(glob)}")`).join(' ')})`,
+        `(deny file-read* file-write* ${denyRead.map(glob => `(regex ${sbplRegexLiteral(globToSbplRegex(glob))})`).join(' ')})`,
       );
     const denyWrite = sandbox.denyWrite ?? [];
     if (denyWrite.length)
-      rules.push(`(deny file-write* ${denyWrite.map(glob => `(regex #"${globToSbplRegex(glob)}")`).join(' ')})`);
+      rules.push(
+        `(deny file-write* ${denyWrite.map(glob => `(regex ${sbplRegexLiteral(globToSbplRegex(glob))})`).join(' ')})`,
+      );
     return rules;
   }
 
@@ -444,7 +502,10 @@ export class SeatbeltSandbox implements NativeSandbox {
   }
 
   private daemonUnixSocketDenyRules(sandbox: CommandSandbox): string[] {
-    const predicates = [`(regex #${quote(DAEMON_TMP_RUN_REGEX)})`, `(regex #${quote(DAEMON_TMP_RUN_CI_REGEX)})`];
+    const predicates = [
+      `(regex ${sbplRegexLiteral(DAEMON_TMP_RUN_REGEX)})`,
+      `(regex ${sbplRegexLiteral(DAEMON_TMP_RUN_CI_REGEX)})`,
+    ];
     for (const path of this.protectedStatePaths()) predicates.push(subpath(path));
     for (const path of this.protectedXdgRuntimePaths(sandbox)) predicates.push(subpath(path));
     return predicates.map(predicate => `(deny network-outbound (remote unix-socket ${predicate}))`);

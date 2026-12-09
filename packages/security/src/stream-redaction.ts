@@ -7,6 +7,57 @@ const REDACTED = '[REDACTED]';
 const key = 'sk-';
 const whitespace = /\s/;
 const wordCharacter = /\w/;
+const MAX_PEM_HEADER_LABEL_CHARS = 64;
+const MAX_PEM_HEADER_CHARS = '-----BEGIN '.length + MAX_PEM_HEADER_LABEL_CHARS + 'PRIVATE KEY-----'.length;
+const MAX_PEM_BODY_CHARS = 16 * 1024;
+const PRIVATE_KEY_HEADER_RE = /-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY-----/g;
+const PRIVATE_KEY_END_RE = /-----END [A-Z0-9 ]{0,64}PRIVATE KEY-----/;
+const PRIVATE_KEY_BLOCK_RE =
+  /-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,64}PRIVATE KEY-----)?/g;
+const PEM_HEADER_PARTIAL_RE =
+  /(?:-----BEGIN [A-Z0-9 ]{0,64}(?:P(?:R(?:I(?:V(?:A(?:T(?:E(?: (?:K(?:E(?:Y(?:-{1,4})?)?)?)?)?)?)?)?)?)?)?)?|-----B(?:E(?:G(?:I(?:N)?)?)?)?|-{1,5})$/;
+
+const STRUCTURED_SECRET_RE = new RegExp(
+  [
+    '\\bghp_[A-Za-z0-9]{36,}',
+    '\\bgithub_pat_[A-Za-z0-9_]{22,}',
+    '\\bglpat-[A-Za-z0-9_-]{20,}',
+    '\\bxox[abprs]-[A-Za-z0-9-]{10,}',
+    '\\bnpm_[A-Za-z0-9]{30,}',
+    '\\bpypi-AgEI[A-Za-z0-9_-]{20,}',
+    '\\bAIza[0-9A-Za-z_-]{35,}',
+    '\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b',
+    '\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b',
+  ].join('|'),
+  'g',
+);
+
+const STRUCTURED_PREFIX_LITERALS = [
+  'ghp_',
+  'github_pat_',
+  'glpat-',
+  'npm_',
+  'pypi-AgEI',
+  'AIza',
+  'AKIA',
+  'ASIA',
+  'eyJ',
+] as const;
+
+const GREEDY_STRUCTURED_SWALLOWERS: readonly {match: RegExp; cont: RegExp}[] = [
+  {match: /^ghp_[A-Za-z0-9]{36,}$/, cont: /[A-Za-z0-9]/},
+  {match: /^github_pat_[A-Za-z0-9_]{22,}$/, cont: /[A-Za-z0-9_]/},
+  {match: /^glpat-[A-Za-z0-9_-]{20,}$/, cont: /[A-Za-z0-9_-]/},
+  {match: /^xox[abprs]-[A-Za-z0-9-]{10,}$/, cont: /[A-Za-z0-9-]/},
+  {match: /^npm_[A-Za-z0-9]{30,}$/, cont: /[A-Za-z0-9]/},
+  {match: /^pypi-AgEI[A-Za-z0-9_-]{20,}$/, cont: /[A-Za-z0-9_-]/},
+  {match: /^AIza[0-9A-Za-z_-]{35,}$/, cont: /[0-9A-Za-z_-]/},
+];
+
+const JWT_VIABLE_TAIL_RE =
+  /^eyJ(?:[A-Za-z0-9_-]*|[A-Za-z0-9_-]{10,}\.(?:e(?:y(?:J(?:[A-Za-z0-9_-]*|[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*))?)?)?)$/;
+const TOKEN_CHAR_RE = /[A-Za-z0-9_.-]/;
+const MAX_JWT_HOLD_CHARS = 16 * 1024;
 const BEARER_STOPWORD_MAX_LEN = 6;
 const BEARER_ENGLISH_STOPWORDS = new Set([
   'about',
@@ -71,6 +122,17 @@ export function isBearerSecretToken(token: string): boolean {
   if (!token) return false;
   if (token.length < 3 && /^[a-z]+$/i.test(token)) return false;
   return !BEARER_ENGLISH_STOPWORDS.has(token.toLowerCase());
+}
+
+/** Applies all built-in dynamic secret redaction rules in the exact same order as `streamRedaction()`. */
+export function redactDynamicSecrets(value: string): string {
+  return value
+    .replace(/\b(Bearer\s+)([^\s"']+)/gi, (match, prefix: string, token: string) =>
+      isBearerSecretToken(token) ? `${prefix}${REDACTED}` : match,
+    )
+    .replace(PRIVATE_KEY_BLOCK_RE, REDACTED)
+    .replace(STRUCTURED_SECRET_RE, REDACTED)
+    .replace(/\bsk-[\w-]+/g, REDACTED);
 }
 
 function redactLiteral(secret: string, preserveLineBreaks: boolean): RedactionStage {
@@ -249,8 +311,183 @@ function redactKey(): RedactionStage {
   };
 }
 
+function pemHeaderTailReserve(text: string): number {
+  const maxLen = Math.min(text.length, MAX_PEM_HEADER_CHARS - 1);
+  if (maxLen === 0) return 0;
+  const slice = text.slice(text.length - maxLen);
+  const match = PEM_HEADER_PARTIAL_RE.exec(slice);
+  return match ? match[0].length : 0;
+}
+
+function redactPrivateKeyBlocks(): RedactionStage {
+  let phase: 'scan' | 'body' = 'scan';
+  let pending = '';
+  let body = '';
+  return {
+    push(chunk) {
+      let text = phase === 'scan' ? pending + chunk : chunk;
+      if (phase === 'scan') pending = '';
+      const output: string[] = [];
+      let pos = 0;
+      while (pos < text.length) {
+        if (phase === 'body') {
+          body += text.slice(pos);
+          pos = text.length;
+          const endMatch = PRIVATE_KEY_END_RE.exec(body);
+          if (endMatch && endMatch.index <= MAX_PEM_BODY_CHARS) {
+            output.push(REDACTED);
+            text = body.slice(endMatch.index + endMatch[0].length);
+            body = '';
+            phase = 'scan';
+            pos = 0;
+            continue;
+          }
+          if (body.length > MAX_PEM_BODY_CHARS + MAX_PEM_HEADER_CHARS) {
+            output.push(REDACTED);
+            text = body;
+            body = '';
+            phase = 'scan';
+            pos = 0;
+            continue;
+          }
+          break;
+        }
+        PRIVATE_KEY_HEADER_RE.lastIndex = pos;
+        const headerMatch = PRIVATE_KEY_HEADER_RE.exec(text);
+        if (!headerMatch) {
+          const tail = text.slice(pos);
+          const reserve = pemHeaderTailReserve(tail);
+          output.push(tail.slice(0, tail.length - reserve));
+          pending = tail.slice(tail.length - reserve);
+          break;
+        }
+        output.push(text.slice(pos, headerMatch.index));
+        pos = headerMatch.index + headerMatch[0].length;
+        phase = 'body';
+        body = '';
+      }
+      return output.join('');
+    },
+    finish() {
+      if (phase === 'body') {
+        const rest = body;
+        body = '';
+        phase = 'scan';
+        pending = '';
+        return REDACTED + rest.replace(PRIVATE_KEY_BLOCK_RE, REDACTED);
+      }
+      const result = pending;
+      pending = '';
+      return result;
+    },
+  };
+}
+
+function isPartialStructuredPrefix(text: string): boolean {
+  for (const prefix of STRUCTURED_PREFIX_LITERALS) {
+    if (text.length < prefix.length && prefix.startsWith(text)) return true;
+  }
+  return text === 'x' || text === 'xo' || text === 'xox' || /^xox[abprs]$/.test(text);
+}
+
+function isViableStructuredTail(text: string): boolean {
+  if (!text) return false;
+  if (isPartialStructuredPrefix(text)) return true;
+  if (/^ghp_[A-Za-z0-9]*$/.test(text)) return true;
+  if (/^github_pat_[A-Za-z0-9_]*$/.test(text)) return true;
+  if (/^glpat-[A-Za-z0-9_-]*$/.test(text)) return true;
+  if (/^xox[abprs]-[A-Za-z0-9-]*$/.test(text)) return true;
+  if (/^npm_[A-Za-z0-9]*$/.test(text)) return true;
+  if (/^pypi-AgEI[A-Za-z0-9_-]*$/.test(text)) return true;
+  if (/^AIza[0-9A-Za-z_-]*$/.test(text)) return true;
+  if (/^(?:AKIA|ASIA)[0-9A-Z]{0,16}$/.test(text)) return true;
+  if (JWT_VIABLE_TAIL_RE.test(text)) return true;
+  return false;
+}
+
+function findStructuredHoldIndex(tail: string): number {
+  for (let i = 0; i < tail.length; i++) {
+    if (i > 0 && tail[i - 1] !== '-' && tail[i - 1] !== '.') continue;
+    if (isViableStructuredTail(tail.slice(i))) return i;
+  }
+  return tail.length;
+}
+
+function redactStructuredTokens(): RedactionStage {
+  let pending = '';
+  let previousWord = false;
+  let swallow: RegExp | null = null;
+  return {
+    push(chunk) {
+      if (!chunk) return '';
+      const output: string[] = [];
+      let index = 0;
+      if (swallow) {
+        while (index < chunk.length && swallow.test(chunk[index]!)) {
+          previousWord = wordCharacter.test(chunk[index]!);
+          index++;
+        }
+        if (index === chunk.length) return '';
+        swallow = null;
+      }
+      if (!pending && previousWord) {
+        const start = index;
+        while (index < chunk.length && wordCharacter.test(chunk[index]!)) index++;
+        if (index > start) {
+          output.push(chunk.slice(start, index));
+          previousWord = true;
+        }
+        if (index === chunk.length) return output.join('');
+      }
+      const text = pending + chunk.slice(index);
+      pending = '';
+      let lastDelim = -1;
+      for (let i = text.length - 1; i >= 0; i--) {
+        if (!TOKEN_CHAR_RE.test(text[i]!)) {
+          lastDelim = i;
+          break;
+        }
+      }
+      let tail = text;
+      if (lastDelim >= 0) {
+        output.push(text.slice(0, lastDelim + 1).replace(STRUCTURED_SECRET_RE, REDACTED));
+        tail = text.slice(lastDelim + 1);
+      }
+      const holdIndex = findStructuredHoldIndex(tail);
+      if (holdIndex > 0) {
+        output.push(tail.slice(0, holdIndex).replace(STRUCTURED_SECRET_RE, REDACTED));
+      }
+      const held = tail.slice(holdIndex);
+      if (held) {
+        const swallower = GREEDY_STRUCTURED_SWALLOWERS.find(rule => rule.match.test(held));
+        if (swallower) {
+          output.push(REDACTED);
+          swallow = swallower.cont;
+          previousWord = wordCharacter.test(held[held.length - 1]!);
+        } else if (held.length > MAX_JWT_HOLD_CHARS) {
+          output.push(held.replace(STRUCTURED_SECRET_RE, REDACTED));
+          previousWord = wordCharacter.test(held[held.length - 1]!);
+        } else {
+          pending = held;
+          previousWord = false;
+        }
+      } else {
+        previousWord = text.length > 0 ? wordCharacter.test(text[text.length - 1]!) : previousWord;
+      }
+      return output.join('');
+    },
+    finish() {
+      const result = pending ? pending.replace(STRUCTURED_SECRET_RE, REDACTED) : '';
+      pending = '';
+      previousWord = false;
+      swallow = null;
+      return result;
+    },
+  };
+}
+
 export function streamRedaction(secrets: ReadonlySet<string>, preserveLineBreaks = false): RedactionStage {
-  const dynamic = [redactBearer(), redactKey()];
+  const dynamic = [redactBearer(), redactPrivateKeyBlocks(), redactStructuredTokens(), redactKey()];
   let knownSecrets = 0;
   let literals: RedactionStage[] = [];
   const run = (stages: readonly RedactionStage[], chunk: string) =>

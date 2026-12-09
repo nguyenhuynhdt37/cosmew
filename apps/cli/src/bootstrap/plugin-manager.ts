@@ -1112,10 +1112,32 @@ export class PluginManager {
       });
     } catch (error) {
       if (rollbackSnap) {
-        try {
-          rmSync(rollbackSnap.dir, {recursive: true, force: true});
-        } catch {
-          /* best effort */
+        let destinationIntact = false;
+        if (existsSync(destination)) {
+          try {
+            parsePluginDirectory(destination, options?.expectedId ?? id, {rejectAllSymlinks: true});
+            destinationIntact = true;
+          } catch {
+            destinationIntact = false;
+          }
+        }
+        if (!destinationIntact) {
+          const snapPackageDir = join(rollbackSnap.dir, 'package');
+          if (existsSync(snapPackageDir)) {
+            try {
+              copyPluginDirectorySafe(snapPackageDir, destination, {expectedId: options?.expectedId ?? id});
+              destinationIntact = true;
+            } catch {
+              /* keep rollback snapshot intact if automatic restore fails */
+            }
+          }
+        }
+        if (destinationIntact) {
+          try {
+            rmSync(rollbackSnap.dir, {recursive: true, force: true});
+          } catch {
+            /* best effort */
+          }
         }
       }
       fail('INVALID_INPUT', error instanceof Error ? error.message : 'Failed to copy plugin package.');

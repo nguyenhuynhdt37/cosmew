@@ -3,8 +3,8 @@ import {WorkspaceDenied, WriteBoundaryError, contentHash, type WriteTarget} from
 import {type ToolDispatcherOptions, type ToolOutput} from '../context';
 import {clipBytes} from '../limits';
 import {locateWorkspaceWriteTarget} from '../working-roots';
-import {PatchError} from '../patch/parser';
-import {ApplyPatchRuntime} from '../runtimes/apply-patch';
+import {PatchError, unifiedDiff} from '../patch/parser';
+import {ApplyPatchRuntime, isReadOnlyWriteMode, needsPreReadWriteAuth} from '../runtimes/apply-patch';
 import type {ReadLedger} from '../runtimes/read-ledger';
 import {findEditMatches} from './edit-match';
 import type {PreparedTool, ToolHandler} from './types';
@@ -329,12 +329,20 @@ abstract class FileChangeHandler implements ToolHandler {
     try {
       return locateWorkspaceWriteTarget(this.options, input);
     } catch (error) {
-      if (error instanceof WorkspaceDenied)
+      if (error instanceof WorkspaceDenied) {
+        if (error.reason === 'inaccessible' && isReadOnlyWriteMode(this.options)) {
+          return {
+            status: 'denied',
+            code: 'MODE_RESTRICTED',
+            content: 'Read-only mode refuses file changes. Nothing was written.',
+          };
+        }
         return {
           status: 'denied',
           code: 'DENIED',
           content: 'Access denied: the path is outside the approved workspace.',
         };
+      }
       throw error;
     }
   }
@@ -344,9 +352,40 @@ abstract class FileChangeHandler implements ToolHandler {
   abstract prepare(args: unknown): PreparedTool | ToolOutput;
 
   /** Plan the change; after a successful apply the written content counts as seen. */
-  protected planned(target: string, next: (before: string | null) => string): PreparedTool | ToolOutput {
+  protected planned(
+    located: WriteTarget,
+    previewDiff: string,
+    deferredScopePayload: unknown,
+    next: (before: string | null) => string,
+  ): PreparedTool | ToolOutput {
+    const target = located.key;
     try {
-      const plan = this.runtime.verifyFile(target, next);
+      this.runtime.checkProtectedTargets([located]);
+      if (isReadOnlyWriteMode(this.options)) {
+        return {
+          status: 'denied',
+          code: 'MODE_RESTRICTED',
+          content: 'Read-only mode refuses file changes. Nothing was written.',
+        };
+      }
+      this.runtime.checkTargets([located]);
+      const plan = needsPreReadWriteAuth(this.options, located, this.ledger, true)
+        ? this.runtime.createDeferredPlan(
+            [located],
+            previewDiff,
+            'patch:' +
+              contentHash(
+                JSON.stringify([
+                  this.options.workspace.root,
+                  target,
+                  deferredScopePayload,
+                  `${this.descriptor.name}-deferred-v1`,
+                ]),
+              ),
+            () => this.runtime.verifyFile(target, next),
+            [target],
+          )
+        : this.runtime.verifyFile(target, next);
       return {
         kind: 'patch',
         plan,
@@ -379,12 +418,21 @@ export class EditHandler extends FileChangeHandler {
     const input = parsed.data;
     const located = this.targetOf(input.path);
     if (!('key' in located)) return located;
-    return this.planned(located.key, before => {
-      if (before === null)
-        throw new PatchError('NOT_FOUND', `${located.key} does not exist. Use write to create a new file.`);
-      requireCurrentRead(this.ledger, located.key, before);
-      return replaceText(before, input);
-    });
+    return this.planned(
+      located,
+      unifiedDiff(located.key, input.old_string, input.new_string),
+      {
+        old: contentHash(input.old_string),
+        next: contentHash(input.new_string),
+        replaceAll: Boolean(input.replace_all),
+      },
+      before => {
+        if (before === null)
+          throw new PatchError('NOT_FOUND', `${located.key} does not exist. Use write to create a new file.`);
+        requireCurrentRead(this.ledger, located.key, before);
+        return replaceText(before, input);
+      },
+    );
   }
 }
 
@@ -401,12 +449,17 @@ export class MultiEditHandler extends FileChangeHandler {
     const input = parsed.data;
     const located = this.targetOf(input.path);
     if (!('key' in located)) return located;
-    return this.planned(located.key, before => {
-      if (before === null)
-        throw new PatchError('NOT_FOUND', `${located.key} does not exist. Use write to create a new file.`);
-      requireCurrentRead(this.ledger, located.key, before);
-      return applyMultiEdit(before, input.edits);
-    });
+    return this.planned(
+      located,
+      input.edits.map(step => unifiedDiff(located.key, step.old_string, step.new_string)).join(''),
+      input.edits.map(step => [contentHash(step.old_string), contentHash(step.new_string), Boolean(step.replace_all)]),
+      before => {
+        if (before === null)
+          throw new PatchError('NOT_FOUND', `${located.key} does not exist. Use write to create a new file.`);
+        requireCurrentRead(this.ledger, located.key, before);
+        return applyMultiEdit(before, input.edits);
+      },
+    );
   }
 }
 
@@ -419,9 +472,14 @@ export class WriteHandler extends FileChangeHandler {
     const input = parsed.data;
     const located = this.targetOf(input.path);
     if (!('key' in located)) return located;
-    return this.planned(located.key, before => {
-      if (before !== null) requireCurrentRead(this.ledger, located.key, before);
-      return input.content;
-    });
+    return this.planned(
+      located,
+      unifiedDiff(located.key, null, input.content),
+      {create: true, content: contentHash(input.content)},
+      before => {
+        if (before !== null) requireCurrentRead(this.ledger, located.key, before);
+        return input.content;
+      },
+    );
   }
 }

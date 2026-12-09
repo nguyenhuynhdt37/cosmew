@@ -9,8 +9,10 @@ import {
   goalStartSpecSchema,
   parseDurationMs,
   type HeadlessEvent,
+  type PermissionPromptRequest,
 } from '@cosmew/contracts';
 import {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from '@cosmew/models';
+import {terminalText} from '@cosmew/security';
 import {withApplication} from './bootstrap/app-lifecycle';
 import {
   PERMISSION_CLI_OPTIONS,
@@ -104,6 +106,73 @@ function loadJsonSchemaArg(raw: string): string {
 }
 
 const MAX_STDIN_PROMPT_BYTES = 1_048_576;
+const MAX_EXEC_DETAIL_CHARS = 512;
+const MAX_EXEC_DIFF_PREVIEW_LINES = 12;
+const MAX_EXEC_DIFF_PREVIEW_CHARS = 1200;
+
+/** Formats an interactive TTY permission prompt for `cosmew exec` with bounded, redacted safety context. */
+export function formatExecPermissionPrompt(
+  request: PermissionPromptRequest,
+  redact: (text: string) => string = text => text,
+): string {
+  const clean = (value: string, maxChars = MAX_EXEC_DETAIL_CHARS): string => {
+    const sanitized = terminalText(redact(value)).trim();
+    return sanitized.length > maxChars ? `${sanitized.slice(0, maxChars - 1)}…` : sanitized;
+  };
+  const badges: string[] = [];
+  if (request.commandSandbox === 'escape') badges.push('[NO SANDBOX]');
+  if (request.review?.outsideWorkspace) badges.push('[OUTSIDE WORKSPACE]');
+  if (request.subagent) {
+    badges.push(`[Subagent ${clean(request.subagent.agentType, 64)} (${clean(request.subagent.description, 200)})]`);
+  }
+  const prefix = badges.length > 0 ? `${badges.join(' ')} ` : '';
+  const header = `${prefix}${clean(request.action, 200)} → ${clean(request.target, 1024)}`;
+
+  const details: string[] = [];
+  if (request.commandSandbox === 'escape') {
+    details.push('  WARNING: Runs WITHOUT the OS sandbox (full user permissions).');
+  } else if (request.commandSandbox === 'excluded') {
+    details.push('  WARNING: Matches excludedCommands and runs WITHOUT the OS sandbox.');
+  }
+  if (request.review?.outsideWorkspace) {
+    details.push('  WARNING: Target is outside the working directories.');
+  }
+  if (request.review?.cwd) {
+    details.push(`  cwd: ${clean(request.review.cwd)}`);
+  }
+  if (request.review?.justification) {
+    details.push(`  justification: ${clean(request.review.justification)}`);
+  }
+  if (request.diffPreview) {
+    const rawLines = request.diffPreview.replace(/\r\n?/g, '\n').split('\n');
+    const keptLines: string[] = [];
+    let usedChars = 0;
+    let truncated = false;
+    for (const rawLine of rawLines) {
+      if (keptLines.length >= MAX_EXEC_DIFF_PREVIEW_LINES) {
+        truncated = true;
+        break;
+      }
+      const safeLine = terminalText(redact(rawLine));
+      if (usedChars + safeLine.length > MAX_EXEC_DIFF_PREVIEW_CHARS) {
+        const remaining = Math.max(0, MAX_EXEC_DIFF_PREVIEW_CHARS - usedChars);
+        if (remaining > 0) keptLines.push(`${safeLine.slice(0, remaining)}…`);
+        truncated = true;
+        break;
+      }
+      keptLines.push(safeLine);
+      usedChars += safeLine.length + 1;
+    }
+    if (keptLines.length > 0) {
+      details.push('  diff preview:');
+      for (const line of keptLines) details.push(`    ${line}`);
+      if (truncated) details.push('    … (truncated)');
+    }
+  }
+
+  if (details.length === 0) return `${header}. Allow once? [y/N]`;
+  return `${header}\n${details.join('\n')}\nAllow once? [y/N]`;
+}
 
 /** Read UTF-8 prompt input from a readable stream without splitting multibyte characters across chunks. */
 export async function readBoundedStdin(
@@ -535,12 +604,7 @@ export async function runExec(
         if (interactive && !runSignal.aborted) {
           input ??= new ChatInput(runSignal);
           try {
-            const prefix = request.subagent
-              ? `[Subagent ${request.subagent.agentType} (${request.subagent.description})] `
-              : '';
-            const answer = await input.ask(
-              app.redactor.text(`${prefix}${request.action} → ${request.target}. Allow once? [y/N]`),
-            );
+            const answer = await input.ask(formatExecPermissionPrompt(request, text => app.redactor.text(text)));
             if (/^y(?:es)?$/i.test(answer) && !runSignal.aborted) decision = 'once';
           } catch {
             // EOF/cancellation refuses the operation.

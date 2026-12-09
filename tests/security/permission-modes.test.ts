@@ -1,5 +1,14 @@
 import {afterEach, beforeAll, describe, expect, test} from 'bun:test';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -12,7 +21,7 @@ import {
   type PermissionPromptRequest,
   type PermissionResolutionScope,
 } from '@cosmew/contracts';
-import {SessionGrants} from '@cosmew/security';
+import {evaluateExec, evaluateRead, evaluateWrite, PROTECTED_STATE_READ_REASON, SessionGrants} from '@cosmew/security';
 import {NativeCommandRuntime, ToolDispatcher, type ToolAuditRecord} from '@cosmew/tools';
 import type {LspManager} from '@cosmew/code-intel';
 import {WorkspaceRoot} from '@cosmew/workspace';
@@ -365,12 +374,73 @@ describe('secret-named file writes (ADR 0191)', () => {
 });
 
 test('evaluateWrite: secret names ask inside writable roots, deny outside them and under protected directories', async () => {
-  const {evaluateWrite} = await import('@cosmew/security');
   expect(evaluateWrite('.npmrc', '/p/.npmrc')).toEqual({effect: 'ask', reason: 'secret-file-write'});
   expect(evaluateWrite('.env.example', '/p/.env.example').reason).toBe('workspace-patch');
   expect(evaluateWrite('.npmrc', '/x/.npmrc', {writable: false}).effect).toBe('deny');
   expect(evaluateWrite('.cosmew/.env', '/p/.cosmew/.env').effect).toBe('deny');
   expect(evaluateWrite('.git/config', '/p/.git/config').effect).toBe('deny');
+});
+
+test('evaluateRead/evaluateWrite/evaluateExec normalize stateDirectory trailing slashes and symlinks', () => {
+  const base = mkdtempSync(join(tmpdir(), 'cosmew-state-norm-'));
+  cleanup.push(() => rmSync(base, {recursive: true, force: true}));
+  const realState = join(base, 'real-state');
+  const siblingState = join(base, 'real-state-other');
+  const symlinkState = join(base, 'link-state');
+  mkdirSync(realState, {recursive: true});
+  mkdirSync(siblingState, {recursive: true});
+  const existingFile = join(realState, 'sessions.db');
+  const siblingFile = join(siblingState, 'notes.txt');
+  writeFileSync(existingFile, 'state');
+  writeFileSync(siblingFile, 'ok');
+  symlinkSync(realState, symlinkState);
+
+  const canonicalRealState = realpathSync.native(realState);
+  const canonicalExistingFile = realpathSync.native(existingFile);
+  const canonicalSiblingFile = realpathSync.native(siblingFile);
+
+  // Trailing slash(es) on stateDirectory must still deny reads, writes, and exec workdirs.
+  for (const stateDirectory of [
+    `${canonicalRealState}/`,
+    `${canonicalRealState}///`,
+    `${symlinkState}/`,
+    symlinkState,
+  ]) {
+    expect(evaluateRead('sessions.db', canonicalExistingFile, {stateDirectory})).toEqual({
+      effect: 'deny',
+      reason: PROTECTED_STATE_READ_REASON,
+    });
+    expect(evaluateWrite('sessions.db', canonicalExistingFile, {stateDirectory})).toEqual({
+      effect: 'deny',
+      reason: PROTECTED_STATE_READ_REASON,
+    });
+    expect(evaluateWrite('new-file.json', join(symlinkState, 'new-file.json'), {stateDirectory})).toEqual({
+      effect: 'deny',
+      reason: PROTECTED_STATE_READ_REASON,
+    });
+    expect(evaluateExec('pwd', '.', symlinkState, {stateDirectory})).toEqual({
+      effect: 'deny',
+      reason: PROTECTED_STATE_READ_REASON,
+    });
+  }
+
+  // Symmetrically, accessing via symlink path when stateDirectory is the canonical path is also denied.
+  expect(evaluateRead('sessions.db', join(symlinkState, 'sessions.db'), {stateDirectory: canonicalRealState})).toEqual({
+    effect: 'deny',
+    reason: PROTECTED_STATE_READ_REASON,
+  });
+  expect(
+    evaluateWrite('uncreated.json', join(symlinkState, 'uncreated.json'), {stateDirectory: canonicalRealState}),
+  ).toEqual({
+    effect: 'deny',
+    reason: PROTECTED_STATE_READ_REASON,
+  });
+
+  // Sibling directory sharing the same prefix must not be denied as state.
+  expect(evaluateRead('notes.txt', canonicalSiblingFile, {stateDirectory: `${canonicalRealState}/`})).toEqual({
+    effect: 'allow',
+    reason: 'default-allow',
+  });
 });
 
 describe('mode matrix on real tools', () => {
@@ -663,29 +733,36 @@ describe('dangerouslyDisableSandbox', () => {
 
   test('the sandbox disabled in settings: commands run unsandboxed after the normal permission flow', async () => {
     const c = await chain({user: {sandbox: {enabled: false}}});
-    const asked = await c.attempt('exec_command', exec('make'), 'once');
+    const asked = await c.attempt('exec_command', exec('npm test'), 'once');
     expect(asked.outcome).toBe('prompt');
     expect(asked.prompt).toMatchObject({
       commandSandbox: 'disabled',
       riskLevel: 'medium',
       decisions: ['once', 'session', 'always'],
-      alwaysRule: 'Bash(make:*)',
+      alwaysRule: 'Bash(npm test:*)',
     });
     expect(asked.prompt?.reason).not.toContain('full user permissions');
     expect(c.launches.at(-1)!.sandbox?.unsandboxed).toBe(true);
+    // Banned build wrappers such as bare `make` never offer a wildcard always rule.
+    const makeAsked = await c.attempt('exec_command', exec('make'), 'once');
+    expect(makeAsked.prompt).toMatchObject({
+      commandSandbox: 'disabled',
+      decisions: ['once', 'session'],
+    });
+    expect(makeAsked.prompt?.alwaysRule).toBeUndefined();
     // A repository cannot switch the sandbox off.
     const repo = await chain({project: {sandbox: {enabled: false}}});
-    expect((await repo.attempt('exec_command', exec('make'))).outcome).toBe('ran');
+    expect((await repo.attempt('exec_command', exec('npm test'))).outcome).toBe('ran');
     expect(repo.launches.at(-1)!.sandbox?.unsandboxed).toBeUndefined();
   });
 
   test('sandboxed commands requiring approval keep their regular Bash rule', async () => {
     const c = await chain({user: noAutoAllow});
-    const asked = await c.attempt('exec_command', exec('make'), 'once');
+    const asked = await c.attempt('exec_command', exec('npm test'), 'once');
     expect(asked.prompt).toMatchObject({
       commandSandbox: 'sandboxed',
       riskLevel: 'medium',
-      alwaysRule: 'Bash(make:*)',
+      alwaysRule: 'Bash(npm test:*)',
     });
     expect(c.launches.at(-1)?.sandbox).toMatchObject({mode: 'workspace-write', network: false});
   });

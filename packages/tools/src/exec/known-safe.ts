@@ -8,33 +8,200 @@ import {outsideWorkingDirectories} from '../working-roots';
 
 const NO_FILE_OPERANDS = new Set(['echo', 'false', 'id', 'pwd', 'seq', 'tr', 'true', 'uname', 'which', 'whoami']);
 const HOME = homedir();
+const GIT_VALUE_OPTIONS = new Set(['--format', '--pretty', '--sort']);
+const SAFE_GIT_PATHSPEC_MAGIC = new Set(['literal', 'top', 'icase']);
+
+interface ExtractedOperands {
+  paths: string[];
+  repoRelativePaths: string[];
+  ambiguous: boolean;
+}
+
+function parseGitPathOperand(arg: string, out: ExtractedOperands): void {
+  // Pathspec magic `:(magic,...)path`
+  if (arg.startsWith(':(')) {
+    const match = /^:\(([^)]*)\)(.*)$/.exec(arg);
+    if (!match) {
+      out.ambiguous = true;
+      return;
+    }
+    const magicTokens = match[1]!
+      .split(',')
+      .map(token => token.trim().toLowerCase())
+      .filter(Boolean);
+    const rest = match[2]!;
+    const hasLiteral = magicTokens.includes('literal');
+    const hasTop = magicTokens.includes('top');
+    const allSafeMagic = magicTokens.length > 0 && magicTokens.every(token => SAFE_GIT_PATHSPEC_MAGIC.has(token));
+    if (!rest || !allSafeMagic || (!hasLiteral && /[*?[]/.test(rest))) {
+      out.ambiguous = true;
+    }
+    if (rest) {
+      out.paths.push(rest);
+      if (hasTop) out.repoRelativePaths.push(rest);
+    }
+    return;
+  }
+
+  // Stage revspec `:0:path`, `:1:sub/.env`, `:2:path`, `:3:path`
+  const stageMatch = /^:[0-3]:(.*)$/.exec(arg);
+  if (stageMatch) {
+    const rest = stageMatch[1]!;
+    if (!rest) {
+      out.ambiguous = true;
+      return;
+    }
+    out.paths.push(rest);
+    out.repoRelativePaths.push(rest);
+    return;
+  }
+
+  // Shorthand magic (`:/path`, `:!path`, `:^path`) or index revspec (`:.env`, `:sub/.env`)
+  if (arg.startsWith(':')) {
+    const shorthandMatch = /^:([/!^]+)(.*)$/.exec(arg);
+    if (shorthandMatch) {
+      const prefix = shorthandMatch[1]!;
+      const rest = shorthandMatch[2]!;
+      if (!rest || prefix.includes('!') || prefix.includes('^') || /[*?[]/.test(rest)) {
+        out.ambiguous = true;
+      }
+      if (rest) {
+        out.paths.push(rest);
+        if (prefix.includes('/')) out.repoRelativePaths.push(rest);
+      }
+      return;
+    }
+    const rest = arg.slice(1);
+    if (!rest) {
+      out.ambiguous = true;
+      return;
+    }
+    out.paths.push(rest);
+    out.repoRelativePaths.push(rest);
+    const lastColon = rest.lastIndexOf(':');
+    if (lastColon !== -1) {
+      const tail = rest.slice(lastColon + 1);
+      if (!tail) {
+        out.ambiguous = true;
+      } else {
+        out.paths.push(tail);
+        out.repoRelativePaths.push(tail);
+      }
+    }
+    return;
+  }
+
+  // Tree-ish revspec `HEAD:.env`, `refs/heads/main:.env`, `origin/main:.env`, `HEAD@{12:00}:.env`
+  const lastColon = arg.lastIndexOf(':');
+  if (lastColon !== -1) {
+    const afterLast = arg.slice(lastColon + 1);
+    if (!afterLast) {
+      out.ambiguous = true;
+      return;
+    }
+    out.paths.push(afterLast);
+    out.repoRelativePaths.push(afterLast);
+    const firstColon = arg.indexOf(':');
+    if (firstColon !== lastColon) {
+      const afterFirst = arg.slice(firstColon + 1);
+      if (afterFirst) {
+        out.paths.push(afterFirst);
+        out.repoRelativePaths.push(afterFirst);
+      }
+    }
+    return;
+  }
+
+  out.paths.push(arg);
+}
 
 /** Options with attached operands that name input files on the supported POSIX tools. */
-function fileOperands([name, ...args]: string[]): string[] {
-  if (!name || NO_FILE_OPERANDS.has(name)) return [];
-  const paths: string[] = [];
+function fileOperands([name, ...args]: string[]): ExtractedOperands {
+  const out: ExtractedOperands = {paths: [], repoRelativePaths: [], ambiguous: false};
+  if (!name || NO_FILE_OPERANDS.has(name)) return out;
+  const gitSubcommand =
+    name === 'git' ? args.find(arg => !(SAFE_GIT_GLOBAL_OPTIONS as readonly string[]).includes(arg)) : undefined;
+  const rawPaths: string[] = [];
   let positional = false;
-  for (const arg of args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
     if (arg === '--' && !positional) {
       positional = true;
       continue;
     }
-    if (positional || !arg.startsWith('-')) paths.push(arg);
+    if (!positional && name === 'git' && GIT_VALUE_OPTIONS.has(arg)) {
+      i++;
+      continue;
+    }
+    if (positional || !arg.startsWith('-')) rawPaths.push(arg);
     // A preceding option that takes a value can consume an apparent `--`.
     if (arg.startsWith('--')) {
       const equal = arg.indexOf('=');
-      if (equal !== -1 && !/^--(?:format|pretty)=/.test(arg)) paths.push(arg.slice(equal + 1));
+      if (equal !== -1 && !/^--(?:format|pretty|sort)=/.test(arg)) rawPaths.push(arg.slice(equal + 1));
     } else if (arg.startsWith('-')) {
       const attached = /^(?:grep|rg)$/.test(name)
         ? /^-[^-]*?f(.+)$/.exec(arg)?.[1]
         : name === 'base64' || name === 'find'
           ? /^-[^-]*?[if](.+)$/.exec(arg)?.[1]
           : undefined;
-      if (attached) paths.push(attached);
+      if (attached) rawPaths.push(attached);
     }
   }
-  // rev:path and the :(literal) pathspec prefix name a path inside the repository.
-  return name === 'git' ? paths.map(arg => arg.replace(/^(?::\(literal\)|[^/:]+:)/, '')) : paths;
+  if (name !== 'git') {
+    out.paths.push(...rawPaths);
+    return out;
+  }
+  // `git branch` only accepts ref patterns, never file/revspec paths.
+  if (gitSubcommand === 'branch') return out;
+  let skippedSubcommand = false;
+  for (const arg of rawPaths) {
+    if (!skippedSubcommand && arg === gitSubcommand) {
+      skippedSubcommand = true;
+      continue;
+    }
+    parseGitPathOperand(arg, out);
+  }
+  return out;
+}
+
+/** True when `rg` asks to inspect hidden/ignored files (e.g. `--hidden`, `--no-ignore`, `-.`, `-u`). */
+function hasUnsafeRipgrepFlags(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === '--') break;
+    if (/^--(?:hidden|no-ignore(?:-[a-z-]+)?|unrestricted)(?:=|$)/.test(arg)) return true;
+    if (arg.startsWith('-') && !arg.startsWith('--') && /[u.]/.test(arg.slice(1))) return true;
+  }
+  return false;
+}
+
+function isRipgrepFilesOnly(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === '--') break;
+    if (arg === '--files') return true;
+  }
+  return false;
+}
+
+function isRecursiveGrep(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg === '--') break;
+    if (/^--(?:rec|dir)|^-[^-]*[rRd]/.test(arg)) return true;
+  }
+  return false;
+}
+
+function isGitDiffNoIndex(args: readonly string[]): boolean {
+  let seenDiff = false;
+  for (const arg of args) {
+    if (arg === '--') break;
+    if (!seenDiff && !(SAFE_GIT_GLOBAL_OPTIONS as readonly string[]).includes(arg)) {
+      if (arg !== 'diff') return false;
+      seenDiff = true;
+      continue;
+    }
+    if (seenDiff && arg === '--no-index') return true;
+  }
+  return false;
 }
 
 /** Identify ripgrep's search roots. An ambiguous option grammar cannot prove a file-only search. */
@@ -53,7 +220,7 @@ function ripgrepSearchPaths(args: readonly string[]): string[] {
       explicitPattern = true;
       if (!arg.includes('=')) i++;
     } else if (/^-[inFvwxHhsc]*[ef].+/.test(arg)) explicitPattern = true;
-    else if (!/^(?:-[inFvwxHsc]+|--(?:hidden|ignore-case|line-number|fixed-strings|no-ignore))$/.test(arg)) return [];
+    else if (!/^(?:-[inFvwxHsc]+|--(?:ignore-case|line-number|fixed-strings))$/.test(arg)) return [];
   }
   return explicitPattern ? operands : operands.slice(1);
 }
@@ -63,7 +230,7 @@ function implicitlyTraverses([name, ...args]: string[]): boolean {
   if (name === 'git')
     return args.find(arg => !(SAFE_GIT_GLOBAL_OPTIONS as readonly string[]).includes(arg)) !== 'branch';
   if (name === 'find') return true;
-  if (name === 'grep') return args.some(arg => /^--(?:rec|dir)|^-[^-]*[rRd]/.test(arg));
+  if (name === 'grep') return isRecursiveGrep(args);
   return name === 'ls' && args.some(arg => /^--rec|^-[^-]*R/.test(arg));
 }
 
@@ -89,46 +256,78 @@ export function reviewKnownSafePaths(
     !!config.denyRead?.length ||
     (config.hasReadRestrictions ?? !!options.readPolicy);
   const traversalAsk: PermissionDecision = {effect: 'ask', reason: 'known-safe-command-ask'};
+  const checkPath = (
+    directory: string,
+    path: string,
+    requireFile: boolean,
+  ): {deny?: PermissionDecision; absolute: string} => {
+    const raw = isAbsolute(path) ? path : directory + sep + path;
+    let absolute: string;
+    try {
+      absolute = realpathSync.native(raw);
+    } catch {
+      // A missing leaf can still be under a symlink or outside the current working roots.
+      try {
+        absolute = join(realpathSync.native(dirname(raw)), path.split(sep).at(-1)!);
+      } catch {
+        if (path.split(sep).includes('..')) ask ??= {effect: 'ask', reason: 'outside-command-path'};
+        absolute = resolve(raw);
+      }
+    }
+    const relative = options.workspace.relativeOf(absolute);
+    const outside = outsideWorkingDirectories(options, absolute);
+    const decision = readDecision(
+      options,
+      outside || isAbsolute(relative) || relative.startsWith('../') ? absolute : relative,
+      absolute,
+    );
+    targets.push(absolute);
+    if (decision.effect === 'deny') return {deny: decision, absolute};
+    const sensitive = SENSITIVE_HOME_PATHS.some(entry => {
+      const protectedPath = join(HOME, entry).toLowerCase();
+      const candidate = absolute.toLowerCase();
+      return candidate === protectedPath || candidate.startsWith(protectedPath + sep);
+    });
+    if (sensitive || outside) ask = {effect: 'ask', reason: 'outside-command-path'};
+    else if (decision.effect === 'ask') ask ??= {effect: 'ask', reason: 'known-safe-command-ask'};
+    if (requireFile && !isFile(absolute)) ask ??= traversalAsk;
+    return {absolute};
+  };
+
   for (const command of commands) {
-    const searchPaths = protectTraversal && command[0] === 'rg' ? ripgrepSearchPaths(command.slice(1)) : undefined;
-    if (protectTraversal && (searchPaths?.length === 0 || searchPaths?.includes('') || implicitlyTraverses(command)))
-      ask ??= traversalAsk;
-    const paths = fileOperands(command);
+    const [name, ...args] = command;
+    // Always ask for recursive content-reading commands outside SAFE_GIT even under default
+    // settings (ADR 0081), so they cannot silently traverse `.git/config`, `.env`, or key files.
+    if (name === 'grep' && isRecursiveGrep(args)) ask ??= traversalAsk;
+    const rgFilesOnly = name === 'rg' && isRipgrepFilesOnly(args);
+    const rgUnsafe = name === 'rg' && hasUnsafeRipgrepFlags(args);
+    if (rgUnsafe) ask ??= traversalAsk;
+    const checkRgFileOnly = name === 'rg' && (protectTraversal || !rgFilesOnly);
+    const searchPaths = checkRgFileOnly ? ripgrepSearchPaths(args) : undefined;
+    if (checkRgFileOnly && (searchPaths?.length === 0 || searchPaths?.includes(''))) ask ??= traversalAsk;
+    if (protectTraversal && implicitlyTraverses(command)) ask ??= traversalAsk;
+    const gitNoIndex = name === 'git' && isGitDiffNoIndex(args);
+
+    const extracted = fileOperands(command);
+    if (extracted.ambiguous) ask ??= traversalAsk;
     const cdTargets: string[] = [];
     for (const directory of directories) {
-      for (const path of paths) {
+      for (const path of extracted.paths) {
         if (!path || path === '-') continue;
-        const raw = isAbsolute(path) ? path : directory + sep + path;
-        let absolute: string;
-        try {
-          absolute = realpathSync.native(raw);
-        } catch {
-          // A missing leaf can still be under a symlink or outside the current working roots.
-          try {
-            absolute = join(realpathSync.native(dirname(raw)), path.split(sep).at(-1)!);
-          } catch {
-            if (path.split(sep).includes('..')) ask ??= {effect: 'ask', reason: 'outside-command-path'};
-            absolute = resolve(raw);
-          }
+        const requireFile = (searchPaths?.includes(path) ?? false) || gitNoIndex;
+        const checked = checkPath(directory, path, requireFile);
+        if (checked.deny) return {decision: checked.deny, targets};
+        if (name === 'cd') cdTargets.push(checked.absolute);
+      }
+    }
+    if (extracted.repoRelativePaths.length) {
+      const repoRoot = options.workspace.root;
+      if (!directories.has(repoRoot)) {
+        for (const path of extracted.repoRelativePaths) {
+          if (!path || path === '-') continue;
+          const checked = checkPath(repoRoot, path, false);
+          if (checked.deny) return {decision: checked.deny, targets};
         }
-        const relative = options.workspace.relativeOf(absolute);
-        const outside = outsideWorkingDirectories(options, absolute);
-        const decision = readDecision(
-          options,
-          outside || isAbsolute(relative) || relative.startsWith('../') ? absolute : relative,
-          absolute,
-        );
-        targets.push(absolute);
-        if (decision.effect === 'deny') return {decision, targets};
-        const sensitive = SENSITIVE_HOME_PATHS.some(entry => {
-          const protectedPath = join(HOME, entry).toLowerCase();
-          const candidate = absolute.toLowerCase();
-          return candidate === protectedPath || candidate.startsWith(protectedPath + sep);
-        });
-        if (sensitive || outside) ask = {effect: 'ask', reason: 'outside-command-path'};
-        else if (decision.effect === 'ask') ask ??= {effect: 'ask', reason: 'known-safe-command-ask'};
-        if (searchPaths?.includes(path) && !isFile(absolute)) ask ??= traversalAsk;
-        if (command[0] === 'cd') cdTargets.push(absolute);
       }
     }
     // A conditional or piped cd may or may not affect the next command.
@@ -140,18 +339,19 @@ export function reviewKnownSafePaths(
 
 // Host-generated Git wrapper. Use the live repository's read-only metadata and an isolated
 // common dir so concurrent changes to the repository config cannot install an executable filter.
+const SAFE_GIT_REV_PARSE_FLAGS = '-c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit';
 const SAFE_GIT = `git() (
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
   export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= GIT_LITERAL_PATHSPECS=1
-  git_dir=$(/usr/bin/git rev-parse --absolute-git-dir) || exit
-  common=$(/usr/bin/git rev-parse --path-format=absolute --git-common-dir) || exit
-  work_tree=$(/usr/bin/git rev-parse --show-toplevel) || exit
+  git_dir=$(/usr/bin/git ${SAFE_GIT_REV_PARSE_FLAGS} rev-parse --absolute-git-dir) || exit
+  common=$(/usr/bin/git ${SAFE_GIT_REV_PARSE_FLAGS} rev-parse --path-format=absolute --git-common-dir) || exit
+  work_tree=$(/usr/bin/git ${SAFE_GIT_REV_PARSE_FLAGS} rev-parse --show-toplevel) || exit
   work_tree=$(cd -- "$work_tree" && pwd -P) || exit
   case "$work_tree/" in
     APPROVED_WORKING_ROOTS) ;;
     *) printf '%s\\n' 'Git work tree is outside the approved working directories.' >&2; exit 1 ;;
   esac
-  format=$(/usr/bin/git rev-parse --show-object-format) || exit
+  format=$(/usr/bin/git ${SAFE_GIT_REV_PARSE_FLAGS} rev-parse --show-object-format) || exit
   shadow=$(/usr/bin/mktemp -d "\${TMPDIR:-/tmp}/cosmew-safe-git.XXXXXXXXXX") || exit
   trap '/bin/rm -rf -- "$shadow"' EXIT
   case "$format" in
@@ -173,8 +373,8 @@ const SAFE_GIT = `git() (
     status|diff) subcommand=$1; shift; set -- "$subcommand" --ignore-submodules=all "$@" ;;
   esac
   GIT_COMMON_DIR="$shadow" GIT_DIR="$git_dir" GIT_WORK_TREE="$work_tree" /usr/bin/git --no-pager \\
-    -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=all \\
-    -c submodule.recurse=false -c status.submoduleSummary=false "$@"
+    -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit \\
+    -c diff.ignoreSubmodules=all -c submodule.recurse=false -c status.submoduleSummary=false "$@"
 )
 `;
 

@@ -162,6 +162,19 @@ describe('ADR 0189 — BubblewrapSandbox mount ordering & socket isolation (all 
     expect(stateMaskIdx).toBeGreaterThan(extraBindIdx);
     expect(remountRoTmpIdx).toBeGreaterThan(stateMaskIdx);
     expect(chdirIdx).toBeGreaterThan(remountRoTmpIdx);
+
+    // Nonexistent state directory is skipped so bwrap never attempts to mkdir a mountpoint on ro `/`.
+    const missingState = join(f.base, 'does-not-exist-state');
+    const withoutMissingState = new BubblewrapSandbox({
+      bwrap: '/usr/bin/bwrap',
+      workspace: f.workspace,
+      state: missingState,
+      scratch: f.scratch,
+      home: f.home,
+      hideSecrets: true,
+      xdgRuntimeDir: '',
+    }).wrap(['/bin/bash', '-c', 'true'], {mode: 'workspace-write', network: false}, f.workspace);
+    expect(hasArgSequence(withoutMissingState, ['--tmpfs', missingState, '--remount-ro', missingState])).toBe(false);
   });
 
   test('preserves workspace, extraRoots, scratch, proxySocket, and read-only home when they live under /tmp', () => {

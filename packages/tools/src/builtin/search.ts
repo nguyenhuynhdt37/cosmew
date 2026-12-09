@@ -195,7 +195,7 @@ function listGrantedFiles(root: string, deadline: number): {files: string[]; inc
       return;
     }
     for (const entry of entries) {
-      if (entry.name === '.git' || entry.isSymbolicLink()) continue;
+      if (entry.name.toLowerCase() === '.git' || entry.isSymbolicLink()) continue;
       const absolute = join(dir, entry.name);
       if (entry.isDirectory()) walk(absolute);
       else if (entry.isFile()) files.push(absolute.split(sep).join('/'));
@@ -213,7 +213,7 @@ export function candidateFiles(
   pattern: string | undefined,
   deadline: number,
 ): {files: string[]; incomplete: boolean} {
-  const gitInternal = (path: string) => path === '.git' || path.startsWith('.git/') || path.split('/').includes('.git');
+  const gitInternal = (path: string) => path.split('/').some(part => part.toLowerCase() === '.git');
   // A single file is its own candidate list (the glob is relative to a directory and does not apply).
   if (base.kind === 'file') return {files: gitInternal(base.relative) ? [] : [base.relative], incomplete: false};
   if (base.root !== workspace.root) {

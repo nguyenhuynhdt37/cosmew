@@ -1,7 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -10,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, isAbsolute, join, resolve, sep} from 'node:path';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {
   DOMAIN_PATTERN,
   FutrynError,
@@ -64,6 +68,26 @@ const MAX_BYTES = 64 * 1024;
 const MAX_TRUSTED_HASHES = 50;
 const MAX_HOOKS_PER_FILE = 50;
 const MAX_HOOK_MATCHER_CHARS = 128;
+const PROTECTED_DIRECTORY_SEGMENTS = new Set(['.git', '.cosmew', '.futryn', '.hannes']);
+
+function hasProtectedDirectorySegment(target: string): boolean {
+  return target.split(/[\\/]+/).some(segment => PROTECTED_DIRECTORY_SEGMENTS.has(segment.toLowerCase()));
+}
+
+function isSameOrUnderDirectory(candidate: string, root: string): boolean {
+  const normalize = (value: string) => {
+    const cleaned = value.replace(/[\\/]+$/, '');
+    return process.platform === 'darwin' || process.platform === 'win32' ? cleaned.toLowerCase() : cleaned;
+  };
+  const left = normalize(candidate);
+  const right = normalize(root);
+  return left === right || left.startsWith(right + sep) || left.startsWith(right + '/');
+}
+
+function isStrictChildOfCanonicalRoot(canonicalCandidate: string, canonicalRoot: string): boolean {
+  const rel = relative(canonicalRoot, canonicalCandidate);
+  return Boolean(rel) && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep) && !rel.startsWith('../');
+}
 
 type HookSourceKind = 'settings' | 'hooks';
 
@@ -429,7 +453,69 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     return this.paths[scope];
   }
 
+  private readonly dirCheckCache = new Map<
+    string,
+    {key: string; result: {ok: true; dirKey: string} | {ok: false; reason: string}}
+  >();
+
+  private validateSettingsParentDirectory(
+    scope: PermissionSettingsScope,
+    filePath: string,
+  ): {ok: true; dirKey: string} | {ok: false; reason: string} {
+    if (scope === 'user') return {ok: true, dirKey: 'user'};
+    const dir = dirname(filePath);
+    let dirStat: ReturnType<typeof lstatSync> | undefined;
+    try {
+      dirStat = lstatSync(dir);
+    } catch {
+      this.dirCheckCache.delete(dir);
+      return {ok: true, dirKey: 'dir-missing'};
+    }
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      this.dirCheckCache.delete(dir);
+      return {ok: false, reason: 'project .cosmew must be a regular directory, not a link; ignored'};
+    }
+    const workspacePath = resolve(this.options.workspace);
+    let wsKey = 'missing';
+    try {
+      const wsStat = lstatSync(workspacePath);
+      wsKey = `${wsStat.dev}:${wsStat.ino}:${wsStat.isSymbolicLink() ? 1 : 0}`;
+    } catch {
+      /* workspace may be synthetic in tests */
+    }
+    const cacheKey = `${wsKey}|${dirStat.dev}:${dirStat.ino}:${dirStat.mtimeMs}`;
+    const cached = this.dirCheckCache.get(dir);
+    if (cached && cached.key === cacheKey) return cached.result;
+
+    let canonicalWorkspace = workspacePath;
+    try {
+      canonicalWorkspace = realpathSync.native(canonicalWorkspace);
+    } catch {
+      /* workspace may be synthetic in tests */
+    }
+    let canonicalDir: string;
+    try {
+      canonicalDir = realpathSync.native(dir);
+    } catch {
+      const result = {ok: false as const, reason: 'project .cosmew could not be resolved; ignored'};
+      this.dirCheckCache.set(dir, {key: cacheKey, result});
+      return result;
+    }
+    if (!isStrictChildOfCanonicalRoot(canonicalDir, canonicalWorkspace)) {
+      const result = {ok: false as const, reason: 'project .cosmew resolves outside the workspace; ignored'};
+      this.dirCheckCache.set(dir, {key: cacheKey, result});
+      return result;
+    }
+    const result = {ok: true as const, dirKey: `${dirStat.ino}:${dirStat.mtimeMs}`};
+    this.dirCheckCache.set(dir, {key: cacheKey, result});
+    return result;
+  }
+
   settingsPaths(): Readonly<Record<PermissionSettingsScope, string>> {
+    const projectCheck = this.validateSettingsParentDirectory('project', this.paths.project);
+    if (!projectCheck.ok) {
+      return {user: this.paths.user, project: '', local: ''};
+    }
     return {...this.paths};
   }
 
@@ -454,11 +540,28 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     path: string,
     parser: (text: string) => {file: SettingsFile; diagnostics: string[]},
   ): Loaded {
-    let key = 'missing';
+    const dirCheck = this.validateSettingsParentDirectory(scope, path);
+    if (!dirCheck.ok) {
+      const unsafeKey = `unsafe-dir:${dirCheck.reason}`;
+      const cached = this.cache.get(path);
+      if (cached && cached.key === unsafeKey) return cached.loaded;
+      const loaded: Loaded = {
+        scope,
+        path,
+        exists: false,
+        text: '',
+        hash: settingsHash(''),
+        file: emptySettingsFile(),
+        diagnostics: [dirCheck.reason],
+      };
+      this.cache.set(path, {key: unsafeKey, loaded});
+      return loaded;
+    }
+    let key = `${dirCheck.dirKey}|missing`;
     let stat;
     try {
       stat = lstatSync(path);
-      key = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+      key = `${dirCheck.dirKey}|${stat.mtimeMs}:${stat.size}:${stat.ino}`;
     } catch {
       /* no file */
     }
@@ -491,10 +594,25 @@ export class FilePermissionSettings implements PermissionSettingsPort {
       return empty('is owned by another user; ignored');
     let text: string;
     try {
-      text = readFileSync(path, 'utf8');
-    } catch {
+      const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+      const fd = openSync(path, flags);
+      try {
+        const fdStat = fstatSync(fd);
+        if (!fdStat.isFile()) return empty('must be a regular file, not a link; ignored');
+        if (fdStat.size > MAX_BYTES) return empty('is larger than 64 KiB; ignored');
+        if (scope === 'user' && process.getuid && fdStat.uid !== process.getuid()) {
+          return empty('is owned by another user; ignored');
+        }
+        text = readFileSync(fd, 'utf8');
+      } finally {
+        closeSync(fd);
+      }
+    } catch (error) {
+      const code = error && typeof error === 'object' ? (error as {code?: string}).code : undefined;
+      if (code === 'ELOOP') return empty('must be a regular file, not a link; ignored');
       return empty('could not be read; ignored');
     }
+    if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) return empty('is larger than 64 KiB; ignored');
     const parsed = parser(text);
     return {
       scope,
@@ -690,6 +808,8 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     const scope = (['project', 'local'] as const).find(name => this.paths[name] === path);
     const isProjectHooks = this.hooksPaths.project === path;
     if (!scope && !isProjectHooks) throw new FutrynError('INVALID_INPUT');
+    const dirCheck = this.validateSettingsParentDirectory(isProjectHooks ? 'project' : scope!, path);
+    if (!dirCheck.ok) throw createCosmewError('POLICY', dirCheck.reason);
     // The approval is for the content the user saw; a file changed since then stays untrusted.
     const currentHash = isProjectHooks ? this.loadHooks('project').hash : this.load(scope!).hash;
     if (currentHash !== hash) throw new FutrynError('POLICY');
@@ -712,7 +832,20 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     change: (raw: Record<string, unknown>) => void,
     options?: {preserveTrust?: boolean},
   ): void {
-    if (before.exists && (lstatSync(path).mode & 0o222) === 0) throw new FutrynError('POLICY');
+    const dirCheckBefore = this.validateSettingsParentDirectory(scope, path);
+    if (!dirCheckBefore.ok) throw createCosmewError('POLICY', dirCheckBefore.reason);
+    let existingStat: ReturnType<typeof lstatSync> | undefined;
+    try {
+      existingStat = lstatSync(path);
+    } catch {
+      existingStat = undefined;
+    }
+    if (existingStat) {
+      if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+        throw createCosmewError('POLICY', 'Settings file must be a regular file, not a link.');
+      }
+      if ((existingStat.mode & 0o222) === 0) throw new FutrynError('POLICY');
+    }
     let raw: Record<string, unknown> = {};
     if (before.exists) {
       if (before.diagnostics.some(isFileIgnoredDiagnostic)) throw new FutrynError('INVALID_INPUT');
@@ -732,10 +865,30 @@ export class FilePermissionSettings implements PermissionSettingsPort {
     if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
       throw createCosmewError('POLICY', 'Settings file would exceed the 64 KiB size limit.');
     }
+    const dirCheckPreMkdir = this.validateSettingsParentDirectory(scope, path);
+    if (!dirCheckPreMkdir.ok) throw createCosmewError('POLICY', dirCheckPreMkdir.reason);
     mkdirSync(dirname(path), {recursive: true, mode: 0o700});
+    const dirCheckPostMkdir = this.validateSettingsParentDirectory(scope, path);
+    if (!dirCheckPostMkdir.ok) throw createCosmewError('POLICY', dirCheckPostMkdir.reason);
     const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temporary, text, {mode: 0o600});
+      const tempFlags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
+      const fd = openSync(temporary, tempFlags, 0o600);
+      try {
+        writeFileSync(fd, text, 'utf8');
+      } finally {
+        closeSync(fd);
+      }
+      const dirCheckPreRename = this.validateSettingsParentDirectory(scope, path);
+      if (!dirCheckPreRename.ok) throw createCosmewError('POLICY', dirCheckPreRename.reason);
+      try {
+        const preRenameTarget = lstatSync(path);
+        if (preRenameTarget.isSymbolicLink() || !preRenameTarget.isFile()) {
+          throw createCosmewError('POLICY', 'Settings file must be a regular file, not a link.');
+        }
+      } catch (err) {
+        if (err instanceof FutrynError) throw err;
+      }
       renameSync(temporary, path);
     } catch (error) {
       try {
@@ -1144,16 +1297,26 @@ export class FilePermissionSettings implements PermissionSettingsPort {
       if (error instanceof FutrynError) throw error;
       throw new FutrynError('NOT_FOUND');
     }
-    // Security invariant: never allow adding `.git` or Cosmew's own state directory as a working directory.
-    const segments = canonical.split(/[\\/]+/);
-    if (segments.includes('.git')) throw new FutrynError('POLICY');
-    let stateRoot = resolve(this.options.stateDirectory);
+    // Security invariant: never allow adding `.git`, `.cosmew`, `.futryn`, `.hannes` (case-insensitive)
+    // or Cosmew's own state directory (logical or canonical) as a working directory.
+    if (hasProtectedDirectorySegment(expanded) || hasProtectedDirectorySegment(canonical)) {
+      throw new FutrynError('POLICY');
+    }
+    const logicalStateRoot = resolve(this.options.stateDirectory);
+    let canonicalStateRoot = logicalStateRoot;
     try {
-      stateRoot = realpathSync.native(stateRoot);
+      canonicalStateRoot = realpathSync.native(logicalStateRoot);
     } catch {
       /* state dir may not exist in synthetic tests */
     }
-    if (canonical === stateRoot || canonical.startsWith(stateRoot + sep)) throw new FutrynError('POLICY');
+    if (
+      isSameOrUnderDirectory(expanded, logicalStateRoot) ||
+      isSameOrUnderDirectory(expanded, canonicalStateRoot) ||
+      isSameOrUnderDirectory(canonical, logicalStateRoot) ||
+      isSameOrUnderDirectory(canonical, canonicalStateRoot)
+    ) {
+      throw new FutrynError('POLICY');
+    }
     if (options.persist) {
       this.mutate('local', raw => {
         const permissions = ensureObject(raw, 'permissions');

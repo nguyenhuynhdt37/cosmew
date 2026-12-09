@@ -101,6 +101,21 @@ describe('seatbelt profile', () => {
   test('FSEvents may be looked up so file watchers start', () => {
     expect(profile({mode: 'workspace-write', network: false})).toContain('(global-name "com.apple.FSEvents")');
   });
+
+  test('writableRoots drops .git, .cosmew, .futryn, .hannes, and state subpaths', () => {
+    const text = profile({
+      mode: 'workspace-write',
+      network: false,
+      writableRoots: [
+        '/Users/dev/extra',
+        '/Users/dev/outer/app/.git',
+        '/Users/dev/outer/app/.cosmew',
+        '/Users/dev/outer/app/.hannes',
+        '/Users/dev/.futryn/data',
+      ],
+    });
+    expect(text).toContain('(allow file-write* (subpath "/Users/dev/outer/app") (subpath "/Users/dev/extra"))');
+  });
 });
 
 function nested(home?: string) {

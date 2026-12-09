@@ -24,6 +24,10 @@ const SAFE_GIT_ARGS = [
   'core.quotePath=false',
   '-c',
   'commit.gpgsign=false',
+  '-c',
+  'submodule.recurse=false',
+  '-c',
+  'protocol.allow=never',
 ];
 const gitEnvironment = () => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
@@ -279,7 +283,7 @@ export class GitWorktrees {
       }
       try {
         writePath(path);
-        if (path.split('/').some(part => ['.git', '.cosmew', '.futryn', '.hannes'].includes(part)))
+        if (path.split('/').some(part => ['.git', '.cosmew', '.futryn', '.hannes'].includes(part.toLowerCase())))
           throw new Error('protected path');
         const tree = this.git(info.path, ['ls-tree', '-z', info.baseCommit, '--', path]);
         if (tree.status !== 0) throw new Error('base inspection failed');

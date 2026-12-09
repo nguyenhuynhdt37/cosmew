@@ -185,6 +185,11 @@ export interface PermissionRuleRequest {
   tool: PermissionRuleTool;
   target: string;
   /**
+   * Optional explicit paths for multi-file Read/Edit requests so file names containing `, ` are
+   * judged verbatim without ambiguous string splitting.
+   */
+  targets?: readonly string[];
+  /**
    * Bash only (ADR 0040, Codex `commands_for_exec_policy`): the parsed sub-commands, or null for an
    * unparsed script, which is one opaque command no allow rule can match. Absent: legacy text split.
    */
@@ -249,8 +254,12 @@ export function permissionRuleMatches(rule: string, request: PermissionRuleReque
   if (request.tool === 'Tool')
     return target === pattern || target.startsWith(pattern + ' ') || target.startsWith(pattern + ':');
   // `//abs` patterns compare against an absolute target; every other pattern against a project-relative one.
-  if (pattern.startsWith('//')) return new RegExp('^' + globSource(pattern.slice(1)) + '$').test(target);
-  return new RegExp('^' + globSource(pattern.replace(/^\/(?!\/)/, '')) + '$').test(target.replace(/^\.\//, ''));
+  const pathFlags =
+    typeof process !== 'undefined' && (process.platform === 'darwin' || process.platform === 'win32') ? 'i' : '';
+  if (pattern.startsWith('//')) return new RegExp('^' + globSource(pattern.slice(1)) + '$', pathFlags).test(target);
+  return new RegExp('^' + globSource(pattern.replace(/^\/(?!\/)/, '')) + '$', pathFlags).test(
+    target.replace(/^\.\//, ''),
+  );
 }
 
 /**
@@ -264,9 +273,7 @@ export function permissionRuleDecision(
   if (!rules) return undefined;
   const bash = COMMAND_RULE_TOOLS.includes(request.tool);
   const paths = request.tool === 'Read' || request.tool === 'Edit';
-  // Paths are judged normalised: `src/../../.ssh/key` is not under `src/**`.
-  const rawPaths = paths ? request.target.split(', ').filter(Boolean) : [];
-  const normalPaths = rawPaths.map(path => {
+  const normalizePath = (path: string): string | null => {
     if (!path.startsWith('/')) return normalizeRulePath(path);
     if (/[\u0000-\u001f\u007f]/.test(path)) return null;
     const parts: string[] = [];
@@ -276,10 +283,24 @@ export function permissionRuleDecision(
       else parts.push(part);
     }
     return '/' + parts.join('/');
-  });
+  };
+  const hasExplicitTargets = Boolean(request.targets?.length);
+  // Paths are judged normalised: `src/../../.ssh/key` is not under `src/**`.
+  const rawPaths = paths
+    ? hasExplicitTargets
+      ? [...request.targets!].filter(Boolean)
+      : request.target.split(', ').filter(Boolean)
+    : [];
+  const normalPaths = rawPaths.map(normalizePath);
+  // Keep the whole `request.target` (raw and normalised) in deny/ask checks when callers pass a
+  // legacy string so file names containing `, ` (e.g. `dir/a, b.txt`) still match path rules.
+  const wholePathTargets =
+    paths && !hasExplicitTargets && request.target
+      ? [request.target, normalizePath(request.target)].filter((p): p is string => p !== null)
+      : [];
   // Chained commands are judged per sub-command: `npm test && rm -rf ~` must not ride on `Bash(npm test:*)`.
   const targets = paths
-    ? [...rawPaths, ...normalPaths.filter((p): p is string => p !== null)]
+    ? [...new Set([...rawPaths, ...normalPaths.filter((p): p is string => p !== null), ...wholePathTargets])]
     : bash
       ? [request.target, ...(request.segments ?? shellSegments(request.target))]
       : [request.target];
@@ -396,6 +417,7 @@ export const BANNED_PREFIX_SUGGESTIONS: readonly (readonly string[])[] = [
   ['/bin/zsh', '-c'],
   ['/bin/zsh', '-lc'],
   ['Rscript'],
+  ['awk'],
   ['bash'],
   ['bash', '-c'],
   ['bash', '-lc'],
@@ -408,11 +430,14 @@ export const BANNED_PREFIX_SUGGESTIONS: readonly (readonly string[])[] = [
   ['cmd.exe'],
   ['cmd.exe', '/c'],
   ['cmd.exe', '/k'],
+  ['curl'],
   ['dash'],
   ['dash', '-c'],
   ['deno'],
   ['deno', 'eval'],
+  ['docker'],
   ['env'],
+  ['find'],
   ['fish'],
   ['fish', '-c'],
   ['git'],
@@ -420,8 +445,10 @@ export const BANNED_PREFIX_SUGGESTIONS: readonly (readonly string[])[] = [
   ['julia', '-e'],
   ['ksh'],
   ['ksh', '-c'],
+  ['kubectl'],
   ['lua'],
   ['lua', '-e'],
+  ['make'],
   ['node'],
   ['node', '-e'],
   ['nodejs'],
@@ -432,6 +459,8 @@ export const BANNED_PREFIX_SUGGESTIONS: readonly (readonly string[])[] = [
   ['perl', '-e'],
   ['php'],
   ['php', '-r'],
+  ['pip'],
+  ['pip3'],
   ['pnpm', 'run'],
   ['powershell'],
   ['powershell', '-Command'],
@@ -466,10 +495,16 @@ export const BANNED_PREFIX_SUGGESTIONS: readonly (readonly string[])[] = [
   ['rm'],
   ['ruby'],
   ['ruby', '-e'],
+  ['sed'],
   ['sh'],
   ['sh', '-c'],
   ['sh', '-lc'],
   ['sudo'],
+  ['tar'],
+  ['ts-node'],
+  ['tsx'],
+  ['uv'],
+  ['wget'],
   ['yarn', 'run'],
   ['zsh'],
   ['zsh', '-c'],
@@ -477,6 +512,10 @@ export const BANNED_PREFIX_SUGGESTIONS: readonly (readonly string[])[] = [
 ];
 
 const RULE_INTERPRETERS = new Set(['doas', 'xargs', 'eval', 'exec', 'nohup', 'timeout', 'npx', 'bunx', 'ssh']);
+const VERSIONED_PYTHON_PATTERN = /^python3\.\d+$/;
+const VERSIONED_PERL_PATTERN = /^perl5\.\d+$/;
+const isVersionedInterpreter = (word: string) =>
+  VERSIONED_PYTHON_PATTERN.test(word) || VERSIONED_PERL_PATTERN.test(word);
 
 function commandVariants(words: readonly string[]): string[][] {
   if (!words.length) return [];
@@ -492,7 +531,7 @@ function commandVariants(words: readonly string[]): string[][] {
 export function isBannedPrefixSuggestion(words: readonly string[]): boolean {
   if (!words.length || words.some(w => !w || w.includes('*'))) return true;
   for (const variant of commandVariants(words)) {
-    if (RULE_INTERPRETERS.has(variant[0]!)) return true;
+    if (RULE_INTERPRETERS.has(variant[0]!) || isVersionedInterpreter(variant[0]!)) return true;
     for (const banned of BANNED_PREFIX_SUGGESTIONS) {
       const len = Math.min(variant.length, banned.length);
       if (len > 0 && Array.from({length: len}, (_, i) => variant[i] === banned[i]!.toLowerCase()).every(Boolean))
@@ -506,7 +545,14 @@ export function isBannedPrefixSuggestion(words: readonly string[]): boolean {
 function isMeaninglessExactCommand(words: readonly string[]): boolean {
   if (!words.length || words.some(w => !w || w.includes('*'))) return true;
   for (const variant of commandVariants(words)) {
-    if (variant.length === 1 && RULE_INTERPRETERS.has(variant[0]!)) return true;
+    if (variant.length === 1 && (RULE_INTERPRETERS.has(variant[0]!) || isVersionedInterpreter(variant[0]!)))
+      return true;
+    if (
+      variant.length === 2 &&
+      ((VERSIONED_PYTHON_PATTERN.test(variant[0]!) && (variant[1] === '-' || variant[1] === '-c')) ||
+        (VERSIONED_PERL_PATTERN.test(variant[0]!) && variant[1] === '-e'))
+    )
+      return true;
     for (const banned of BANNED_PREFIX_SUGGESTIONS) {
       if (variant.length <= banned.length && variant.every((word, index) => word === banned[index]!.toLowerCase()))
         return true;

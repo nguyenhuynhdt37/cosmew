@@ -74,8 +74,12 @@ export {
   type NativeRuntimeOptions,
 };
 
-/** Codex `shell_environment_policy` default excludes: names that look like credentials. */
-const HOST_ENV_EXCLUDED = /KEY|SECRET|TOKEN/i;
+/**
+ * Codex `shell_environment_policy` default excludes, extended with database/service credentials
+ * and runtime loader/code-injection variables.
+ */
+const HOST_ENV_EXCLUDED =
+  /KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|DSN|^(?:PGPASSWORD|MYSQL_PWD|DATABASE_URL|REDIS_PASSWORD|REDIS_URL|MONGO_URI|MONGODB_URI|GITHUB_PAT|NPM_CONFIG__AUTH|NPM_CONFIG__AUTHTOKEN|NODE_OPTIONS|BUN_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|DYLD_FRAMEWORK_PATH)$/i;
 
 /**
  * Native unified-exec runtime (ADR 0035), the Codex model: each command runs on the host inside

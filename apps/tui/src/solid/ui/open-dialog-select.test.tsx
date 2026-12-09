@@ -318,4 +318,67 @@ describe('OpenDialogSelect & OpenCode full-viewport primitives', () => {
     expect(retried).toBe(true);
     await errView.unmount();
   });
+
+  test('OpenDialogConfirm defaults focus safely to Cancel for warning, error, and bypass tones unless overridden', async () => {
+    for (const confirmTone of ['warning', 'error', 'bypass'] as const) {
+      let confirmed = 0;
+      let cancelled = 0;
+      const view = await mountFull(() => (
+        <OpenDialogConfirm
+          title="Dangerous action"
+          message="Confirm before proceeding."
+          confirmLabel="Proceed"
+          cancelLabel="Keep Safe"
+          confirmTone={confirmTone}
+          width={80}
+          onConfirm={() => {
+            confirmed++;
+          }}
+          onCancel={() => {
+            cancelled++;
+          }}
+        />
+      ));
+      try {
+        // Pressing Enter immediately chooses Cancel safely instead of confirming.
+        await view.pressKey('\r');
+        expect(confirmed).toBe(0);
+        expect(cancelled).toBe(1);
+
+        // Moving focus with → then pressing Enter explicitly confirms.
+        await view.pressKey('\x1b[C');
+        await view.pressKey('\r');
+        expect(confirmed).toBe(1);
+        expect(cancelled).toBe(1);
+      } finally {
+        await view.unmount();
+      }
+    }
+
+    // Explicit defaultFocus="confirm" is still honored when requested by a caller.
+    let explicitConfirmed = 0;
+    let explicitCancelled = 0;
+    const explicitView = await mountFull(() => (
+      <OpenDialogConfirm
+        title="Explicit focus"
+        message="Caller requested confirm focus."
+        confirmTone="warning"
+        defaultFocus="confirm"
+        width={80}
+        onConfirm={() => {
+          explicitConfirmed++;
+        }}
+        onCancel={() => {
+          explicitCancelled++;
+        }}
+      />
+    ));
+    try {
+      await explicitView.pressKey('\r');
+      expect(explicitConfirmed).toBe(1);
+      expect(explicitCancelled).toBe(0);
+    } finally {
+      await explicitView.unmount();
+    }
+  });
 });

@@ -403,6 +403,16 @@ export function describeLoosening(file: SettingsFile): string[] {
       for (const hook of entry.hooks) {
         const target = entry.matcher ? `, matcher: ${entry.matcher}` : '';
         const flags = describeHookFlags(hook);
+        if (hook.type === 'http') {
+          const headerNames = hook.headers ? Object.keys(hook.headers) : [];
+          if (headerNames.length) {
+            const listed =
+              headerNames.length <= 4
+                ? headerNames.join('|')
+                : `${headerNames.slice(0, 4).join('|')}+${headerNames.length - 4}`;
+            flags.push(`headers: ${listed}`);
+          }
+        }
         if (hook.enabled === false) flags.push('disabled');
         const flagSuffix = flags.length ? `, ${flags.join(', ')}` : '';
         const rawLabel =

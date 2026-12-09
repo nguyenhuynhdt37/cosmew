@@ -17,7 +17,15 @@ import {join} from 'node:path';
 import {NativeCommandRuntime, ToolDispatcher, DEFAULT_SANDBOX_CONFIG, type ApprovalRequest} from '@cosmew/tools';
 import {SessionGrants} from '@cosmew/security';
 import {formatSubagentNotification} from '@cosmew/agents';
-import {GitWorktrees, WorktreeError, WorkspaceRoot, contentHash} from '@cosmew/workspace';
+import {
+  GitWorktrees,
+  WorktreeError,
+  WorkspaceRoot,
+  contentHash,
+  ignoredDirectories,
+  ignoredDirectory,
+  listWorkspaceFiles,
+} from '@cosmew/workspace';
 
 const clean: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -452,5 +460,52 @@ test('a new source more private than parent default creation mode is retained fo
     expect(worktrees.finish(info).removed).toBe(false);
   } finally {
     process.umask(previous);
+  }
+});
+
+test('worktree creation disables submodule recursion even when repository config sets submodule.recurse=true', () => {
+  const sub = tmp('fyn-wt-sub-');
+  git(sub, 'init', '-q', '-b', 'main');
+  writeFileSync(join(sub, 'nested.txt'), 'submodule-content\n');
+  git(sub, 'add', '.');
+  git(sub, 'commit', '-q', '-m', 'sub init');
+
+  const {root, worktrees} = repository();
+  const added = git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'deps/sub');
+  expect(added.status).toBe(0);
+  git(root, 'commit', '-q', '-m', 'add submodule');
+  git(root, 'config', 'submodule.recurse', 'true');
+
+  const info = worktrees.create(ID);
+  expect(existsSync(join(info.path, 'a.txt'))).toBe(true);
+  // Submodule directory exists as an empty gitlink mount point; nested submodule files must NOT be checked out.
+  expect(existsSync(join(info.path, 'deps', 'sub', 'nested.txt'))).toBe(false);
+  worktrees.remove(info);
+});
+
+test('workspace file listing and ignore checks invoke trusted system Git rather than an untrusted PATH shim', () => {
+  if (process.platform === 'win32') return;
+  const {root} = repository();
+  mkdirSync(join(root, 'ignored-dir'));
+  writeFileSync(join(root, '.gitignore'), 'ignored-dir/\n');
+  writeFileSync(join(root, 'ignored-dir', 'secret.txt'), 'nope\n');
+
+  const poisonBin = tmp('fyn-poison-path-');
+  const marker = join(poisonBin, 'shim-ran');
+  const shim = join(poisonBin, 'git');
+  writeFileSync(shim, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\nexit 0\n`);
+  chmodSync(shim, 0o755);
+
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${poisonBin}:${previousPath ?? ''}`;
+  try {
+    const ws = new WorkspaceRoot(root);
+    expect(listWorkspaceFiles(ws).files).toContain('a.txt');
+    expect(ignoredDirectory(ws, 'ignored-dir')).toBe(true);
+    expect(ignoredDirectories(ws, ['ignored-dir', 'src']).has('ignored-dir')).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
   }
 });
