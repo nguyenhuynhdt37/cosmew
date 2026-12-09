@@ -130,7 +130,10 @@ function fileOperands([name, ...args]: string[]): ExtractedOperands {
       continue;
     }
     if (!positional && name === 'git' && GIT_VALUE_OPTIONS.has(arg)) {
-      i++;
+      // A separate `--` is consumed as the option value. Every other following token is still
+      // checked as an operand: `git show --pretty HEAD:.env` treats `--pretty` as a flag and reads
+      // the revspec, so skipping it would let a secret-file read bypass evaluateRead.
+      if (args[i + 1] === '--') i++;
       continue;
     }
     if (positional || !arg.startsWith('-')) rawPaths.push(arg);

@@ -12,6 +12,9 @@ const DENIAL_KEYWORDS = [
   'permission denied',
   'read-only file system',
   'device or resource busy',
+  // Cosmew addition: bubblewrap mounts a private `/tmp` (ADR 0189), so a working directory outside
+  // the sandbox mounts does not exist inside it and bwrap fails before the command starts.
+  "bwrap: can't chdir to",
 ];
 
 export function likelySandboxDenied(exitCode: number | null, output: string): boolean {

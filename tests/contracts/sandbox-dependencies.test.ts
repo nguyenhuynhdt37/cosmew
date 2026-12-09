@@ -2,7 +2,7 @@ import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {expect, test} from 'bun:test';
-import {NativeCommandRuntime, sandboxDependencies} from '@cosmew/tools';
+import {likelySandboxDenied, NativeCommandRuntime, sandboxDependencies} from '@cosmew/tools';
 
 test('macOS probes seatbelt and ripgrep; Linux probes ripgrep, bwrap and socat', async () => {
   const darwin = await sandboxDependencies({platform: 'darwin', probe: name => name === 'seatbelt'});
@@ -39,4 +39,13 @@ test('unsandboxed failing commands never report a sandbox denial', async () => {
     await runtime.shutdown();
     rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('bubblewrap chdir failures outside the sandbox mounts count as sandbox denials', () => {
+  const output = "[stderr]\nbwrap: Can't chdir to /tmp/outside-project: No such file or directory\n";
+  expect(likelySandboxDenied(1, output)).toBe(true);
+  // Successful runs and quick-reject exit codes still never count, whatever they print.
+  expect(likelySandboxDenied(0, output)).toBe(false);
+  expect(likelySandboxDenied(127, output)).toBe(false);
+  expect(likelySandboxDenied(1, 'No such file or directory')).toBe(false);
 });

@@ -223,6 +223,19 @@ test.each(['.env', 'id_rsa', 'cert.pem'])('explicit secret file operands ask: %s
   expect(f.prompts).toEqual(['known-safe-command-ask']);
 });
 
+test.each([
+  'git show --pretty HEAD:.env',
+  'git show --format HEAD:.env',
+  'git log --sort HEAD:.env',
+  'git show --pretty -- .env',
+])('git value-style options never hide a secret revspec or path: %s', async cmd => {
+  const f = fixture();
+  writeFileSync(join(f.root, '.env'), '');
+  const result = await f.exec(cmd);
+  expect(f.prompts.length).toBeGreaterThan(0);
+  expect(f.audit.some(record => record.callId === result.callId && record.decision === 'allow')).toBe(false);
+});
+
 test('secret hiding makes implicit recursive reads ask', async () => {
   const f = fixture();
   const original = process.env.COSMEW_SANDBOX_HIDE_SECRETS;
