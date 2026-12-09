@@ -134,19 +134,32 @@ export function createSession(request: CommandRequest, sandbox: CommandSandbox):
   };
 }
 
+function appendTaskTail(current: string, text: string): string {
+  const combined = current + text;
+  if (combined.length <= 8192) return combined;
+  const sliced = combined.slice(-8192);
+  return /^[\uDC00-\uDFFF]/.test(sliced) ? sliced.slice(1) : sliced;
+}
+
 /** Keep bounded output for the result and stream a bounded prefix live to the observer. */
 export function recordOutput(session: NativeSession, stream: Stream, bytes: Buffer): void {
   session.buffers[stream].push(bytes);
   session.capture?.push(bytes, stream);
   (session.recentLogs ??= new RecentCommandLogs()).push(bytes);
-  const tailText = session.tailDecoders[stream].decode(bytes.subarray(Math.max(0, bytes.length - 8192)), {
+  let tailStart = Math.max(0, bytes.length - 8192);
+  if (tailStart > 0) {
+    // Skipped earlier bytes in this chunk invalidate any incomplete multibyte sequence buffered before.
+    session.tailDecoders[stream] = new TextDecoder('utf-8', {fatal: false});
+    while (tailStart < bytes.length && (bytes[tailStart]! & 0xc0) === 0x80) tailStart++;
+  }
+  const tailText = session.tailDecoders[stream].decode(bytes.subarray(tailStart), {
     stream: true,
   });
   if (tailText) {
-    session.taskTail = (session.taskTail + tailText).slice(-8192);
+    session.taskTail = appendTaskTail(session.taskTail, tailText);
   }
   session.taskChanged?.();
-  const limit = session.tty ? session.request.maxOutputBytes : session.budgets.stderr;
+  const limit = session.tty ? session.request.maxOutputBytes : session.budgets[stream];
   if (session.streamed[stream] >= limit) return;
 
   const remaining = limit - session.streamed[stream];
@@ -193,9 +206,9 @@ export function finishSession(session: NativeSession): void {
   for (const stream of ['stdout', 'stderr'] as const) {
     const tailFlushed = session.tailDecoders[stream].decode();
     if (tailFlushed) {
-      session.taskTail = (session.taskTail + tailFlushed).slice(-8192);
+      session.taskTail = appendTaskTail(session.taskTail, tailFlushed);
     }
-    const limit = session.tty ? session.request.maxOutputBytes : session.budgets.stderr;
+    const limit = session.tty ? session.request.maxOutputBytes : session.budgets[stream];
     const flushed = session.decoders[stream].decode();
     if (flushed && session.streamed[stream] < limit) {
       try {

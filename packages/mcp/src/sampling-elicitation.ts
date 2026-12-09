@@ -2,6 +2,7 @@ import {ErrorCode, McpError} from '@modelcontextprotocol/sdk/types.js';
 import type {Attachment} from '@cosmew/contracts';
 import {
   buildElicitationQuestionPages,
+  isValidElicitationFormat,
   parseElicitationAnswers,
   stripControlChars,
   type McpElicitationFormProperty,
@@ -435,12 +436,27 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
       throw new McpError(ErrorCode.InvalidParams, `Numeric field "${name}" has an invalid maximum.`);
     }
     if (
+      raw.minimum !== undefined &&
+      raw.maximum !== undefined &&
+      (raw.minimum > raw.maximum || (raw.type === 'integer' && Math.ceil(raw.minimum) > Math.floor(raw.maximum)))
+    ) {
+      throw new McpError(ErrorCode.InvalidParams, `Numeric field "${name}" has minimum greater than maximum.`);
+    }
+    if (
       raw.default !== undefined &&
       (typeof raw.default !== 'number' ||
         !Number.isFinite(raw.default) ||
         (raw.type === 'integer' && !Number.isInteger(raw.default)))
     ) {
       throw new McpError(ErrorCode.InvalidParams, `Numeric field "${name}" has an invalid default.`);
+    }
+    if (raw.default !== undefined) {
+      if (raw.minimum !== undefined && raw.default < raw.minimum) {
+        throw new McpError(ErrorCode.InvalidParams, `Numeric field "${name}" default is below minimum.`);
+      }
+      if (raw.maximum !== undefined && raw.default > raw.maximum) {
+        throw new McpError(ErrorCode.InvalidParams, `Numeric field "${name}" default exceeds maximum.`);
+      }
     }
     return {
       type: raw.type,
@@ -458,6 +474,9 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
     if (Array.isArray(raw.enum)) {
       if (raw.enum.length === 0 || raw.enum.length > 100 || raw.enum.some(v => typeof v !== 'string')) {
         throw new McpError(ErrorCode.InvalidParams, `Enum field "${name}" must have 1 to 100 string options.`);
+      }
+      if (raw.default !== undefined && !raw.enum.includes(raw.default)) {
+        throw new McpError(ErrorCode.InvalidParams, `Enum field "${name}" default is not in allowed options.`);
       }
       let enumNames: string[] | undefined;
       if (raw.enumNames !== undefined) {
@@ -484,6 +503,9 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
         }
         return {const: item.const, title: redact(item.title)};
       });
+      if (raw.default !== undefined && !oneOf.some(item => item.const === raw.default)) {
+        throw new McpError(ErrorCode.InvalidParams, `Enum field "${name}" default is not in allowed oneOf options.`);
+      }
       return {
         type: 'string',
         ...base,
@@ -503,6 +525,9 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
     ) {
       throw new McpError(ErrorCode.InvalidParams, `String field "${name}" has an invalid maxLength.`);
     }
+    if (raw.minLength !== undefined && raw.maxLength !== undefined && raw.minLength > raw.maxLength) {
+      throw new McpError(ErrorCode.InvalidParams, `String field "${name}" has minLength greater than maxLength.`);
+    }
     let format: 'date' | 'uri' | 'email' | 'date-time' | undefined;
     if (raw.format !== undefined) {
       if (raw.format !== 'date' && raw.format !== 'uri' && raw.format !== 'email' && raw.format !== 'date-time') {
@@ -512,6 +537,20 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
         );
       }
       format = raw.format;
+    }
+    if (raw.default !== undefined) {
+      if (raw.minLength !== undefined && raw.default.length < raw.minLength) {
+        throw new McpError(ErrorCode.InvalidParams, `String field "${name}" default is shorter than minLength.`);
+      }
+      if (raw.maxLength !== undefined && raw.default.length > raw.maxLength) {
+        throw new McpError(ErrorCode.InvalidParams, `String field "${name}" default exceeds maxLength.`);
+      }
+      if (format !== undefined && !isValidElicitationFormat(raw.default, format)) {
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `String field "${name}" default does not match format "${format}".`,
+        );
+      }
     }
     return {
       type: 'string',
@@ -536,9 +575,28 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
     ) {
       throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" has an invalid maxItems.`);
     }
+    const minItems = raw.minItems;
+    const maxItems = raw.maxItems;
+    if (minItems !== undefined && maxItems !== undefined && minItems > maxItems) {
+      throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" has minItems greater than maxItems.`);
+    }
     if (raw.default !== undefined && (!Array.isArray(raw.default) || raw.default.some(v => typeof v !== 'string'))) {
       throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" has an invalid default.`);
     }
+    const validateArrayDefault = (allowed: ReadonlySet<string>): void => {
+      if (raw.default === undefined) return;
+      const defaults = raw.default as string[];
+      if (defaults.some(v => !allowed.has(v))) {
+        throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" default contains an unsupported option.`);
+      }
+      const uniqueCount = new Set(defaults).size;
+      if (minItems !== undefined && (defaults.length < minItems || uniqueCount < minItems)) {
+        throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" default has fewer items than minItems.`);
+      }
+      if (maxItems !== undefined && defaults.length > maxItems) {
+        throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" default exceeds maxItems.`);
+      }
+    };
     if (!isPlainRecord(raw.items)) {
       throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" requires an items schema.`);
     }
@@ -550,6 +608,7 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
       ) {
         throw new McpError(ErrorCode.InvalidParams, `Array field "${name}" must have 1 to 100 enum options.`);
       }
+      validateArrayDefault(new Set(raw.items.enum as string[]));
       return {
         type: 'array',
         ...base,
@@ -569,6 +628,7 @@ function parseFormProperty(name: string, raw: unknown, redact: (text: string) =>
         }
         return {const: item.const, title: redact(item.title)};
       });
+      validateArrayDefault(new Set(anyOf.map(item => item.const)));
       return {
         type: 'array',
         ...base,
@@ -647,7 +707,14 @@ export function parseElicitationRequest(
   }
   const properties: Record<string, McpElicitationFormProperty> = {};
   for (const [key, value] of entries) {
-    if (!key || key === '__proto__' || /[\x00-\x1f\x7f]/.test(key) || key.length > 128) {
+    if (
+      !key ||
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype' ||
+      /[\x00-\x1f\x7f]/.test(key) ||
+      key.length > 128
+    ) {
       throw new McpError(ErrorCode.InvalidParams, 'Elicitation property key is invalid.');
     }
     properties[key] = parseFormProperty(key, value, redact);

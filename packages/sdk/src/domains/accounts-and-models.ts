@@ -51,6 +51,7 @@ export interface AccountsAndModelsHost {
   status(projectScoped?: boolean): AccountsStatusSnapshot;
   usage(): ReturnType<typeof summarizeUsage>;
   contextTokenOptimization(): TokenOptimizationAudit | undefined;
+  notifyAuthSuccess?(input: {id: string; sessionId?: string; body: string}): void;
   notifyStateChange(): void;
   emitReactiveEvent(kind: ReactiveAgentEventKind, detail?: string): void;
 }
@@ -175,6 +176,11 @@ export class AccountsAndModelsController {
     this.host.setCurrentSession(null);
     this.host.setSessionSelection(null);
     this.host.clearLastUsage();
+    this.host.notifyAuthSuccess?.({
+      id: `auth:${result.account.id}:${result.account.authGeneration ?? 1}`,
+      sessionId: this.host.currentSession()?.id,
+      body: `Authenticated ${result.account.alias} (${result.account.providerId})`,
+    });
     this.host.notifyStateChange();
     return {
       ...result,
@@ -244,6 +250,11 @@ export class AccountsAndModelsController {
         input.activate === false ||
         (input.reauthenticateAccountId && currentSession && currentSession.selection.accountId !== refreshed.id)
       ) {
+        this.host.notifyAuthSuccess?.({
+          id: `auth:${refreshed.id}:${refreshed.authGeneration ?? 1}`,
+          sessionId: currentSession?.id,
+          body: `Authenticated ${refreshed.alias} (${refreshed.providerId})`,
+        });
         this.host.notifyStateChange();
         return refreshed;
       }
@@ -262,6 +273,11 @@ export class AccountsAndModelsController {
       this.host.setCurrentSession(null);
       this.host.setSessionSelection(null);
       this.host.clearLastUsage();
+      this.host.notifyAuthSuccess?.({
+        id: `auth:${refreshed.id}:${refreshed.authGeneration ?? 1}`,
+        sessionId: currentSession?.id,
+        body: `Authenticated ${refreshed.alias} (${refreshed.providerId})`,
+      });
       this.host.notifyStateChange();
       return this.host.ports.getAccount(refreshed.id);
     } catch (error) {

@@ -57,7 +57,6 @@ import {
   resetOutputWindow,
   sendInput,
   signalGroup,
-  sleep,
   STOP_TIMEOUT_MS,
   type NativeSession,
 } from './native-session';
@@ -379,6 +378,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     session.lease = setTimeout(() => {
       void this.stop(session, 'timeout');
     }, request.timeoutMs);
+    session.lease.unref?.();
     this.sessions.set(session.id, session);
     session.taskChanged = () => this.publishTask(session);
     void session.done.then(() => {
@@ -485,8 +485,18 @@ export class NativeCommandRuntime implements CommandRuntime {
 
     signalGroup(session, 'SIGTERM');
     const escalate = setTimeout(() => signalGroup(session, 'SIGKILL'), KILL_GRACE_MS);
-    await Promise.race([session.done, sleep(STOP_TIMEOUT_MS)]);
-    clearTimeout(escalate);
+    let stopTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        session.done,
+        new Promise<void>(resolve => {
+          stopTimer = setTimeout(resolve, STOP_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(escalate);
+      clearTimeout(stopTimer);
+    }
 
     if (!session.ended) {
       signalGroup(session, 'SIGKILL');
@@ -608,7 +618,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     };
   }
 
-  session(id: string): (CommandSessionInfo & {ownerSessionId: string | undefined}) | undefined {
+  session(id: string): (CommandSessionInfo & {ownerSessionId: string | undefined; ended: boolean}) | undefined {
     const session = this.sessions.get(id);
     if (!session) return undefined;
     return {
@@ -617,6 +627,7 @@ export class NativeCommandRuntime implements CommandRuntime {
       command: session.request.command,
       tty: session.tty,
       sandbox: {...session.sandbox},
+      ended: session.ended,
     };
   }
 

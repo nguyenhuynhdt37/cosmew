@@ -1,5 +1,11 @@
 import {z} from 'zod';
-import {WorkspaceDenied, WriteBoundaryError, contentHash, type WriteTarget} from '@cosmew/workspace';
+import {
+  MAX_PATCH_FILE_BYTES,
+  WorkspaceDenied,
+  WriteBoundaryError,
+  contentHash,
+  type WriteTarget,
+} from '@cosmew/workspace';
 import {type ToolDispatcherOptions, type ToolOutput} from '../context';
 import {clipBytes} from '../limits';
 import {locateWorkspaceWriteTarget} from '../working-roots';
@@ -15,7 +21,7 @@ import type {PreparedTool, ToolHandler} from './types';
  * files may change only when the model read their current content first (ReadLedger).
  */
 
-const MAX_CONTENT_BYTES = 1024 * 1024;
+const MAX_CONTENT_BYTES = MAX_PATCH_FILE_BYTES;
 const MAX_MISS_HINT_LINES = 50_000;
 const MAX_MISS_HINT_LINE_CHARS = 200;
 const MAX_MISS_HINT_BYTES = 1_200;
@@ -430,7 +436,9 @@ export class EditHandler extends FileChangeHandler {
         if (before === null)
           throw new PatchError('NOT_FOUND', `${located.key} does not exist. Use write to create a new file.`);
         requireCurrentRead(this.ledger, located.key, before);
-        return replaceText(before, input);
+        const after = replaceText(before, input, MAX_CONTENT_BYTES);
+        if (Buffer.byteLength(after, 'utf8') > MAX_PATCH_FILE_BYTES) throw editTooLarge();
+        return after;
       },
     );
   }
@@ -478,6 +486,7 @@ export class WriteHandler extends FileChangeHandler {
       {create: true, content: contentHash(input.content)},
       before => {
         if (before !== null) requireCurrentRead(this.ledger, located.key, before);
+        if (Buffer.byteLength(input.content, 'utf8') > MAX_PATCH_FILE_BYTES) throw editTooLarge();
         return input.content;
       },
     );

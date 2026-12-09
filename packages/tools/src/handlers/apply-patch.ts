@@ -30,8 +30,9 @@ export const applyPatchDescriptor = {
     additionalProperties: false,
   },
 };
+const MAX_PATCH_INPUT_CHARS = 4 * 1024 * 1024;
 const input = z.strictObject({
-  patch: z.string().min(1),
+  patch: z.string().min(1).max(MAX_PATCH_INPUT_CHARS),
   expected_files: z
     .record(
       z.string().min(1),

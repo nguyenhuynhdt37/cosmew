@@ -1,5 +1,5 @@
 import {pathToFileURL} from 'node:url';
-import type {ServiceProcess} from '@cosmew/contracts';
+import {FutrynError, type ServiceProcess} from '@cosmew/contracts';
 import {JsonRpcConnection, LSP_REQUEST_TIMEOUT_MS} from './rpc';
 
 export interface LspDiagnostic {
@@ -31,7 +31,15 @@ export class LspClient {
     string,
     {items: LspDiagnostic[]; seq: number; version: number; resultId?: string}
   >();
-  private readonly pulls = new Map<string, {version: number; promise: Promise<LspDiagnostic[] | undefined>}>();
+  private readonly pulls = new Map<
+    string,
+    {
+      version: number;
+      controller: AbortController;
+      waiters: number;
+      promise: Promise<LspDiagnostic[] | undefined>;
+    }
+  >();
   private publishSeq = 0;
   private readonly waiters = new Set<() => void>();
   capabilities: Record<string, unknown> = {};
@@ -130,7 +138,11 @@ export class LspClient {
   closeDocument(uri: string): void {
     if (!this.documents.delete(uri)) return;
     this.diagnostics.delete(uri);
-    this.pulls.delete(uri);
+    const active = this.pulls.get(uri);
+    if (active) {
+      this.pulls.delete(uri);
+      active.controller.abort();
+    }
     this.connection.notify('textDocument/didClose', {textDocument: {uri}});
   }
 
@@ -139,12 +151,19 @@ export class LspClient {
     this.process.kill();
     this.documents.clear();
     this.diagnostics.clear();
+    for (const active of this.pulls.values()) active.controller.abort();
     this.pulls.clear();
     for (const wake of this.waiters) wake();
   }
 
   isOpen(uri: string): boolean {
     return this.documents.has(uri);
+  }
+
+  documentState(uri: string): {version: number; text: string} | undefined {
+    const resolved = this.resolveDocumentUri(uri);
+    const doc = resolved ? this.documents.get(resolved) : undefined;
+    return doc ? {version: doc.version, text: doc.text} : undefined;
   }
 
   private resolveDocumentUri(uri: string): string | undefined {
@@ -190,45 +209,99 @@ export class LspClient {
 
   /** Pull-capable peers (including TS7) do not necessarily publish push diagnostics. */
   private pullDiagnostics(uri: string, version: number, signal?: AbortSignal): Promise<LspDiagnostic[] | undefined> {
-    const active = this.pulls.get(uri);
-    if (active?.version === version) return active.promise;
-    const previous = this.diagnostics.get(uri);
-    const entry: {version: number; promise: Promise<LspDiagnostic[] | undefined>} = {
-      version,
-      promise: Promise.resolve(undefined),
-    };
-    entry.promise = (async () => {
-      const report = await this.request<unknown>(
-        'textDocument/diagnostic',
-        {textDocument: {uri}, ...(previous?.resultId ? {previousResultId: previous.resultId} : {})},
-        signal,
-      );
-      signal?.throwIfAborted();
-      // A result belongs to the exact synced version requested, not whatever document is current.
-      if (this.connection.closed || this.documents.get(uri)?.version !== version) return undefined;
-      if (!report || typeof report !== 'object' || Array.isArray(report)) throw new Error('Invalid diagnostic report');
-      const value = report as {kind?: unknown; items?: unknown; resultId?: unknown};
-      if (value.resultId !== undefined && (typeof value.resultId !== 'string' || value.resultId.length > 2000))
-        throw new Error('Invalid diagnostic result id');
-      let items: LspDiagnostic[];
-      if (value.kind === 'full' && Array.isArray(value.items))
-        items = value.items.slice(0, 1000).filter(validDiagnostic);
-      else if (value.kind === 'unchanged' && previous?.resultId && value.resultId === previous.resultId)
-        items = previous.items;
-      else throw new Error('Invalid diagnostic report');
-      this.diagnostics.set(uri, {
-        items,
+    if (signal?.aborted) return Promise.reject(new FutrynError('CANCELLED'));
+    const existing = this.pulls.get(uri);
+    let entry = existing && existing.version === version && !existing.controller.signal.aborted ? existing : undefined;
+    if (!entry) {
+      const previous = this.diagnostics.get(uri);
+      const controller = new AbortController();
+      const created: {
+        version: number;
+        controller: AbortController;
+        waiters: number;
+        promise: Promise<LspDiagnostic[] | undefined>;
+      } = {
         version,
-        seq: ++this.publishSeq,
-        ...(typeof value.resultId === 'string' ? {resultId: value.resultId} : {}),
+        controller,
+        waiters: 0,
+        promise: Promise.resolve(undefined),
+      };
+      created.promise = (async () => {
+        const report = await this.request<unknown>(
+          'textDocument/diagnostic',
+          {textDocument: {uri}, ...(previous?.resultId ? {previousResultId: previous.resultId} : {})},
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        // A result belongs to the exact synced version requested, not whatever document is current.
+        if (this.connection.closed || this.documents.get(uri)?.version !== version) return undefined;
+        if (!report || typeof report !== 'object' || Array.isArray(report))
+          throw new Error('Invalid diagnostic report');
+        const value = report as {kind?: unknown; items?: unknown; resultId?: unknown};
+        if (value.resultId !== undefined && (typeof value.resultId !== 'string' || value.resultId.length > 2000))
+          throw new Error('Invalid diagnostic result id');
+        let items: LspDiagnostic[];
+        if (value.kind === 'full' && Array.isArray(value.items))
+          items = value.items.slice(0, 1000).filter(validDiagnostic);
+        else if (value.kind === 'unchanged' && previous?.resultId && value.resultId === previous.resultId)
+          items = previous.items;
+        else throw new Error('Invalid diagnostic report');
+        this.diagnostics.set(uri, {
+          items,
+          version,
+          seq: ++this.publishSeq,
+          ...(typeof value.resultId === 'string' ? {resultId: value.resultId} : {}),
+        });
+        for (const wake of this.waiters) wake();
+        return items;
+      })().finally(() => {
+        if (this.pulls.get(uri) === created) this.pulls.delete(uri);
       });
-      for (const wake of this.waiters) wake();
-      return items;
-    })().finally(() => {
-      if (this.pulls.get(uri) === entry) this.pulls.delete(uri);
+      // Prevent unhandled rejections if every caller aborts and cancels the shared pull.
+      created.promise.catch(() => {});
+      this.pulls.set(uri, created);
+      entry = created;
+    }
+
+    const shared = entry;
+    shared.waiters++;
+    return new Promise<LspDiagnostic[] | undefined>((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', onAbort);
+        shared.waiters--;
+        if (shared.waiters === 0) {
+          if (this.pulls.get(uri) === shared) this.pulls.delete(uri);
+          shared.controller.abort();
+        }
+        reject(new FutrynError('CANCELLED'));
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, {once: true});
+      }
+      shared.promise.then(
+        value => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          shared.waiters--;
+          resolve(value);
+        },
+        error => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          shared.waiters--;
+          reject(error);
+        },
+      );
     });
-    this.pulls.set(uri, entry);
-    return entry.promise;
   }
 
   get seq(): number {

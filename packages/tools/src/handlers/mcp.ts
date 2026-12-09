@@ -34,11 +34,11 @@ export interface McpSearchMatch {
 export class McpToolSource {
   private readonly handlers = new Map<
     string,
-    {handler: ToolHandler; signature: string; schemaBytes: number; valid: boolean}
+    {handler: ToolHandler; signature: string; schemaBytes: number; searchDescription: string; valid: boolean}
   >();
   private readonly activatedBySession = new Map<string, Set<string>>();
   private lastVersion: string | undefined;
-  private cachedValid: {handler: ToolHandler; schemaBytes: number}[] = [];
+  private cachedValid: {handler: ToolHandler; schemaBytes: number; searchDescription: string}[] = [];
   constructor(private readonly options: ToolDispatcherOptions) {}
 
   resolve(name: string): ToolHandler | undefined {
@@ -109,17 +109,18 @@ export class McpToolSource {
       const lowerName = name.toLowerCase();
       const server = (parseQualifiedServer(name) ?? '').toLowerCase();
       const toolPart = (parseQualifiedTool(name) ?? '').toLowerCase();
-      const desc = item.handler.descriptor.description.toLowerCase();
-      const haystack = `${lowerName} ${desc}`;
+      const qualifiedBody = `${server}__${toolPart}`;
+      const desc = item.searchDescription;
+      const haystack = `${qualifiedBody} ${server} ${toolPart} ${desc}`;
 
-      if (required.some(req => !haystack.includes(req))) continue;
+      if (required.some(req => req !== lowerName && !haystack.includes(req))) continue;
 
       let score = required.length * 10;
       for (const term of terms) {
         if (lowerName === term || toolPart === term) score += 20;
         else if (server === term) score += 12;
         else if (toolPart.includes(term)) score += 8;
-        else if (lowerName.includes(term)) score += 6;
+        else if (qualifiedBody.includes(term)) score += 6;
         else if (desc.includes(term)) score += 3;
       }
       if (terms.length === 0 && required.length > 0) score += 1;
@@ -178,17 +179,17 @@ export class McpToolSource {
     return (this.options.mcp?.tools() ?? []).some(tool => tool.name === name);
   }
 
-  private availableHandlers(): {handler: ToolHandler; schemaBytes: number}[] {
+  private availableHandlers(): {handler: ToolHandler; schemaBytes: number; searchDescription: string}[] {
     return this.visibleCatalog().available;
   }
 
   private visibleCatalog(): {
-    available: {handler: ToolHandler; schemaBytes: number}[];
+    available: {handler: ToolHandler; schemaBytes: number; searchDescription: string}[];
     deferred: boolean;
     summary: {totalTools: number; servers: {name: string; tools: number}[]};
   } {
     this.sync();
-    const available: {handler: ToolHandler; schemaBytes: number}[] = [];
+    const available: {handler: ToolHandler; schemaBytes: number; searchDescription: string}[] = [];
     const counts = new Map<string, number>();
     let totalBytes = 0;
     let deferred = false;
@@ -239,6 +240,7 @@ export class McpToolSource {
         entry = {
           handler: built.handler,
           valid: built.valid,
+          searchDescription: built.searchDescription,
           signature,
           schemaBytes,
         };
@@ -247,10 +249,14 @@ export class McpToolSource {
     }
     for (const name of this.handlers.keys()) if (!live.has(name)) this.handlers.delete(name);
 
-    const valid: {handler: ToolHandler; schemaBytes: number}[] = [];
+    const valid: {handler: ToolHandler; schemaBytes: number; searchDescription: string}[] = [];
     for (const entry of this.handlers.values()) {
       if (!entry.valid) continue;
-      valid.push({handler: entry.handler, schemaBytes: entry.schemaBytes});
+      valid.push({
+        handler: entry.handler,
+        schemaBytes: entry.schemaBytes,
+        searchDescription: entry.searchDescription,
+      });
     }
     this.cachedValid = valid;
     this.lastVersion = version;
@@ -293,7 +299,7 @@ function mcpHandler(
     identity?: string;
   },
   isLive: () => boolean,
-): {handler: ToolHandler; valid: boolean} {
+): {handler: ToolHandler; valid: boolean; searchDescription: string} {
   const compiled = compileMcpSchema(spec.inputSchema);
   const validate = compiled?.validate;
   const rawDescription = compiled
@@ -385,7 +391,7 @@ function mcpHandler(
       };
     },
   };
-  return {handler, valid: !!validate};
+  return {handler, valid: !!validate, searchDescription: boundedDescription.toLowerCase()};
 }
 
 /** Review model arguments with credential fields masked and registered secrets redacted before encoding. */

@@ -58,6 +58,8 @@ export function mcpResourceHandler(options: ToolDispatcherOptions): ToolHandler 
   };
 
   const connectedServers = () => options.mcp?.servers?.() ?? [];
+  const visibleConnectedServers = () =>
+    connectedServers().filter(server => !isMcpServerDiscoveryDenied(options, server.name));
 
   return {
     descriptor: DESCRIPTOR,
@@ -69,7 +71,7 @@ export function mcpResourceHandler(options: ToolDispatcherOptions): ToolHandler 
       isPermittedMode() &&
       !isToolDiscoveryDenied(options, 'mcp_resource') &&
       Boolean(options.mcp?.listResources && options.mcp?.readResource) &&
-      connectedServers().some(server => !isMcpServerDiscoveryDenied(options, server.name)),
+      visibleConnectedServers().length > 0,
     unavailable: {
       status: 'error',
       code: 'TOOL_UNAVAILABLE',
@@ -102,8 +104,9 @@ export function mcpResourceHandler(options: ToolDispatcherOptions): ToolHandler 
         }
       }
 
-      const servers = connectedServers();
-      if (!servers.length) {
+      const allServers = connectedServers();
+      const visibleServers = visibleConnectedServers();
+      if (!allServers.length) {
         return {
           status: 'error',
           code: 'NOT_FOUND',
@@ -111,23 +114,32 @@ export function mcpResourceHandler(options: ToolDispatcherOptions): ToolHandler 
         };
       }
 
-      let chosen = server ? servers.find(item => item.name === server) : undefined;
+      let chosen = server ? allServers.find(item => item.name === server) : undefined;
       if (server && !chosen) {
         return {
           status: 'error',
           code: 'NOT_FOUND',
-          content: `MCP server "${server}" is not connected. Connected servers: ${servers.map(s => s.name).join(', ')}.`,
+          content: visibleServers.length
+            ? `MCP server "${server}" is not connected. Connected servers: ${visibleServers.map(s => s.name).join(', ')}.`
+            : `MCP server "${server}" is not connected.`,
         };
       }
 
       if (!chosen) {
-        if (servers.length === 1) {
-          chosen = servers[0];
+        if (!visibleServers.length) {
+          return {
+            status: 'error',
+            code: 'NOT_FOUND',
+            content: 'No connected MCP servers are available.',
+          };
+        }
+        if (visibleServers.length === 1) {
+          chosen = visibleServers[0];
         } else if (action === 'read') {
           return {
             status: 'error',
             code: 'INVALID_INPUT',
-            content: `Multiple MCP servers are connected (${servers.map(s => s.name).join(', ')}); specify "server" to read a resource.`,
+            content: `Multiple MCP servers are connected (${visibleServers.map(s => s.name).join(', ')}); specify "server" to read a resource.`,
           };
         } else {
           return {
@@ -140,10 +152,18 @@ export function mcpResourceHandler(options: ToolDispatcherOptions): ToolHandler 
                   content: 'MCP resources are refused in plan mode and for a read-only agent. Nothing was called.',
                 };
               }
+              const currentVisible = visibleConnectedServers();
+              if (!currentVisible.length) {
+                return {
+                  status: 'error' as const,
+                  code: 'NOT_FOUND',
+                  content: 'No connected MCP servers are available.',
+                };
+              }
               return {
                 status: 'ok' as const,
                 content:
-                  `Multiple MCP servers are connected: ${servers.map(s => s.name).join(', ')}. ` +
+                  `Multiple MCP servers are connected: ${currentVisible.map(s => s.name).join(', ')}. ` +
                   `Call mcp_resource again with "server" set to one of these names.`,
               };
             },

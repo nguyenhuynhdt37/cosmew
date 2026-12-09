@@ -1,3 +1,5 @@
+import {MAX_PATCH_FILE_BYTES} from '@cosmew/workspace';
+
 /** Codex patch grammar. Parsing never reads or writes the workspace. */
 export interface Chunk {
   context?: string;
@@ -41,7 +43,10 @@ export function parsePatch(text: string): PatchOperation[] {
     if (header[1] === 'Add') {
       const body: string[] = [];
       while (i < lines.length - 1 && lines[i]!.startsWith('+')) body.push(lines[i++]!.slice(1));
-      operations.push({kind: 'add', path, content: body.length ? body.join('\n') + '\n' : ''});
+      const content = body.length ? body.join('\n') + '\n' : '';
+      if (Buffer.byteLength(content, 'utf8') > MAX_PATCH_FILE_BYTES)
+        throw new PatchError('FILE_TOO_LARGE', `Added file exceeds the ${MAX_PATCH_FILE_BYTES}-byte limit. (${path})`);
+      operations.push({kind: 'add', path, content});
       continue;
     }
     let move: string | undefined;
@@ -100,8 +105,11 @@ function seek(
 ): number {
   if (!pattern.length) return start;
   const from = eof ? Math.max(start, lines.length - pattern.length) : start;
-  for (const normalize of [(s: string) => s, (s: string) => s.trimEnd(), (s: string) => s.trim(), unicode]) {
-    for (let i = from; i <= lines.length - pattern.length; i++)
+  const passes: readonly ((s: string) => string)[] = [s => s, s => s.trimEnd(), s => s.trim(), unicode];
+  for (let pass = 0; pass < passes.length; pass++) {
+    const normalize = passes[pass]!;
+    let match = -1;
+    for (let i = from; i <= lines.length - pattern.length; i++) {
       if (
         pattern.every((line, j) => {
           budget.comparisons++;
@@ -115,8 +123,19 @@ function seek(
             );
           return normalize(line) === normalize(lines[i + j]!);
         })
-      )
-        return i;
+      ) {
+        if (pass === 0) return i;
+        if (match !== -1)
+          throw new PatchError(
+            'PATCH_MISMATCH',
+            path
+              ? `Fuzzy patch match is ambiguous. Include more exact context. (${path})`
+              : 'Fuzzy patch match is ambiguous. Include more exact context.',
+          );
+        match = i;
+      }
+    }
+    if (match !== -1) return match;
   }
   return -1;
 }
@@ -160,7 +179,15 @@ export function updateFile(content: string, chunks: Chunk[], path?: string): str
   for (const r of replacements.toReversed()) result.splice(r.at, r.count, ...r.lines);
   for (let i = 0; i < result.length - 1; i++) if (!result[i]!.eol) result[i]!.eol = eol;
   if (content && !/[\r\n]$/.test(content) && result.length) result.at(-1)!.eol = '';
-  return bom + result.map(l => l.text + l.eol).join('');
+  const after = bom + result.map(l => l.text + l.eol).join('');
+  if (Buffer.byteLength(after, 'utf8') > MAX_PATCH_FILE_BYTES)
+    throw new PatchError(
+      'FILE_TOO_LARGE',
+      path
+        ? `Updated file exceeds the ${MAX_PATCH_FILE_BYTES}-byte limit. (${path})`
+        : `Updated file exceeds the ${MAX_PATCH_FILE_BYTES}-byte limit.`,
+    );
+  return after;
 }
 export function unifiedDiff(path: string, before: string | null, after: string | null): string {
   const split = (s: string | null) =>

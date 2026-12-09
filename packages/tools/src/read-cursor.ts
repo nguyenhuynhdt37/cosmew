@@ -1,7 +1,7 @@
 import {type BigIntStats, fstatSync, readSync} from 'node:fs';
 import {extname} from 'node:path';
 import {looksBinary, type ResolvedPath} from '@cosmew/workspace';
-import type {ReadOutcome} from './builtin/read';
+import {detectUtf16Head, hasUtf16Bom, type ReadOutcome} from './builtin/read';
 import {sniffMedia} from './builtin/read-media';
 import {sandboxConfig, type ToolDispatcherOptions} from './context';
 import {LIMITS} from './limits';
@@ -32,6 +32,7 @@ type Scan = {
   decoder: TextDecoder;
   redactor: ReturnType<NonNullable<ToolDispatcherOptions['redactStream']>>;
   pendingText: string;
+  pendingCR: boolean;
   skip: number;
   skippedUnterminated: boolean;
   ended: boolean;
@@ -88,7 +89,10 @@ export class ReadCursor {
       if (!scope) return;
       const head = Buffer.allocUnsafe(CHUNK_BYTES);
       if (readAt(fd, head, head.length, 0) !== head.length) return readCursorUnavailable();
-      if (sniffMedia(head) || looksBinary(head)) return;
+      if (sniffMedia(head)) return;
+      const utf16Bom = hasUtf16Bom(head);
+      const utf16 = utf16Bom ? detectUtf16Head(head, size) : undefined;
+      if (utf16Bom ? !utf16 : looksBinary(head)) return;
       const scan: Scan = {
         file,
         scope,
@@ -98,10 +102,11 @@ export class ReadCursor {
         targetLine: line,
         selection,
         delivered: false,
-        position: 0,
-        decoder: new TextDecoder(),
+        position: utf16 ? 2 : 0,
+        decoder: utf16 ? new TextDecoder(utf16, {ignoreBOM: true}) : new TextDecoder(),
         redactor: this.options.redactStream!(),
         pendingText: '',
+        pendingCR: false,
         skip: 'column' in selection ? selection.column - 1 : 0,
         skippedUnterminated: false,
         ended: false,
@@ -164,8 +169,20 @@ export class ReadCursor {
       }
       scan.position += length;
       scan.ended = scan.position === size;
-      scan.pendingText += scan.redactor.push(scan.decoder.decode(buffer.subarray(0, length), {stream: !scan.ended}));
-      if (scan.ended) scan.pendingText += scan.redactor.finish();
+      let chunk = scan.redactor.push(scan.decoder.decode(buffer.subarray(0, length), {stream: !scan.ended}));
+      if (scan.ended) chunk += scan.redactor.finish();
+      if (scan.pendingCR && chunk.length > 0) {
+        chunk = '\r' + chunk;
+        scan.pendingCR = false;
+      }
+      if (!scan.ended && chunk.endsWith('\r')) {
+        scan.pendingCR = true;
+        chunk = chunk.slice(0, -1);
+      } else if (scan.ended && scan.pendingCR) {
+        chunk += '\r';
+        scan.pendingCR = false;
+      }
+      scan.pendingText += chunk;
       return true;
     };
 

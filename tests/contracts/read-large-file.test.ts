@@ -176,3 +176,38 @@ test('small text keeps its original bytes and reports a clipped final line', () 
     truncated: true,
   });
 });
+
+function encodeUtf16(text: string, encoding: 'utf-16le' | 'utf-16be'): Buffer {
+  const payload = Buffer.from(text, 'utf16le');
+  if (encoding === 'utf-16be') {
+    payload.swap16();
+    return Buffer.concat([Buffer.from([0xfe, 0xff]), payload]);
+  }
+  return Buffer.concat([Buffer.from([0xff, 0xfe]), payload]);
+}
+
+test('pages large UTF-16LE and UTF-16BE BOM files from start and EOF while rejecting invalid UTF-16', () => {
+  const filler = 'héllo 🌍 padding line\r\n'.repeat(200_000);
+  const text = `first line\r\nsecond line\r\n${filler}penultimate\r\nfinal line\r\n`;
+  for (const encoding of ['utf-16le', 'utf-16be'] as const) {
+    const encoded = encodeUtf16(text, encoding);
+    expect(encoded.byteLength).toBeGreaterThan(8 * MiB);
+    const {read} = fixture(encoded, `large-${encoding}.txt`);
+    expect(read(1, 2)).toEqual({
+      ok: true,
+      content: '1\tfirst line\n2\tsecond line\n\n[continue with offset 3]',
+      truncated: true,
+    });
+    expect(read(-2)).toEqual({
+      ok: true,
+      content: '-2\tpenultimate\n-1\tfinal line\n\n[line numbers relative to EOF]',
+      truncated: false,
+    });
+  }
+
+  // UTF-32LE BOM (FF FE 00 00) and odd-length UTF-16 files must stay rejected as binary.
+  const utf32Like = Buffer.concat([Buffer.from([0xff, 0xfe, 0x00, 0x00]), Buffer.alloc(9 * MiB, 0x41)]);
+  expect(fixture(utf32Like, 'utf32.bin').read(1, 2)).toEqual({ok: false, code: 'BINARY_FILE'});
+  const oddUtf16 = Buffer.concat([encodeUtf16('a'.repeat(4_500_000), 'utf-16le'), Buffer.from([0x41])]);
+  expect(fixture(oddUtf16, 'odd-utf16.bin').read(1, 2)).toEqual({ok: false, code: 'BINARY_FILE'});
+});

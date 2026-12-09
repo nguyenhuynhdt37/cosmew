@@ -175,6 +175,8 @@ export interface PluginManagerOptions {
   directory: string;
   redact?: (text: string) => string;
   onChange?: () => void;
+  /** Invoked when plugin configuration or trust state mutates so `ConfigChange(plugin_settings)` hooks can run. */
+  onConfigChange?: (event: {source: 'plugin_settings'; filePath: string}) => void;
   /** Test-only seam allowing local bare Git repositories without network. */
   allowLocalGitPaths?: boolean;
   /** Optional custom fetch implementation (used for HTTP catalog, redirect pre-flight, npm, and GitHub search). */
@@ -705,6 +707,17 @@ export class PluginManager {
     renameSync(temp, this.registryPath);
   }
 
+  private emitConfigChange(filePath = this.registryPath): void {
+    try {
+      this.options.onConfigChange?.({
+        source: 'plugin_settings',
+        filePath,
+      });
+    } catch {
+      /* config-change observers must never disrupt plugin operations */
+    }
+  }
+
   private writeMarketplaceCacheFile(record: StoredMarketplaceRecord): void {
     mkdirSync(this.marketplacesDir, {recursive: true, mode: 0o700});
     const filePath = join(this.marketplacesDir, `${record.name}.json`);
@@ -1179,6 +1192,7 @@ export class PluginManager {
     this.writeRegistry(registry);
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     const plugin = snapshot.plugins.find(p => p.id === id);
     const trustChanged = plugin?.trustState === 'trust-changed';
     const needsTrust = plugin && (plugin.trustState === 'untrusted' || trustChanged);
@@ -1341,6 +1355,7 @@ export class PluginManager {
       this.writeMarketplaceCacheFile(fetched.record);
       const snapshot = this.reload();
       this.options.onChange?.();
+      this.emitConfigChange();
       return {
         ok: true,
         message: `Added marketplace "${fetched.record.name}" (${fetched.record.format}, ${fetched.record.plugins.length} plugin${fetched.record.plugins.length === 1 ? '' : 's'}).`,
@@ -1363,6 +1378,7 @@ export class PluginManager {
     this.removeMarketplaceCacheFile(normalized);
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     return {
       ok: true,
       message: `Removed marketplace "${normalized}".`,
@@ -1414,6 +1430,7 @@ export class PluginManager {
     this.writeRegistry(latestRegistry);
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     return {
       ok: true,
       message: `Refreshed ${refreshed} marketplace${refreshed === 1 ? '' : 's'}.`,
@@ -1908,6 +1925,7 @@ export class PluginManager {
     this.removeRollbackHistory(id);
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     return {ok: true, message: `Uninstalled plugin "${id}".`, snapshot};
   }
 
@@ -1961,6 +1979,7 @@ export class PluginManager {
 
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     const plugin = snapshot.plugins.find(p => p.id === id);
     const trustChanged = plugin?.trustState === 'trust-changed';
     const needsTrust = plugin && (plugin.trustState === 'untrusted' || trustChanged);
@@ -2409,6 +2428,7 @@ export class PluginManager {
     this.writeRegistry(registry);
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     const plugin = snapshot.plugins.find(p => p.id === id);
     return {
       ok: true,
@@ -2451,6 +2471,7 @@ export class PluginManager {
     this.writeRegistry(registry);
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     const plugin = snapshot.plugins.find(p => p.id === id);
     return {
       ok: true,
@@ -2479,6 +2500,7 @@ export class PluginManager {
     this.writeRegistry(registry);
     const snapshot = this.reload();
     this.options.onChange?.();
+    this.emitConfigChange();
     const plugin = snapshot.plugins.find(p => p.id === id);
     return {
       ok: true,

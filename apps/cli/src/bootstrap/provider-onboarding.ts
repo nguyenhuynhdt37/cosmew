@@ -186,9 +186,32 @@ export function createProviderRuntime(deps: {
   modelsDevFetch?: typeof fetch;
   fetch?: typeof fetch;
   execTimings?: ExecTimings;
+  onAuthSuccess?: (event: {
+    accountId: string;
+    authGeneration: number;
+    providerId: string;
+    providerName: string;
+    alias: string;
+    validation: string;
+  }) => void;
 }) {
   const policy = new ConfiguredNetworkPolicy();
   const googleAdc = new GoogleAdcTokenProvider();
+
+  const notifyAuthSuccess = (account: Account, provider: Provider, validation: string) => {
+    try {
+      deps.onAuthSuccess?.({
+        accountId: account.id,
+        authGeneration: account.authGeneration ?? 1,
+        providerId: provider.id,
+        providerName: terminalText(deps.redactor.text(provider.name)),
+        alias: terminalText(deps.redactor.text(account.alias)),
+        validation,
+      });
+    } catch {
+      /* auth-success hook observers must never disrupt authentication */
+    }
+  };
 
   const verificationKey = (account: Account, modelId: string): AccountVerificationKey => ({
     accountId: account.id,
@@ -529,6 +552,7 @@ export function createProviderRuntime(deps: {
       let validation = 'model-discovery';
       if (generates) validation = 'generation';
       else if (checksKey) validation = 'authenticated-key-and-model-discovery';
+      notifyAuthSuccess(account, provider, validation);
       return {
         accountId: account.id,
         providerId: provider.id,
@@ -659,6 +683,7 @@ export function createProviderRuntime(deps: {
           `Connected ${provider.name} · ${probed.protocol} · ${modelsCount} model${modelsCount === 1 ? '' : 's'} · ${selectedModel.id}${limits.length ? ` (${limits.join(' · ')})` : ''}${caps.length ? ` [${caps.join(', ')}]` : ''}`,
         ),
       );
+      notifyAuthSuccess(finalAccount, provider, 'quick-connect');
       return {
         provider,
         account: finalAccount,

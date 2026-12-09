@@ -439,6 +439,8 @@ export const requestSchema = z.strictObject({
   messages: z.array(messageSchema).min(1).max(100000),
   /** Absent: no cap is sent (Codex); the provider uses the model's own output limit. */
   maxOutputTokens: z.number().int().min(1).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  stopSequences: z.array(z.string().max(256)).max(16).optional(),
   reasoningEffort: z.string().min(1).max(40).optional(),
   fastMode: z.boolean().optional(),
   maxEstimatedCostUSD: z.number().positive().max(1000).optional(),

@@ -76,12 +76,22 @@ export class JsonRpcConnection {
         },
         timer,
       });
-      this.send({jsonrpc: '2.0', id, method, params});
+      try {
+        this.send({jsonrpc: '2.0', id, method, params});
+      } catch (error) {
+        finish();
+        reject(error);
+      }
     });
   }
 
   notify(method: string, params: unknown): void {
-    if (!this.closedReason) this.send({jsonrpc: '2.0', method, params});
+    if (this.closedReason) return;
+    try {
+      this.send({jsonrpc: '2.0', method, params});
+    } catch {
+      /* broken pipe: exit/close handler will settle the connection */
+    }
   }
 
   close(reason: string): void {
@@ -90,11 +100,12 @@ export class JsonRpcConnection {
     this.buffer = Buffer.alloc(0);
     this.frame = undefined;
     this.offset = this.end = 0;
-    for (const pending of this.pending.values()) {
+    const inflight = [...this.pending.values()];
+    this.pending.clear();
+    for (const pending of inflight) {
       clearTimeout(pending.timer);
       pending.reject(new FutrynError('RUNTIME_UNAVAILABLE'));
     }
-    this.pending.clear();
     for (const listener of this.closeListeners) listener(reason);
   }
 

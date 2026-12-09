@@ -758,6 +758,7 @@ export class McpOAuthService {
           credentials: 'omit',
           signal: AbortSignal.timeout(10_000),
         });
+        await response.body?.cancel().catch(() => {});
         if (!response.ok) return result('failed');
       }
       return result('revoked');

@@ -118,6 +118,8 @@ export interface CommandSessionInfo {
   /** Omitted by pre-ADR-0034 runtimes: treated as a pipe session launched read-only. */
   tty?: boolean;
   sandbox?: CommandSandbox;
+  /** True once the underlying process has exited and awaits final output collection. */
+  ended?: boolean;
 }
 
 /**

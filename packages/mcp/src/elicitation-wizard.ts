@@ -267,15 +267,22 @@ export function buildElicitationQuestionPages(
     } else if (prop.type === 'string') {
       // Plain string field
       if (prop.default !== undefined) {
-        const cleanDefault = stripControlChars(prop.default, false).trim();
-        const defaultLabel =
-          cleanDefault && cleanDefault.length <= 80 && cleanDefault !== SKIP_OPTION_LABEL
-            ? cleanDefault
-            : USE_DEFAULT_LABEL;
+        const displayDefault = stripControlChars(prop.default, false);
+        const canUseDirectLabel =
+          prop.default.length > 0 &&
+          prop.default.length <= 80 &&
+          displayDefault === prop.default &&
+          prop.default === prop.default.trim() &&
+          prop.default !== SKIP_OPTION_LABEL &&
+          prop.default !== USE_DEFAULT_LABEL &&
+          prop.default !== MANUAL_TEXT_PLACEHOLDER;
+        const defaultLabel = canUseDirectLabel ? prop.default : USE_DEFAULT_LABEL;
         options.push({
           label: defaultLabel,
           description:
-            defaultLabel === USE_DEFAULT_LABEL ? `Default: ${clipChars(cleanDefault || '""', 280)}` : 'Default value',
+            defaultLabel === USE_DEFAULT_LABEL
+              ? `Default: ${clipChars(JSON.stringify(displayDefault), 280)}`
+              : 'Default value',
         });
       } else if (isRequired) {
         options.push({
@@ -322,7 +329,7 @@ function isValidIsoDateTime(value: string): boolean {
   return Number.isFinite(Date.parse(value));
 }
 
-function isValidFormat(value: string, format: 'date' | 'uri' | 'email' | 'date-time'): boolean {
+export function isValidElicitationFormat(value: string, format: 'date' | 'uri' | 'email' | 'date-time'): boolean {
   switch (format) {
     case 'email':
       return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -471,7 +478,7 @@ export function parseElicitationAnswers(
       if (prop.maxLength !== undefined && text.length > prop.maxLength) {
         return {ok: false, reason: `Field "${key}" exceeds maxLength ${prop.maxLength}.`};
       }
-      if (prop.format !== undefined && !isValidFormat(text, prop.format)) {
+      if (prop.format !== undefined && !isValidElicitationFormat(text, prop.format)) {
         return {ok: false, reason: `Field "${key}" does not match format "${prop.format}".`};
       }
       content[key] = text;

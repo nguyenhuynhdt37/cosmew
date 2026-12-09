@@ -450,6 +450,8 @@ export class ProviderAdapter implements ModelPort {
         ...(systemPrompt ? {system: systemPrompt} : {}),
         messages: finalMessages,
         ...(sdkMaxOutputTokens !== undefined ? {maxOutputTokens: sdkMaxOutputTokens} : {}),
+        ...(request.temperature !== undefined ? {temperature: request.temperature} : {}),
+        ...(request.stopSequences?.length ? {stopSequences: [...request.stopSequences]} : {}),
         ...(wire.providerOptionsByProtocol ? {providerOptions: wire.providerOptionsByProtocol} : {}),
         maxRetries: 0,
         abortSignal,

@@ -235,47 +235,99 @@ export class ToolOrchestrator {
     this.active.add(call.id);
     return await this.permissions.activeHookContext.run(hookTurnContext, async () => {
       try {
-        // 1. Validate & prepare target (including LSP rules and deferred helper resolution).
+        // 1. Validate & prepare target (lightweight sync prepare first so PreToolUse runs
+        // before LSP rules and deferred helper resolution such as lsp_rename).
         const resolved = this.router.resolve(call.name);
         if (!('handler' in resolved)) return finish(resolved);
 
         effectiveInput = repairToolInput(call.name, effectiveInput, resolved.handler.descriptor.inputSchema);
         hookInputForHooks = effectiveInput;
 
+        const finishEarlyPrepared = (output: ToolOutput): ToolResult | Promise<ToolResult> => {
+          if (output.status === 'denied') {
+            audit({
+              target: output.target ?? null,
+              phase: 'decided',
+              decision: 'deny',
+              reason: output.code === 'MODE_RESTRICTED' ? 'mode-restricted' : 'write-boundary',
+            });
+            return finish(output);
+          }
+          if (output.status === 'error') return finishFailure(output);
+          return finish(output, preHookContext);
+        };
+
+        let initialPrepared: PreparedTool | ToolOutput = resolved.handler.prepare(effectiveInput, userSkill);
+        if (!('kind' in initialPrepared)) return await finishEarlyPrepared(initialPrepared);
+
+        // 2. PreToolUse hook (runs before LSP rules & deferred helper resolution; updatedInput re-repairs & re-prepares).
+        let hookInput = effectiveInput;
+        hookInputForHooks = hookInput;
+        if (learn) learnedTarget = lessonToolTarget(call.name, initialPrepared, this.options.redact);
+        if (hooksActive) {
+          const preOutcome = (await this.runLifecycleHook('PreToolUse', call, hookInput, onEvent, signal))!;
+          if (preOutcome.action === 'block') {
+            audit({target: null, phase: 'decided', decision: 'deny', reason: 'hook-blocked'});
+            return finish({
+              status: 'denied',
+              code: 'HOOK_BLOCKED',
+              content: preOutcome.reason || `Tool ${call.name} was blocked by a PreToolUse hook.`,
+            });
+          }
+          preHookContext = preOutcome.additionalContext;
+          if (preOutcome.updatedInput) {
+            signal?.throwIfAborted();
+            // Hooks must never bypass handler validation, policy, or approval.
+            effectiveInput = repairToolInput(
+              call.name,
+              preOutcome.updatedInput,
+              resolved.handler.descriptor.inputSchema,
+            );
+            hookInput = effectiveInput;
+            hookInputForHooks = effectiveInput;
+            initialPrepared = resolved.handler.prepare(effectiveInput, userSkill);
+            if (!('kind' in initialPrepared)) return await finishEarlyPrepared(initialPrepared);
+            if (learn) learnedTarget = lessonToolTarget(call.name, initialPrepared, this.options.redact);
+          }
+        }
+
+        // 2b. Resolve LSP rules and deferred helpers (e.g. lsp_rename) using the final prepared target.
         type PrepareResult =
           {early: ToolResult} | {prepared: ActivePreparedTool; lspRule: LspRuleAuthorization | undefined};
+        const finalizePrepared = (
+          nextPrepared: PreparedTool | ToolOutput,
+          nextLspRule: LspRuleAuthorization | undefined,
+        ): PrepareResult | Promise<PrepareResult> => {
+          signal?.throwIfAborted();
+          const changedLspRule = nextLspRule?.revalidate();
+          if (changedLspRule) return {early: finish(changedLspRule)};
+          if (!('kind' in nextPrepared)) {
+            const earlyOrPromise = finishEarlyPrepared(nextPrepared);
+            return earlyOrPromise instanceof Promise
+              ? earlyOrPromise.then(early => ({early}))
+              : {early: earlyOrPromise};
+          }
+          if (nextPrepared.kind === 'deferred') {
+            return finishFailure({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'}).then(
+              early => ({early}),
+            );
+          }
+          return {prepared: nextPrepared, lspRule: nextLspRule};
+        };
         const finishPrepareAfterLsp = (
-          initialPrepared: PreparedTool | ToolOutput,
+          rawPrepared: PreparedTool,
           nextLspRule: LspRuleAuthorization | undefined,
         ): PrepareResult | Promise<PrepareResult> => {
           if (nextLspRule?.gate) return {early: finish(nextLspRule.gate)};
-          const finalizePrepared = (nextPrepared: PreparedTool | ToolOutput): PrepareResult => {
-            signal?.throwIfAborted();
-            const changedLspRule = nextLspRule?.revalidate();
-            if (changedLspRule) return {early: finish(changedLspRule)};
-            if (!('kind' in nextPrepared) || nextPrepared.kind === 'deferred') {
-              if (!('kind' in nextPrepared) && nextPrepared.status === 'denied')
-                audit({
-                  target: nextPrepared.target ?? null,
-                  phase: 'decided',
-                  decision: 'deny',
-                  reason: nextPrepared.code === 'MODE_RESTRICTED' ? 'mode-restricted' : 'write-boundary',
-                });
-              if ('kind' in nextPrepared)
-                return {early: finish({status: 'error', code: 'INVALID_STATE', content: 'The tool did not resolve.'})};
-              return {early: finish(nextPrepared)};
-            }
-            return {prepared: nextPrepared, lspRule: nextLspRule};
-          };
           // A tool that must ask a helper (language server) before it knows its effect resolves first;
           // what it resolves to then goes through the same validation, policy and approval (ADR 0043).
-          if ('kind' in initialPrepared && initialPrepared.kind === 'deferred') {
+          if (rawPrepared.kind === 'deferred') {
             return (async (): Promise<PrepareResult> => {
-              const read = await this.authorizeRead(call.name, initialPrepared.file, audit, signal);
+              const read = await this.authorizeRead(call.name, rawPrepared.file, audit, signal);
               if (read.gate) return {early: finish(read.gate)};
               signal?.throwIfAborted();
               const denied = this.revalidateRead(
-                initialPrepared.file,
+                rawPrepared.file,
                 read.viaSession,
                 audit,
                 true,
@@ -294,58 +346,29 @@ export class ToolOrchestrator {
                     content: 'The tool registration changed before execution.',
                   }),
                 };
-              return finalizePrepared(await initialPrepared.resolve(signal));
+              return await finalizePrepared(await rawPrepared.resolve(signal), nextLspRule);
             })();
           }
-          return finalizePrepared(initialPrepared);
+          return finalizePrepared(rawPrepared, nextLspRule);
         };
-        const prepareEffective = (rawInput: unknown): PrepareResult | Promise<PrepareResult> => {
-          const nextPrepared = resolved.handler.prepare(rawInput, userSkill);
+        const resolvePrepared = (rawPrepared: PreparedTool): PrepareResult | Promise<PrepareResult> => {
           if (
             isLspTool(call.name) &&
-            'kind' in nextPrepared &&
-            (nextPrepared.kind === 'read' || nextPrepared.kind === 'search' || nextPrepared.kind === 'deferred')
+            (rawPrepared.kind === 'read' || rawPrepared.kind === 'search' || rawPrepared.kind === 'deferred')
           ) {
-            return authorizeLspRule(this.options, this.permissions, call.name, nextPrepared.file, audit, signal).then(
-              nextLspRule => finishPrepareAfterLsp(nextPrepared, nextLspRule),
+            return authorizeLspRule(this.options, this.permissions, call.name, rawPrepared.file, audit, signal).then(
+              nextLspRule => finishPrepareAfterLsp(rawPrepared, nextLspRule),
             );
           }
-          return finishPrepareAfterLsp(nextPrepared, undefined);
+          return finishPrepareAfterLsp(rawPrepared, undefined);
         };
 
-        const initialPrepareOrPromise = prepareEffective(effectiveInput);
-        const initialPrepare =
-          initialPrepareOrPromise instanceof Promise ? await initialPrepareOrPromise : initialPrepareOrPromise;
-        if ('early' in initialPrepare) return initialPrepare.early;
-        let {prepared, lspRule} = initialPrepare;
-
-        // 2. PreToolUse hook (updatedInput re-runs full prepare).
-        let hookInput = effectiveInput;
-        hookInputForHooks = hookInput;
+        const resolvedPrepareOrPromise = resolvePrepared(initialPrepared);
+        const resolvedPrepare =
+          resolvedPrepareOrPromise instanceof Promise ? await resolvedPrepareOrPromise : resolvedPrepareOrPromise;
+        if ('early' in resolvedPrepare) return resolvedPrepare.early;
+        const {prepared, lspRule} = resolvedPrepare;
         if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
-        if (hooksActive) {
-          const preOutcome = (await this.runLifecycleHook('PreToolUse', call, hookInput, onEvent, signal))!;
-          if (preOutcome.action === 'block') {
-            audit({target: null, phase: 'decided', decision: 'deny', reason: 'hook-blocked'});
-            return finish({
-              status: 'denied',
-              code: 'HOOK_BLOCKED',
-              content: preOutcome.reason || `Tool ${call.name} was blocked by a PreToolUse hook.`,
-            });
-          }
-          preHookContext = preOutcome.additionalContext;
-          if (preOutcome.updatedInput) {
-            // Hooks must never bypass handler validation, policy, or approval.
-            effectiveInput = preOutcome.updatedInput;
-            hookInput = effectiveInput;
-            hookInputForHooks = effectiveInput;
-            const updatedPrepare = await prepareEffective(effectiveInput);
-            if ('early' in updatedPrepare) return updatedPrepare.early;
-            prepared = updatedPrepare.prepared;
-            lspRule = updatedPrepare.lspRule;
-            if (learn) learnedTarget = lessonToolTarget(call.name, prepared, this.options.redact);
-          }
-        }
 
         // 3. Policy evaluation & user approval via exhaustive dispatch table.
         policyState = {

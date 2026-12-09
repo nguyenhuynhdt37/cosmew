@@ -43,6 +43,7 @@ import {
 } from './sampling-elicitation';
 
 export const MCP_TIMEOUT_MS = 30_000;
+export const MCP_SAMPLING_TIMEOUT_MS = MCP_TIMEOUT_MS;
 export const MAX_MCP_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const MAX_MCP_OUTPUT_BYTES = 64 * 1024;
 export const MAX_MCP_RESOURCES = 128;
@@ -61,6 +62,22 @@ export interface McpRoot {
   name?: string;
 }
 
+export interface McpSamplingContext {
+  /** Configured timeout for model execution once user consent has been granted. */
+  readonly timeoutMs: number;
+  /** Pause the sampling timeout while awaiting interactive user approval. */
+  beginApproval(): void;
+  /** Start the sampling execution deadline after user approval and return its signal. */
+  beginExecution(): AbortSignal;
+}
+
+const samplingContexts = new WeakMap<McpSamplingRequest, McpSamplingContext>();
+
+/** Retrieves the active sampling timeout phase controller associated with a parsed MCP sampling request. */
+export function getMcpSamplingContext(request: McpSamplingRequest): McpSamplingContext | undefined {
+  return samplingContexts.get(request);
+}
+
 export interface McpClientOptions {
   endpoint: URL;
   serverName?: string;
@@ -70,13 +87,19 @@ export interface McpClientOptions {
   onPromptsListChanged?(): void;
   onResourcesListChanged?(): void;
   roots?: () => readonly McpRoot[];
-  onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
+  onSampling?: (
+    request: McpSamplingRequest,
+    signal: AbortSignal,
+    context?: McpSamplingContext,
+  ) => Promise<McpSamplingResult>;
   onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
   onElicitationComplete?: (serverName: string, elicitationId: string) => void;
   headers?: Record<string, string>;
   redact(text: string): string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  samplingTimeoutMs?: number;
+  elicitTimeoutMs?: number;
   maxResponseBytes?: number;
   oauthLookup?: McpOAuthLookup;
 }
@@ -85,8 +108,14 @@ export interface McpHandlerRegistrationOptions {
   serverName?: string;
   redact(text: string): string;
   timeoutMs?: number;
+  samplingTimeoutMs?: number;
+  elicitTimeoutMs?: number;
   roots?: () => readonly McpRoot[];
-  onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
+  onSampling?: (
+    request: McpSamplingRequest,
+    signal: AbortSignal,
+    context?: McpSamplingContext,
+  ) => Promise<McpSamplingResult>;
   onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
   onElicitationComplete?: (serverName: string, elicitationId: string) => void;
   onToolsListChanged?(): void;
@@ -116,6 +145,70 @@ function mapHandlerError(error: McpHandlerError): McpError {
   return new McpError(MCP_ERROR_CODES[error.code], error.message);
 }
 
+function linkAbortSignals(signals: readonly AbortSignal[]): {controller: AbortController; unlink(): void} {
+  const controller = new AbortController();
+  const forward = function (this: AbortSignal) {
+    controller.abort(this.reason);
+  };
+  for (const sig of signals) {
+    if (sig.aborted) {
+      controller.abort(sig.reason);
+      return {controller, unlink: () => {}};
+    }
+  }
+  for (const sig of signals) sig.addEventListener('abort', forward, {once: true});
+  return {
+    controller,
+    unlink() {
+      for (const sig of signals) sig.removeEventListener('abort', forward);
+    },
+  };
+}
+
+/** Tracks per-event byte size across arbitrary chunk boundaries for SSE (`text/event-stream`) streams. */
+function createSseEventByteTracker(maxEventBytes: number): (chunk: Uint8Array) => boolean {
+  // EOL state: 0 = none, 1 = saw \r, 2 = saw 1 EOL (\n or \r\n), 3 = saw 1 EOL + \r
+  let eolState = 0;
+  let eventBytes = 0;
+  return (chunk: Uint8Array): boolean => {
+    for (let i = 0; i < chunk.byteLength; i++) {
+      const byte = chunk[i]!;
+      if (byte === 0x0a) {
+        eventBytes++;
+        if (eventBytes > maxEventBytes) return false;
+        if (eolState === 2 || eolState === 3) {
+          eventBytes = 0;
+          eolState = 0;
+        } else {
+          eolState = 2;
+        }
+      } else if (byte === 0x0d) {
+        if (eolState === 3) {
+          eventBytes = 1;
+          if (eventBytes > maxEventBytes) return false;
+          eolState = 1;
+        } else {
+          eventBytes++;
+          if (eventBytes > maxEventBytes) return false;
+          if (eolState === 1) {
+            eventBytes = 0;
+            eolState = 0;
+          } else if (eolState === 2) {
+            eolState = 3;
+          } else {
+            eolState = 1;
+          }
+        }
+      } else {
+        eventBytes = eolState === 3 ? 1 : eventBytes + 1;
+        if (eventBytes > maxEventBytes) return false;
+        eolState = 0;
+      }
+    }
+    return true;
+  };
+}
+
 /** Registers opt-in MCP server-to-client request handlers and list-changed notifications on `client`. */
 export function registerMcpClientHandlers(
   client: Client,
@@ -131,19 +224,56 @@ export function registerMcpClientHandlers(
   }
   if (options.onSampling) {
     const handleSampling = options.onSampling;
-    const samplingTimeoutMs = options.timeoutMs ?? MCP_TIMEOUT_MS;
+    const samplingTimeoutMs = options.samplingTimeoutMs ?? MCP_SAMPLING_TIMEOUT_MS;
     client.setRequestHandler(CreateMessageRequestSchema, async (request, extra) => {
       const parsed = parseSamplingRequest(serverName, request.params, options.redact);
-      const deadline = AbortSignal.timeout(samplingTimeoutMs);
-      const combined = AbortSignal.any([lifetimeSignal, extra.signal, deadline]);
-      if (combined.aborted) {
+      const {controller, unlink} = linkAbortSignals([lifetimeSignal, extra.signal]);
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let phase: 'initial' | 'approval' | 'execution' = 'initial';
+      const clearTimer = () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      };
+      const armTimer = () => {
+        clearTimer();
+        if (controller.signal.aborted) return;
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort(new DOMException('MCP sampling request timed out.', 'TimeoutError'));
+        }, samplingTimeoutMs);
+        timer.unref?.();
+      };
+      armTimer();
+      const samplingContext: McpSamplingContext = {
+        timeoutMs: samplingTimeoutMs,
+        beginApproval() {
+          if (phase !== 'initial') return;
+          phase = 'approval';
+          clearTimer();
+        },
+        beginExecution() {
+          if (phase !== 'execution') {
+            phase = 'execution';
+            armTimer();
+          }
+          return controller.signal;
+        },
+      };
+      samplingContexts.set(parsed, samplingContext);
+      if (controller.signal.aborted) {
+        clearTimer();
+        unlink();
+        samplingContexts.delete(parsed);
         throw new McpError(
-          deadline.aborted ? ErrorCode.RequestTimeout : ErrorCode.InvalidRequest,
+          timedOut ? ErrorCode.RequestTimeout : ErrorCode.InvalidRequest,
           'MCP sampling request cancelled or timed out.',
         );
       }
       try {
-        const result = await handleSampling(parsed, combined);
+        const result = await handleSampling(parsed, controller.signal, samplingContext);
         return {
           model: result.model,
           role: result.role,
@@ -153,7 +283,7 @@ export function registerMcpClientHandlers(
       } catch (error) {
         if (error instanceof McpError) throw error;
         if (error instanceof McpHandlerError) throw mapHandlerError(error);
-        if (deadline.aborted) throw new McpError(ErrorCode.RequestTimeout, 'MCP sampling request timed out.');
+        if (timedOut) throw new McpError(ErrorCode.RequestTimeout, 'MCP sampling request timed out.');
         if (lifetimeSignal.aborted || extra.signal.aborted) {
           throw new McpError(ErrorCode.InvalidRequest, 'MCP sampling request was cancelled.');
         }
@@ -161,19 +291,33 @@ export function registerMcpClientHandlers(
           throw new McpError(ErrorCode.InvalidRequest, 'MCP sampling request is not permitted.');
         }
         throw new McpError(ErrorCode.InternalError, 'MCP sampling failed.');
+      } finally {
+        clearTimer();
+        unlink();
+        samplingContexts.delete(parsed);
       }
     });
   }
   if (options.onElicitation) {
     const handleElicitation = options.onElicitation;
-    const elicitTimeoutMs = options.timeoutMs ?? MCP_ELICITATION_TIMEOUT_MS;
+    const elicitTimeoutMs = options.elicitTimeoutMs ?? MCP_ELICITATION_TIMEOUT_MS;
     client.setRequestHandler(ElicitRequestSchema, async (request, extra) => {
       const parsed = parseElicitationRequest(serverName, request.params, options.redact);
-      const deadline = AbortSignal.timeout(elicitTimeoutMs);
-      const combined = AbortSignal.any([lifetimeSignal, extra.signal, deadline]);
-      if (combined.aborted) return {action: 'cancel' as const};
+      const {controller, unlink} = linkAbortSignals([lifetimeSignal, extra.signal]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (!controller.signal.aborted) {
+        timer = setTimeout(() => {
+          controller.abort(new DOMException('MCP elicitation request timed out.', 'TimeoutError'));
+        }, elicitTimeoutMs);
+        timer.unref?.();
+      }
+      if (controller.signal.aborted) {
+        if (timer !== undefined) clearTimeout(timer);
+        unlink();
+        return {action: 'cancel' as const};
+      }
       try {
-        const result = await handleElicitation(parsed, combined);
+        const result = await handleElicitation(parsed, controller.signal);
         return {
           action: result.action,
           ...(result.content !== undefined ? {content: result.content} : {}),
@@ -181,8 +325,11 @@ export function registerMcpClientHandlers(
       } catch (error) {
         if (error instanceof McpError) throw error;
         if (error instanceof McpHandlerError) throw mapHandlerError(error);
-        if (combined.aborted) return {action: 'cancel' as const};
+        if (controller.signal.aborted) return {action: 'cancel' as const};
         throw new McpError(ErrorCode.InternalError, 'MCP elicitation failed.');
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        unlink();
       }
     });
   }
@@ -375,69 +522,117 @@ export class McpClient {
         return error;
       };
       const boundedFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-        const signal = AbortSignal.any([
-          this.lifetime.signal,
-          attempt.signal,
-          ...(init?.signal ? [init.signal] : []),
-          AbortSignal.timeout(this.options.timeoutMs ?? MCP_TIMEOUT_MS),
-        ]);
-        const target = new URL(input instanceof Request ? input.url : input);
-        const sameOrigin = target.origin === this.options.endpoint.origin;
-        if (!sameOrigin)
-          await validateMcpOAuthFetchTarget(this.options.endpoint, target, this.options.oauthLookup, signal);
-        // Configured headers never enter SDK requestInit: that wrapper reuses them for OAuth discovery.
-        const headers = new Headers(sameOrigin ? this.options.headers : undefined);
-        new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).forEach((value, key) =>
-          headers.set(key, value),
-        );
-        // The SDK must never follow redirects, leak credentials cross-origin or use ambient cookies.
-        const requestInit: RequestInit = {
-          ...init,
-          headers,
-          redirect: 'error',
-          credentials: 'omit',
-          signal,
+        const linked = linkAbortSignals([this.lifetime.signal, attempt.signal, ...(init?.signal ? [init.signal] : [])]);
+        const signal = linked.controller.signal;
+        const timeoutMs = this.options.timeoutMs ?? MCP_TIMEOUT_MS;
+        let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+        const clearTimeoutTimer = () => {
+          if (timeoutTimer !== undefined) {
+            clearTimeout(timeoutTimer);
+            timeoutTimer = undefined;
+          }
         };
-        const refreshToken = extractOAuthRefreshToken(requestInit);
-        const dispatchFetch = (fetchSignal: AbortSignal) => {
-          const nextInit: RequestInit = {...requestInit, signal: fetchSignal};
-          return !sameOrigin && !this.options.fetch
-            ? pinnedMcpOAuthFetch(this.options.endpoint, target, nextInit, this.options.oauthLookup)
-            : fetchImpl(input, nextInit);
+        const cleanupFetchControl = () => {
+          clearTimeoutTimer();
+          linked.unlink();
         };
-        const response =
-          refreshToken !== undefined && this.options.authProvider
-            ? await coordinateMcpRefresh(this.options.authProvider, signal, dispatchFetch, refreshToken)
-            : await dispatchFetch(signal);
-        if (!response.body) return response;
-        const reader = response.body.getReader();
-        let total = 0;
-        const stream = new ReadableStream<Uint8Array>({
-          async pull(controller) {
-            try {
-              const chunk = await reader.read();
-              if (chunk.done) {
-                controller.close();
-                return;
+        if (!signal.aborted) {
+          timeoutTimer = setTimeout(() => {
+            linked.controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+          }, timeoutMs);
+          timeoutTimer.unref?.();
+        }
+        try {
+          const target = new URL(input instanceof Request ? input.url : input);
+          const sameOrigin = target.origin === this.options.endpoint.origin;
+          if (!sameOrigin)
+            await validateMcpOAuthFetchTarget(this.options.endpoint, target, this.options.oauthLookup, signal);
+          // Configured headers never enter SDK requestInit: that wrapper reuses them for OAuth discovery.
+          const headers = new Headers(sameOrigin ? this.options.headers : undefined);
+          new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).forEach((value, key) =>
+            headers.set(key, value),
+          );
+          // The SDK must never follow redirects, leak credentials cross-origin or use ambient cookies.
+          const requestInit: RequestInit = {
+            ...init,
+            headers,
+            redirect: 'error',
+            credentials: 'omit',
+            signal,
+          };
+          const refreshToken = extractOAuthRefreshToken(requestInit);
+          const dispatchFetch = (fetchSignal: AbortSignal) => {
+            const nextInit: RequestInit = {...requestInit, signal: fetchSignal};
+            return !sameOrigin && !this.options.fetch
+              ? pinnedMcpOAuthFetch(this.options.endpoint, target, nextInit, this.options.oauthLookup)
+              : fetchImpl(input, nextInit);
+          };
+          const response =
+            refreshToken !== undefined && this.options.authProvider
+              ? await coordinateMcpRefresh(this.options.authProvider, signal, dispatchFetch, refreshToken)
+              : await dispatchFetch(signal);
+          if (!response.body) {
+            cleanupFetchControl();
+            return response;
+          }
+          const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+          const acceptHeader = headers.get('accept')?.toLowerCase() ?? '';
+          const contentType = response.headers.get('content-type')?.toLowerCase().split(';', 1)[0]?.trim() ?? '';
+          const isSseResponse =
+            contentType === 'text/event-stream' ||
+            (!contentType && method === 'GET' && acceptHeader.includes('text/event-stream'));
+          if (isSseResponse) {
+            // Long-lived SSE streams only enforce timeout during connect/response headers.
+            clearTimeoutTimer();
+          }
+          const reader = response.body.getReader();
+          const trackSseEvent = isSseResponse ? createSseEventByteTracker(maxResponseBytes) : undefined;
+          let total = 0;
+          const stream = new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              try {
+                const chunk = await reader.read();
+                if (chunk.done) {
+                  cleanupFetchControl();
+                  controller.close();
+                  return;
+                }
+                if (trackSseEvent) {
+                  if (!trackSseEvent(chunk.value)) {
+                    cleanupFetchControl();
+                    await reader.cancel();
+                    controller.error(failOversize());
+                    return;
+                  }
+                } else {
+                  total += chunk.value.byteLength;
+                  if (total > maxResponseBytes) {
+                    cleanupFetchControl();
+                    await reader.cancel();
+                    controller.error(failOversize());
+                    return;
+                  }
+                }
+                controller.enqueue(chunk.value);
+              } catch (error) {
+                cleanupFetchControl();
+                controller.error(error);
               }
-              total += chunk.value.byteLength;
-              if (total > maxResponseBytes) {
-                await reader.cancel();
-                controller.error(failOversize());
-                return;
-              }
-              controller.enqueue(chunk.value);
-            } catch (error) {
-              controller.error(error);
-            }
-          },
-          cancel: reason => reader.cancel(reason),
-        });
-        return new Response(stream, {
-          status: response.status,
-          statusText: response.statusText,
-          headers: response.headers,
-        });
+            },
+            cancel: reason => {
+              cleanupFetchControl();
+              return reader.cancel(reason);
+            },
+          });
+          return new Response(stream, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          });
+        } catch (error) {
+          cleanupFetchControl();
+          throw error;
+        }
       };
       const transport = new Transport(this.options.endpoint, {
         fetch: boundedFetch,

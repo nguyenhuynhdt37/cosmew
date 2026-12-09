@@ -1,3 +1,4 @@
+import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {z} from 'zod';
 import {FutrynError, type ToolDescriptor} from '@cosmew/contracts';
@@ -5,6 +6,7 @@ import {
   buildRepoMap,
   extractFileOutline,
   formatDocumentOutline,
+  LSP_LIMITS,
   lspFailureMessage,
   offsetAt,
   REPO_MAP_LIMITS,
@@ -13,7 +15,7 @@ import {
   toUtf16Character,
   type LspManager,
 } from '@cosmew/code-intel';
-import {WorkspaceDenied, type ResolvedPath} from '@cosmew/workspace';
+import {contentHash, looksBinary, WorkspaceDenied, type ResolvedPath, type WriteTarget} from '@cosmew/workspace';
 import {type ToolDispatcherOptions, type ToolOutput} from '../context';
 import {
   locateWorkspaceWriteTarget,
@@ -141,12 +143,13 @@ function locationLine(
   let column = range.start.character + 1;
   if (decision.effect === 'allow' && file.kind === 'file') {
     try {
-      const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(
-        options.workspace.readBytes(file, 8 * 1024 * 1024).bytes,
-      );
-      const source = (text.split('\n')[range.start.line] ?? '').replace(/\r$/, '');
-      column = toCodePointColumn(source, range.start.character);
-      code = source.trim().slice(0, 200);
+      const {bytes, size} = options.workspace.readBytes(file, LSP_LIMITS.maxSyncFileBytes);
+      if (size <= LSP_LIMITS.maxSyncFileBytes && !looksBinary(bytes)) {
+        const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
+        const source = (text.split('\n')[range.start.line] ?? '').replace(/\r$/, '');
+        column = toCodePointColumn(source, range.start.character);
+        code = source.trim().slice(0, 200);
+      }
     } catch {
       /* path and line only */
     }
@@ -229,15 +232,36 @@ function readStaticOutlineFile(options: ToolDispatcherOptions, file: ResolvedPat
     return {
       status: 'ok',
       target: file.relative,
-      content: `${file.relative} exceeds ${Math.floor(REPO_MAP_LIMITS.maxFileBytes / 1024)} KiB static outline cap.`,
+      content: `[static] ${file.relative} exceeds ${Math.floor(REPO_MAP_LIMITS.maxFileBytes / 1024)} KiB static outline cap.`,
+    };
+  if (looksBinary(bytes))
+    return {
+      status: 'ok',
+      target: file.relative,
+      content: `[static] ${file.relative} appears to be a binary file; no symbols.`,
     };
   const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
   const lines = formatDocumentOutline(extractFileOutline(text, file.relative));
   return {
     status: 'ok',
     target: file.relative,
-    content: lines.length ? lines.join('\n') : 'No symbols.',
+    content: lines.length ? `[static] ${file.relative}\n${lines.join('\n')}` : '[static] No symbols.',
   };
+}
+
+function staticWorkspaceSymbolRoot(options: ToolDispatcherOptions, file: ResolvedPath): ResolvedPath {
+  if (file.root && file.root !== options.workspace.root) {
+    for (const candidate of [file.root, dirname(file.absolute)]) {
+      try {
+        const resolved = resolveWorkspacePath(options, candidate);
+        if (resolved.kind === 'directory') return resolved;
+      } catch {
+        /* try next candidate */
+      }
+    }
+    return file;
+  }
+  return options.workspace.resolve('.');
 }
 
 function staticCanRead(options: ToolDispatcherOptions, root: ResolvedPath): (file: ResolvedPath) => boolean {
@@ -357,7 +381,15 @@ export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
           };
         }
         if (input.operation === 'workspaceSymbol') {
-          const scanRoot = options.workspace.resolve('.');
+          const scanRoot = staticWorkspaceSymbolRoot(options, file);
+          if (scanRoot.kind === 'directory' && outsideWorkingDirectories(options, scanRoot.absolute)) {
+            return {
+              kind: 'search',
+              file: scanRoot,
+              reason: 'search-skips-secrets',
+              execute: async signal => runStaticWorkspaceSymbols(options, scanRoot, input.query!, signal),
+            };
+          }
           return {
             kind: 'read',
             file,
@@ -384,7 +416,11 @@ export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
             if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) throw error;
             if (input.operation === 'documentSymbol') return readStaticOutlineFile(options, file);
             if (input.operation === 'workspaceSymbol') {
-              const scanRoot = options.workspace.resolve('.');
+              const candidate = staticWorkspaceSymbolRoot(options, file);
+              const scanRoot =
+                candidate.kind === 'directory' && outsideWorkingDirectories(options, candidate.absolute)
+                  ? file
+                  : candidate;
               return runStaticWorkspaceSymbols(options, scanRoot, input.query!, signal);
             }
             if (error instanceof FutrynError && error.code === 'TIMEOUT')
@@ -518,12 +554,15 @@ async function runOperation(
 
 type TextEdit = {range: Range; newText: string};
 
-/** WorkspaceEdit → per-file text edits; file creation/rename/deletion is refused. */
+/** WorkspaceEdit → per-file text edits + optional expected versions; file creation/rename/deletion is refused. */
 function workspaceEdits(
   edit: unknown,
-): Map<string, TextEdit[]> | {code: 'INVALID_PATCH' | 'UNSUPPORTED'; message: string} {
+):
+  | {changes: Map<string, TextEdit[]>; versions: Map<string, number>}
+  | {code: 'INVALID_PATCH' | 'UNSUPPORTED'; message: string} {
   const out = new Map<string, TextEdit[]>();
-  if (edit === null || edit === undefined) return out;
+  const versions = new Map<string, number>();
+  if (edit === null || edit === undefined) return {changes: out, versions};
   if (!edit || typeof edit !== 'object' || Array.isArray(edit))
     return {code: 'INVALID_PATCH', message: 'The language server returned an invalid WorkspaceEdit.'};
   const value = edit as {changes?: unknown; documentChanges?: unknown};
@@ -561,10 +600,13 @@ function workspaceEdits(
       if (!checked.success)
         return {code: 'INVALID_PATCH', message: 'The language server returned an invalid document edit.'};
       const uri = checked.data.textDocument.uri;
+      if (typeof checked.data.textDocument.version === 'number') {
+        versions.set(uri, checked.data.textDocument.version);
+      }
       out.set(uri, [...(out.get(uri) ?? []), ...checked.data.edits]);
     }
   }
-  return out;
+  return {changes: out, versions};
 }
 
 function applyEdits(text: string, edits: TextEdit[]): string {
@@ -651,18 +693,21 @@ export function lspRenameHandler(options: ToolDispatcherOptions, ledger?: ReadLe
               lspFailureMessage(error) ?? 'The language server could not rename this symbol.',
             );
           }
-          const edits = workspaceEdits(result);
-          if (!(edits instanceof Map)) return refuse(edits.code, edits.message);
-          if (!edits.size) return refuse('NO_CHANGE', 'The language server found nothing to rename here.');
+          const parsedEdits = workspaceEdits(result);
+          if ('code' in parsedEdits) return refuse(parsedEdits.code, parsedEdits.message);
+          if (!parsedEdits.changes.size)
+            return refuse('NO_CHANGE', 'The language server found nothing to rename here.');
           const byPath = new Map<string, TextEdit[]>();
-          for (const [uri, list] of edits) {
+          const targetsByPath = new Map<string, WriteTarget>();
+          const versionsByPath = new Map<string, number>();
+          for (const [uri, list] of parsedEdits.changes) {
             let absolute: string;
             try {
               absolute = fileURLToPath(uri);
             } catch {
               return refuse('INVALID_PATCH', 'The language server returned an invalid file URI.');
             }
-            let target;
+            let target: WriteTarget;
             try {
               target = locateWorkspaceWriteTarget(options, absolute);
             } catch (error) {
@@ -679,20 +724,60 @@ export function lspRenameHandler(options: ToolDispatcherOptions, ledger?: ReadLe
             }
             const path = target.key;
             byPath.set(path, [...(byPath.get(path) ?? []), ...list]);
+            targetsByPath.set(path, target);
+            const expectedVersion = parsedEdits.versions.get(uri);
+            if (expectedVersion !== undefined) versionsByPath.set(path, expectedVersion);
           }
           try {
+            const anchorRead = options.workspace.readBytes(file, LSP_LIMITS.maxSyncFileBytes);
             if (
-              new TextDecoder('utf-8', {ignoreBOM: true}).decode(
-                options.workspace.readBytes(file, 8 * 1024 * 1024).bytes,
-              ) !== sourceText
+              anchorRead.size > LSP_LIMITS.maxSyncFileBytes ||
+              new TextDecoder('utf-8', {ignoreBOM: true}).decode(anchorRead.bytes) !== sourceText
             )
               throw new PatchError('STALE_PATCH', 'The source file changed while preparing rename. Retry.');
+
+            let anchorKey: string;
+            try {
+              anchorKey = locateWorkspaceWriteTarget(options, file.absolute).key;
+            } catch {
+              anchorKey = file.relative;
+            }
+
+            // Capture expected synced content for every destination file in the WorkspaceEdit.
+            const expectedByPath = new Map<string, string>();
+            expectedByPath.set(anchorKey, sourceText);
+            for (const [path, target] of targetsByPath) {
+              if (target.absolute === file.absolute) {
+                expectedByPath.set(path, sourceText);
+              }
+              const synced = options.codeIntel!.syncedDocument?.(file, target.absolute);
+              const expectedVersion = versionsByPath.get(path);
+              if (expectedVersion !== undefined && (!synced || synced.version !== expectedVersion)) {
+                throw new PatchError(
+                  'STALE_PATCH',
+                  `The file ${path} changed version while the language server was preparing the rename. Retry.`,
+                );
+              }
+              if (synced && !expectedByPath.has(path)) {
+                expectedByPath.set(path, synced.text);
+              }
+            }
+
             const plan = runtime.verifyFiles([...byPath.keys()], (path, before) => {
-              if (path === file.relative && before !== sourceText)
+              const target = targetsByPath.get(path);
+              const expected = expectedByPath.get(path);
+              if ((path === anchorKey || target?.absolute === file.absolute) && before !== sourceText)
                 throw new PatchError(
                   'STALE_PATCH',
                   'The source file changed while the language server was preparing the rename. Retry.',
                 );
+              if (expected !== undefined && before !== expected)
+                throw new PatchError(
+                  'STALE_PATCH',
+                  `The file ${path} changed while the language server was preparing the rename. Retry.`,
+                );
+              if (ledger && ledger.check(path, contentHash(before)) === 'stale')
+                throw new PatchError('STALE_PATCH', `The file ${path} changed since it was last read. Retry.`);
               return applyEdits(before, byPath.get(path)!);
             });
             return {

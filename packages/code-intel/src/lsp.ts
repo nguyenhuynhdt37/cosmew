@@ -10,8 +10,15 @@ import {SERVERS, projectRoot, specFor, type ServerSpec} from './servers';
 /** Starts a server process inside the command sandbox; throws when no sandbox is available. */
 export type LspLauncher = (argv: string[], cwd: string) => ServiceProcess;
 
-/** Restart budget per server (plan W4) and idle shutdown (10 minutes). */
-export const LSP_LIMITS = {maxRestarts: 3, restartBaseMs: 250, idleMs: 10 * 60_000, maxErrorsPerFile: 20} as const;
+/** Restart budget per server (plan W4), sync size cap, retry cooldown and idle shutdown (10 minutes). */
+export const LSP_LIMITS = {
+  maxRestarts: 3,
+  restartBaseMs: 250,
+  idleMs: 10 * 60_000,
+  maxErrorsPerFile: 20,
+  maxSyncFileBytes: 8 * 1024 * 1024,
+  failedCooldownMs: 30_000,
+} as const;
 
 const MAX_WARM_SERVERS = 3;
 
@@ -27,7 +34,9 @@ interface Entry {
   starting?: Promise<LspClient>;
   startingClient?: LspClient;
   restarts: number;
+  startFailures: number;
   failed?: string;
+  failedUntil?: number;
   idle?: ReturnType<typeof setTimeout>;
   users: number;
   lastUsed: number;
@@ -80,6 +89,10 @@ export class LspManager {
       available?: () => boolean;
       servers?: readonly ServerSpec[];
       idleMs?: number;
+      /** Base restart/startup-retry backoff; defaults to `LSP_LIMITS.restartBaseMs`. */
+      restartBaseMs?: number;
+      /** Cooldown before retrying after exhausting the restart/startup budget; defaults to `LSP_LIMITS.failedCooldownMs`. */
+      failedCooldownMs?: number;
       /** Request deadline; defaults to 10 s. */
       requestTimeoutMs?: number;
       /** Re-evaluate read policy before background sync; absent disables background reads. */
@@ -119,7 +132,16 @@ export class LspManager {
     const workingRoot = file.root || this.options.workspace.root;
     const root = projectRoot(file.absolute, this.options.workspace.root, spec, workingRoot);
     const entry = this.entries.get(`${spec.id}\0${root}`);
-    if (entry?.failed) return {ok: false, reason: 'crashed', message: entry.failed};
+    if (entry?.failed) {
+      if (entry.failedUntil !== undefined && Date.now() >= entry.failedUntil) {
+        entry.failed = undefined;
+        entry.failedUntil = undefined;
+        entry.restarts = 0;
+        entry.startFailures = 0;
+      } else {
+        return {ok: false, reason: 'crashed', message: entry.failed};
+      }
+    }
     if (!entry?.client && !spec.commands(root, this.options.workspace.root, workingRoot).length)
       return {
         ok: false,
@@ -143,7 +165,15 @@ export class LspManager {
     if (!entry)
       this.entries.set(
         key,
-        (entry = {spec: status.spec, root: status.root, workingRoot, restarts: 0, users: 0, lastUsed: 0}),
+        (entry = {
+          spec: status.spec,
+          root: status.root,
+          workingRoot,
+          restarts: 0,
+          startFailures: 0,
+          users: 0,
+          lastUsed: 0,
+        }),
       );
     entry.users++;
     try {
@@ -200,6 +230,9 @@ export class LspManager {
     entry.idle = undefined;
     entry.client = undefined;
     entry.restarts = 0;
+    entry.startFailures = 0;
+    entry.failed = undefined;
+    entry.failedUntil = undefined;
     if (client) this.unwatchClient(client);
     const stopping = Promise.resolve(client?.shutdown()).finally(() => {
       entry.stopping = undefined;
@@ -211,6 +244,8 @@ export class LspManager {
 
   private async start(entry: Entry): Promise<LspClient> {
     const signal = this.lifetime.signal;
+    const restartBaseMs = this.options.restartBaseMs ?? LSP_LIMITS.restartBaseMs;
+    const failedCooldownMs = this.options.failedCooldownMs ?? LSP_LIMITS.failedCooldownMs;
     const admitted = this.reserveSlot(entry);
     if (admitted) await admitted;
     signal.throwIfAborted();
@@ -223,12 +258,16 @@ export class LspManager {
       if (entry.restarts >= LSP_LIMITS.maxRestarts) {
         entry.client = undefined;
         entry.failed = `The ${entry.spec.id} language server crashed ${entry.restarts + 1} times and was not restarted.`;
+        entry.failedUntil = Date.now() + failedCooldownMs;
         throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: entry.failed});
       }
       entry.client = undefined;
-      await Bun.sleep(LSP_LIMITS.restartBaseMs * 2 ** entry.restarts);
+      await Bun.sleep(restartBaseMs * 2 ** entry.restarts);
       signal.throwIfAborted();
       entry.restarts++;
+    } else if (entry.startFailures > 0) {
+      await Bun.sleep(restartBaseMs * 2 ** (entry.startFailures - 1));
+      signal.throwIfAborted();
     }
     const commands = entry.spec.commands(entry.root, this.options.workspace.root, entry.workingRoot);
     let lastError: unknown;
@@ -250,6 +289,9 @@ export class LspManager {
         if (this.closed) throw new FutrynError('CANCELLED');
         entry.startingClient = undefined;
         entry.client = client;
+        entry.startFailures = 0;
+        entry.failed = undefined;
+        entry.failedUntil = undefined;
         client.connection.onClose(() => {
           this.unwatchClient(client);
           if (entry.client === client && entry.users === 0 && !entry.starting && !entry.stopping) {
@@ -269,8 +311,13 @@ export class LspManager {
       }
     }
     if (lastError instanceof FutrynError && lastError.code === 'CANCELLED') throw lastError;
-    entry.failed = `The ${entry.spec.id} language server did not start.`;
-    throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: entry.failed});
+    entry.startFailures++;
+    const message = `The ${entry.spec.id} language server did not start.`;
+    if (entry.startFailures > LSP_LIMITS.maxRestarts) {
+      entry.failed = message;
+      entry.failedUntil = Date.now() + failedCooldownMs;
+    }
+    throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: message});
   }
 
   private touch(entry: Entry): void {
@@ -288,7 +335,12 @@ export class LspManager {
     spec: ServerSpec,
     file: ResolvedPath,
   ): {uri: string; text: string; changed: boolean} {
-    const {bytes} = this.options.workspace.readBytes(file, 8 * 1024 * 1024);
+    const {bytes, size} = this.options.workspace.readBytes(file, LSP_LIMITS.maxSyncFileBytes);
+    if (size > LSP_LIMITS.maxSyncFileBytes) {
+      throw Object.assign(new FutrynError('INVALID_INPUT'), {
+        lspMessage: `${file.relative} exceeds the ${Math.floor(LSP_LIMITS.maxSyncFileBytes / (1024 * 1024))} MiB LSP file size limit.`,
+      });
+    }
     const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
     const uri = pathToFileURL(file.absolute).href;
     const changed = client.sync(uri, spec.languageId(extname(file.relative).toLowerCase()), text);
@@ -391,6 +443,15 @@ export class LspManager {
       this.syncFile(client, spec, anchor);
       return client.request<T>(method, params, signal);
     });
+  }
+
+  /** Last synced document snapshot held by the server for `anchor`, without starting anything. */
+  syncedDocument(anchor: ResolvedPath, targetAbsolute: string): {version: number; text: string} | undefined {
+    const status = this.status(anchor);
+    if (!status.ok) return undefined;
+    const client = this.entries.get(`${status.spec.id}\0${status.root}`)?.client;
+    if (!client || client.connection.closed) return undefined;
+    return client.documentState(pathToFileURL(targetAbsolute).href);
   }
 
   /** Diagnostics the server already published for a file, without starting anything. */

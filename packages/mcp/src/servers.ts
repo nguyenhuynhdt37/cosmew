@@ -14,6 +14,7 @@ import {
   MAX_MCP_OUTPUT_BYTES,
   registerMcpClientHandlers,
   type McpRoot,
+  type McpSamplingContext,
   type McpPromptGetResult,
   type McpResourceReadResult,
   type McpTextResult,
@@ -99,6 +100,8 @@ export interface McpHubOptions {
   configPath: string;
   problems?: string[];
   timeoutMs?: number;
+  samplingTimeoutMs?: number;
+  elicitTimeoutMs?: number;
   fetch?: typeof fetch;
   resolveSpec?(spec: McpServerSpec): Promise<McpServerSpec>;
   authProvider?(spec: Extract<McpServerSpec, {transport: 'http'}>): OAuthClientProvider | undefined;
@@ -107,7 +110,11 @@ export interface McpHubOptions {
   /** Called when a server's tool catalog changes dynamically via `notifications/tools/list_changed`. */
   onToolsChanged?(): void;
   roots?: () => readonly McpRoot[];
-  onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
+  onSampling?: (
+    request: McpSamplingRequest,
+    signal: AbortSignal,
+    context?: McpSamplingContext,
+  ) => Promise<McpSamplingResult>;
   onElicitation?: (request: McpElicitationRequest, signal: AbortSignal) => Promise<McpElicitationResult>;
   onElicitationComplete?: (serverName: string, elicitationId: string) => void;
   warnings?: string[];
@@ -151,7 +158,7 @@ function createDebouncedRefresh(
   state: DebouncedRefreshState,
   run: () => Promise<boolean>,
 ): () => void {
-  return () => {
+  const schedule = (): void => {
     if (!isCurrent()) return;
     if (state.refreshing) {
       state.pending = true;
@@ -166,22 +173,24 @@ function createDebouncedRefresh(
         return;
       }
       state.refreshing = true;
+      state.pending = false;
       void (async () => {
+        let shouldReschedule = false;
         try {
-          do {
-            state.pending = false;
-            if (!isCurrent()) break;
-            if (!(await run())) break;
-          } while (state.pending && isCurrent());
+          const ok = await run();
+          shouldReschedule = ok && state.pending && isCurrent();
         } catch {
           /* Keep the existing connected session intact when dynamic refresh fails. */
         } finally {
           state.refreshing = false;
+          state.pending = false;
+          if (shouldReschedule) schedule();
         }
       })();
     }, delayMs);
     state.timer.unref?.();
   };
+  return schedule;
 }
 
 interface ServerEntry {
@@ -600,6 +609,8 @@ async function connectHttp(
     headers: spec.headers,
     redact: options.redact,
     timeoutMs: options.timeoutMs,
+    samplingTimeoutMs: options.samplingTimeoutMs,
+    elicitTimeoutMs: options.elicitTimeoutMs,
     fetch: options.fetch,
     authProvider: options.authProvider?.(spec),
     onDisconnect: options.onDisconnect,

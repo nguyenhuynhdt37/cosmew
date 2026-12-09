@@ -83,6 +83,8 @@ export function parseHookVerdictObject(
   return undefined;
 }
 
+const MAX_STREAM_TEXT_CHARS = 16_384;
+
 /** Single-turn LLM evaluator for `type: "prompt"` hooks (ADR 0165). */
 export class ProviderHookPromptEvaluator implements HookPromptPort {
   constructor(private readonly options: HookPromptEvaluatorOptions) {}
@@ -94,11 +96,16 @@ export class ProviderHookPromptEvaluator implements HookPromptPort {
     signal?.throwIfAborted();
     const {resolveModel, redact} = this.options;
     const {model, modelId, recordUsage} = resolveModel(request.model);
-    const content = redact(request.prompt).slice(0, 16_384);
+    const content = redact(request.prompt).slice(0, MAX_STREAM_TEXT_CHARS);
 
     for (let attempt = 0; attempt < 2; attempt++) {
       signal?.throwIfAborted();
-      const response = await model.generate(
+      // Use the streaming wire path so SSE-only providers (e.g. ChatGPT OAuth / Responses) work reliably.
+      let text = '';
+      let sawToolCall = false;
+      let completed = false;
+      let reportedUsage: Usage | undefined;
+      for await (const event of model.stream(
         {
           requestId: randomUUID(),
           modelId,
@@ -112,11 +119,29 @@ export class ProviderHookPromptEvaluator implements HookPromptPort {
           maxOutputTokens: 512,
         },
         signal,
-      );
-      recordUsage(response.usage);
+      )) {
+        signal?.throwIfAborted();
+        if (event.type === 'responseDiscarded') {
+          text = '';
+          sawToolCall = false;
+        } else if (event.type === 'textDelta') {
+          if (text.length < MAX_STREAM_TEXT_CHARS) {
+            text += event.text.slice(0, MAX_STREAM_TEXT_CHARS - text.length);
+          }
+        } else if (event.type === 'toolCallComplete') {
+          sawToolCall = true;
+        } else if (event.type === 'usage') {
+          reportedUsage = event.usage;
+        } else if (event.type === 'completed') {
+          completed = true;
+          reportedUsage = event.usage;
+        }
+      }
+      if (reportedUsage) recordUsage(reportedUsage);
       signal?.throwIfAborted();
-      const verdict = parseHookVerdictObject(response.text.slice(0, 16_384), redact);
-      if (verdict && response.calls.length === 0) return verdict;
+      if (!completed) throw new FutrynError('PROTOCOL');
+      const verdict = parseHookVerdictObject(text, redact);
+      if (verdict && !sawToolCall) return verdict;
     }
     throw new FutrynError('PROTOCOL');
   }

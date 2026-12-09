@@ -53,8 +53,13 @@ export class ProcessGroupStdioTransport implements Transport {
     return new Promise((resolve, reject) => {
       child.once('spawn', resolve);
       child.on('error', error => {
+        this.killGroup();
+        this.exited.resolve();
+        child.stdin.destroy();
+        child.stdout.destroy();
         reject(error);
         this.onerror?.(error);
+        this.finish();
       });
       child.once('exit', code => {
         this.onExitCode(code);

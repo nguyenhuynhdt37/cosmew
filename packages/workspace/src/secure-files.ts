@@ -23,7 +23,7 @@ import {
   type FileSnapshot,
   type SecureFilesBackend,
 } from './secure-files-shared';
-import {WindowsSecureFiles} from './secure-files-win32';
+import {WindowsSecureFiles, decodeSecureText, encodeSecureText, type FileEncoding} from './secure-files-win32';
 
 export {
   MAX_PATCH_FILE_BYTES,
@@ -32,6 +32,7 @@ export {
   writePath,
   type FileSnapshot,
 } from './secure-files-shared';
+export type {FileEncoding};
 
 /** Trusted system libc only. No shell, user-selected library or native helper. */
 const load = () => {
@@ -226,21 +227,18 @@ class PosixSecureFiles implements SecureFilesBackend {
         if (after.size !== st.size || after.mtimeMs !== st.mtimeMs || after.ctimeMs !== st.ctimeMs)
           fail('STALE_CONTENT');
         const bytes = buffer.subarray(0, length);
-        if (bytes.length > MAX_PATCH_FILE_BYTES || bytes.includes(0)) fail('UNSUPPORTED_FILE');
-        let content = '';
-        try {
-          content = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
-        } catch {
-          fail('UNSUPPORTED_FILE');
-        }
+        if (bytes.length > MAX_PATCH_FILE_BYTES) return fail('UNSUPPORTED_FILE');
+        const decoded = decodeSecureText(bytes);
+        if (!decoded) return fail('UNSUPPORTED_FILE');
         return {
           path,
-          content,
-          hash: contentHash(content),
+          content: decoded.content,
+          hash: contentHash(decoded.content),
           dev: st.dev,
           ino: st.ino,
           mode: st.mode & 0o777,
           parents: parent.parents,
+          ...(decoded.encoding !== 'utf-8' ? {encoding: decoded.encoding} : {}),
           ...located,
           ...(exactName ? {exactName} : {}),
         };
@@ -260,6 +258,7 @@ class PosixSecureFiles implements SecureFilesBackend {
       now.dev !== snapshot.dev ||
       now.ino !== snapshot.ino ||
       now.mode !== snapshot.mode ||
+      (now.encoding ?? 'utf-8') !== (snapshot.encoding ?? 'utf-8') ||
       snapshot.parents.some(p => !now.parents.some(n => p.path === n.path && p.dev === n.dev && p.ino === n.ino))
     )
       fail('STALE_CONTENT');
@@ -296,6 +295,7 @@ class PosixSecureFiles implements SecureFilesBackend {
         dev: source.dev,
         ino: source.ino,
         mode: source.mode,
+        ...(source.encoding ? {encoding: source.encoding} : {}),
       };
     } finally {
       closeSync(parent.fd);
@@ -319,7 +319,7 @@ class PosixSecureFiles implements SecureFilesBackend {
       );
       if (fd < 0) fail('WRITE_FAILED');
       try {
-        const bytes = Buffer.from(content);
+        const bytes = encodeSecureText(content, snapshot.encoding);
         let offset = 0;
         while (offset < bytes.length) {
           const n = writeSync(fd, bytes, offset, bytes.length - offset);

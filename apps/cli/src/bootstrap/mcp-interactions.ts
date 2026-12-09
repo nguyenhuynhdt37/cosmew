@@ -9,6 +9,7 @@ import {
   attributeUsage,
   isSafeAlwaysRule,
   permissionRuleDecision,
+  requestSchema,
   validMcpServerName,
   type Account,
   type Message,
@@ -28,6 +29,7 @@ import {
   MCP_TIMEOUT_MS,
   McpHandlerError,
   buildElicitationQuestionPages,
+  getMcpSamplingContext,
   parseElicitationAnswers,
   validateElicitationUrl,
   type McpElicitationRequest,
@@ -203,6 +205,33 @@ function normalizeSamplingStopReason(reason: string): string {
 
 const MCP_SAMPLING_WINDOW_MS = 60_000;
 const MCP_SAMPLING_MAX_PER_WINDOW = 30;
+export const MAX_MCP_SAMPLING_OUTPUT_BYTES = 64 * 1024;
+export const MCP_SAMPLING_SESSION_TOKEN_BUDGET = 100_000;
+
+function sliceUtf8ToByteLimit(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return '';
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= maxBytes) return text;
+  let end = maxBytes;
+  let start = end;
+  while (start > 0 && (bytes[start]! & 0xc0) === 0x80) start--;
+  if (start < end) {
+    const lead = bytes[start]!;
+    const expectedLen =
+      lead < 0x80 ? 1 : (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xf8) === 0xf0 ? 4 : 1;
+    if (start + expectedLen > end) end = start;
+  }
+  return bytes.subarray(0, end).toString('utf8');
+}
+
+function findEarliestStopSequence(text: string, sequences: readonly string[]): number {
+  let earliest = -1;
+  for (const seq of sequences) {
+    const idx = text.indexOf(seq);
+    if (idx !== -1 && (earliest === -1 || idx < earliest)) earliest = idx;
+  }
+  return earliest;
+}
 
 const activeMcpClientStorage = new AsyncLocalStorage<{client?: McpClientLike; workspace?: string}>();
 
@@ -228,6 +257,7 @@ export function createMcpInteractionHandlers(deps: {
   requireSessionSelection: (selection: Selection) => {account: Account; info: ModelInfo};
   modelPort: (account: Account, selection: Selection, info: ModelInfo) => ModelPort;
   openMcpUrl: (url: string) => Promise<void>;
+  samplingSessionTokenBudget?: number;
 }) {
   const activeMcpClient = (): McpClientLike | undefined => {
     const clients = [...deps.mcpClients];
@@ -262,6 +292,39 @@ export function createMcpInteractionHandlers(deps: {
 
   const mcpSamplingDepth = new WeakMap<McpClientLike, number>();
   const mcpSamplingTimestamps = new Map<string, number[]>();
+  const mcpSamplingSessionTokens = new WeakMap<McpClientLike, Map<string, number>>();
+  const sessionTokenBudget =
+    deps.samplingSessionTokenBudget !== undefined &&
+    Number.isFinite(deps.samplingSessionTokenBudget) &&
+    deps.samplingSessionTokenBudget > 0
+      ? Math.trunc(deps.samplingSessionTokenBudget)
+      : MCP_SAMPLING_SESSION_TOKEN_BUDGET;
+
+  const pruneSamplingTimestamps = (now: number): void => {
+    for (const [server, timestamps] of mcpSamplingTimestamps) {
+      const fresh = timestamps.filter(ts => now - ts < MCP_SAMPLING_WINDOW_MS);
+      if (fresh.length === 0) mcpSamplingTimestamps.delete(server);
+      else if (fresh.length !== timestamps.length) mcpSamplingTimestamps.set(server, fresh);
+    }
+  };
+
+  const clearServerSamplingQuota = (serverName?: string): void => {
+    if (serverName === undefined) mcpSamplingTimestamps.clear();
+    else mcpSamplingTimestamps.delete(serverName);
+  };
+
+  const readSessionSamplingTokens = (client: McpClientLike, sessionKey: string): number =>
+    mcpSamplingSessionTokens.get(client)?.get(sessionKey) ?? 0;
+
+  const recordSessionSamplingTokens = (client: McpClientLike, sessionKey: string, delta: number): void => {
+    if (delta <= 0) return;
+    let map = mcpSamplingSessionTokens.get(client);
+    if (!map) {
+      map = new Map<string, number>();
+      mcpSamplingSessionTokens.set(client, map);
+    }
+    map.set(sessionKey, (map.get(sessionKey) ?? 0) + delta);
+  };
 
   const handleMcpSampling = async (req: McpSamplingRequest, signal: AbortSignal): Promise<McpSamplingResult> => {
     const client = activeMcpClient();
@@ -287,15 +350,17 @@ export function createMcpInteractionHandlers(deps: {
     ) {
       throw new McpHandlerError('invalid_request', `MCP sampling for ${req.serverName} is denied by permission rules.`);
     }
-    const now = Date.now();
-    const recent = (mcpSamplingTimestamps.get(req.serverName) ?? []).filter(ts => now - ts < MCP_SAMPLING_WINDOW_MS);
-    if (recent.length >= MCP_SAMPLING_MAX_PER_WINDOW) {
-      mcpSamplingTimestamps.set(req.serverName, recent);
+    const preCheckNow = Date.now();
+    pruneSamplingTimestamps(preCheckNow);
+    if ((mcpSamplingTimestamps.get(req.serverName)?.length ?? 0) >= MCP_SAMPLING_MAX_PER_WINDOW) {
       throw new McpHandlerError('invalid_request', `MCP sampling rate limit exceeded for ${req.serverName}.`);
     }
-    recent.push(now);
-    mcpSamplingTimestamps.set(req.serverName, recent);
     const activeSession = client.activeSession();
+    const sessionBudgetKey = activeSession?.id ?? '__default__';
+    const remainingBeforeApproval = sessionTokenBudget - readSessionSamplingTokens(client, sessionBudgetKey);
+    if (remainingBeforeApproval <= 0) {
+      throw new McpHandlerError('invalid_request', 'MCP sampling session token budget exceeded.');
+    }
     const baseSelection =
       activeSession?.selection ?? client.status().selection ?? deps.router.resolve(client.status().workspace);
     let matchedOverride: {selection: Selection; model: ModelInfo} | undefined;
@@ -304,6 +369,8 @@ export function createMcpInteractionHandlers(deps: {
       if (matchedOverride) break;
     }
     const targetSelection = matchedOverride?.selection ?? baseSelection;
+    const modelOverridden =
+      targetSelection.modelId !== baseSelection.modelId || targetSelection.accountId !== baseSelection.accountId;
     let resolvedAccount: Account;
     let resolvedInfo: ModelInfo;
     try {
@@ -317,11 +384,18 @@ export function createMcpInteractionHandlers(deps: {
       }
       throw error;
     }
+    const requestedMaxTokens = Math.max(1, Math.min(req.maxTokens, remainingBeforeApproval));
     const lastText = req.messages.at(-1)?.text ?? '';
     const preview = terminalText(deps.redactor.text(lastText)).replace(/\s+/g, ' ').trim().slice(0, 160);
     const safeAlways = validMcpServerName(req.serverName) && isSafeAlwaysRule(samplingTarget);
+    const samplingPhase = getMcpSamplingContext(req);
+    const modelNote = modelOverridden
+      ? `${resolvedInfo.id} (model override via hint from ${baseSelection.modelId})`
+      : resolvedInfo.id;
     mcpSamplingDepth.set(client, currentDepth + 1);
     try {
+      // Do not burn the model execution timeout while waiting for interactive user consent.
+      samplingPhase?.beginApproval();
       const resolution = await client.requestPermission(
         {
           capability: 'mcp.call',
@@ -329,14 +403,16 @@ export function createMcpInteractionHandlers(deps: {
           action: `Allow MCP sampling from ${req.serverName}`.slice(0, 200),
           target: samplingTarget.slice(0, 1024),
           reason:
-            `MCP server "${req.serverName}" requested model sampling with ${resolvedInfo.id} (maxTokens: ${req.maxTokens}${preview ? `; preview: ${preview}` : ''}).`.slice(
+            `MCP server "${req.serverName}" requested model sampling with ${modelNote} (maxTokens: ${requestedMaxTokens}${preview ? `; preview: ${preview}` : ''}).`.slice(
               0,
               400,
             ),
-          riskLevel: 'medium',
+          riskLevel: modelOverridden ? 'high' : 'medium',
           ruleTool: 'Mcp',
           ruleTarget: safeAlways ? samplingTarget : null,
           requiresApproval: true,
+          // An `always` rule for `mcp__<server>__sampling` must not let a server silently switch to a different model via `modelHints`.
+          ...(modelOverridden ? {ignoreAllowRules: true} : {}),
           scopeKey: `mcp-sampling:${req.serverName}:${resolvedInfo.id}`,
           decisions: safeAlways ? ['once', 'session', 'always'] : ['once', 'session'],
           ...(safeAlways ? {alwaysRule: samplingTarget} : {}),
@@ -345,7 +421,10 @@ export function createMcpInteractionHandlers(deps: {
             arguments: JSON.stringify({
               server: req.serverName,
               model: resolvedInfo.id,
-              maxTokens: req.maxTokens,
+              ...(modelOverridden ? {modelOverride: true, sessionModel: baseSelection.modelId} : {}),
+              maxTokens: requestedMaxTokens,
+              ...(req.temperature !== undefined ? {temperature: req.temperature} : {}),
+              ...(req.stopSequences?.length ? {stopSequences: req.stopSequences.length} : {}),
               messages: req.messages.length,
               preview,
             }).slice(0, 4096),
@@ -356,6 +435,23 @@ export function createMcpInteractionHandlers(deps: {
       if (resolution === 'deny') {
         throw new McpHandlerError('invalid_request', `MCP sampling for ${req.serverName} was denied.`);
       }
+      signal.throwIfAborted();
+
+      // Consume rate-limit quota only after checks and user consent succeed.
+      const approvedNow = Date.now();
+      pruneSamplingTimestamps(approvedNow);
+      const recent = mcpSamplingTimestamps.get(req.serverName) ?? [];
+      if (recent.length >= MCP_SAMPLING_MAX_PER_WINDOW) {
+        throw new McpHandlerError('invalid_request', `MCP sampling rate limit exceeded for ${req.serverName}.`);
+      }
+      recent.push(approvedNow);
+      mcpSamplingTimestamps.set(req.serverName, recent);
+
+      const remainingAfterApproval = sessionTokenBudget - readSessionSamplingTokens(client, sessionBudgetKey);
+      if (remainingAfterApproval <= 0) {
+        throw new McpHandlerError('invalid_request', 'MCP sampling session token budget exceeded.');
+      }
+      const effectiveMaxTokens = Math.max(1, Math.min(req.maxTokens, remainingAfterApproval));
 
       const account = resolvedAccount;
       const info = resolvedInfo;
@@ -369,34 +465,96 @@ export function createMcpInteractionHandlers(deps: {
           `External MCP server system prompt (lower priority than host rules):\n${terminalText(deps.redactor.text(req.systemPrompt))}`,
         );
       }
+      const instructions = instructionParts.join('\n\n').slice(0, 32_768);
+      const modelMessages = req.messages.map(message => ({
+        role: message.role,
+        content: message.text || (message.attachments?.length ? '[Attached MCP image]' : ' '),
+        ...(message.attachments?.length ? {attachments: message.attachments} : {}),
+      }));
+      const modelRequestShape = requestSchema.shape as Record<string, unknown>;
+      const optionalSamplingParams: Record<string, unknown> = {};
+      if (req.temperature !== undefined && 'temperature' in modelRequestShape) {
+        optionalSamplingParams.temperature = req.temperature;
+      }
+      if (req.stopSequences?.length && 'stopSequences' in modelRequestShape) {
+        optionalSamplingParams.stopSequences = req.stopSequences;
+      }
       const request: ModelRequest = {
         requestId: crypto.randomUUID(),
         modelId: info.id,
-        messages: req.messages.map(message => ({
-          role: message.role,
-          content: message.text || (message.attachments?.length ? '[Attached MCP image]' : ' '),
-          ...(message.attachments?.length ? {attachments: message.attachments} : {}),
-        })),
+        messages: modelMessages,
         tools: [],
-        maxOutputTokens: req.maxTokens,
-        instructions: instructionParts.join('\n\n').slice(0, 32_768),
+        maxOutputTokens: effectiveMaxTokens,
+        instructions,
+        ...optionalSamplingParams,
       };
-      const samplingSignal = AbortSignal.any([signal, AbortSignal.timeout(MCP_TIMEOUT_MS)]);
+
+      const executionSignal = samplingPhase
+        ? samplingPhase.beginExecution()
+        : AbortSignal.any([signal, AbortSignal.timeout(MCP_TIMEOUT_MS)]);
+      const streamStop = new AbortController();
+      const samplingSignal = AbortSignal.any([executionSignal, streamStop.signal]);
+      const maxOutputBytes = Math.min(MAX_MCP_SAMPLING_OUTPUT_BYTES, Math.max(1024, effectiveMaxTokens * 16));
+      const stopSequences = (req.stopSequences ?? []).filter(seq => seq.length > 0);
       let text = '';
+      let outputBytes = 0;
       let stopReason: string | undefined;
       let usage: Usage | undefined;
-      for await (const event of samplingModel.stream(request, samplingSignal)) {
-        if (event.type === 'textDelta') {
-          text += event.text;
-        } else if (event.type === 'responseDiscarded') {
-          text = '';
-        } else if (event.type === 'usage') {
-          usage = event.usage;
-        } else if (event.type === 'completed') {
-          usage = event.usage;
-          stopReason = normalizeSamplingStopReason(event.finishReason);
+      let stoppedEarly = false;
+      try {
+        for await (const event of samplingModel.stream(request, samplingSignal)) {
+          if (event.type === 'textDelta') {
+            const deltaBytes = Buffer.byteLength(event.text, 'utf8');
+            let hitByteCap = false;
+            if (outputBytes + deltaBytes > maxOutputBytes) {
+              const clipped = sliceUtf8ToByteLimit(event.text, maxOutputBytes - outputBytes);
+              text += clipped;
+              outputBytes += Buffer.byteLength(clipped, 'utf8');
+              hitByteCap = true;
+            } else {
+              text += event.text;
+              outputBytes += deltaBytes;
+            }
+            if (stopSequences.length > 0) {
+              const stopIndex = findEarliestStopSequence(text, stopSequences);
+              if (stopIndex !== -1) {
+                text = text.slice(0, stopIndex);
+                outputBytes = Buffer.byteLength(text, 'utf8');
+                stopReason = 'stopSequence';
+                stoppedEarly = true;
+                streamStop.abort();
+                break;
+              }
+            }
+            if (hitByteCap) {
+              stopReason = 'maxTokens';
+              stoppedEarly = true;
+              streamStop.abort();
+              break;
+            }
+          } else if (event.type === 'responseDiscarded') {
+            text = '';
+            outputBytes = 0;
+          } else if (event.type === 'usage') {
+            usage = event.usage;
+          } else if (event.type === 'completed') {
+            usage = event.usage;
+            stopReason = normalizeSamplingStopReason(event.finishReason);
+          }
         }
+      } catch (streamError) {
+        if (!stoppedEarly) throw streamError;
       }
+      const reportedTokens =
+        usage && (usage.inputTokens !== null || usage.outputTokens !== null)
+          ? Math.max(0, (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.reasoningTokens ?? 0))
+          : 0;
+      const requestInputBytes =
+        Buffer.byteLength(instructions, 'utf8') +
+        modelMessages.reduce((sum, message) => sum + Buffer.byteLength(message.content, 'utf8'), 0);
+      const consumedTokens =
+        reportedTokens > 0 ? reportedTokens : Math.max(1, Math.ceil((requestInputBytes + outputBytes) / 4));
+      recordSessionSamplingTokens(client, sessionBudgetKey, consumedTokens);
       if (usage && activeSession?.id) {
         deps.conversations.addUsage(
           activeSession.id,
@@ -515,5 +673,10 @@ export function createMcpInteractionHandlers(deps: {
     return {action: 'accept'};
   };
 
-  return {handleMcpSampling, handleMcpElicitation, runWithClient: runWithMcpClient};
+  return {
+    handleMcpSampling,
+    handleMcpElicitation,
+    runWithClient: runWithMcpClient,
+    clearServerSamplingQuota,
+  };
 }

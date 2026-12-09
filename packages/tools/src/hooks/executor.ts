@@ -883,6 +883,8 @@ function postJsonPinned(
       },
       response => {
         const status = response.statusCode ?? 0;
+        response.on('error', error => finishReject(error));
+        response.on('aborted', () => finishReject(new Error('HTTP hook response aborted')));
         if (status >= 300 && status < 400) {
           finishResolve({status, body: ''});
           response.destroy();
@@ -892,15 +894,19 @@ function postJsonPinned(
         const chunks: Buffer[] = [];
         let total = 0;
         response.on('data', (chunk: Buffer) => {
+          if (settled) return;
           if (total < limit) {
             const remaining = limit - total;
             chunks.push(chunk.length > remaining ? chunk.subarray(0, remaining) : chunk);
             total += Math.min(chunk.length, remaining);
           }
+          if (total >= limit) {
+            finishResolve({status, body: Buffer.concat(chunks).toString('utf8')});
+            response.destroy();
+            if (!request.destroyed) request.destroy();
+          }
         });
         response.on('end', () => finishResolve({status, body: Buffer.concat(chunks).toString('utf8')}));
-        response.on('error', error => finishReject(error));
-        response.on('aborted', () => finishReject(new Error('HTTP hook response aborted')));
       },
     );
     request.on('error', error => finishReject(error));
@@ -1830,6 +1836,7 @@ export class HookExecutor implements HookPort {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
+    timer.unref?.();
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, {once: true});
 
@@ -1922,6 +1929,7 @@ export class HookExecutor implements HookPort {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
+    timer.unref?.();
     timer.unref?.();
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, {once: true});
@@ -2142,6 +2150,7 @@ export class HookExecutor implements HookPort {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
+    timer.unref?.();
     timer.unref?.();
     const onAbort = () => controller.abort();
     signal?.addEventListener('abort', onAbort, {once: true});

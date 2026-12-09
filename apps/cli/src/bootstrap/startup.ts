@@ -156,6 +156,7 @@ export function startup(
   });
 
   const pluginReloadListeners = new Set<() => void>();
+  const pluginConfigChangeListeners = new Set<(event: {source: 'plugin_settings'; filePath: string}) => void>();
   const pluginManager = new PluginManager({
     directory,
     fetch: services.fetch,
@@ -163,6 +164,9 @@ export function startup(
     redact: text => terminalText(redactor.text(text)),
     onChange: () => {
       for (const reload of pluginReloadListeners) reload();
+    },
+    onConfigChange: event => {
+      for (const listener of pluginConfigChangeListeners) listener(event);
     },
   });
   const openMcpUrl = services.openMcpURL ?? ((url: string) => openExternalURL(url));
@@ -179,6 +183,7 @@ export function startup(
     onSampling: (req, signal) => mcpInteractions.handleMcpSampling(req, signal),
     onElicitation: (req, signal) => mcpInteractions.handleMcpElicitation(req, signal),
     onChange: () => {
+      mcpInteractions.clearServerSamplingQuota();
       for (const client of mcpClients) client.invalidateMcpPermissions();
     },
     onStatusChange: () => {
@@ -439,6 +444,22 @@ export function startup(
     let client: FutrynClient | undefined;
     const activeHooksRef: {current: HookPort | undefined} = {current: undefined};
     const toolsEnabled = () => client?.toolsEnabled() === true;
+    const onPluginConfigChange = (event: {source: 'plugin_settings'; filePath: string}) => {
+      if (!toolsEnabled() || !activeHooksRef.current) return;
+      void activeHooksRef.current
+        .run({
+          event: 'ConfigChange',
+          sessionId: client?.activeSession()?.id,
+          turnId: client?.currentTurnId(),
+          configSource: event.source,
+          configFilePath: event.filePath,
+        })
+        .catch(() => undefined);
+    };
+    pluginConfigChangeListeners.add(onPluginConfigChange);
+    sessionHookShutdowns.add(async () => {
+      pluginConfigChangeListeners.delete(onPluginConfigChange);
+    });
     const permissionSettings = new FilePermissionSettings({
       workspace: canonicalWorkspace,
       stateDirectory,

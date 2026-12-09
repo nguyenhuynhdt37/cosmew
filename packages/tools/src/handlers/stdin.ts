@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {isAbsolute} from 'node:path';
-import type {CommandRuntime} from '@cosmew/contracts';
+import {FutrynError, type CommandRuntime, type CommandSessionInfo} from '@cosmew/contracts';
 import type {ResolvedPath} from '@cosmew/workspace';
 import type {ToolDispatcherOptions, ToolOutput} from '../context';
 import {outsideWorkingDirectories, resolveWorkspacePath} from '../working-roots';
@@ -55,6 +55,17 @@ export function ownedStdinSession(options: ToolDispatcherOptions, runtime: Comma
   return session;
 }
 
+function isSessionEnded(session: CommandSessionInfo, runtime: CommandRuntime, id: string): boolean {
+  if ('ended' in session && typeof (session as {ended?: unknown}).ended === 'boolean') {
+    return (session as {ended: boolean}).ended;
+  }
+  const task = runtime.backgroundTasks?.().find(item => item.id === id);
+  return task !== undefined && task.status !== 'running';
+}
+
+const SESSION_ENDED_MESSAGE =
+  'Session has already ended; cannot send input or signals. Poll with empty chars to collect any remaining output.';
+
 /** Transport targets the running process and uses its canonical launch path for policy. */
 function transportFile(options: ToolDispatcherOptions, cwd: string): ResolvedPath {
   if (!isAbsolute(cwd)) throw new Error('Expected a canonical session cwd');
@@ -104,6 +115,9 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
         );
 
       const isWrite = !!data.chars || !!data.signal;
+      if (isWrite && isSessionEnded(session, runtime, data.session_id)) {
+        return refuse('SESSION_ENDED', SESSION_ENDED_MESSAGE);
+      }
       const yieldMs = clampYield(
         data.yield_time_ms,
         isWrite ? EXEC_LIMITS.stdinDefaultYieldMs : EXEC_LIMITS.pollDefaultYieldMs,
@@ -132,15 +146,31 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
         executionKey: JSON.stringify({session: data.session_id, launch}),
         stdin: {chars: data.chars, interrupt: data.signal !== undefined, tty: session.tty === true, launch},
         execute: async (signal, onOutput) => {
-          const outcome = await runtime.writeStdin!(
-            data.session_id,
-            data.chars,
-            yieldMs,
-            signal,
-            data.signal,
-            onOutput,
-          );
-          return commandOutcomeResult(outcome, 0, command);
+          if (isWrite) {
+            const live = ownedStdinSession(options, runtime, data.session_id);
+            if (!live) return refuse('SESSION_NOT_FOUND', 'No owned session with this ID; nothing was replayed.');
+            if (isSessionEnded(live, runtime, data.session_id)) return refuse('SESSION_ENDED', SESSION_ENDED_MESSAGE);
+          }
+          try {
+            const outcome = await runtime.writeStdin!(
+              data.session_id,
+              data.chars,
+              yieldMs,
+              signal,
+              data.signal,
+              onOutput,
+            );
+            return commandOutcomeResult(outcome, 0, command);
+          } catch (error) {
+            if (error instanceof FutrynError && error.code === 'POLICY') {
+              const live = ownedStdinSession(options, runtime, data.session_id);
+              if (!live) return refuse('SESSION_NOT_FOUND', 'No owned session with this ID; nothing was replayed.');
+              if (isWrite && isSessionEnded(live, runtime, data.session_id)) {
+                return refuse('SESSION_ENDED', SESSION_ENDED_MESSAGE);
+              }
+            }
+            throw error;
+          }
         },
       };
     },

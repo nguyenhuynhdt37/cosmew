@@ -2,7 +2,7 @@ import {type BigIntStats, fstatSync, readSync} from 'node:fs';
 import {extname} from 'node:path';
 import {contentHash, looksBinary, MAX_PATCH_FILE_BYTES, type ResolvedPath, type WorkspaceRoot} from '@cosmew/workspace';
 import type {z} from 'zod';
-import type {readInput, ReadOutcome} from './builtin/read';
+import {decodeUtf16Bom, detectUtf16Head, hasUtf16Bom, type readInput, type ReadOutcome} from './builtin/read';
 import {sniffMedia} from './builtin/read-media';
 import {LIMITS} from './limits';
 import {summarizeRemainingSymbols} from './read-outline';
@@ -78,12 +78,40 @@ export function readTextPage(
     const headSize = size <= CHUNK ? size : HEAD;
     const head = read(Buffer.allocUnsafe(headSize), headSize, 0);
     if (sniffMedia(head)) return;
-    if (looksBinary(head)) return {ok: false, code: 'BINARY_FILE'};
+    const utf16Bom = hasUtf16Bom(head);
+    const utf16 = utf16Bom ? detectUtf16Head(head, size) : undefined;
+    if (utf16Bom ? !utf16 : looksBinary(head)) return {ok: false, code: 'BINARY_FILE'};
 
     const snapshot = stamp(opened);
     let page: TextReadPage | ReadOutcome;
     const editSnapshot = size <= MAX_PATCH_FILE_BYTES;
-    if (input.column !== undefined) {
+    if (utf16) {
+      if (size > LIMITS.readFileBytes) return;
+      const bytes =
+        size <= head.length
+          ? head
+          : Buffer.concat([head, read(Buffer.allocUnsafe(size - head.length), size - head.length, head.length)]);
+      const decoded = decodeUtf16Bom(bytes, size);
+      if (!decoded) return {ok: false, code: 'BINARY_FILE'};
+      if (input.column !== undefined) {
+        const raw = decoded.text.split(/\r?\n/);
+        if (raw.at(-1) === '') raw.pop();
+        if (offset > raw.length) {
+          page = {ok: false, code: 'INVALID_INPUT', message: `Line ${offset} is past the end of the file.`};
+        } else {
+          page = renderColumnPage(offset, raw[offset - 1]!, {start: input.column, redact});
+        }
+      } else {
+        page = bufferedPageFromText(
+          decoded.text,
+          Buffer.from(decoded.text, 'utf8'),
+          input,
+          snapshot,
+          file.relative,
+          redact,
+        );
+      }
+    } else if (input.column !== undefined) {
       page = streamPage(head, read, size, offset, 1, snapshot, {start: input.column, redact});
     } else if (size <= CHUNK || editSnapshot || offset < 0) {
       const bytes =
@@ -110,6 +138,17 @@ function bufferedPage(
   redact: (text: string) => string,
 ): TextReadPage {
   const text = new TextDecoder('utf-8', {ignoreBOM: true}).decode(bytes);
+  return bufferedPageFromText(text, bytes, input, snapshot, path, redact);
+}
+
+function bufferedPageFromText(
+  text: string,
+  bytes: Buffer,
+  input: TextReadInput,
+  snapshot: string,
+  path: string,
+  redact: (text: string) => string,
+): TextReadPage {
   const raw = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   if (raw.at(-1) === '') raw.pop();
   const offset = input.offset ?? 1;
@@ -156,6 +195,22 @@ function renderRows(rows: string[], start: number): ReadLine[] {
   return lines;
 }
 
+function renderColumnPage(
+  offset: number,
+  text: string,
+  column: {start: number; redact: (text: string) => string},
+): ReadOutcome {
+  const visible = column.redact(text);
+  const start = column.start - 1;
+  if (start >= Math.max(1, visible.length) || /^[\uDC00-\uDFFF]/.test(visible.slice(start, start + 1)))
+    return {ok: false, code: 'INVALID_INPUT', message: 'Column is outside the line or splits a Unicode character.'};
+  const section = visible.slice(start, start + LIMITS.lineChars).replace(/[\uD800-\uDBFF]$/, '');
+  const next = start + section.length + 1;
+  const more = next <= visible.length;
+  const footer = more ? `\n\n[continue this line with offset ${offset}, column ${next}]` : '';
+  return {ok: true, content: `${offset}\t${section}${footer}`, truncated: more};
+}
+
 function streamPage(
   head: Buffer,
   read: (buffer: Buffer, length: number, position: number) => Buffer,
@@ -167,7 +222,7 @@ function streamPage(
 ): TextReadPage | ReadOutcome {
   const scanEnd = Math.min(size, MAX_SCAN);
   const buffer = Buffer.allocUnsafe(CHUNK);
-  const prefix = Buffer.allocUnsafe(LINE_PREFIX);
+  const prefix = column ? undefined : Buffer.allocUnsafe(LINE_PREFIX);
   const decoder = new TextDecoder('utf-8', {ignoreBOM: true});
   let chunk = head;
   let cursor = 0;
@@ -196,13 +251,40 @@ function streamPage(
       }
       newline = lf >= 0;
       cursor = end + Number(newline);
-      if (newline || (column && target && clipped)) break;
+      if (newline) break;
     }
     if (!target) return;
     if (newline && !clipped && target[length - 1] === 0x0d) length--;
     const limited = !newline && scanLimited();
-    if (column && (clipped || limited || length > LIMITS.readFileBytes)) return;
     const text = decoder.decode(target.subarray(0, length), {stream: !clipped && limited});
+    return first ? text.replace(/^\uFEFF/, '') : text;
+  };
+  const takeColumnLine = (first: boolean): string | undefined => {
+    const parts: Buffer[] = [];
+    let total = 0;
+    let newline = false;
+    while (hasByte()) {
+      const lf = chunk.indexOf(0x0a, cursor);
+      const end = lf < 0 ? chunk.length : lf;
+      const span = end - cursor;
+      if (total + span > LIMITS.readFileBytes + 1) {
+        cursor = end + Number(lf >= 0);
+        return;
+      }
+      if (span > 0) {
+        parts.push(Buffer.from(chunk.subarray(cursor, end)));
+        total += span;
+      }
+      newline = lf >= 0;
+      cursor = end + Number(newline);
+      if (newline) break;
+    }
+    if (!newline && scanLimited()) return;
+    const lineBytes = parts.length === 1 ? parts[0]! : Buffer.concat(parts, total);
+    let length = lineBytes.length;
+    if (newline && length > 0 && lineBytes[length - 1] === 0x0d) length--;
+    if (length > LIMITS.readFileBytes) return;
+    const text = decoder.decode(lineBytes.subarray(0, length));
     return first ? text.replace(/^\uFEFF/, '') : text;
   };
   let number = 1;
@@ -224,29 +306,21 @@ function streamPage(
 
   if (column) {
     // Redact the whole bounded line before slicing so a credential spanning pages stays masked.
-    const text = takeLine(Buffer.allocUnsafe(Math.min(size, LIMITS.readFileBytes + 1)), number === 1);
+    const text = takeColumnLine(number === 1);
     if (text === undefined)
       return {
         ok: false,
         code: 'FILE_TOO_LARGE',
         message: 'The line exceeds the 8 MiB column-read limit or crosses the 128 MiB scan boundary.',
       };
-    const visible = column.redact(text);
-    const start = column.start - 1;
-    if (start >= Math.max(1, visible.length) || /^[\uDC00-\uDFFF]/.test(visible.slice(start, start + 1)))
-      return {ok: false, code: 'INVALID_INPUT', message: 'Column is outside the line or splits a Unicode character.'};
-    const section = visible.slice(start, start + LIMITS.lineChars).replace(/[\uD800-\uDBFF]$/, '');
-    const next = start + section.length + 1;
-    const more = next <= visible.length;
-    const footer = more ? `\n\n[continue this line with offset ${offset}, column ${next}]` : '';
-    return {ok: true, content: `${offset}\t${section}${footer}`, truncated: more};
+    return renderColumnPage(offset, text, column);
   }
 
   const rows: string[] = [];
   let clipped = false;
   let payloadBytes = 0;
   while (rows.length < limit && hasByte()) {
-    const line = takeLine(prefix, number === 1) ?? '';
+    const line = takeLine(prefix!, number === 1) ?? '';
     number++;
     const text = clipLine(line);
     clipped ||= text !== line;

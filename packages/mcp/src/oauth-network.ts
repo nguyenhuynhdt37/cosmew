@@ -170,6 +170,8 @@ export async function pinnedMcpOAuthFetch(
     const headers = new Headers(init.headers);
     if (init.body instanceof URLSearchParams && !headers.has('content-type'))
       headers.set('content-type', 'application/x-www-form-urlencoded');
+    const host = target.hostname.replace(/^\[|\]$/g, '');
+    const sniServername = target.protocol === 'https:' && isIP(host) === 0 ? target.hostname : undefined;
     const request = (requestFactory ?? (target.protocol === 'https:' ? httpsRequest : httpRequest))(
       target,
       {
@@ -178,7 +180,7 @@ export async function pinnedMcpOAuthFetch(
         signal,
         // Disabling pooling forces every socket through this operation's validated address.
         agent: false,
-        ...(target.protocol === 'https:' ? {servername: target.hostname} : {}),
+        ...(sniServername ? {servername: sniServername} : {}),
         lookup: (_hostname, options, callback) => {
           if (options.all) callback(null, [{address: selected.address, family: selected.family}]);
           else callback(null, selected.address, selected.family);

@@ -12,6 +12,55 @@ import {
 } from './secure-files-shared';
 import {WindowsFileError, WindowsFiles, type WindowsFileIdentity, type WindowsHandle} from './windows-file-native';
 
+export type FileEncoding = 'utf-8' | 'utf-16le' | 'utf-16be';
+
+declare module './secure-files-shared' {
+  interface FileSnapshot {
+    /** Detected BOM encoding for UTF-16 files; omitted or `'utf-8'` for UTF-8. */
+    encoding?: FileEncoding;
+  }
+}
+
+export function decodeSecureText(bytes: Uint8Array): {content: string; encoding: FileEncoding} | undefined {
+  if (bytes.length >= 2) {
+    const utf16: 'utf-16le' | 'utf-16be' | undefined =
+      bytes[0] === 0xff && bytes[1] === 0xfe
+        ? 'utf-16le'
+        : bytes[0] === 0xfe && bytes[1] === 0xff
+          ? 'utf-16be'
+          : undefined;
+    if (utf16) {
+      if (bytes.length % 2 !== 0) return undefined;
+      try {
+        const content = new TextDecoder(utf16, {fatal: true, ignoreBOM: true}).decode(bytes.subarray(2));
+        if (content.includes('\0')) return undefined;
+        return {content, encoding: utf16};
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  if (bytes.includes(0)) return undefined;
+  try {
+    const content = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
+    return {content, encoding: 'utf-8'};
+  } catch {
+    return undefined;
+  }
+}
+
+export function encodeSecureText(content: string, encoding?: FileEncoding): Buffer {
+  if (encoding === 'utf-16le') {
+    return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(content, 'utf16le')]);
+  }
+  if (encoding === 'utf-16be') {
+    const payload = Buffer.from(content, 'utf16le');
+    payload.swap16();
+    return Buffer.concat([Buffer.from([0xfe, 0xff]), payload]);
+  }
+  return Buffer.from(content, 'utf8');
+}
+
 const native = WindowsFiles.load();
 const fileMode = 0o644; // Windows inherits an ACL. There are no POSIX executable or mode bits to restore.
 
@@ -141,14 +190,15 @@ export class WindowsSecureFiles implements SecureFilesBackend {
         after.changed !== stat.changed
       )
         return fail('STALE_CONTENT');
-      if (bytes.includes(0)) return fail('UNSUPPORTED_FILE');
-      let content: string;
-      try {
-        content = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
-      } catch {
-        return fail('UNSUPPORTED_FILE');
-      }
-      return {...empty, ...api.identity(handle), content, hash: contentHash(content)};
+      const decoded = decodeSecureText(bytes);
+      if (!decoded) return fail('UNSUPPORTED_FILE');
+      return {
+        ...empty,
+        ...api.identity(handle),
+        content: decoded.content,
+        hash: contentHash(decoded.content),
+        ...(decoded.encoding !== 'utf-8' ? {encoding: decoded.encoding} : {}),
+      };
     } finally {
       if (opened === undefined) api.close(handle);
     }
@@ -173,7 +223,8 @@ export class WindowsSecureFiles implements SecureFilesBackend {
       now.hash !== expected.hash ||
       now.dev !== expected.dev ||
       now.ino !== expected.ino ||
-      now.mode !== expected.mode
+      now.mode !== expected.mode ||
+      (now.encoding ?? 'utf-8') !== (expected.encoding ?? 'utf-8')
     )
       fail('STALE_CONTENT');
   }
@@ -219,7 +270,7 @@ export class WindowsSecureFiles implements SecureFilesBackend {
             if (handle === undefined) return fail('WRITE_FAILED');
             let renamed = false;
             try {
-              api.writeAndFlush(handle, Buffer.from(content));
+              api.writeAndFlush(handle, encodeSecureText(content, snapshot.encoding));
               if (api.stat(handle).links !== 1) return fail();
               this.check(api, parent, snapshot);
               // An add must never clobber a racing destination. Replace acts on the entry, never its target.
@@ -290,6 +341,7 @@ export class WindowsSecureFiles implements SecureFilesBackend {
               dev: source.dev,
               ino: source.ino,
               mode: source.mode,
+              ...(source.encoding ? {encoding: source.encoding} : {}),
             };
           },
           source,

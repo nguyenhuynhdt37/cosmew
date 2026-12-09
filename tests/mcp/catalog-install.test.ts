@@ -153,7 +153,7 @@ describe('managed npm installation (injected runner, no service compatibility cl
       fetcher: (async () =>
         Response.json({...metadata, dependencies: {bad: 'git+https://example.com/repo'}})) as unknown as typeof fetch,
     });
-    await expect(installer.install(input)).rejects.toThrow('dependency-free');
+    await expect(installer.install(input)).rejects.toThrow('Non-registry dependencies');
     await expect(installer.install({...input, version: 'latest'})).rejects.toThrow('Invalid pinned');
     const plain = createManagedMcpInstaller({
       stateDirectory: root(),

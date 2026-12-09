@@ -35,6 +35,30 @@ class NotificationDeduplicator {
   }
 }
 
+export type HostNotificationKind = DesktopNotificationEvent['kind'] | 'auth_success';
+
+export interface HostNotificationInput {
+  id: string;
+  kind: HostNotificationKind;
+  sessionId: string;
+  body: string;
+}
+
+export function mapHookNotificationType(kind: HostNotificationKind): HookNotificationType {
+  switch (kind) {
+    case 'approval_needed':
+      return 'permission_prompt';
+    case 'input_needed':
+      return 'idle_prompt';
+    case 'auth_success':
+      return 'auth_success';
+    case 'turn_completed':
+      return 'turn_completed';
+    case 'turn_failed':
+      return 'turn_failed';
+  }
+}
+
 export interface NotificationsHost {
   readonly ports: CosmewBackendPorts;
   currentSessionId(): string | undefined;
@@ -115,51 +139,52 @@ export class NotificationHub {
     }
   }
 
-  notifyDesktop(input: Pick<DesktopNotificationEvent, 'id' | 'kind' | 'sessionId' | 'body'>): void {
+  notifyDesktop(input: HostNotificationInput): void {
     const hasHook = Boolean(this.host.ports.onNotificationHook);
-    const hasUi = this.desktopNotificationListeners.size > 0;
+    const hasUi = input.kind !== 'auth_success' && this.desktopNotificationListeners.size > 0;
     if (!hasHook && !hasUi) return;
-    let event: DesktopNotificationEvent;
+    let workspaceName: string;
+    let title: string;
+    let body: string;
     try {
       const redact = (text: string) => this.host.ports.redactText?.(text) ?? this.host.ports.sanitizeText(text);
       const clean = (text: string, maxLen: number) =>
         sanitizeNotificationText(redact(sanitizeNotificationText(redact(text), Infinity)), maxLen);
-      const workspaceName = clean(basename(this.host.ports.workspace), 40) || 'workspace';
-      event = {
-        ...input,
-        workspaceName,
-        title: sanitizeNotificationText(`Cosmew · ${workspaceName}`, 80),
-        body: clean(input.body, 180),
-        createdAt: new Date().toISOString(),
-      };
+      workspaceName = clean(basename(this.host.ports.workspace), 40) || 'workspace';
+      title = sanitizeNotificationText(`Cosmew · ${workspaceName}`, 80);
+      body = clean(input.body, 180);
     } catch {
       return;
     }
     if (this.host.ports.onNotificationHook && this.hookNotificationIds.accept(input.id)) {
-      const notificationType: HookNotificationType =
-        input.kind === 'approval_needed'
-          ? 'permission_prompt'
-          : input.kind === 'input_needed'
-            ? 'idle_prompt'
-            : input.kind;
+      const notificationType = mapHookNotificationType(input.kind);
       try {
         this.host.ports.onNotificationHook({
           notificationType,
           sessionId: input.sessionId,
-          title: event.title,
-          message: event.body,
+          title,
+          message: body,
         });
       } catch {
         /* hook dispatch must never disrupt notifications */
       }
     }
-    if (!hasUi) return;
+    if (input.kind === 'auth_success' || !hasUi) return;
     try {
       if (this.host.userPreferences().desktopNotifications !== true) return;
     } catch {
       return;
     }
     if (!this.desktopNotificationIds.accept(input.id)) return;
+    const event: DesktopNotificationEvent = {
+      id: input.id,
+      kind: input.kind,
+      sessionId: input.sessionId,
+      workspaceName,
+      title,
+      body,
+      createdAt: new Date().toISOString(),
+    };
     for (const listener of [...this.desktopNotificationListeners]) {
       try {
         listener(structuredClone(event));
@@ -167,6 +192,15 @@ export class NotificationHub {
         // Observers cannot interrupt execution or delivery to other listeners.
       }
     }
+  }
+
+  notifyAuthSuccess(input: {id: string; sessionId?: string; body: string}): void {
+    this.notifyDesktop({
+      id: input.id,
+      kind: 'auth_success',
+      sessionId: input.sessionId ?? this.host.currentSessionId() ?? '',
+      body: input.body,
+    });
   }
 
   emitInteraction(event: InteractionEvent, sessionId = this.host.currentSessionId() ?? ''): void {

@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs';
+import {existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync} from 'node:fs';
 import {isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {FileMcpInstallStore} from '@cosmew/persistence';
 import {MCP_EXACT_VERSION, MCP_NPM_NAME, readBoundedMcpJson} from '@cosmew/mcp';
@@ -39,8 +39,55 @@ const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const PACKAGE_PATH =
   /^node_modules\/(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/node_modules\/(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)*$/;
+const MAX_GENERATED_LOCKFILE_BYTES = 2 * 1024 * 1024;
 function integrity(value: unknown): value is string {
-  return typeof value === 'string' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(value);
+  return typeof value === 'string' && /^(?:sha512-[A-Za-z0-9+/]{86}==|sha256-[A-Za-z0-9+/]{43}=)$/.test(value);
+}
+function isValidRegistryTarballUrl(raw: unknown): raw is string {
+  let url: URL;
+  try {
+    url = new URL(String(raw));
+  } catch {
+    return false;
+  }
+  return (
+    url.origin === 'https://registry.npmjs.org' &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    url.pathname.endsWith('.tgz')
+  );
+}
+function isValidRegistryRange(range: unknown): range is string {
+  return typeof range === 'string' && /^[~^<>=*\s0-9][~^<>=|*\s0-9A-Za-z.+-]*$/.test(range);
+}
+function validateRegistryDependencyMaps(pkg: Record<string, unknown>): void {
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const [name, range] of Object.entries(object(pkg[field]))) {
+      if (!MCP_NPM_NAME.test(name) || !isValidRegistryRange(range)) {
+        throw new Error('Non-registry dependencies are unsupported.');
+      }
+    }
+  }
+}
+function hasBundledDependencies(metadata: Record<string, unknown>): boolean {
+  for (const value of [metadata.bundleDependencies, metadata.bundledDependencies]) {
+    if (Array.isArray(value) ? value.length > 0 : Boolean(value)) return true;
+  }
+  return false;
+}
+/** Returns a cross-platform empty npm config path so ambient user/global `.npmrc` files are never read. */
+export function resolveEmptyNpmConfig(directory: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== 'win32') return '/dev/null';
+  const emptyPath = join(directory, '.npmrc-empty');
+  if (!existsSync(emptyPath)) {
+    writeFileSync(emptyPath, '', {mode: 0o600, flag: 'wx'});
+  } else {
+    const stat = lstatSync(emptyPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Unsafe empty npm config path.');
+  }
+  return emptyPath;
 }
 function validateLock(input: ManagedMcpInstallInput, raw: unknown): Record<string, unknown> {
   const lock = object(raw);
@@ -63,12 +110,6 @@ function validateLock(input: ManagedMcpInstallInput, raw: unknown): Record<strin
   for (const [path, value] of entries) {
     if (path === '') continue;
     const pkg = object(value);
-    let url: URL;
-    try {
-      url = new URL(String(pkg.resolved));
-    } catch {
-      throw new Error('Invalid locked artifact.');
-    }
     if (
       !PACKAGE_PATH.test(path) ||
       path.split('/').some(part => part === '.' || part === '..') ||
@@ -76,24 +117,10 @@ function validateLock(input: ManagedMcpInstallInput, raw: unknown): Record<strin
       pkg.inBundle ||
       !MCP_EXACT_VERSION.test(String(pkg.version)) ||
       !integrity(pkg.integrity) ||
-      url.origin !== 'https://registry.npmjs.org' ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      !url.pathname.endsWith('.tgz')
+      !isValidRegistryTarballUrl(pkg.resolved)
     )
       throw new Error('Only integrity-pinned npm registry artifacts are supported.');
-    for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
-      for (const [name, range] of Object.entries(object(pkg[field]))) {
-        if (
-          !MCP_NPM_NAME.test(name) ||
-          typeof range !== 'string' ||
-          !/^[~^<>=*\s0-9][~^<>=|*\s0-9A-Za-z.+-]*$/.test(range)
-        )
-          throw new Error('Non-registry dependencies are unsupported.');
-      }
-    }
+    validateRegistryDependencyMaps(pkg);
   }
   const target = object(packages[`node_modules/${input.packageName}`]);
   if (target.version !== input.version || (input.integrity && target.integrity !== input.integrity))
@@ -112,6 +139,7 @@ const defaultRunner: ManagedMcpInstallRunner = async request => {
       shell: false,
     });
     let spawnFailed = false;
+    let settled = false;
     let escalation: ReturnType<typeof setTimeout> | undefined;
     const abort = () => {
       // Wait for close before deleting the owned directory: an abort error alone
@@ -119,16 +147,23 @@ const defaultRunner: ManagedMcpInstallRunner = async request => {
       escalation = setTimeout(() => child.kill('SIGKILL'), 1000);
       escalation.unref();
     };
+    const settle = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      request.signal.removeEventListener('abort', abort);
+      if (escalation) clearTimeout(escalation);
+      if (err) fail(err);
+      else done();
+    };
     request.signal.addEventListener('abort', abort, {once: true});
     if (request.signal.aborted) abort();
     child.once('error', () => {
       spawnFailed = true;
+      if (!child.pid) settle(new Error('Managed npm installation failed or was cancelled.'));
     });
     child.once('close', code => {
-      request.signal.removeEventListener('abort', abort);
-      if (escalation) clearTimeout(escalation);
-      if (code === 0 && !spawnFailed && !request.signal.aborted) done();
-      else fail(new Error('Managed npm installation failed or was cancelled.'));
+      if (code === 0 && !spawnFailed && !request.signal.aborted) settle();
+      else settle(new Error('Managed npm installation failed or was cancelled.'));
     });
   });
 };
@@ -150,12 +185,15 @@ export function createManagedMcpInstaller(options: ManagedMcpInstallerOptions) {
         throw new Error('Invalid pinned npm package.');
       const bounded = AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]);
       bounded.throwIfAborted();
-      let lock: Record<string, unknown>;
+      let lock: Record<string, unknown> | undefined;
+      let resolvedIntegrity: string;
+      let expectedTarball: string | undefined;
       if (input.lockfile !== undefined) {
         if (input.lockfile.length > 512 * 1024) throw new Error('Lock exceeds size limit.');
         lock = validateLock(input, JSON.parse(input.lockfile));
+        const target = object(object(lock.packages)[`node_modules/${input.packageName}`]);
+        resolvedIntegrity = String(target.integrity);
       } else {
-        // Fetch exact-version data only; never invoke npm dependency resolution (which can spawn git).
         const endpoint = new URL(
           `/${encodeURIComponent(input.packageName)}/${encodeURIComponent(input.version)}`,
           'https://registry.npmjs.org',
@@ -172,38 +210,41 @@ export function createManagedMcpInstaller(options: ManagedMcpInstallerOptions) {
         );
         if (metadata.name !== input.packageName || metadata.version !== input.version)
           throw new Error('Package identity mismatch.');
-        if (
-          ['dependencies', 'optionalDependencies', 'peerDependencies'].some(
-            key => Object.keys(object(metadata[key])).length,
-          ) ||
-          metadata.bundleDependencies ||
-          metadata.bundledDependencies
-        )
-          throw new Error(
-            'Automatic install supports dependency-free packages only; supply a complete integrity-pinned npm lock for dependencies.',
-          );
+        if (hasBundledDependencies(metadata))
+          throw new Error('Bundled dependencies are unsupported; supply a complete integrity-pinned npm lock.');
+        validateRegistryDependencyMaps(metadata);
         const dist = object(metadata.dist);
-        if (!integrity(dist.integrity)) throw new Error('Package has no supported SHA-512 integrity.');
-        lock = validateLock(input, {
-          name: 'cosmew-managed-mcp',
-          version: '1.0.0',
-          lockfileVersion: 3,
-          packages: {
-            '': {name: 'cosmew-managed-mcp', version: '1.0.0', dependencies: {[input.packageName]: input.version}},
-            [`node_modules/${input.packageName}`]: {
-              version: input.version,
-              resolved: dist.tarball,
-              integrity: dist.integrity,
+        if (!integrity(dist.integrity)) throw new Error('Package has no supported SHA-512/SHA-256 integrity.');
+        if (!isValidRegistryTarballUrl(dist.tarball))
+          throw new Error('Only integrity-pinned npm registry artifacts are supported.');
+        if (input.integrity && dist.integrity !== input.integrity)
+          throw new Error('Pinned package identity or integrity mismatch.');
+        resolvedIntegrity = dist.integrity;
+        expectedTarball = dist.tarball;
+        const hasDependencies = ['dependencies', 'optionalDependencies', 'peerDependencies'].some(
+          key => Object.keys(object(metadata[key])).length > 0,
+        );
+        if (!hasDependencies) {
+          lock = validateLock(input, {
+            name: 'cosmew-managed-mcp',
+            version: '1.0.0',
+            lockfileVersion: 3,
+            packages: {
+              '': {name: 'cosmew-managed-mcp', version: '1.0.0', dependencies: {[input.packageName]: input.version}},
+              [`node_modules/${input.packageName}`]: {
+                version: input.version,
+                resolved: dist.tarball,
+                integrity: dist.integrity,
+              },
             },
-          },
-        });
+          });
+        }
       }
       bounded.throwIfAborted();
-      const target = object(object(lock.packages)[`node_modules/${input.packageName}`]);
       const record = store.begin({
         packageName: input.packageName,
         version: input.version,
-        integrity: String(target.integrity),
+        integrity: resolvedIntegrity,
       });
       const directory = store.path(record.installationId);
       try {
@@ -217,28 +258,68 @@ export function createManagedMcpInstaller(options: ManagedMcpInstallerOptions) {
           }),
           {mode: 0o600, flag: 'wx'},
         );
-        writeFileSync(join(directory, 'package-lock.json'), JSON.stringify(lock), {mode: 0o600, flag: 'wx'});
-        await (options.runner ?? defaultRunner)({
+        const emptyConfig = resolveEmptyNpmConfig(directory);
+        const npmEnv = {
+          PATH: process.env.PATH ?? '',
+          HOME: directory,
+          npm_config_cache: join(directory, '.npm-cache'),
+          npm_config_ignore_scripts: 'true',
+          npm_config_bin_links: 'false',
+        };
+        const runNpm = options.runner ?? defaultRunner;
+        if (lock !== undefined) {
+          writeFileSync(join(directory, 'package-lock.json'), JSON.stringify(lock), {mode: 0o600, flag: 'wx'});
+        } else {
+          // Generate an isolated lockfile with zero lifecycle scripts, then validate every transitive artifact before installing.
+          await runNpm({
+            command: options.npmCommand ?? 'npm',
+            args: [
+              'install',
+              '--package-lock-only',
+              '--ignore-scripts',
+              '--omit=dev',
+              '--no-audit',
+              '--no-fund',
+              '--registry=https://registry.npmjs.org',
+              `--userconfig=${emptyConfig}`,
+              `--globalconfig=${emptyConfig}`,
+            ],
+            cwd: directory,
+            signal: bounded,
+            env: npmEnv,
+          });
+          bounded.throwIfAborted();
+          if (existsSync(join(directory, 'node_modules')))
+            throw new Error('Lockfile generation unexpectedly created node_modules.');
+          const lockPath = join(directory, 'package-lock.json');
+          if (!existsSync(lockPath)) throw new Error('Generated npm lockfile is missing.');
+          const lockStat = lstatSync(lockPath);
+          if (lockStat.isSymbolicLink() || !lockStat.isFile() || lockStat.size > MAX_GENERATED_LOCKFILE_BYTES)
+            throw new Error('Generated npm lockfile is unsafe or exceeds size limit.');
+          const generatedLock = validateLock(input, JSON.parse(readFileSync(lockPath, 'utf8')));
+          const lockedTarget = object(object(generatedLock.packages)[`node_modules/${input.packageName}`]);
+          if (
+            lockedTarget.integrity !== resolvedIntegrity ||
+            (expectedTarball !== undefined && lockedTarget.resolved !== expectedTarball)
+          )
+            throw new Error('Pinned package identity or integrity mismatch.');
+        }
+        await runNpm({
           command: options.npmCommand ?? 'npm',
           args: [
             'ci',
             '--ignore-scripts',
+            '--omit=dev',
             '--bin-links=false',
             '--no-audit',
             '--no-fund',
             '--registry=https://registry.npmjs.org',
-            '--userconfig=/dev/null',
-            '--globalconfig=/dev/null',
+            `--userconfig=${emptyConfig}`,
+            `--globalconfig=${emptyConfig}`,
           ],
           cwd: directory,
           signal: bounded,
-          env: {
-            PATH: process.env.PATH ?? '',
-            HOME: directory,
-            npm_config_cache: join(directory, '.npm-cache'),
-            npm_config_ignore_scripts: 'true',
-            npm_config_bin_links: 'false',
-          },
+          env: npmEnv,
         });
         bounded.throwIfAborted();
         // npm's archive handling is followed by independent filesystem and executable validation.

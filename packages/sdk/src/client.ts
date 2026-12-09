@@ -262,6 +262,7 @@ export class FutrynClient {
       status: projectScoped => this.status(projectScoped),
       usage: () => this.sessions.usage(),
       contextTokenOptimization: () => this.context().tokenOptimization,
+      notifyAuthSuccess: input => this.notifications.notifyAuthSuccess(input),
       notifyStateChange: () => this.notifyStateChange(),
       emitReactiveEvent: (kind, detail) => this.emitReactiveEvent(kind, detail),
     });

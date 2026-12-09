@@ -1166,28 +1166,22 @@ test('prompt and agent hooks interpolate $ARGUMENTS, track usage, convert verdic
       modelId: requestedModel ?? 'default-model',
       recordUsage: usage => recordedUsage.push(usage),
       model: {
-        async *stream() {
-          throw new Error('unused');
-        },
-        async generate(req) {
+        async *stream(req) {
           promptCalls++;
           // Even if triggered inside evaluation, HookExecutor evalDepth prevents recursion.
           const nested = await recurseExecutor!.run({event: 'PreToolUse', toolName: 'read'});
           expect(nested.events[0]?.summary).toContain('Skipped recursive');
+          yield {type: 'started', requestId: req.requestId};
           if (req.messages[0]!.content.includes('untested-edit')) {
-            return {
-              text: '{"ok": false, "reason": "Missing verification after edit"}',
-              calls: [],
-              finishReason: 'stop',
-              usage: {inputTokens: 20, outputTokens: 8, costUSD: null},
-            };
+            yield {type: 'textDelta', text: '{"ok": false, "reason": "Missing verification after edit"}'};
+            yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 20, outputTokens: 8, costUSD: null}};
+            return;
           }
-          return {
-            text: '{"ok": true}',
-            calls: [],
-            finishReason: 'stop',
-            usage: {inputTokens: 15, outputTokens: 4, costUSD: null},
-          };
+          yield {type: 'textDelta', text: '{"ok": true}'};
+          yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 15, outputTokens: 4, costUSD: null}};
+        },
+        async generate() {
+          throw new Error('unused');
         },
       },
     }),

@@ -119,6 +119,16 @@ function similarity(left: string, right: string): number {
   return 1 - distances[right.length]! / length;
 }
 
+const IDENT_START = /^[\p{L}\p{N}_$]/u;
+const IDENT_END = /[\p{L}\p{N}_$]$/u;
+
+function hasWordBoundaries(source: string, start: number, end: number, needle: string): boolean {
+  if (start > 0 && IDENT_START.test(needle) && IDENT_END.test(source.slice(Math.max(0, start - 2), start)))
+    return false;
+  if (end < source.length && IDENT_END.test(needle) && IDENT_START.test(source.slice(end, end + 2))) return false;
+  return true;
+}
+
 function blockAnchor(source: string[], search: string[], limit: number): number | undefined {
   const last = search.length - 1;
   if (last < 2 || !search[0] || !search[last]) return;
@@ -140,7 +150,7 @@ function blockAnchor(source: string[], search: string[], limit: number): number 
       runnerUp = Math.max(runnerUp, score);
     }
   }
-  if (count <= 1) return best >= 0.35 ? bestStart : undefined;
+  if (count <= 1) return best >= 0.6 ? bestStart : undefined;
   if (best >= 0.6 && best >= runnerUp + 0.15) return bestStart;
   throw new PatchError(
     'EDIT_AMBIGUOUS',
@@ -234,7 +244,12 @@ export function findEditMatches(
     let text = replacement;
     if (search !== search.trimStart()) text = text.trimStart();
     if (search !== search.trimEnd()) text = text.trimEnd();
-    const boundary = selectMatches(substringMatches(source, trimmed, text, 1), false);
+    const bounded = function* () {
+      for (const match of substringMatches(source, trimmed, text, 1)) {
+        if (hasWordBoundaries(source, match.start, match.end, trimmed)) yield match;
+      }
+    };
+    const boundary = selectMatches(bounded(), false);
     if (boundary.length) return boundary;
   }
 

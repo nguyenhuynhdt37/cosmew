@@ -92,6 +92,7 @@ self.onmessage = (event: MessageEvent<GrepWorkerRequest>) => {
         const first = lineAt(start);
         const last = lineAt(Math.max(start, end - 1));
         for (let n = first; n <= last; n++) {
+          if (collected >= maxLines) break;
           const lineStart = starts[n]!;
           const line = text.slice(lineStart, (starts[n + 1] ?? text.length + 1) - 1).replace(/\r$/, '');
           const startInLine = Math.min(line.length, Math.max(0, start - lineStart));
