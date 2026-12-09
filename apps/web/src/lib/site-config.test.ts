@@ -68,7 +68,7 @@ describe('site-config deployment helpers', () => {
       expect(method.note.en.length).toBeGreaterThan(10);
       expect(method.note.vi.length).toBeGreaterThan(10);
     }
-    expect(PUBLIC_RELEASE_VERSION).toBe('0.5.0');
+    expect(PUBLIC_RELEASE_VERSION).toBe('0.5.1');
     expect(PUBLIC_CONTRACT_VERSION).toBe('1.114');
     expect(PUBLIC_CONTRACT_MINOR).toBe(113);
     expect(PUBLIC_BUILTIN_TOOLS_COUNT).toBe(25);

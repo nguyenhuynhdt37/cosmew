@@ -24,7 +24,7 @@
     },
     "apps/cli": {
       "name": "@cosmew/cli",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "bin": {
         "cosmew": "./src/index.ts",
       },
@@ -45,7 +45,7 @@
     },
     "apps/tui": {
       "name": "@cosmew/tui",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "dependencies": {
         "@cosmew/contracts": "workspace:*",
         "@cosmew/sdk": "workspace:*",

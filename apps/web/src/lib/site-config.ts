@@ -2,7 +2,7 @@ export type Locale = 'en' | 'vi';
 
 export const DEFAULT_SITE_URL = 'https://cosmew.itup.io.vn';
 export const GITHUB_REPO_URL = 'https://github.com/nguyenhuynhdt37/cosmew';
-export const PUBLIC_RELEASE_VERSION = '0.5.0';
+export const PUBLIC_RELEASE_VERSION = '0.5.1';
 export const PUBLIC_CONTRACT_VERSION = '1.114';
 export const PUBLIC_CONTRACT_MINOR = 113;
 /** Standard model-facing built-in tools in ToolDispatcher (25 core; 29 total incl. write_stdin/restore_checkpoint/tool_search/mcp_resource). */
