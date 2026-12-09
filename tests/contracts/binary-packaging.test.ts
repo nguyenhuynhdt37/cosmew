@@ -265,9 +265,12 @@ describe('npm multi-platform staging and wrapper execution', () => {
         registry: 'https://registry.npmjs.org',
         pollIntervalMs: 5,
         pollTimeoutMs: 500,
-        fetcher: async (input: string | URL | Request) => {
+        fetcher: async (input: string | URL | Request, init?: RequestInit) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-          const match = /\/([^/]+)\/0\.4\.0$/.exec(url);
+          const parsed = new URL(url);
+          expect(parsed.searchParams.get('t')).toBeTruthy();
+          expect((init?.headers as Record<string, string> | undefined)?.['cache-control']).toContain('no-cache');
+          const match = /\/([^/]+)\/0\.4\.0$/.exec(parsed.pathname);
           const name = match ? decodeURIComponent(match[1]!) : '';
           return new Response(published.has(name) ? '{"version":"0.4.0"}' : '{}', {
             status: published.has(name) ? 200 : 404,
@@ -345,7 +348,7 @@ describe('npm multi-platform staging and wrapper execution', () => {
         pollTimeoutMs: 500,
         fetcher: async (input: string | URL | Request) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-          const match = /\/([^/]+)\/0\.4\.0$/.exec(url);
+          const match = /\/([^/]+)\/0\.4\.0$/.exec(new URL(url).pathname);
           const name = match ? decodeURIComponent(match[1]!) : '';
           return new Response(published.has(name) ? '{"version":"0.4.0"}' : '{}', {
             status: published.has(name) ? 200 : 404,
@@ -404,5 +407,27 @@ describe('npm multi-platform staging and wrapper execution', () => {
       expect(recordedCalls[1]?.args).toContain('publish');
       expect(recordedCalls[1]?.args).toContain('--dry-run');
     });
+  });
+
+  test('waitForRegistryVersion uses distinct cache-busting tokens on each poll to bypass CDN negative 404 caching', async () => {
+    const seenUrls: string[] = [];
+    const seenTokens = new Set<string>();
+    const {waitForRegistryVersion} = await import('../../scripts/publish-npm.ts');
+    await waitForRegistryVersion('cosmew-darwin-arm64', '0.4.0', {
+      intervalMs: 5,
+      timeoutMs: 500,
+      fetcher: async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        seenUrls.push(url);
+        const token = new URL(url).searchParams.get('t');
+        expect(token).toBeTruthy();
+        seenTokens.add(token!);
+        return new Response(seenUrls.length >= 3 ? '{"version":"0.4.0"}' : '{}', {
+          status: seenUrls.length >= 3 ? 200 : 404,
+        });
+      },
+    });
+    expect(seenUrls).toHaveLength(3);
+    expect(seenTokens.size).toBe(3);
   });
 });

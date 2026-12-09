@@ -56,13 +56,20 @@ export async function isVersionPublished(
   version: string,
   registry = DEFAULT_REGISTRY,
   fetcher: FetchLike = fetch,
+  cacheBust?: string,
 ): Promise<boolean> {
   const base = registry.replace(/\/+$/, '');
   const encodedName = name.startsWith('@') ? name.replace('/', '%2F') : encodeURIComponent(name);
+  const query = cacheBust ? `?t=${encodeURIComponent(cacheBust)}` : '';
   try {
-    const response = await fetcher(`${base}/${encodedName}/${encodeURIComponent(version)}`, {
+    const response = await fetcher(`${base}/${encodedName}/${encodeURIComponent(version)}${query}`, {
       method: 'GET',
-      headers: {accept: 'application/json', 'user-agent': 'cosmew-release-publisher'},
+      headers: {
+        accept: 'application/json',
+        'cache-control': 'no-cache, no-store, max-age=0',
+        pragma: 'no-cache',
+        'user-agent': 'cosmew-release-publisher',
+      },
       signal: AbortSignal.timeout(8_000),
     });
     return response.status === 200;
@@ -77,13 +84,16 @@ export async function waitForRegistryVersion(
   options: {registry?: string; timeoutMs?: number; intervalMs?: number; fetcher?: FetchLike} = {},
 ): Promise<void> {
   const registry = options.registry ?? DEFAULT_REGISTRY;
-  const timeoutMs = options.timeoutMs ?? 90_000;
-  const intervalMs = options.intervalMs ?? 2_000;
+  const timeoutMs = options.timeoutMs ?? 300_000;
+  const intervalMs = options.intervalMs ?? 3_000;
   const fetcher = options.fetcher ?? fetch;
   const deadline = Date.now() + timeoutMs;
+  let attempt = 0;
 
   while (Date.now() <= deadline) {
-    if (await isVersionPublished(name, version, registry, fetcher)) return;
+    // Pass a unique query token on each poll so npm's Cloudflare CDN treats the probe as
+    // DYNAMIC instead of serving a negative-cached 404 from the pre-publish existence check.
+    if (await isVersionPublished(name, version, registry, fetcher, `${Date.now()}-${++attempt}`)) return;
     await new Promise(done => setTimeout(done, intervalMs));
   }
   throw new Error(
@@ -145,8 +155,9 @@ export async function publishStagedPackages(options: PublishNpmOptions): Promise
   }
 
   const results: PublishPackageResult[] = [];
+  let checkSeq = 0;
   const publishOne = async (pkg: {name: string; version: string; dir: string}): Promise<PublishPackageResult> => {
-    if (await isVersionPublished(pkg.name, pkg.version, registry, fetcher)) {
+    if (await isVersionPublished(pkg.name, pkg.version, registry, fetcher, `${Date.now()}-${++checkSeq}`)) {
       if (options.dryRun) {
         const packRes = execNpm(['pack', '--dry-run'], pkg.dir);
         if (packRes.status !== 0) {
@@ -179,14 +190,16 @@ export async function publishStagedPackages(options: PublishNpmOptions): Promise
   }
 
   if (!options.dryRun) {
-    for (const pkg of platformDirs) {
-      await waitForRegistryVersion(pkg.name, pkg.version, {
-        registry,
-        timeoutMs: options.pollTimeoutMs,
-        intervalMs: options.pollIntervalMs,
-        fetcher,
-      });
-    }
+    await Promise.all(
+      platformDirs.map(pkg =>
+        waitForRegistryVersion(pkg.name, pkg.version, {
+          registry,
+          timeoutMs: options.pollTimeoutMs,
+          intervalMs: options.pollIntervalMs,
+          fetcher,
+        }),
+      ),
+    );
   }
 
   results.push(await publishOne({name: mainManifest.name, version: expectedVersion, dir: mainDir}));

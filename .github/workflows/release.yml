@@ -146,21 +146,28 @@ jobs:
         run: bun scripts/stage-npm-packages.ts --bin-dir dist/bin --out-dir dist/npm --version ${{ needs.verify.outputs.version }}
       - name: Verify npm pack dry-run
         run: bun scripts/publish-npm.ts --dir dist/npm --dry-run
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ needs.verify.outputs.tag }}" \
-            dist/bin/cosmew-darwin-arm64 \
-            dist/bin/cosmew-darwin-x64 \
-            dist/bin/cosmew-linux-x64 \
-            dist/bin/cosmew-linux-arm64 \
-            dist/bin/cosmew-windows-x64.exe \
-            dist/bin/SHA256SUMS.txt \
-            --title "Cosmew ${{ needs.verify.outputs.tag }}" \
-            --generate-notes \
-            --verify-tag
+          TAG="${{ needs.verify.outputs.tag }}"
+          ASSETS=(
+            dist/bin/cosmew-darwin-arm64
+            dist/bin/cosmew-darwin-x64
+            dist/bin/cosmew-linux-x64
+            dist/bin/cosmew-linux-arm64
+            dist/bin/cosmew-windows-x64.exe
+            dist/bin/SHA256SUMS.txt
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Cosmew $TAG" \
+              --generate-notes \
+              --verify-tag
+          fi
       - name: Publish to npm (OIDC Trusted Publishing with provenance)
         if: github.event_name == 'push' || inputs.publish_npm == true
         run: |
