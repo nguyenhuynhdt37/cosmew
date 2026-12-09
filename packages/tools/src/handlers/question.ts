@@ -17,7 +17,8 @@ export const questionInput = z.strictObject({
 export const questionDescriptor: ToolDescriptor = {
   name: 'request_user_input',
   capability: 'user.input',
-  description: 'Ask 1-3 blocking questions (never permissions; text only, grants none).',
+  description:
+    'Ask 1-3 clarifying questions with recommended options after inspecting code (never permissions; text only).',
   inputSchema: {
     type: 'object',
     properties: {

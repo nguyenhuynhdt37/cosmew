@@ -31,6 +31,9 @@ test('wave 1 guidance describes only offered capabilities and actual configured 
   ]);
   for (const tool of ['update_plan', 'request_user_input', 'lsp', 'web_search', 'web_fetch'])
     expect(full).toContain(tool);
+  expect(full).toContain('inspect the codebase first, then batch 1–3 concise decision questions');
+  expect(full).toContain('"(Recommended)" first and brief trade-offs');
+  expect(full).toContain('grant no permissions');
   expect(full).not.toContain('You cannot use the network');
   expect(full).not.toContain('must approve each distinct command');
   expect(full).not.toContain('in a read-only, network-less sandbox');
