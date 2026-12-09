@@ -103,6 +103,25 @@ test('oversized diagnostic detail becomes an archive reference while check ident
   expect(frame.message.content).not.toContain('opening totals');
 });
 
+test('long multi-line commands render bounded while exact matching still resolves the failure', () => {
+  const long = `node -e '\n${'console.log("padding line of a very long inline script");\n'.repeat(40)}process.exit(1)'`;
+  const earlier = [...run('failed', long, 1), ...trackedWrite];
+  const ledger = deriveContinuationLedger(execution([...earlier, ...run('retry', long, 0)], []));
+  expect(ledger.checks[0]).toMatchObject({command: long, resolved: true});
+  const failing = deriveContinuationLedger(execution(earlier, []));
+  expect(failing.checks[0]!.command).toBe(long);
+  const frame = ledgerFrame(missingLedgerItems([], failing, [], 8_000).items)!;
+  const content = frame.message.content;
+  expect(content).toContain(`Command: ${long.split('\n')[0]}… (+41 lines, ${long.length} chars)`);
+  expect(content).not.toContain('padding line');
+  expect(content).not.toContain('process.exit(1)');
+  expect(content.length).toBeLessThan(2_000);
+  expect(ledgerFrame(missingLedgerItems([], failing, [], 8_000).items)!.message.content).toBe(content);
+  const single = deriveContinuationLedger(execution(run('one', `echo ${'x'.repeat(500)}`, 1), []));
+  const rendered = ledgerFrame(missingLedgerItems([], single, [], 8_000).items)!.message.content;
+  expect(rendered).toContain(`Command: echo ${'x'.repeat(195)}… (505 chars)`);
+});
+
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   while (cleanups.length) cleanups.pop()!();

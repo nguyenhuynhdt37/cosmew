@@ -278,7 +278,11 @@ function cacheEnv(scratch: string): Record<string, string> {
   return {
     BUN_INSTALL_CACHE_DIR: join(tmp, 'bun-cache'),
     npm_config_cache: join(tmp, 'npm-cache'),
-    npm_config_store_dir: join(tmp, 'pnpm-store'),
+    // No pnpm store variable on purpose: `npm_config_store_dir` is unknown to npm itself and made it
+    // warn `Unknown env config "store-dir"` on every run. pnpm's default store (XDG_DATA_HOME/pnpm/store
+    // on Linux, $HOME/Library/pnpm/store on macOS, or a `.pnpm-store` beside the project when the
+    // project is on another volume) already lands in the writable scratch HOME / workspace.
+    // Not verified against a live pnpm run.
     YARN_CACHE_FOLDER: join(tmp, 'yarn-cache'),
     PIP_CACHE_DIR: join(tmp, 'pip-cache'),
     GOCACHE: join(tmp, 'go-build'),

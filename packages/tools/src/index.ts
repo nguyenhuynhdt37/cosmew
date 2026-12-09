@@ -18,6 +18,7 @@ export {
 export {LIMITS} from './limits';
 export {execDescriptor, EXEC_LIMITS} from './exec/command';
 export {HeadTailBuffer, plainTerminalText} from './exec/output';
+export {COSMEW_INJECTED_NODE_ENV, isInjectedNodeEnv} from './exec/node-env';
 export {
   SeatbeltRuntime,
   UnsupportedRuntime,

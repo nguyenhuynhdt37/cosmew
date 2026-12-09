@@ -252,13 +252,14 @@ describe('real Seatbelt', () => {
   nativeTest('package-manager caches live in the private scratch directory, not in the real home', async () => {
     const h = nested();
     const outcome = await h.run(
-      'for v in npm_config_cache YARN_CACHE_FOLDER XDG_CACHE_HOME npm_config_store_dir; do eval d=\\$$v; mkdir -p "$d/probe" && echo "$v=$d"; done; echo HOME=$HOME',
+      'for v in npm_config_cache YARN_CACHE_FOLDER XDG_CACHE_HOME XDG_DATA_HOME; do eval d=\\$$v; mkdir -p "$d/probe" && echo "$v=$d"; done; echo HOME=$HOME',
     );
     expect(outcome.exitCode).toBe(0);
     const real = process.env.HOME ?? '/nonexistent';
     expect(outcome.output).not.toContain(`=${real}/`);
     expect(outcome.output).toMatch(/npm_config_cache=.*fyn-exec-/);
     expect(outcome.output).toMatch(/XDG_CACHE_HOME=.*fyn-exec-/);
+    expect(outcome.output).toMatch(/XDG_DATA_HOME=.*fyn-exec-/);
   });
 
   nativeTest('.cosmew settings and patch temp files cannot be read or written inside writable roots', async () => {

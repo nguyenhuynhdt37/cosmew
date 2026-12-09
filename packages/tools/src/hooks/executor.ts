@@ -38,6 +38,7 @@ import {MAX_COMMAND_CHARS, matchesHookEventMatcher} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, type SandboxConfig} from '../context';
 import {findExecutable} from '../exec/native-sandbox-env';
 import {clipBytes} from '../limits';
+import {isInjectedNodeEnv} from '../exec/node-env';
 import {filterPublicResolvedAddresses, isPublicAddress, pinnedLookup, type ResolvedAddress} from '../ssrf-guard';
 
 const MAX_HOOK_OUTPUT_BYTES = 32 * 1024;
@@ -230,7 +231,7 @@ function expandPluginDataDeep(value: unknown, pluginDataDir: string | undefined,
   return value;
 }
 
-function sanitizeHookEnv(
+export function sanitizeHookEnv(
   workspace: string,
   input: HookInput,
   hook: ConfiguredHook,
@@ -238,8 +239,10 @@ function sanitizeHookEnv(
   sourceEnv: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const env: Record<string, string> = {};
+  const dropNodeEnv = isInjectedNodeEnv(sourceEnv);
   for (const [key, value] of Object.entries(sourceEnv)) {
     if (typeof value !== 'string') continue;
+    if (key === 'NODE_ENV' && dropNodeEnv) continue;
     if (SENSITIVE_ENV_PATTERN.test(key)) continue;
     if (SAFE_ENV_EXACT.has(key) || key.startsWith('LC_') || key.startsWith('XDG_')) {
       env[key] = value;

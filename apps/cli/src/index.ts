@@ -1,5 +1,9 @@
 #!/usr/bin/env -S bun --config=/dev/null --no-env-file
-process.env.NODE_ENV ??= 'production';
+if (process.env.NODE_ENV === undefined) {
+  process.env.NODE_ENV = 'production';
+  // Lets user commands and hooks see the original (unset) NODE_ENV; inherited by the backend child.
+  process.env.COSMEW_INJECTED_NODE_ENV = 'production';
+}
 
 let stdoutBroken = false;
 process.stdout.on('error', (error: NodeJS.ErrnoException) => {

@@ -291,7 +291,7 @@ test('ToolDispatcher.hydrateSessionMessages restores edit/write/multiedit/apply_
   ).toMatchObject({status: 'error', code: 'READ_REQUIRED'});
   expect(
     await d2.invoke({id: 'e-env', name: 'edit', input: {path: '.env', old_string: 'SECRET=1', new_string: 'SECRET=2'}}),
-  ).toMatchObject({status: 'denied', code: 'DENIED'});
+  ).toMatchObject({status: 'error', code: 'READ_REQUIRED'}); // secret writes ask (ADR 0191), but the ledger never hydrates them
   expect(
     await d2.invoke({
       id: 'e-ungranted',

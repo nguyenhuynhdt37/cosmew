@@ -287,14 +287,19 @@ export interface WritePolicyContext extends ReadPolicyContext {
   writable?: boolean;
 }
 
-/** Patch writes cannot modify credentials, Git internals or Cosmew durable state. */
+/**
+ * Patch writes cannot modify Git internals or Cosmew durable state (hard deny). A secret-named file
+ * (`SECRET_FILE_RULES`) inside a writable root is an `ask` with reason `secret-file-write` (ADR 0191);
+ * outside the writable roots it stays denied.
+ */
 export function evaluateWrite(
   relativePath: string,
   absolutePath: string,
   context: WritePolicyContext = {},
 ): PermissionDecision {
   const read = evaluateRead(relativePath, absolutePath, context);
-  if (read.effect !== 'allow') return {effect: 'deny', reason: read.reason};
+  const secretFile = read.effect === 'ask' && read.reason === 'secret-file';
+  if (read.effect !== 'allow' && !secretFile) return {effect: 'deny', reason: read.reason};
   if (
     (relativePath + '/' + absolutePath.replace(/\\/g, '/'))
       .toLowerCase()
@@ -310,6 +315,10 @@ export function evaluateWrite(
       )
   )
     return {effect: 'deny', reason: 'protected-path'};
+  if (secretFile)
+    return context.writable === false
+      ? {effect: 'deny', reason: read.reason}
+      : {effect: 'ask', reason: 'secret-file-write'};
   if (context.writable === false) return {effect: 'ask', reason: 'outside-writable-roots'};
   return {effect: 'ask', reason: 'workspace-patch'};
 }

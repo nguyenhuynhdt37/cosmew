@@ -35,6 +35,7 @@ const APPROVAL_REASONS: Record<string, string> = {
   'unsandboxed-escalation':
     'WITHOUT THE SANDBOX: this command would run with your full user permissions (any file, any network). Approve only if you trust the command and reason. "For session" remembers exactly this command in this directory.',
   'outside-writable-roots': 'This file is outside the working directories and needs your permission.',
+  'secret-file-write': 'This patch writes a file that usually holds credentials (keys, passwords, tokens).',
   'stdin-unsandboxed': 'Sends input to a running command that was launched without the sandbox.',
   'stdin-sandboxed': "Sends input to a running command inside the command's launch sandbox.",
   'stdin-process':
@@ -178,24 +179,27 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
     });
   if (request.capability === 'fs.write') {
     const rule = suggestPermissionRule({tool: 'Edit', target: request.target});
+    const secretWrite = request.reason === 'secret-file-write';
+    const forcedAsk =
+      request.reason === 'outside-writable-roots' || request.reason === 'project-write-rule' || secretWrite;
     return withSubagent({
       capability: 'fs.write',
       ...(kind ? {kind} : {}),
-      requiresApproval: request.reason === 'outside-writable-roots' || request.reason === 'project-write-rule',
+      requiresApproval: forcedAsk,
       // The dispatcher already judged each path; a joined multi-file label cannot override an ask.
-      ignoreAllowRules: request.reason === 'outside-writable-roots' || request.reason === 'project-write-rule',
+      ignoreAllowRules: forcedAsk,
       action: 'Apply verified file patch',
       target: request.target,
       reason: withAlwaysRule(
-        request.reason === 'outside-writable-roots'
+        request.reason === 'outside-writable-roots' || secretWrite
           ? reasonText(request.reason)
           : 'Review the exact file changes before applying.',
-        rule,
+        secretWrite ? null : rule,
       ),
       riskLevel: 'high',
       scopeKey: request.scopeKey,
       diffPreview: request.diffPreview,
-      ...offer(rule),
+      ...offer(secretWrite ? null : rule),
     });
   }
   if (request.capability === 'process.execute') {

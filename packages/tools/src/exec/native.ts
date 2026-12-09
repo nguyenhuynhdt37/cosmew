@@ -23,6 +23,7 @@ import {isAbsolute, join} from 'node:path';
 import {locateRipgrep} from '../builtin/ripgrep';
 import {EXEC_LIMITS} from './command';
 import {guardedShellScript, isGuardedRequest} from './known-safe';
+import {isInjectedNodeEnv} from './node-env';
 import {
   buildSandboxedEnv,
   computeNativeCapabilities,
@@ -281,7 +282,9 @@ export class NativeCommandRuntime implements CommandRuntime {
    */
   private hostEnv(tty: boolean): Record<string, string> {
     const inherited: Record<string, string> = {};
+    const dropNodeEnv = isInjectedNodeEnv(process.env);
     for (const [key, value] of Object.entries(process.env)) {
+      if (key === 'NODE_ENV' && dropNodeEnv) continue;
       if (value === undefined || HOST_ENV_EXCLUDED.test(key) || /^(COSMEW|FUTRYN|HANNES)_/i.test(key)) continue;
       inherited[key] = value;
     }

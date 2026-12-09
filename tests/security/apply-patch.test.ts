@@ -120,7 +120,7 @@ test('protected paths, symlink parents and hardlinks are denied without promptin
   writeFileSync(join(outside, 'target'), 'outside');
   symlinkSync(outside, join(f.root, 'link'));
   linkSync(join(outside, 'target'), join(f.root, 'hard'));
-  for (const path of ['.git/config', 'state/file', '.env', 'link/new', 'hard']) {
+  for (const path of ['.git/config', 'state/file', '.cosmew/.env', 'link/new', 'hard']) {
     const cmd = path === 'hard' ? patch('*** Delete File: hard') : patch('*** Add File: ' + path, '+changed');
     const result = await f.run(cmd);
     expect(result.status).toBe('denied');

@@ -106,10 +106,14 @@ test('write creates files and directories, but overwrites only the version the m
 });
 
 test('protected paths are denied and a user denial changes nothing', async () => {
-  const f = fixture(async () => 'deny');
+  const f = fixture(async r => (r.capability === 'fs.read' ? 'once' : 'deny'));
   writeFileSync(join(f.root, '.env'), 'TOKEN=1\n');
+  await f.call('read', {path: '.env'});
+  f.requests.length = 0;
   const env = await f.call('write', {path: '.env', content: 'TOKEN=2\n'});
   expect(env.status).toBe('denied');
+  expect(f.requests.map(r => r.reason)).toEqual(['secret-file-write']);
+  f.requests.length = 0;
   const git = await f.call('write', {path: '.git/config', content: '[core]\n'});
   expect(git.status).toBe('denied');
   const state = await f.call('write', {path: 'state/x.json', content: '{}'});
@@ -141,4 +145,33 @@ test('a file changed between approval and apply is not overwritten', async () =>
 test('replaceText is pure string replacement', () => {
   expect(replaceText('a.b.a', {old_string: '.', new_string: '$', replace_all: true})).toBe('a$b$a');
   expect(() => replaceText('abc', {old_string: 'x', new_string: 'y'})).toThrow();
+});
+
+test('an approved write to a secret-named file is applied, and a rule that turns deny before apply is honored', async () => {
+  let denyNow = false;
+  let denyAfterApproval = false;
+  const root = mkdtempSync(join(tmpdir(), 'futryn-edit-secret-'));
+  cleanup.push(() => rmSync(root, {recursive: true, force: true}));
+  const requests: ApprovalRequest[] = [];
+  const tools = new ToolDispatcher({
+    workspace: new WorkspaceRoot(root),
+    grants: new SessionGrants(),
+    sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false}),
+    redact: s => s,
+    writePolicy: () => (denyNow ? 'deny' : undefined),
+    approve: async r => {
+      requests.push(r);
+      denyNow = denyAfterApproval;
+      return 'once';
+    },
+  });
+  const call = (input: Record<string, unknown>) => tools.invoke({id: crypto.randomUUID(), name: 'write', input});
+  const ok = await call({path: '.npmrc', content: 'include=dev\n'});
+  expect(ok.status).toBe('ok');
+  expect(readFileSync(join(root, '.npmrc'), 'utf8')).toBe('include=dev\n');
+  expect(requests.map(r => r.reason)).toEqual(['secret-file-write']);
+  denyAfterApproval = true;
+  const swapped = await call({path: '.netrc', content: 'machine x\n'});
+  expect(swapped).toMatchObject({status: 'error', code: 'PROTECTED_PATH'});
+  expect(existsSync(join(root, '.netrc'))).toBe(false);
 });

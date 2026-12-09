@@ -248,6 +248,8 @@ async function authorizePatch(
     });
     const rule = options.writePolicy?.(c.snapshot.identity ?? c.snapshot.path, absolute);
     if (decision.effect === 'deny') return decision;
+    // An allow rule never waives the prompt for a secret-named file; deny and ask rules still apply.
+    if (decision.reason === 'secret-file-write' && rule === 'allow') return decision;
     return rule ? {effect: rule, reason: 'project-write-rule'} : decision;
   });
   if (tool === 'restore_checkpoint') {
@@ -257,6 +259,7 @@ async function authorizePatch(
   const denied = decisions.find(d => d.effect === 'deny');
   const decision = denied ??
     decisions.find(d => d.effect === 'ask' && d.reason === 'outside-writable-roots') ??
+    decisions.find(d => d.effect === 'ask' && d.reason === 'secret-file-write') ??
     decisions.find(d => d.effect === 'ask') ?? {effect: 'allow' as const, reason: 'project-write-rule'};
   const target = plan.changes
     .map(c => c.snapshot.identity ?? c.snapshot.path)

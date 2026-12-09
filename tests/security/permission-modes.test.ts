@@ -293,6 +293,86 @@ describe('external command cwd', () => {
   }
 });
 
+describe('secret-named file writes (ADR 0191)', () => {
+  const secretWrite = (path = '.npmrc', content = 'include=dev\n') => ({path, content});
+  const modes = {
+    default: 'prompt',
+    acceptEdits: 'prompt',
+    plan: 'refused',
+    // Same as a secret read: bypass skips the prompt (ADR 0061).
+    bypassPermissions: 'ran',
+  } as const;
+  for (const mode of Object.keys(modes) as (keyof typeof modes)[])
+    test(`${mode}: writing a new .npmrc is ${modes[mode]}`, async () => {
+      const c = await chain({mode});
+      const result = await c.attempt('write', secretWrite(), 'once');
+      expect(result.outcome).toBe(modes[mode]);
+      expect(existsSync(join(c.root, '.npmrc'))).toBe(mode !== 'plan');
+      if (result.prompt) {
+        expect(result.prompt.reason).toContain('credentials');
+        expect(result.prompt.alwaysRule).toBeUndefined();
+        expect(result.prompt.decisions).toEqual(['once', 'session']);
+      }
+    });
+
+  test('a denied prompt writes nothing and leaves an existing secret file unchanged', async () => {
+    const c = await chain({mode: 'acceptEdits'});
+    writeFileSync(join(c.root, '.env'), 'TOKEN=1\n');
+    expect((await c.attempt('read', {path: '.env'}, 'once')).outcome).toBe('prompt');
+    const denied = await c.attempt('write', secretWrite('.env', 'TOKEN=2\n'));
+    expect(denied.outcome).toBe('prompt');
+    expect(denied.status).toBe('denied');
+    expect(readFileSync(join(c.root, '.env'), 'utf8')).toBe('TOKEN=1\n');
+    // An ordinary file still follows acceptEdits.
+    expect((await c.attempt('write', {path: 'notes.md', content: 'x\n'})).outcome).toBe('ran');
+  });
+
+  test('an allow rule or a session grant for one patch never waives the prompt for another secret write', async () => {
+    const c = await chain({mode: 'acceptEdits'});
+    c.client.addPermissionRule('allow', 'Edit(**)');
+    expect((await c.attempt('write', secretWrite('.npmrc', 'a=1\n'), 'session')).outcome).toBe('prompt');
+    // The session grant is keyed to the exact patch: other content and other files ask again.
+    expect((await c.attempt('write', secretWrite('.npmrc', 'a=2\n'), 'once')).outcome).toBe('prompt');
+    expect((await c.attempt('write', secretWrite('.env', 'T=1\n'), 'once')).outcome).toBe('prompt');
+    expect((await c.attempt('write', {path: 'plain.txt', content: 'x'})).outcome).toBe('ran');
+  });
+
+  test('a multi-file patch containing a secret file prompts even in acceptEdits', async () => {
+    const c = await chain({mode: 'acceptEdits'});
+    const patch = '*** Begin Patch\n*** Add File: a.txt\n+a\n*** Add File: .netrc\n+machine x\n*** End Patch';
+    const result = await c.attempt('apply_patch', {patch});
+    expect(result.outcome).toBe('prompt');
+    expect(existsSync(join(c.root, 'a.txt'))).toBe(false);
+  });
+
+  test('a deny rule on .npmrc wins in every mode, including bypass', async () => {
+    for (const mode of ['default', 'bypassPermissions'] as const) {
+      const c = await chain({mode});
+      c.client.addPermissionRule('deny', 'Edit(.npmrc)');
+      expect((await c.attempt('write', secretWrite(), 'once')).outcome).toBe('refused');
+      expect(existsSync(join(c.root, '.npmrc'))).toBe(false);
+    }
+  });
+
+  test('Git internals, Cosmew settings and state stay hard-denied in bypass, secret name or not', async () => {
+    const c = await chain({mode: 'bypassPermissions'});
+    for (const path of ['.git/config', '.cosmew/settings.json', '.cosmew/.env']) {
+      const result = await c.attempt('write', {path, content: 'x'}, 'once');
+      expect(result.outcome).toBe('refused');
+      expect(existsSync(join(c.root, path))).toBe(false);
+    }
+  });
+});
+
+test('evaluateWrite: secret names ask inside writable roots, deny outside them and under protected directories', async () => {
+  const {evaluateWrite} = await import('@cosmew/security');
+  expect(evaluateWrite('.npmrc', '/p/.npmrc')).toEqual({effect: 'ask', reason: 'secret-file-write'});
+  expect(evaluateWrite('.env.example', '/p/.env.example').reason).toBe('workspace-patch');
+  expect(evaluateWrite('.npmrc', '/x/.npmrc', {writable: false}).effect).toBe('deny');
+  expect(evaluateWrite('.cosmew/.env', '/p/.cosmew/.env').effect).toBe('deny');
+  expect(evaluateWrite('.git/config', '/p/.git/config').effect).toBe('deny');
+});
+
 describe('mode matrix on real tools', () => {
   type Outcome = 'prompt' | 'ran' | 'refused';
   const expected: Record<PermissionMode, {command: Outcome; write: Outcome; secret: Outcome; read: Outcome}> = {

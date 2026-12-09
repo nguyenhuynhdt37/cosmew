@@ -518,6 +518,7 @@ export function commandText(argv: string[]): string {
 export const APPROVAL_KIND_FOR_REASON: Record<string, PermissionKind> = {
   'secret-file': 'secret',
   'workspace-patch': 'edit',
+  'secret-file-write': 'edit',
   'outside-writable-roots': 'edit',
   'sandboxed-command': 'sandboxed-command',
   'process-execute': 'command',

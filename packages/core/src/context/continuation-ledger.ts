@@ -392,6 +392,21 @@ function requirementItem(requirement: Requirement): LedgerItem {
   };
 }
 
+const COMMAND_RENDER_LIMIT = 200;
+
+/**
+ * Render-time bound for a recorded command: first line, at most 200 characters. `check.command`
+ * itself stays whole because exact matching and learned commands depend on it.
+ */
+function boundedCommand(command: string): string {
+  const newline = command.indexOf('\n');
+  const firstLine = newline < 0 ? command : command.slice(0, newline);
+  if (newline < 0 && command.length <= COMMAND_RENDER_LIMIT) return command;
+  const head = firstLine.slice(0, COMMAND_RENDER_LIMIT);
+  const extraLines = newline < 0 ? 0 : command.split('\n').length - 1;
+  return `${head}… (${extraLines > 0 ? `+${extraLines} lines, ` : ''}${command.length} chars)`;
+}
+
 function checkItem(check: Check, inline: boolean): LedgerItem {
   const status = [
     check.status,
@@ -409,7 +424,7 @@ function checkItem(check: Check, inline: boolean): LedgerItem {
     id: `${check.id}:${status}`,
     text: [
       `[${check.id}; call ${check.callId}; ${status}${check.at ? `; ${check.at}` : ''}]`,
-      `Command: ${check.command}`,
+      `Command: ${boundedCommand(check.command)}`,
       `Exit code: ${check.exitCode ?? 'unknown'}`,
       ...(check.resolvedBy ? [`Resolved by ${check.resolvedBy}.`] : []),
       ...detail.filter(Boolean),
