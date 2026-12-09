@@ -46,6 +46,8 @@ Daemon Unix socket isolation in Linux `bwrap` (`--tmpfs /tmp` + `--remount-ro /t
 
 Loopback-only Local Web Companion (`cosmew web` on `127.0.0.1` with 256-bit Bearer auth, strict Host/Origin/CSRF protection, SSE streaming, diff, and permission approvals) and read-only `/status`, `/model`, `/diff` slash commands on `cosmew acp`. [ADR 0190](adr/0190-local-web-companion-and-acp-control-plane.md)
 
+Secret-named file writes inside writable roots prompt (`secret-file-write`, never waived by `acceptEdits` or allow rules) instead of hard-denying while keeping `.git`, `.cosmew`, and out-of-root secret writes hard-denied. [ADR 0191](adr/0191-secret-file-writes-ask.md)
+
 Read-only inspection of MCP, model, appearance, and permission settings. [ADR 0138](adr/0138-settings-inspection.md)
 
 # Điều hướng đặc tả Cosmew
