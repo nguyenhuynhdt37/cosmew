@@ -18,13 +18,7 @@ import {taskForRequest, steerTask, observeResult} from './progress';
 import {ProgressQueue} from './progress-queue';
 import {TurnCompletion, sampleAssistantMessage, type NextStep} from './turn-completion';
 import {TurnProjector} from './turn-projector';
-import {
-  JournalTextBuffer,
-  TurnSampler,
-  isPreemptivePending,
-  markNonPreemptivePending,
-  publicTurnError,
-} from './turn-sampler';
+import {JournalTextBuffer, TurnSampler, markNonPreemptivePending, publicTurnError} from './turn-sampler';
 import {TurnTools} from './turn-tools';
 import {
   SAFETY_LIMITS,
@@ -272,11 +266,10 @@ export class TurnRun {
 
     for (let round = 0, attempt = 0, requests = 0; ; requests++) {
       this.stop ??= this.budgetStop(round);
-      // Codex run_turn: pending input is drained into history before every request except the
-      // turn's first (whose fresh input is sampled first). Preemptive steering already queued
-      // before request 0 is also folded in up front so we do not open and abort the first stream.
-      const shouldDeliverPending = () =>
-        requests > 0 ? this.turn.pending.length > 0 : this.turn.pending.some(isPreemptivePending);
+      // Codex run_turn + journal-reconstruction invariant: pending steering is drained into history
+      // only before non-first model requests (`requests > 0`), matching `reconstructTurn()` and
+      // `retractQueuedInput()` so steering queued before request 0 is never lost or replayed.
+      const shouldDeliverPending = () => requests > 0 && this.turn.pending.length > 0;
       if (shouldDeliverPending()) {
         if (this.turn.pending.some(item => !isSyntheticSystemNotification(item.message.content))) {
           outputContinuations = 0;
@@ -408,7 +401,9 @@ export class TurnRun {
         ? []
         : ((await this.host.options.skills?.loadPrompt(item.message.content, this.signal)) ?? []);
       this.signal.throwIfAborted();
-      this.turn.pending.shift();
+      const index = this.turn.pending.indexOf(item);
+      if (index === -1) continue;
+      this.turn.pending.splice(index, 1);
       this.deliveredSteering.add(item.steerId);
       this.steps.push(...skillBodies.map(content => messageSchema.parse({role: 'user', content})), item.message);
       if (!isSynthetic) {
@@ -457,7 +452,11 @@ export class TurnRun {
     store.complete(host.id, this.revision!, answer, receipt, this.steps);
     this.completed = true;
     state.messages.push(...this.carried, this.user, ...this.steps, answer);
-    this.projector.commitMidTurnCompaction(state.messages, this.carried.length);
+    try {
+      this.projector.commitMidTurnCompaction(state.messages, this.carried.length);
+    } catch {
+      // Turn is already durably committed; transient snapshot persistence errors must not drop `completed`.
+    }
 
     if (deferred.length) yield {type: 'inputDeferred', steerIds: deferred, reason: stop ?? 'completed'};
     if (suffix) yield {type: 'textDelta', text: suffix, source: 'lesson-verification'};

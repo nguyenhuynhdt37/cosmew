@@ -241,25 +241,180 @@ test('running siblings count against the cap before they finish', async () => {
 });
 
 test('parallel children cannot together exceed the parent cap; the reservation is released when the child finishes', async () => {
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => (release = resolve));
-  const m = manager({
-    limits: () => ({maxEstimatedCostUSD: 1, budget: {maxTokens: 1000, maxCostUSD: 1}, usage: null, elapsedMs: 0}),
-    run: async context => {
-      if (context.prompt === 'first') await gate;
-      return 'ok';
-    },
-  });
-  const first = m.subagents.run('call-a', {agent_type: 'explore', description: 'a', prompt: 'first', background: true});
-  const id = JSON.parse((await first).content).id as string;
-  // The first child was granted the whole remainder, so a parallel sibling gets nothing.
-  expect(m.contexts[0]!.limits.budget.maxTokens).toBe(1000);
-  expect((await spawn(m, {prompt: 'second'})).code).toBe('AGENT_BUDGET_EXHAUSTED');
-  expect(m.contexts).toHaveLength(1);
-  release();
-  await m.subagents.scheduler.getTask(id)!.done;
-  // Finished: its reservation is released (usage was folded into the parent, which reports none here).
-  expect((await spawn(m, {prompt: 'third'})).status).toBe('ok');
+  // 1. Fair-share reservations let parallel children spawn together under the parent cap, while live
+  //    aggregate usage exceeding the parent cap aborts running siblings and refuses new spawns.
+  {
+    let parentSpent: Usage | null = null;
+    const firstReady = Promise.withResolvers<void>();
+    const allowFirstUsage = Promise.withResolvers<void>();
+    const firstReported = Promise.withResolvers<void>();
+    const allowSecondUsage = Promise.withResolvers<void>();
+    const secondReported = Promise.withResolvers<void>();
+    const releaseSecond = Promise.withResolvers<void>();
+
+    const m = manager({
+      limits: () => ({
+        maxEstimatedCostUSD: 1,
+        budget: {maxTokens: 1000, maxCostUSD: 1},
+        usage: parentSpent,
+        elapsedMs: 0,
+      }),
+      onParentUsage: u => {
+        parentSpent = parentSpent
+          ? {
+              inputTokens: (parentSpent.inputTokens ?? 0) + (u.inputTokens ?? 0),
+              outputTokens: (parentSpent.outputTokens ?? 0) + (u.outputTokens ?? 0),
+              costUSD: (parentSpent.costUSD ?? 0) + (u.costUSD ?? 0),
+            }
+          : u;
+      },
+      runEvents: async function* (context, signal) {
+        yield {type: 'started', requestId: crypto.randomUUID()};
+        if (context.prompt === 'first') {
+          firstReady.resolve();
+          await allowFirstUsage.promise;
+          yield {type: 'usage', usage: usage(400, 200, 0.6)};
+          firstReported.resolve();
+          await new Promise<void>((_resolve, reject) => {
+            if (signal.aborted) {
+              reject(new Error('aborted'));
+              return;
+            }
+            signal.addEventListener('abort', () => reject(new Error('aborted')), {once: true});
+          });
+        } else if (context.prompt === 'second') {
+          await allowSecondUsage.promise;
+          yield {type: 'usage', usage: usage(300, 150, 0.45)};
+          secondReported.resolve();
+          await releaseSecond.promise;
+          yield {type: 'textDelta', text: 'second done'};
+          yield {type: 'completed', finishReason: 'stop', usage: usage(300, 150, 0.45)};
+        }
+      },
+    });
+
+    const first = await m.subagents.run('call-a', {
+      agent_type: 'explore',
+      description: 'a',
+      prompt: 'first',
+      background: true,
+    });
+    expect(first.status).toBe('ok');
+    const firstId = JSON.parse(first.content).id as string;
+    await firstReady.promise;
+    // With maxThreads = 4, first is granted 1000 but reserves only its fair-share slice (250), leaving 750 for siblings.
+    expect(m.contexts[0]!.limits.budget.maxTokens).toBe(1000);
+
+    const second = await m.subagents.run('call-b', {
+      agent_type: 'explore',
+      description: 'b',
+      prompt: 'second',
+      background: true,
+    });
+    expect(second.status).toBe('ok');
+    const secondId = JSON.parse(second.content).id as string;
+    expect(m.contexts).toHaveLength(2);
+    expect(m.contexts[1]!.limits.budget.maxTokens).toBe(750);
+
+    const firstTask = m.subagents.scheduler.getTask(firstId)!;
+    const secondTask = m.subagents.scheduler.getTask(secondId)!;
+
+    // First reports 600 tokens / $0.60 (still within cap).
+    allowFirstUsage.resolve();
+    await firstReported.promise;
+    expect(firstTask.abortController.signal.aborted).toBe(false);
+    expect(secondTask.abortController.signal.aborted).toBe(false);
+
+    // Second reports 450 tokens / $0.45 -> aggregate 1050 tokens / $1.05 exceeds parent cap -> sibling aborted.
+    allowSecondUsage.resolve();
+    await secondReported.promise;
+    expect(firstTask.abortController.signal.aborted).toBe(true);
+    await firstTask.done;
+    expect(firstTask.status).toBe('cancelled');
+
+    // New spawn is refused with AGENT_BUDGET_EXHAUSTED because aggregate usage already exceeded the parent cap.
+    expect((await spawn(m, {prompt: 'third'})).code).toBe('AGENT_BUDGET_EXHAUSTED');
+    expect(m.contexts).toHaveLength(2);
+
+    releaseSecond.resolve();
+    await secondTask.done;
+    expect((await spawn(m, {prompt: 'fourth'})).code).toBe('AGENT_BUDGET_EXHAUSTED');
+  }
+
+  // 2. When a child finishes under cap, both its concurrency slot and its unused reservation are released.
+  {
+    let parentSpent: Usage | null = null;
+    const releaseFirst = Promise.withResolvers<void>();
+    const releaseSecond = Promise.withResolvers<void>();
+    const m = manager({
+      config: {maxThreads: 2},
+      limits: () => ({
+        maxEstimatedCostUSD: 1,
+        budget: {maxTokens: 1000, maxCostUSD: 1},
+        usage: parentSpent,
+        elapsedMs: 0,
+      }),
+      onParentUsage: u => {
+        parentSpent = parentSpent
+          ? {
+              inputTokens: (parentSpent.inputTokens ?? 0) + (u.inputTokens ?? 0),
+              outputTokens: (parentSpent.outputTokens ?? 0) + (u.outputTokens ?? 0),
+              costUSD: (parentSpent.costUSD ?? 0) + (u.costUSD ?? 0),
+            }
+          : u;
+      },
+      runEvents: async function* (context) {
+        yield {type: 'started', requestId: crypto.randomUUID()};
+        if (context.prompt === 'first') {
+          await releaseFirst.promise;
+          yield {type: 'textDelta', text: 'first ok'};
+          yield {type: 'completed', finishReason: 'stop', usage: usage(100, 50, 0.1)};
+        } else if (context.prompt === 'second') {
+          await releaseSecond.promise;
+          yield {type: 'textDelta', text: 'second ok'};
+          yield {type: 'completed', finishReason: 'stop', usage: usage(50, 50, 0.1)};
+        } else {
+          yield {type: 'textDelta', text: 'third ok'};
+          yield {type: 'completed', finishReason: 'stop', usage: usage(10, 10, 0.02)};
+        }
+      },
+    });
+
+    const first = await m.subagents.run('call-1', {
+      agent_type: 'explore',
+      description: 'a',
+      prompt: 'first',
+      background: true,
+    });
+    const second = await m.subagents.run('call-2', {
+      agent_type: 'explore',
+      description: 'b',
+      prompt: 'second',
+      background: true,
+    });
+    expect(first.status).toBe('ok');
+    expect(second.status).toBe('ok');
+    const firstId = JSON.parse(first.content).id as string;
+    const secondId = JSON.parse(second.content).id as string;
+    // With maxThreads = 2, each child reserves 500 tokens / $0.50 and both slots are occupied.
+    expect(m.subagents.scheduler.activeCount()).toBe(2);
+    expect(m.contexts[1]!.limits.budget.maxTokens).toBe(500);
+    expect((await spawn(m, {prompt: 'blocked-by-slots'})).code).toBe('AGENT_LIMIT_REACHED');
+
+    // First finishes spending only 150 tokens / $0.10: its slot and unused 350 tokens / $0.40 are released.
+    releaseFirst.resolve();
+    await m.subagents.scheduler.getTask(firstId)!.done;
+    expect(m.subagents.scheduler.activeCount()).toBe(1);
+
+    const third = await spawn(m, {prompt: 'third'});
+    expect(third.status).toBe('ok');
+    expect(m.contexts[2]!.limits.budget.maxTokens).toBe(350);
+    expect(m.contexts[2]!.limits.budget.maxCostUSD).toBeCloseTo(0.4);
+
+    releaseSecond.resolve();
+    await m.subagents.scheduler.getTask(secondId)!.done;
+    expect(m.subagents.scheduler.activeCount()).toBe(0);
+  }
 });
 
 test('per-type model defaults and per-call model/effort override', async () => {

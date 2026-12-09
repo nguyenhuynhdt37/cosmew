@@ -43,10 +43,9 @@ export const providerPresets: readonly Provider[] = [
     timeoutMs: 60000,
   },
   {
-    streamUsage: true,
     id: 'xai',
     name: 'xAI Grok',
-    protocol: 'chat',
+    protocol: 'responses',
     baseURL: 'https://api.x.ai/v1',
     auth: 'api-key',
     catalog: 'openai',

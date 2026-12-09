@@ -93,7 +93,7 @@ const AWS_PROFILE_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const GCP_PROJECT_RE = /^[a-z0-9][a-z0-9.:-]{2,99}$/;
 const GCP_LOCATION_RE = /^(?:global|[a-z]{2,12}-[a-z0-9-]{2,20})$/;
 const AZURE_API_VERSION_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9-]+)?$/;
-const DEFAULT_AZURE_API_VERSION = '2024-10-21';
+const DEFAULT_AZURE_API_VERSION = '2025-04-01-preview';
 
 /** Codex DEFAULT_PROVIDER_AUTH_TIMEOUT_MS / refresh interval. Cosmew caps the timeout at one minute. */
 const AUTH_TIMEOUT_MS = 5_000;
@@ -305,7 +305,7 @@ function convert(id: string, raw: unknown): HostProviderEntry {
       return fail('specify api_version either at top level or in [azure], not both');
     const apiVersion = raw.api_version ?? az.api_version;
     if (apiVersion !== undefined && (typeof apiVersion !== 'string' || !AZURE_API_VERSION_RE.test(apiVersion)))
-      return fail('azure.api_version must match YYYY-MM-DD (optional suffix, e.g. 2024-10-21)');
+      return fail('azure.api_version must match YYYY-MM-DD (optional suffix, e.g. 2025-04-01-preview)');
     const apiMode = az.api_mode;
     if (apiMode !== undefined && apiMode !== 'chat' && apiMode !== 'responses')
       return fail('azure.api_mode must be "chat" or "responses"');
@@ -523,7 +523,7 @@ const AGENT_ROLE_FIELDS = new Set([
   'developer_instructions',
 ]);
 
-const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const VALID_ROLE_NAMES = new Set<string>([...BUILTIN_SUBAGENT_TYPES, 'explorer', 'default']);
 
 /**
@@ -620,7 +620,7 @@ export function loadHostAgents(parsed: unknown): HostAgentsLoadedConfig {
       result.defaultReasoningEffort = rawDefaultEffort.trim().toLowerCase();
     } else {
       result.diagnostics.push({
-        message: 'agents.reasoning_effort must be one of none, minimal, low, medium, high, xhigh.',
+        message: 'agents.reasoning_effort must be one of none, minimal, low, medium, high, xhigh, max.',
       });
     }
   }

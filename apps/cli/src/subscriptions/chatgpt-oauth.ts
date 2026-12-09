@@ -1,5 +1,8 @@
 import {spawn} from 'node:child_process';
-import {timingSafeEqual} from 'node:crypto';
+import {createHash, timingSafeEqual} from 'node:crypto';
+import {closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
 import {
   FutrynError,
   type Account,
@@ -49,6 +52,10 @@ export interface ChatGPTOAuthOptions {
   openURL?: (url: string) => Promise<void>;
   now?: () => number;
   hostID?: string;
+  /** Optional directory for atomic cross-process refresh lockfiles. */
+  lockDir?: string;
+  /** Stale threshold (ms) for recovering crashed cross-process refresh locks (default 35_000). */
+  lockStaleMs?: number;
 }
 
 interface TokenRecord {
@@ -109,11 +116,14 @@ export async function openExternalURL(url: string): Promise<void> {
 export class ChatGPTOAuth {
   private readonly logins = new Map<string, Login>();
   private readonly refreshing = new Map<string, Promise<TokenRecord>>();
+  private readonly invalidated = new Set<string>();
   private readonly issuer: string;
   private readonly fetchImpl: typeof fetch;
   private readonly openURL: (url: string) => Promise<void>;
   private readonly now: () => number;
   private readonly hostID: string;
+  private readonly lockDir?: string;
+  private readonly lockStaleMs: number;
 
   constructor(
     private readonly redactor: Redactor,
@@ -124,6 +134,12 @@ export class ChatGPTOAuth {
     this.openURL = options.openURL ?? openExternalURL;
     this.now = options.now ?? Date.now;
     this.hostID = options.hostID ?? `urn:uuid:${crypto.randomUUID()}`;
+    this.lockDir =
+      options.lockDir ??
+      (this.issuer === DEFAULT_ISSUER
+        ? join(process.env.COSMEW_STATE_DIR || join(homedir(), '.cosmew'), 'locks')
+        : undefined);
+    this.lockStaleMs = Math.max(100, options.lockStaleMs ?? 35_000);
   }
 
   private get tokenURL() {
@@ -175,7 +191,11 @@ export class ChatGPTOAuth {
         // Keep the browser response pending until the code exchange and identity verification finish.
         // Receiving an authorization code alone does not mean the sign-in succeeded.
         return new Promise<Response>(respond => {
-          const login = this.logins.get(id)!;
+          const login = this.logins.get(id);
+          if (!login) {
+            respond(page('Sign-in cancelled. Return to Cosmew to start again.', 400));
+            return;
+          }
           login.respond = (message, status) => respond(page(message, status));
           resolve({code, clientID: url.searchParams.get('client_id') ?? undefined});
         });
@@ -477,8 +497,77 @@ export class ChatGPTOAuth {
     }
   }
 
+  /** Mark an account's cached access token as rejected (e.g. after HTTP 401) so the next `accessToken()` refreshes it. */
+  invalidate(account: Account): void {
+    if (account.credential.kind !== 'keyring') return;
+    this.invalidated.add(account.credential.key);
+  }
+
+  private async acquireRefreshLock(key: string): Promise<(() => void) | undefined> {
+    if (!this.lockDir) return undefined;
+    try {
+      mkdirSync(this.lockDir, {recursive: true, mode: 0o700});
+    } catch {
+      return undefined;
+    }
+    const digest = createHash('sha256').update(key).digest('hex').slice(0, 32);
+    const lockPath = join(this.lockDir, `chatgpt-refresh-${digest}.lock`);
+    const lockToken = crypto.randomUUID();
+    const payload = JSON.stringify({pid: process.pid, token: lockToken, at: Date.now()});
+    const waitDeadline = Date.now() + Math.max(this.lockStaleMs, 5_000);
+    while (Date.now() <= waitDeadline) {
+      try {
+        const fd = openSync(
+          lockPath,
+          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
+          0o600,
+        );
+        try {
+          writeFileSync(fd, payload, 'utf8');
+        } finally {
+          closeSync(fd);
+        }
+        return () => {
+          try {
+            const stat = lstatSync(lockPath);
+            if (stat.isFile() && !stat.isSymbolicLink()) {
+              const content = readFileSync(lockPath, 'utf8');
+              if (content.includes(lockToken)) unlinkSync(lockPath);
+            }
+          } catch {
+            /* Lock already released or removed. */
+          }
+        };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code !== 'EEXIST') return undefined;
+        try {
+          const stat = lstatSync(lockPath);
+          if (stat.isSymbolicLink() || !stat.isFile()) return undefined;
+          if (Date.now() - stat.mtimeMs > this.lockStaleMs) {
+            try {
+              unlinkSync(lockPath);
+            } catch {
+              /* Peer may have already unlinked or replaced it. */
+            }
+            continue;
+          }
+        } catch {
+          continue;
+        }
+        await Bun.sleep(25);
+      }
+    }
+    return undefined;
+  }
+
   /** A valid access token for the account, refreshed (single flight) shortly before it expires. */
-  async accessToken(account: Account, vault: CredentialVault, signal?: AbortSignal): Promise<string> {
+  async accessToken(
+    account: Account,
+    vault: CredentialVault,
+    signal?: AbortSignal,
+    options?: {forceRefresh?: boolean},
+  ): Promise<string> {
     if (signal?.aborted) throw new FutrynError('CANCELLED');
     if (account.credential.kind !== 'keyring') throw new FutrynError('AUTH');
     const raw = await vault.get(account.credential);
@@ -491,22 +580,52 @@ export class ChatGPTOAuth {
     } catch {
       throw new FutrynError('AUTH');
     }
-    if (record.expires - 60_000 > this.now()) return record.access;
     const key = account.credential.key;
+    const forceRefresh = options?.forceRefresh === true || this.invalidated.delete(key);
+    if (!forceRefresh && record.expires - 60_000 > this.now()) return record.access;
+    const staleAccess = record.access;
     let flight = this.refreshing.get(key);
     if (!flight) {
       flight = (async () => {
-        const tokens = await this.tokenRequest(
-          {grant_type: 'refresh_token', client_id: record.clientID, refresh_token: record.refresh, resource: RESOURCE},
-          undefined,
-        );
-        const merged = {...tokens, refresh_token: tokens.refresh_token ?? record.refresh};
-        const next = this.record(merged, record.clientID, Boolean(tokens.refresh_token));
-        // Never revive a credential that the user logged out while this refresh was in flight.
-        if (!(await vault.get(account.credential))) throw new FutrynError('AUTH');
-        // Refresh tokens may rotate: the new record replaces the old one before anything is used.
-        await vault.set(key, JSON.stringify(next));
-        return next;
+        const release = await this.acquireRefreshLock(key);
+        try {
+          // Re-read the vault under the cross-process lock so a peer's rotation is reused
+          // instead of replaying a spent rotating refresh token.
+          const latestRaw = await vault.get(account.credential);
+          if (!latestRaw) throw new FutrynError('AUTH');
+          let latest: TokenRecord;
+          try {
+            latest = JSON.parse(latestRaw);
+            if (latest.v !== 1 || !latest.access || !latest.refresh || !latest.clientID) throw new Error('shape');
+          } catch {
+            throw new FutrynError('AUTH');
+          }
+          if (latest.access !== staleAccess && latest.expires - 60_000 > this.now()) {
+            this.redactor.register(latest.access);
+            this.redactor.register(latest.refresh);
+            this.invalidated.delete(key);
+            return latest;
+          }
+          const tokens = await this.tokenRequest(
+            {
+              grant_type: 'refresh_token',
+              client_id: latest.clientID,
+              refresh_token: latest.refresh,
+              resource: RESOURCE,
+            },
+            undefined,
+          );
+          const merged = {...tokens, refresh_token: tokens.refresh_token ?? latest.refresh};
+          const next = this.record(merged, latest.clientID, Boolean(tokens.refresh_token));
+          // Never revive a credential that the user logged out while this refresh was in flight.
+          if (!(await vault.get(account.credential))) throw new FutrynError('AUTH');
+          // Refresh tokens may rotate: the new record replaces the old one before anything is used.
+          await vault.set(key, JSON.stringify(next));
+          this.invalidated.delete(key);
+          return next;
+        } finally {
+          release?.();
+        }
       })().finally(() => {
         if (this.refreshing.get(key) === flight) this.refreshing.delete(key);
       });

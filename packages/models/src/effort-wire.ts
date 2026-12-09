@@ -104,13 +104,19 @@ export function resolveThinkingWire(
     }
 
     // The bundled docs restrict the original Gemini 3 Pro to low/high. The SDK's
-    // generic level catalog also lists medium for that family.
+    // generic level catalog also lists medium for that family, while newer Gemini 4+
+    // models (e.g. gemini-4-neon) may advertise xhigh ahead of the SDK's static table.
     const originalPro = /(?:^|[/\.])gemini-3-pro(?:-|$)/i.test(info.id);
+    const gemini4OrNewer = /(?:^|[/\.])gemini-(?:4|[5-9]|\d{2,})(?:[.-]|$)/i.test(info.id);
+    const validGoogleLevel =
+      effort === 'minimal' || effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh';
+    const geminiSupportsEffort =
+      Boolean(gemini?.efforts?.some(level => level === effort)) || (gemini4OrNewer && validGoogleLevel);
     if (
       !geminiUsesLevel ||
-      !gemini?.efforts?.some(level => level === effort) ||
+      !geminiSupportsEffort ||
       (originalPro && effort !== 'low' && effort !== 'high') ||
-      !(effort === 'minimal' || effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh')
+      !validGoogleLevel
     )
       throw fail('mapping');
     return {providerOptions: {google: {thinkingConfig: {thinkingLevel: effort, includeThoughts: true}}}};

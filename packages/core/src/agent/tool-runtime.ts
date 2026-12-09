@@ -23,6 +23,9 @@ function normalizeLock(mode: boolean | ExecutionLockMode): Lock {
 function conflicts(a: Lock, b: Lock): boolean {
   if (a.kind === 'barrier' || b.kind === 'barrier') return true;
   if (a.kind === 'shared' && b.kind === 'shared') return false;
+  // Wildcard shared locks (e.g. directory-wide grep/glob or pathless lsp) can observe
+  // arbitrary workspace files, so they must not overlap with exclusive-key writers.
+  if ((a.kind === 'shared' && a.keys.size === 0) || (b.kind === 'shared' && b.keys.size === 0)) return true;
   for (const key of a.keys) if (b.keys.has(key)) return true;
   return false;
 }

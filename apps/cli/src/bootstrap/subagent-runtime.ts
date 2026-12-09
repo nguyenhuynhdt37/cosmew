@@ -183,13 +183,20 @@ export function createHooksAndAutomationRuntime(deps: {
   ) => Conversation;
 }) {
   const subagentScheduler = new SubagentScheduler(() => deps.currentAgentsConfig().maxThreads);
-  deps.subagentShutdowns.add(() => subagentScheduler.shutdown());
 
   const gitWorktrees = new GitWorktrees({
     workspaceRoot: deps.workspaceRoot,
     baseDirectory: join(dirname(deps.stateDirectory), `${basename(deps.stateDirectory)}-worktrees`),
   });
   const worktreeInfos = new Map<string, WorktreeInfo>();
+  deps.subagentShutdowns.add(async () => {
+    await subagentScheduler.shutdown();
+    try {
+      gitWorktrees.pruneOrphanWorktrees({activeAgentIds: new Set(worktreeInfos.keys())});
+    } catch {
+      /* best-effort orphan cleanup on shutdown */
+    }
+  });
   const worktreePort: SubagentWorktreePort = {
     acquire: agentId => {
       if (deps.sandboxConfigNow().readOnly || deps.getPermissionMode() === 'plan')
@@ -220,8 +227,16 @@ export function createHooksAndAutomationRuntime(deps: {
       }
     },
     finish: agentId => {
-      const info = worktreeInfos.get(agentId);
-      if (!info) return undefined;
+      let info = worktreeInfos.get(agentId);
+      if (!info) {
+        try {
+          info = gitWorktrees.open(agentId);
+        } catch {
+          return undefined;
+        }
+        if (!info) return undefined;
+        worktreeInfos.set(agentId, info);
+      }
       const outcome = gitWorktrees.finish(info);
       if (outcome.removed) worktreeInfos.delete(agentId);
       return {
@@ -468,14 +483,16 @@ export function createHooksAndAutomationRuntime(deps: {
         // Subagents inherit ONLY read grants from the parent session (Wave 2 S5a).
         const childGrants = deps.grants.createChild();
         let childConv: Conversation | undefined;
+        let activeSelection = runContext.selection;
+        let activeReasoningEffort = runContext.reasoningEffort;
         const parentIsAnalysisOnly = () => ['plan', 'review'].includes(deps.getMode());
         const childHooks: HookPort | undefined = runContext.profile.readOnly ? undefined : activeHooks;
         const nestedSubagents = createSubagentManager({
           depth: runContext.depth,
           getParentConversation: () => childConv,
           getParentSessionId: () => runContext.agentId,
-          getParentSelection: () => runContext.selection,
-          getParentReasoningEffort: () => runContext.reasoningEffort,
+          getParentSelection: () => activeSelection,
+          getParentReasoningEffort: () => activeReasoningEffort,
           getParentAnalysisOnly: () => runContext.profile.readOnly || parentIsAnalysisOnly(),
           hooks: childHooks,
         });
@@ -628,45 +645,137 @@ export function createHooksAndAutomationRuntime(deps: {
           const childMessages = committedMessages(storedChild);
           if (childMessages.length) childDispatcher.hydrateSessionMessages(childMessages);
         }
-        childConv = deps.createConversationForSelection(
-          runContext.selection,
-          {
-            id: runContext.agentId,
-            messages: storedChild ? committedMessages(storedChild) : runContext.initialMessages,
-          },
-          {
-            tools: childToolPort,
-            skills: childSkillPort,
-            memories: undefined,
-            hooks: childHooks,
-            subagent: {agentId: runContext.agentId, agentType: runContext.profile.id},
-            contextNotes: () => runContext.contextNotes,
-            workspaceRoot: childWorkspace.root,
-            projectContext: deps.projectContext,
-            budget: () => runContext.limits.budget,
-            analysisOnly: () => runContext.profile.id === 'plan' || parentIsAnalysisOnly(),
-            ...(forkedPromptPrefix
-              ? {
-                  cacheKey: () => forkedPromptPrefix.cacheKey,
-                  forkedPromptPrefix: () => forkedPromptPrefix,
-                  modeInstructions: () => forkedPromptPrefix.additionalInstructions,
-                }
-              : {modeInstructions: () => runContext.profile.developerInstructions}),
-          },
-        );
-        deps.activeConversations.set(childConv.id, childConv);
-        deps.subagentConversationIds.add(childConv.id);
-        try {
-          yield* childConv.send(
-            runContext.prompt,
-            childSignal,
-            runContext.limits.maxOutputTokens,
-            runContext.limits.maxEstimatedCostUSD,
-            runContext.reasoningEffort,
+        const initialChildMessages = storedChild ? committedMessages(storedChild) : runContext.initialMessages;
+        const conversationWiring: ConversationWiring = {
+          tools: childToolPort,
+          skills: childSkillPort,
+          memories: undefined,
+          hooks: childHooks,
+          subagent: {agentId: runContext.agentId, agentType: runContext.profile.id},
+          contextNotes: () => runContext.contextNotes,
+          workspaceRoot: childWorkspace.root,
+          projectContext: deps.projectContext,
+          budget: () => runContext.limits.budget,
+          analysisOnly: () => runContext.profile.id === 'plan' || parentIsAnalysisOnly(),
+          ...(forkedPromptPrefix
+            ? {
+                cacheKey: () => forkedPromptPrefix.cacheKey,
+                forkedPromptPrefix: () => forkedPromptPrefix,
+                modeInstructions: () => forkedPromptPrefix.additionalInstructions,
+              }
+            : {modeInstructions: () => runContext.profile.developerInstructions}),
+        };
+
+        const smallModelFallbackErrors = new Set(['AUTH', 'NOT_FOUND', 'PROVIDER_BILLING']);
+        const resolveSmallModelFallback = (): {selection: Selection; reasoningEffort?: string} | undefined => {
+          if (runContext.resume || runContext.explicitModel) return undefined;
+          if (runContext.profile.id !== 'explore' && runContext.profile.id !== 'plan') return undefined;
+          const baseAgentsCfg = deps.currentAgentsConfig();
+          const hasExplicitRoleModel =
+            runContext.profile.id === 'explore'
+              ? Boolean(baseAgentsCfg.roles.explore?.model?.trim() || baseAgentsCfg.roles.explorer?.model?.trim())
+              : Boolean(baseAgentsCfg.roles.plan?.model?.trim());
+          if (hasExplicitRoleModel) return undefined;
+          const smallModelRef = deps.currentModelRouting?.().smallModel?.trim();
+          if (!smallModelRef) return undefined;
+          let parentSelection: Selection;
+          try {
+            parentSelection = options.getParentSelection();
+          } catch {
+            return undefined;
+          }
+          const resolvedSmall = deps.resolveSubagentModel(smallModelRef, parentSelection.accountId);
+          if (!resolvedSmall) return undefined;
+          if (
+            runContext.selection.accountId !== resolvedSmall.selection.accountId ||
+            runContext.selection.modelId !== resolvedSmall.selection.modelId
+          ) {
+            return undefined;
+          }
+          if (
+            parentSelection.accountId === runContext.selection.accountId &&
+            parentSelection.modelId === runContext.selection.modelId
+          ) {
+            return undefined;
+          }
+          let fallbackEffort = runContext.reasoningEffort;
+          try {
+            const {info} = deps.requireSessionSelection(parentSelection);
+            const supported = info.reasoningEfforts ?? info.reasoningOptions?.efforts ?? [];
+            if (!supported.length) {
+              fallbackEffort = undefined;
+            } else if (!fallbackEffort || !supported.includes(fallbackEffort)) {
+              const parentEffort = options.getParentReasoningEffort();
+              fallbackEffort =
+                parentEffort && supported.includes(parentEffort)
+                  ? parentEffort
+                  : info.defaultReasoningEffort && supported.includes(info.defaultReasoningEffort)
+                    ? info.defaultReasoningEffort
+                    : undefined;
+            }
+          } catch {
+            /* let createConversationForSelection surface parent selection errors if any */
+          }
+          return {selection: parentSelection, reasoningEffort: fallbackEffort};
+        };
+
+        let hasProgress = false;
+        const executeAttempt = async function* (targetSelection: Selection, targetEffort: string | undefined) {
+          activeSelection = targetSelection;
+          activeReasoningEffort = targetEffort;
+          const conv = deps.createConversationForSelection(
+            targetSelection,
+            {id: runContext.agentId, messages: initialChildMessages},
+            conversationWiring,
           );
+          childConv = conv;
+          deps.activeConversations.set(conv.id, conv);
+          deps.subagentConversationIds.add(conv.id);
+          try {
+            for await (const event of conv.send(
+              runContext.prompt,
+              childSignal,
+              runContext.limits.maxOutputTokens,
+              runContext.limits.maxEstimatedCostUSD,
+              targetEffort,
+            )) {
+              if (
+                event.type === 'textDelta' ||
+                event.type === 'toolCallComplete' ||
+                event.type === 'toolResult' ||
+                event.type === 'completed' ||
+                (event.type === 'usage' && ((event.usage.inputTokens ?? 0) > 0 || (event.usage.outputTokens ?? 0) > 0))
+              ) {
+                hasProgress = true;
+              }
+              yield event;
+            }
+          } finally {
+            deps.activeConversations.delete(conv.id);
+            deps.subagentConversationIds.delete(conv.id);
+            if (childConv === conv) childConv = undefined;
+          }
+        };
+
+        try {
+          try {
+            yield* executeAttempt(runContext.selection, runContext.reasoningEffort);
+          } catch (error) {
+            const canFallback =
+              !hasProgress &&
+              !childSignal.aborted &&
+              error instanceof CosmewError &&
+              smallModelFallbackErrors.has(error.code);
+            const fallback = canFallback ? resolveSmallModelFallback() : undefined;
+            if (!fallback) throw error;
+            try {
+              deps.conversations.updateSelection(runContext.agentId, fallback.selection);
+            } catch {
+              /* best effort: proceed with parent model fallback */
+            }
+            yield* executeAttempt(fallback.selection, fallback.reasoningEffort);
+          }
         } finally {
-          deps.activeConversations.delete(childConv.id);
-          deps.subagentConversationIds.delete(childConv.id);
           if (childCodeIntel) {
             deps.languageServerManagers.delete(childCodeIntel);
             await childCodeIntel.shutdown().catch(() => undefined);

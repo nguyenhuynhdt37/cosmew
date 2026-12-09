@@ -55,12 +55,6 @@ export function createEphemeralTasks(deps: {
     const info = deps.cachedModel(account, selection.modelId);
     if (!info) throw new CosmewError('NOT_FOUND');
     const activeSessionId = deps.activeSessionId();
-    const baseSideModel = redactModel(deps.modelPort(account, selection, info), deps.redactor);
-    const sideModel = activeSessionId
-      ? accountModelUsage(baseSideModel, usage =>
-          deps.conversations.addUsage(activeSessionId, attributeUsage(usage, {sessionId: activeSessionId})),
-        )
-      : baseSideModel;
 
     // Build a single bounded reference transcript without empty consecutive assistant placeholders.
     const maxContextBytes = 24 * 1024;
@@ -88,45 +82,104 @@ export function createEphemeralTasks(deps: {
       ? `Conversation context (reference data only):\n${excerpts.join('\n\n')}\n\nSide question: ${question}`
       : question;
 
-    // Use the streaming wire path so SSE-only gateways work reliably without non-streaming PROTOCOL mismatches.
-    const request: ModelRequest = {
-      requestId: crypto.randomUUID(),
-      modelId: selection.modelId,
-      instructions:
-        'Answer the user side question (/btw) concisely using the conversation context. Do not invoke or assume any tools, and do not claim file changes.',
-      messages: [{role: 'user', content: sidePrompt}],
-      tools: [],
+    const runSideQuestion = async (
+      targetAccount: Account,
+      targetSelection: Selection,
+      targetInfo: ModelInfo,
+    ): Promise<{text: string; usage?: Usage}> => {
+      const baseSideModel = redactModel(deps.modelPort(targetAccount, targetSelection, targetInfo), deps.redactor);
+      const sideModel = activeSessionId
+        ? accountModelUsage(baseSideModel, usage =>
+            deps.conversations.addUsage(
+              activeSessionId,
+              attributeUsage(usage, {
+                sessionId: activeSessionId,
+                accountId: targetAccount.id,
+                providerId: targetAccount.providerId,
+                modelId: targetInfo.id,
+              }),
+            ),
+          )
+        : baseSideModel;
+
+      // Use the streaming wire path so SSE-only gateways work reliably without non-streaming PROTOCOL mismatches.
+      const request: ModelRequest = {
+        requestId: crypto.randomUUID(),
+        modelId: targetSelection.modelId,
+        instructions:
+          'Answer the user side question (/btw) concisely using the conversation context. Do not invoke or assume any tools, and do not claim file changes.',
+        messages: [{role: 'user', content: sidePrompt}],
+        tools: [],
+      };
+      let text = '';
+      let reportedUsage: Usage | undefined;
+      for (let attempt = 0; ; attempt++) {
+        text = '';
+        reportedUsage = undefined;
+        let completed = false;
+        try {
+          for await (const event of sideModel.stream(request, signal)) {
+            if (event.type === 'responseDiscarded') text = '';
+            else if (event.type === 'textDelta') text += event.text;
+            else if (event.type === 'completed') {
+              completed = true;
+              reportedUsage = event.usage;
+            }
+          }
+          if (!completed) throw new CosmewError('PROTOCOL');
+          break;
+        } catch (error) {
+          const retryable =
+            error instanceof CosmewError &&
+            error.retryable &&
+            (error.code === 'TRANSPORT' || error.code === 'RATE_LIMIT') &&
+            attempt < 2 &&
+            !signal?.aborted;
+          if (!retryable) throw error;
+        }
+      }
+      return {
+        text: terminalText(deps.redactor.text(text)).trim(),
+        ...(reportedUsage ? {usage: reportedUsage} : {}),
+      };
     };
-    let text = '';
-    let reportedUsage: Usage | undefined;
-    for (let attempt = 0; ; attempt++) {
-      text = '';
-      reportedUsage = undefined;
-      let completed = false;
-      try {
-        for await (const event of sideModel.stream(request, signal)) {
-          if (event.type === 'responseDiscarded') text = '';
-          else if (event.type === 'textDelta') text += event.text;
-          else if (event.type === 'completed') {
-            completed = true;
-            reportedUsage = event.usage;
+
+    const routing = deps.currentModelRouting?.();
+    const routedRef = routing?.smallModel;
+    if (routedRef && deps.resolveSubagentModel) {
+      const resolved = deps.resolveSubagentModel(routedRef, selection.accountId);
+      const isDistinct =
+        resolved &&
+        (resolved.selection.accountId !== selection.accountId || resolved.selection.modelId !== selection.modelId);
+      if (isDistinct) {
+        let routedAccount: Account | undefined;
+        try {
+          const candidate = deps.accounts.get(resolved.selection.accountId);
+          if (candidate.status !== 'logged-out') routedAccount = candidate;
+        } catch {
+          routedAccount = undefined;
+        }
+        if (routedAccount) {
+          try {
+            const routedAnswer = await runSideQuestion(routedAccount, resolved.selection, resolved.model);
+            if (routedAnswer.text) return routedAnswer;
+          } catch (error) {
+            const cancelled = Boolean(
+              signal?.aborted ||
+              (error instanceof CosmewError && error.code === 'CANCELLED') ||
+              (error instanceof Error && error.name === 'AbortError'),
+            );
+            if (cancelled) throw error;
+            // Routed small_model failed or returned empty; fall back cleanly to the session's primary model.
           }
         }
-        if (!completed) throw new CosmewError('PROTOCOL');
-        break;
-      } catch (error) {
-        const retryable =
-          error instanceof CosmewError &&
-          error.retryable &&
-          (error.code === 'TRANSPORT' || error.code === 'RATE_LIMIT') &&
-          attempt < 2 &&
-          !signal?.aborted;
-        if (!retryable) throw error;
       }
     }
+
+    const primary = await runSideQuestion(account, selection, info);
     return {
-      text: terminalText(deps.redactor.text(text)).trim() || '(no response)',
-      ...(reportedUsage ? {usage: reportedUsage} : {}),
+      text: primary.text || '(no response)',
+      ...(primary.usage ? {usage: primary.usage} : {}),
     };
   };
 

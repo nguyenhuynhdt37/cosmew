@@ -152,41 +152,124 @@ test('TurnTools.drain clears ProgressQueue waiter when exiting early', async () 
   expect(secondWaiterResolved).toBe(true);
 });
 
-test('TurnRun preemptive steer queued before request 0 merges into first request without losing a round', async () => {
-  const {store} = createDbStore();
-  const requests: ModelRequest[] = [];
-  let conv!: Conversation;
+test('TurnRun delivers steering only at requests > 0 (matching journal reconstruction) and preserves undelivered steering for the next turn', async () => {
+  // 1. Multi-request turn: steering queued before request 0 is NOT injected into request 0;
+  //    it is delivered at request 1 (after request 0's tool call) and recovered identically from the journal.
+  {
+    const {store} = createDbStore();
+    const requests: ModelRequest[] = [];
+    let conv!: Conversation;
+    let round = 0;
 
-  const hooks: HookPort = {
-    snapshot: () => emptyHooksSnapshot,
-    async run(input): Promise<HookOutcome> {
-      if (input.event === 'UserPromptSubmit') {
-        const steered = conv.steer('Also check edge cases.');
-        expect(steered.accepted).toBe(true);
-      }
-      return {action: 'continue', events: []};
-    },
-  };
+    const hooks: HookPort = {
+      snapshot: () => emptyHooksSnapshot,
+      async run(input): Promise<HookOutcome> {
+        if (input.event === 'UserPromptSubmit') {
+          const steered = conv.steer('Also check edge cases.', undefined, {preempt: false});
+          expect(steered.accepted).toBe(true);
+        }
+        return {action: 'continue', events: []};
+      },
+    };
 
-  const model: ModelPort = {
-    generate: async () => {
-      throw new CosmewError('UNSUPPORTED');
-    },
-    async *stream(request): AsyncGenerator<ModelEvent> {
-      requests.push(structuredClone(request));
-      yield {type: 'textDelta', text: 'Handled initial request and steer together.'};
-      yield {type: 'completed', finishReason: 'stop', usage};
-    },
-  };
+    const model: ModelPort = {
+      generate: async () => {
+        throw new CosmewError('UNSUPPORTED');
+      },
+      async *stream(request): AsyncGenerator<ModelEvent> {
+        requests.push(structuredClone(request));
+        round++;
+        if (round === 1) {
+          yield {type: 'toolCallComplete', call: {id: 'r1', name: 'read', input: {path: 'a.ts'}}};
+          yield {type: 'completed', finishReason: 'tool_calls', usage};
+          return;
+        }
+        yield {type: 'textDelta', text: 'Handled initial task and steered edge cases.'};
+        yield {type: 'completed', finishReason: 'stop', usage};
+      },
+    };
 
-  conv = new Conversation(selection, model, store, undefined, undefined, undefined, undefined, {hooks});
-  const events = await Array.fromAsync(conv.send('Initial task'));
+    const tools: ToolPort = {
+      descriptors: () => [{name: 'read', description: 'Read', capability: 'fs.read', inputSchema: {type: 'object'}}],
+      async invoke(call): Promise<ToolResult> {
+        return {callId: call.id, name: call.name, status: 'ok', content: 'file body'};
+      },
+    };
 
-  expect(requests).toHaveLength(1);
-  expect(events.some(e => e.type === 'steered' && e.content === 'Also check edge cases.')).toBe(true);
-  const userContents = requests[0]!.messages.filter(m => m.role === 'user').map(m => m.content);
-  expect(userContents).toContain('Initial task');
-  expect(userContents).toContain('Also check edge cases.');
+    conv = new Conversation(selection, model, store, undefined, tools, undefined, undefined, {hooks});
+    const events = await Array.fromAsync(conv.send('Initial task'));
+
+    expect(requests).toHaveLength(2);
+    const req0Users = requests[0]!.messages.filter(m => m.role === 'user').map(m => m.content);
+    const req1Users = requests[1]!.messages.filter(m => m.role === 'user').map(m => m.content);
+    expect(req0Users).toEqual(['Initial task']);
+    expect(req1Users).toEqual(['Initial task', 'Also check edge cases.']);
+    expect(events.some(e => e.type === 'steered' && e.content === 'Also check edge cases.')).toBe(true);
+
+    const recovered = store.recover(conv.id);
+    expect(recovered.pendingInput ?? []).toHaveLength(0);
+    expect(recovered.messages.filter(m => m.role === 'user').map(m => m.content)).toEqual([
+      'Initial task',
+      'Also check edge cases.',
+    ]);
+  }
+
+  // 2. Single-request turn (no follow-up because budget stops after request 0): steering queued before
+  //    request 0 is deferred instead of lost, stays in recovered pendingInput, and carries into the next turn.
+  {
+    const {store} = createDbStore();
+    const requests: ModelRequest[] = [];
+    let conv!: Conversation;
+    let firstTurn = true;
+    let allowFollowUps = false;
+
+    const hooks: HookPort = {
+      snapshot: () => emptyHooksSnapshot,
+      async run(input): Promise<HookOutcome> {
+        if (input.event === 'UserPromptSubmit' && firstTurn) {
+          firstTurn = false;
+          const steered = conv.steer('Carry into next turn.');
+          expect(steered.accepted).toBe(true);
+        }
+        return {action: 'continue', events: []};
+      },
+    };
+
+    const model: ModelPort = {
+      generate: async () => {
+        throw new CosmewError('UNSUPPORTED');
+      },
+      async *stream(request): AsyncGenerator<ModelEvent> {
+        requests.push(structuredClone(request));
+        yield {type: 'textDelta', text: `Reply ${requests.length}`};
+        yield {type: 'completed', finishReason: 'stop', usage};
+      },
+    };
+
+    conv = new Conversation(selection, model, store, undefined, undefined, undefined, undefined, {
+      hooks,
+      budget: () => (allowFollowUps ? {} : {maxSteps: 0}),
+    });
+    const turn1Events = await Array.fromAsync(conv.send('Single-request task'));
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.messages.filter(m => m.role === 'user').map(m => m.content)).toEqual(['Single-request task']);
+    expect(turn1Events.some(e => e.type === 'steered')).toBe(false);
+    expect(turn1Events.some(e => e.type === 'inputDeferred')).toBe(true);
+
+    const recoveredAfterTurn1 = store.recover(conv.id);
+    expect(recoveredAfterTurn1.pendingInput?.map(item => item.message.content)).toEqual(['Carry into next turn.']);
+
+    allowFollowUps = true;
+    await Array.fromAsync(conv.send('Next task'));
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.messages.filter(m => m.role === 'user').map(m => m.content)).toEqual([
+      'Single-request task',
+      'Carry into next turn.',
+      'Next task',
+    ]);
+    expect(store.recover(conv.id).pendingInput ?? []).toHaveLength(0);
+  }
 });
 
 test('TurnRun deliverSteering resets writeDenied only on real user steering, not synthetic notifications', async () => {
@@ -659,7 +742,6 @@ test('GoalRunner stagnation guard catches repeated open failures across repeated
   const repeatedFailure = {
     openFailedChecks: [{command: 'bun test', exitCode: 1, summary: 'AssertionError'}],
     modifiedFiles: ['src/app.ts'],
-    verificationStatus: 'failed' as const,
   };
   const stagnantRunner = new GoalRunner({
     isBusy: () => false,

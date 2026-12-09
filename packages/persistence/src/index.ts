@@ -39,7 +39,7 @@ export {
 } from './runtime-removal';
 export {SqliteConversations} from './session-store';
 export {SqliteGoalStore} from './goals';
-export {ToolAuditStore, type ToolAuditEntry} from './tool-audit';
+export {MAX_TOOL_AUDIT_ROWS, ToolAuditStore, type ToolAuditEntry} from './tool-audit';
 
 function invalidStoredSettings(path: readonly PropertyKey[]): FutrynError {
   const location = path

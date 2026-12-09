@@ -50,7 +50,7 @@ export function useContextSnapshot(
   ];
 }
 
-function withoutRetainedUsers(summary: string): string {
+export function withoutRetainedUsers(summary: string): string {
   try {
     const {retainedUserRequests: _requests, ...evidence} = JSON.parse(summary);
     return JSON.stringify(evidence);
@@ -88,7 +88,11 @@ export function continuationHistory(
   };
 }
 
-/** Keep the last two user turns verbatim. All older user constraints survive extractively. */
+/**
+ * Keep the last two user turns verbatim when at least three user turns exist. For shorter
+ * conversations (`< 3` user turns) with at least four messages including tool evidence, compact up
+ * to the latest safe non-tool boundary when doing so strictly shrinks the visible context.
+ */
 export async function compactHistory(
   messages: readonly Message[],
   task: ActiveTaskCheckpoint | undefined,
@@ -97,9 +101,23 @@ export async function compactHistory(
   signal?: AbortSignal,
 ): Promise<ContextSnapshot | undefined> {
   const starts = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
-  if (starts.length < 3) return;
-  const end = starts[starts.length - 2]!,
-    source = messages.slice(0, end);
+  let end: number | undefined;
+  if (starts.length >= 3) {
+    end = starts[starts.length - 2]!;
+  } else if (messages.length >= 4 && messages.some(m => m.role === 'tool')) {
+    if (starts.length === 2 && starts[1]! >= 2 && messages[starts[1]!]!.role !== 'tool') {
+      end = starts[1]!;
+    } else {
+      for (let index = messages.length - 1; index >= 2; index--) {
+        if (messages[index]!.role !== 'tool' && messages.slice(0, index).some(m => m.role === 'tool')) {
+          end = index;
+          break;
+        }
+      }
+    }
+  }
+  if (end === undefined || end <= 0 || end >= messages.length || messages[end]!.role === 'tool') return;
+  const source = messages.slice(0, end);
   signal?.throwIfAborted();
   const notes = await compactor.summarize({messages: source, task}, signal);
   signal?.throwIfAborted();
@@ -115,7 +133,9 @@ export async function compactHistory(
     summary,
     retainedUserRequests,
   };
-  if (estimateContextTokens(useContextSnapshot(messages, snapshot)) >= maxTokens) return;
+  const rebuiltTokens = estimateContextTokens(useContextSnapshot(messages, snapshot));
+  if (rebuiltTokens >= maxTokens) return;
+  if (starts.length < 3 && rebuiltTokens >= estimateContextTokens(messages)) return;
   return snapshot;
 }
 

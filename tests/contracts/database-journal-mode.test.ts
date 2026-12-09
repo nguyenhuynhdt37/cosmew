@@ -15,7 +15,7 @@ test('a new database uses WAL', () => {
   roots.push(root);
   const db = openPrivateDatabase(root);
   expect((db.query('PRAGMA journal_mode').get() as {journal_mode: string}).journal_mode).toBe('wal');
-  expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 16});
+  expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 17});
   expect(db.query('SELECT * FROM account_verifications').all()).toEqual([]);
   db.close();
 });
@@ -57,7 +57,7 @@ for (const previous of [13, 14, 15])
     if (previous === 15) raw.exec('CREATE INDEX fixture_team_task_index ON team_tasks(session_id)');
     raw.close();
     const db = openPrivateDatabase(root);
-    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 16});
+    expect(db.query('PRAGMA user_version').get()).toEqual({user_version: 17});
     expect(db.query('SELECT * FROM account_verifications').all()).toEqual([]);
     expect(db.query('SELECT id FROM conversations').all()).toEqual([{id: 'fixture'}]);
     if (previous >= 14) expect(db.query('SELECT id FROM team_tasks').all()).toEqual([{id: 'task-fixture'}]);
@@ -73,12 +73,12 @@ test('a schema newer than every known additive version is still refused', () => 
   roots.push(root);
   openPrivateDatabase(root).close();
   const raw = new Database(join(root, 'provider-auth.sqlite'));
-  raw.exec('PRAGMA user_version=17;');
+  raw.exec('PRAGMA user_version=18;');
   raw.close();
-  expect(() => openPrivateDatabase(root)).toThrow('Database user_version 17 exceeds the supported maximum of 16.');
+  expect(() => openPrivateDatabase(root)).toThrow('Database user_version 18 exceeds the supported maximum of 17.');
   const unchanged = new Database(join(root, 'provider-auth.sqlite'), {readonly: true});
   try {
-    expect(unchanged.query('PRAGMA user_version').get()).toEqual({user_version: 17});
+    expect(unchanged.query('PRAGMA user_version').get()).toEqual({user_version: 18});
   } finally {
     unchanged.close();
   }

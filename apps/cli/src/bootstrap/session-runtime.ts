@@ -137,6 +137,7 @@ export function createWorkspaceCatalogs(deps: {
   languageServerManagers: Set<LspManager>;
   catalog: (account: Account) => ModelCatalog;
   accounts: AccountManager;
+  registry?: ProviderRegistry;
   services: {
     memoriesHome?: string;
     skillsHome?: string;
@@ -337,9 +338,14 @@ export function createWorkspaceCatalogs(deps: {
   };
   const availableSubagentModels = (accountId: string): string[] => {
     try {
+      const account = deps.accounts.get(accountId);
+      const provider = deps.registry
+        ? deps.registry.get(account.providerId)
+        : deps.settings.read().providers.find(p => p.id === account.providerId);
+      const includeConfigured = provider?.source === 'config';
       return deps
-        .catalog(deps.accounts.get(accountId))
-        .cached()
+        .catalog(account)
+        .cached(includeConfigured)
         .map(m => m.id);
     } catch {
       return [];

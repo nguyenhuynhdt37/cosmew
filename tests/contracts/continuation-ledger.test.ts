@@ -406,3 +406,132 @@ test('missingLedgerItems matches reference visibleCheck semantics across mixed m
   expect(actual.items.filter(i => i.check).map(i => i.check!.id)).toEqual(expectedMissingChecks);
   expect(expectedMissingChecks).toEqual(['check:3', 'check:5', 'check:7', 'check:11']);
 });
+
+test('visibleCheckIndexed accepts checks completed via write_stdin without emitting redundant integrity frames', () => {
+  const sessionId = crypto.randomUUID();
+  const events: ExecutionEventData[] = [
+    {type: 'user.accepted', message: accepted},
+    {type: 'tool.call', call: {id: 'exec-1', name: 'exec_command', input: {cmd: 'bun test slow'}}},
+    {
+      type: 'tool.result',
+      result: {
+        callId: 'exec-1',
+        name: 'exec_command',
+        status: 'ok',
+        sessionId,
+        content: `Running session: ${sessionId}. Poll or send input with write_stdin.`,
+      },
+    },
+    {type: 'tool.call', call: {id: 'stdin-1', name: 'write_stdin', input: {session_id: sessionId, chars: ''}}},
+    {
+      type: 'tool.result',
+      result: {
+        callId: 'stdin-1',
+        name: 'write_stdin',
+        status: 'ok',
+        exitCode: 1,
+        content: `Exit code: 1\nOutput:\n${diagnostics}`,
+      },
+    },
+  ];
+  const ledger = deriveContinuationLedger(execution(events, [accepted]));
+  const history: Message[] = [
+    accepted,
+    {role: 'assistant', content: '', toolCalls: [{id: 'exec-1', name: 'exec_command', input: {cmd: 'bun test slow'}}]},
+    {
+      role: 'tool',
+      toolCallId: 'exec-1',
+      toolName: 'exec_command',
+      content: `Running session: ${sessionId}. Poll or send input with write_stdin.`,
+    },
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [{id: 'stdin-1', name: 'write_stdin', input: {session_id: sessionId, chars: ''}}],
+    },
+    {
+      role: 'tool',
+      toolCallId: 'stdin-1',
+      toolName: 'write_stdin',
+      content: `Exit code: 1\nOutput:\n${diagnostics}`,
+    },
+  ];
+  const visible = missingLedgerItems(history, ledger, [], 8_000);
+  expect(visible.items).toEqual([]);
+  expect(visible.counts.missing).toBe(0);
+
+  // A mismatched session_id must NOT be accepted as visible evidence for that check.
+  const wrongSessionHistory: Message[] = [
+    accepted,
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [{id: 'stdin-1', name: 'write_stdin', input: {session_id: crypto.randomUUID(), chars: ''}}],
+    },
+    {
+      role: 'tool',
+      toolCallId: 'stdin-1',
+      toolName: 'write_stdin',
+      content: `Exit code: 1\nOutput:\n${diagnostics}`,
+    },
+  ];
+  expect(
+    missingLedgerItems(wrongSessionHistory, ledger, [], 8_000).items.some(i => i.check?.callId === 'stdin-1'),
+  ).toBe(true);
+});
+
+test('check staleness and failure resolution use startedSeq so pre-edit async checks polled post-edit remain stale', () => {
+  const sessionId = crypto.randomUUID();
+  const events: ExecutionEventData[] = [
+    ...run('earlier-fail', 'bun test cart', 1),
+    {type: 'tool.call', call: {id: 'async-start', name: 'exec_command', input: {cmd: 'bun test cart'}}},
+    {type: 'tool.intent', callId: 'async-start', executionId: 'e1', capability: 'process.execute'},
+    {
+      type: 'tool.result',
+      result: {
+        callId: 'async-start',
+        name: 'exec_command',
+        status: 'ok',
+        sessionId,
+        content: `Running session: ${sessionId}.`,
+      },
+    },
+    // File write happens AFTER async-start launched, BEFORE write_stdin collects exit code 0.
+    ...trackedWrite,
+    {type: 'tool.call', call: {id: 'async-poll', name: 'write_stdin', input: {session_id: sessionId, chars: ''}}},
+    {
+      type: 'tool.result',
+      result: {
+        callId: 'async-poll',
+        name: 'write_stdin',
+        status: 'ok',
+        exitCode: 0,
+        content: 'Exit code: 0\nOutput:\nall passed',
+      },
+    },
+  ];
+  const ledger = deriveContinuationLedger(execution(events, []));
+  const earlierFail = ledger.checks.find(c => c.callId === 'earlier-fail')!;
+  const polledPass = ledger.checks.find(c => c.callId === 'async-poll')!;
+  expect(polledPass.status).toBe('passed');
+  expect(polledPass.stale).toBe(true);
+  // A pass that started before the write must NOT resolve the prior failure.
+  expect(earlierFail.resolved).toBe(false);
+});
+
+test('boundedCommand never splits a UTF-16 surrogate pair at the 200-unit boundary', () => {
+  const cmd = 'a'.repeat(199) + '🚀' + 'tail-after-emoji';
+  const ledger = deriveContinuationLedger(execution(run('emoji-cmd', cmd, 1), []));
+  const frame = ledgerFrame(missingLedgerItems([], ledger, [], 8_000).items)!;
+  const line = frame.message.content.split('\n').find(l => l.startsWith('Command: '))!;
+  expect(line).toBe(`Command: ${'a'.repeat(199)}… (${cmd.length} chars)`);
+  expect(Buffer.from(line, 'utf8').toString('utf8')).toBe(line);
+  expect(line).not.toContain('\uFFFD');
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = line.charCodeAt(i + 1);
+      expect(next >= 0xdc00 && next <= 0xdfff).toBe(true);
+    }
+  }
+});

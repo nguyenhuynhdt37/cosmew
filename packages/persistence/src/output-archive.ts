@@ -19,7 +19,10 @@ export class SqliteToolOutputArchive implements ToolOutputArchive {
     db.exec(`CREATE TABLE IF NOT EXISTS tool_output_archive (
       id TEXT PRIMARY KEY, workspace TEXT NOT NULL, session TEXT NOT NULL,
       data TEXT NOT NULL, bytes INTEGER NOT NULL, created INTEGER NOT NULL
-    ); CREATE INDEX IF NOT EXISTS tool_output_archive_scope ON tool_output_archive(workspace,session,created)`);
+    );
+    CREATE INDEX IF NOT EXISTS tool_output_archive_scope ON tool_output_archive(workspace,session,created);
+    CREATE INDEX IF NOT EXISTS idx_tool_output_archive_created ON tool_output_archive(created);
+    CREATE INDEX IF NOT EXISTS idx_tool_output_archive_session ON tool_output_archive(session);`);
   }
   put(scope: OutputArchiveScope, output: Omit<ArchivedToolOutput, 'outputId'>): string {
     const clipped = Buffer.byteLength(output.content) > ARTIFACT_BYTES;

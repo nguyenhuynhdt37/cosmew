@@ -22,7 +22,8 @@ function unwrapCosmewError(error: unknown): FutrynError | undefined {
   return undefined;
 }
 
-type InputRejectionFlag = 'encryptedHistory' | 'cacheControlRejected' | 'promptCacheRetentionRejected';
+type InputRejectionFlag =
+  'encryptedHistory' | 'cacheControlRejected' | 'promptCacheRetentionRejected' | 'fastModeRejected';
 
 function normalizedErrorFields(error: unknown): {message: string; markers: string[]} {
   if (!error || typeof error !== 'object') return {message: '', markers: []};
@@ -60,6 +61,8 @@ export function normalizeError(
       (wrapped as unknown as {cacheControlRejected?: boolean}).cacheControlRejected = true;
     if (isPromptCacheRetentionRejectionError(wrapped) || isPromptCacheRetentionRejectionError(error))
       (wrapped as unknown as {promptCacheRetentionRejected?: boolean}).promptCacheRetentionRejected = true;
+    if (isFastModeRejectionError(wrapped) || isFastModeRejectionError(error))
+      (wrapped as unknown as {fastModeRejected?: boolean}).fastModeRejected = true;
     return wrapped;
   }
   const inputFlags: ReadonlyArray<readonly [InputRejectionFlag, boolean, RegExp, string]> = [
@@ -81,6 +84,12 @@ export function normalizeError(
       PROMPT_CACHE_RETENTION_REJECTION_MARKER,
       'Provider rejected prompt_cache_retention field.',
     ],
+    [
+      'fastModeRejected',
+      isFastModeRejectionError(error),
+      FAST_MODE_REJECTION_MARKER,
+      'Provider rejected Fast Mode speed field.',
+    ],
   ];
   const matchedInputFlags = inputFlags.filter(([, matched]) => matched);
   if (matchedInputFlags.length > 0) {
@@ -100,11 +109,6 @@ export function normalizeError(
     }
     return err;
   }
-  const fields = normalizedErrorFields(error);
-  if (fields.markers.some(marker => contextErrorCodes.has(marker))) return new FutrynError('CONTEXT_LIMIT');
-  if ([...fields.markers, fields.message].some(text => billingMarker.test(text.replaceAll('_', ' ')))) {
-    return new ProviderBillingError(sanitizeErrorText && billingHint(fields.message, sanitizeErrorText));
-  }
   const status = (() => {
     if (!error || typeof error !== 'object') return undefined;
     const value = error as Record<string, unknown>;
@@ -117,6 +121,17 @@ export function normalizeError(
     }
     return undefined;
   })();
+  const fields = normalizedErrorFields(error);
+  const contextStatus = status === undefined || status === 400 || status === 413 || status === 422;
+  if (
+    fields.markers.some(marker => contextErrorCodes.has(marker)) ||
+    (contextStatus && isContextLimitError(fields.markers, fields.message))
+  ) {
+    return new FutrynError('CONTEXT_LIMIT');
+  }
+  if ([...fields.markers, fields.message].some(text => billingMarker.test(text.replaceAll('_', ' ')))) {
+    return new ProviderBillingError(sanitizeErrorText && billingHint(fields.message, sanitizeErrorText));
+  }
   if (status && status >= 400) return statusError(status, null);
   if (error && typeof error === 'object') {
     const value = error as Record<string, unknown>;
@@ -154,14 +169,39 @@ export function statusError(status: number, retry: string | null): FutrynError {
 const billingMarker =
   /\b(?:insufficient[ -](?:quota|credits|balance)|credit[ -]balance|out of credits|spending[ -]limit|usage[ -]limit(?:[ -](?:exceeded|reached))?|billing|payment[ -]required|subscription (?:is )?required|needs? a [\w -]*subscription)\b/i;
 const contextErrorCodes = new Set(['context_length_exceeded', 'context_window_exceeded']);
+const contextLimitRateLimitExclusion =
+  /\b(?:rate[- ]?limit(?:ed|s)?|tokens?[- ]?per[- ]?(?:min(?:ute)?|sec(?:ond)?)|\btpm\b|\brpm\b|quota|throttl(?:e|ed|ing))\b/i;
+const contextLimitMessagePattern = new RegExp(
+  [
+    '\\bmaximum context length\\b',
+    '\\bcontext[- ]length[- ]exceeded\\b',
+    '\\bcontext[- ]window[- ]exceeded\\b',
+    '\\bprompt is too long\\b',
+    '\\binput length and max_tokens exceed context limit\\b',
+    '\\bexceeds? the maximum number of tokens\\b',
+    '\\btoken count exceeds\\b',
+    '\\binput token count\\b[^.\\n]{0,80}\\b(?:exceed(?:s|ed|ing)?|limit|max(?:imum)?|greater than|more than|over|too (?:large|long|many))\\b',
+    "\\bexceeds? the model(?:'s|s)? context\\b",
+    '\\binput is too long(?: for requested model)?\\b',
+    '(?:\\b(?:exceed(?:s|ed|ing)?|over|beyond|larger than|greater than|surpass(?:es|ed)?)\\b[^.\\n]{0,60}\\bcontext[- ]window\\b|\\bcontext[- ]window\\b[^.\\n]{0,60}\\b(?:exceed(?:s|ed)?|limit|full|too (?:large|long|big)|overflow)\\b)',
+    '\\btoo many (?:input |prompt )?tokens\\b(?!\\s*(?:per|in|requested|for\\s+max_tokens|output))',
+  ].join('|'),
+  'i',
+);
+
+export function isContextLimitError(markers: readonly string[], message: string, rawBody = ''): boolean {
+  if (markers.some(marker => contextErrorCodes.has(marker))) return true;
+  const normalizedMarkers = markers.map(marker => marker.replaceAll('_', ' '));
+  const candidates = [message, ...normalizedMarkers];
+  if (rawBody && rawBody.length <= 8192) candidates.push(rawBody);
+  const combined = candidates.filter(Boolean).join(' ');
+  if (!combined || contextLimitRateLimitExclusion.test(combined)) return false;
+  return candidates.some(text => Boolean(text) && contextLimitMessagePattern.test(text));
+}
 
 export const encryptedHistoryMarker = /\b(?:encrypted history|reasoning\.encrypted_content|original account)\b/i;
 
-function matchesErrorMarker(
-  error: unknown,
-  flag: 'encryptedHistory' | 'cacheControlRejected' | 'promptCacheRetentionRejected',
-  marker: RegExp,
-): boolean {
+function matchesErrorMarker(error: unknown, flag: InputRejectionFlag, marker: RegExp): boolean {
   if (!error) return false;
   if (typeof error === 'object' && (error as Record<string, unknown>)[flag]) return true;
   const message =
@@ -208,9 +248,18 @@ export function isPromptCacheRetentionRejectionError(error: unknown): boolean {
   return matchesErrorMarker(error, 'promptCacheRetentionRejected', PROMPT_CACHE_RETENTION_REJECTION_MARKER);
 }
 
+export const FAST_MODE_REJECTION_MARKER =
+  /(?:\bfast-mode-2026-\d{2}-\d{2}\b|\bfast[_ -]mode\b|\bspeed\b[^.\n]{0,60}(?:unknown|unsupported|not supported|invalid|unrecognized|extra inputs|not permitted|not available|unavailable)|(?:unknown|unsupported|invalid|unrecognized|extra|unexpected)[^.\n]{0,60}\bspeed\b)/i;
+export const fastModeRejectionMarker = FAST_MODE_REJECTION_MARKER;
+
+export function isFastModeRejectionError(error: unknown): boolean {
+  return matchesErrorMarker(error, 'fastModeRejected', FAST_MODE_REJECTION_MARKER);
+}
+
 function errorFields(value: unknown) {
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
-  const envelope = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const unwrapped = Array.isArray(value) && value.length > 0 ? value[0] : value;
+  const envelope = unwrapped && typeof unwrapped === 'object' ? (unwrapped as Record<string, unknown>) : {};
   const error = envelope.error && typeof envelope.error === 'object' ? (envelope.error as Record<string, unknown>) : {};
   return {
     message: text(error.message) || text(envelope.message) || text(envelope.error),
@@ -276,8 +325,14 @@ export function retryDelay(attempt: number, retryMs: number | null, random = Mat
   return Math.min(30000, Math.max(retryMs ?? 0, Math.floor(250 * 2 ** attempt * (0.5 + random()))));
 }
 
-/** Supplies the bearer token of a `command` provider (the composition root runs the user's command). */
-export type TokenSource = (provider: Provider, account: Account, signal?: AbortSignal) => Promise<string | undefined>;
+/** Supplies the bearer token of a `command` or `oauth` provider; may optionally expose `invalidate` for HTTP 401 refresh. */
+export type TokenSource = ((
+  provider: Provider,
+  account: Account,
+  signal?: AbortSignal,
+) => Promise<string | undefined>) & {
+  invalidate?: (provider: Provider, account: Account) => void;
+};
 
 /**
  * Host-config request decoration (ADR 0046): query parameters, static headers and headers whose value
@@ -309,17 +364,24 @@ function inspectProbeStream() {
     bytes += chunk.byteLength;
     if (bytes > 64 * 1024) return 'pass';
     pending += decoder.decode(chunk, {stream: true});
+    // Hold a trailing CR across chunk boundaries so `\r\n\r` followed by `\n` in the next chunk
+    // is never split prematurely as an event terminator.
+    const trailingCr = pending.endsWith('\r');
+    let inspectable = trailingCr ? pending.slice(0, -1) : pending;
     const boundary = /(?:\r\n|\r(?!\n)|\n){2}/;
     let accepted = false;
-    for (let end = boundary.exec(pending); end; end = boundary.exec(pending)) {
-      const lines = pending.slice(0, end.index).split(/\r\n|\r|\n/);
-      pending = pending.slice(end.index + end[0].length);
+    for (let end = boundary.exec(inspectable); end; end = boundary.exec(inspectable)) {
+      const lines = inspectable.slice(0, end.index).split(/\r\n|\r|\n/);
+      inspectable = inspectable.slice(end.index + end[0].length);
       const data = lines
         .filter(line => line.startsWith('data:'))
         .map(line => line.slice(5).replace(/^ /, ''))
         .join('\n');
       if (!data) continue;
-      if (data === '[DONE]') return accepted ? 'accept' : 'pass';
+      if (data === '[DONE]') {
+        pending = trailingCr ? inspectable + '\r' : inspectable;
+        return accepted ? 'accept' : 'pass';
+      }
       const event = lines
         .find(line => line.startsWith('event:'))
         ?.slice(6)
@@ -329,22 +391,32 @@ function inspectProbeStream() {
         frame = JSON.parse(data);
       } catch {
         // Leave malformed frames and stream terminators to the SDK.
+        pending = trailingCr ? inspectable + '\r' : inspectable;
         return 'pass';
       }
-      if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return 'pass';
+      if (!frame || typeof frame !== 'object' || Array.isArray(frame)) {
+        pending = trailingCr ? inspectable + '\r' : inspectable;
+        return 'pass';
+      }
       // The SDK classifies an error payload. A failure without details is a
       // protocol error even if the endpoint keeps its stream open.
-      if (frame.type === 'response.failed' && frame.response?.error == null) return 'failed';
+      if (frame.type === 'response.failed' && frame.response?.error == null) {
+        pending = trailingCr ? inspectable + '\r' : inspectable;
+        return 'failed';
+      }
       if (
         event === 'error' ||
         event === 'response.failed' ||
         frame.type === 'error' ||
         frame.type === 'response.failed' ||
         frame.error != null
-      )
+      ) {
+        pending = trailingCr ? inspectable + '\r' : inspectable;
         return 'pass';
+      }
       accepted = true;
     }
+    pending = trailingCr ? inspectable + '\r' : inspectable;
     // Inspect all frames in this read before accepting, including any failure
     // that arrived with the initial success frame.
     return accepted ? 'accept' : 'pending';
@@ -362,6 +434,42 @@ export interface CloudTransportOptions {
   googleAdc?: GoogleAdcTokenProvider;
   googleTokenEndpointOverride?: string;
   now?: () => Date;
+  /** Optional callback to invalidate short-lived cached credentials (e.g. token command or OAuth) on HTTP 401. */
+  invalidateCredential?: (provider: Provider, account: Account) => void;
+}
+
+const MAX_SHARED_GOOGLE_ADC_PROVIDERS = 64;
+const sharedGoogleAdcProviders = new Map<string, GoogleAdcTokenProvider>();
+
+function resolveDefaultGoogleAdc(
+  provider: Provider,
+  account: Account,
+  fetchImpl: typeof fetch,
+  cloudOptions?: CloudTransportOptions,
+): GoogleAdcTokenProvider {
+  if (cloudOptions?.googleAdc) return cloudOptions.googleAdc;
+  // Isolate tests or callers that inject custom fetch/clock overrides from the shared cache.
+  if (fetchImpl !== fetch || cloudOptions?.now) return new GoogleAdcTokenProvider();
+  const key = JSON.stringify([
+    provider.id,
+    account.id,
+    provider.vertex?.credentialFile ?? '',
+    cloudOptions?.homeDir ?? '',
+    cloudOptions?.googleTokenEndpointOverride ?? '',
+  ]);
+  const existing = sharedGoogleAdcProviders.get(key);
+  if (existing) {
+    sharedGoogleAdcProviders.delete(key);
+    sharedGoogleAdcProviders.set(key, existing);
+    return existing;
+  }
+  const created = new GoogleAdcTokenProvider();
+  sharedGoogleAdcProviders.set(key, created);
+  if (sharedGoogleAdcProviders.size > MAX_SHARED_GOOGLE_ADC_PROVIDERS) {
+    const oldest = sharedGoogleAdcProviders.keys().next().value;
+    if (oldest !== undefined) sharedGoogleAdcProviders.delete(oldest);
+  }
+  return created;
 }
 
 function inferAwsRegion(provider: Provider, baseHost: string, env: Record<string, string | undefined>): string {
@@ -400,7 +508,7 @@ function toSignableBody(payload: BodyInit | null | undefined): Uint8Array | stri
 }
 
 export class ProviderTransport {
-  private readonly defaultGoogleAdc = new GoogleAdcTokenProvider();
+  private readonly defaultGoogleAdc: GoogleAdcTokenProvider;
   constructor(
     readonly provider: Provider,
     readonly account: Account,
@@ -410,7 +518,32 @@ export class ProviderTransport {
     private readonly tokenSource?: TokenSource,
     readonly sanitizeErrorText?: (text: string) => string,
     private readonly cloudOptions?: CloudTransportOptions,
-  ) {}
+  ) {
+    this.defaultGoogleAdc = resolveDefaultGoogleAdc(provider, account, fetchImpl, cloudOptions);
+  }
+  /** True when this transport uses a short-lived credential source that supports invalidation and re-fetch on HTTP 401. */
+  canInvalidateCredential(): boolean {
+    if (this.provider.auth === 'google-adc') return true;
+    if (this.provider.auth === 'command' || this.provider.auth === 'oauth') {
+      return Boolean(this.cloudOptions?.invalidateCredential || this.tokenSource?.invalidate);
+    }
+    return false;
+  }
+  /** Invalidate cached short-lived credentials so the next `credential()` fetches a fresh token. */
+  invalidateCredential(): void {
+    if (this.provider.auth === 'google-adc') {
+      this.defaultGoogleAdc.invalidate();
+      this.cloudOptions?.invalidateCredential?.(this.provider, this.account);
+      return;
+    }
+    if (this.provider.auth === 'command' || this.provider.auth === 'oauth') {
+      if (this.cloudOptions?.invalidateCredential) {
+        this.cloudOptions.invalidateCredential(this.provider, this.account);
+      } else {
+        this.tokenSource?.invalidate?.(this.provider, this.account);
+      }
+    }
+  }
   async credential(signal?: AbortSignal): Promise<string | undefined> {
     this.policy.authorize(this.provider, this.account);
     if (this.provider.auth === 'command' || this.provider.auth === 'oauth') {
@@ -420,8 +553,7 @@ export class ProviderTransport {
       return token;
     }
     if (this.provider.auth === 'google-adc') {
-      const adc = this.cloudOptions?.googleAdc ?? this.defaultGoogleAdc;
-      return adc.getAccessToken({
+      return this.defaultGoogleAdc.getAccessToken({
         credentialFile: this.provider.vertex?.credentialFile,
         env: this.cloudOptions?.env,
         homeDir: this.cloudOptions?.homeDir,
@@ -477,8 +609,7 @@ export class ProviderTransport {
     if (
       this.provider.protocol === 'azure' &&
       this.provider.azure?.apiVersion &&
-      !target.searchParams.has('api-version') &&
-      this.provider.azure.useDeploymentBasedUrls !== false
+      !target.searchParams.has('api-version')
     ) {
       target.searchParams.set('api-version', this.provider.azure.apiVersion);
     }
@@ -533,7 +664,7 @@ export class ProviderTransport {
         const {message, markers, rawBody} = await readErrorFields(response, onActivity);
         if (init.signal?.aborted) throw normalizeError(null, init.signal);
         if (contextStatus) {
-          if (markers.some(marker => contextErrorCodes.has(marker))) throw new FutrynError('CONTEXT_LIMIT');
+          if (isContextLimitError(markers, message, rawBody)) throw new FutrynError('CONTEXT_LIMIT');
           const matchesError = (pattern: RegExp) =>
             pattern.test(message) || markers.some(m => pattern.test(m)) || pattern.test(rawBody);
           const safeHint = this.sanitizeErrorText ? billingHint(message, this.sanitizeErrorText) : undefined;
@@ -553,6 +684,7 @@ export class ProviderTransport {
               'promptCacheRetentionRejected',
               'Provider rejected prompt_cache_retention field.',
             ],
+            [fastModeRejectionMarker, 'fastModeRejected', 'Provider rejected Fast Mode speed field.'],
           ];
           const matchedRejections = inputRejections.filter(([pattern]) => matchesError(pattern));
           if (matchedRejections.length > 0) {
@@ -662,36 +794,48 @@ export class ProviderTransport {
   }
   async json(path: string, signal?: AbortSignal): Promise<unknown> {
     const combined = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(this.provider.timeoutMs)]);
-    const key = await this.credential(combined);
-    const headers: Record<string, string> = {};
-    if (key) {
-      if (this.provider.protocol === 'anthropic') {
-        headers['x-api-key'] = key;
-        headers['anthropic-version'] = '2023-06-01';
-      } else if (
-        this.provider.protocol === 'gemini' ||
-        ((this.provider.protocol === 'vertex' || this.provider.protocol === 'vertex-anthropic') &&
-          this.provider.auth === 'api-key')
-      ) {
-        headers['x-goog-api-key'] = key;
-      } else if (this.provider.protocol === 'azure' && this.provider.auth === 'api-key') {
-        headers['api-key'] = key;
-      } else {
-        headers.authorization = `Bearer ${key}`;
+    const buildHeaders = (key: string | undefined): Record<string, string> => {
+      const headers: Record<string, string> = {};
+      if (key) {
+        if (this.provider.protocol === 'anthropic') {
+          headers['x-api-key'] = key;
+          headers['anthropic-version'] = '2023-06-01';
+        } else if (
+          this.provider.protocol === 'gemini' ||
+          ((this.provider.protocol === 'vertex' || this.provider.protocol === 'vertex-anthropic') &&
+            this.provider.auth === 'api-key')
+        ) {
+          headers['x-goog-api-key'] = key;
+        } else if (this.provider.protocol === 'azure' && this.provider.auth === 'api-key') {
+          headers['api-key'] = key;
+        } else {
+          headers.authorization = `Bearer ${key}`;
+        }
       }
-    }
-    for (let attempt = 0; ; attempt++) {
+      return headers;
+    };
+    const url = /^https?:\/\//.test(path)
+      ? path
+      : path.startsWith('/api/')
+        ? new URL(path, this.provider.baseURL).href
+        : this.provider.baseURL.replace(/\/$/, '') + '/' + path;
+    let authRefreshed = false;
+    let retryAttempt = 0;
+    for (;;) {
+      const key = await this.credential(combined);
+      const headers = buildHeaders(key);
       try {
-        const url = /^https?:\/\//.test(path)
-          ? path
-          : path.startsWith('/api/')
-            ? new URL(path, this.provider.baseURL).href
-            : this.provider.baseURL.replace(/\/$/, '') + '/' + path;
         return await (await this.request(url, {headers, signal: combined})).json();
       } catch (error) {
         const safe = normalizeError(error, combined);
-        if (!safe.retryable || attempt >= 2 || combined.aborted) throw safe;
-        await wait(retryDelay(attempt, safe.retryAfterMs), combined);
+        if (safe.code === 'AUTH' && !authRefreshed && this.canInvalidateCredential() && !combined.aborted) {
+          authRefreshed = true;
+          this.invalidateCredential();
+          continue;
+        }
+        if (!safe.retryable || retryAttempt >= 2 || combined.aborted) throw safe;
+        await wait(retryDelay(retryAttempt, safe.retryAfterMs), combined);
+        retryAttempt++;
       }
     }
   }

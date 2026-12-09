@@ -174,8 +174,9 @@ export class GoogleAdcTokenProvider {
       throw new FutrynError('POLICY');
     }
 
+    const contentHash = createHash('sha256').update(rawText).digest('hex');
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([path, stat.size, stat.mtimeMs, rawText.length, options.tokenEndpointOverride ?? '']))
+      .update(JSON.stringify([path, stat.size, stat.mtimeMs, contentHash, options.tokenEndpointOverride ?? '']))
       .digest('hex');
 
     const cached = this.cache.get(fingerprint);

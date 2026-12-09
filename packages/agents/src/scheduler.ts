@@ -31,8 +31,16 @@ export interface ActiveSubagentTask {
   abortController: AbortController;
   /** S5b: follow-ups queued for the child's next turn when steering was not accepted. */
   inbox: string[];
+  /** True once a background loop committed to exiting and is awaiting settlement/worktree close. */
+  settling?: boolean;
   /** `agent_wait` callers currently blocked on this child; a notification is skipped while > 0. */
   waiters: number;
+  /** Deferred parent notification captured while `waiters > 0`, flushed if all waiters abort without delivering. */
+  deferredNotification?: {
+    status: 'completed' | 'failed' | 'cancelled';
+    summary: string;
+    errorCode?: string;
+  };
   /** Resolves when the child's run loop has fully ended (turns done, slot released). */
   done?: Promise<void>;
   /** Why the run was aborted, so only a user stop notifies the parent. */

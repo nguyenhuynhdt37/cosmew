@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import type {Database, Statement} from 'bun:sqlite';
 import {
   FutrynError,
@@ -40,7 +41,7 @@ export const isProcessAlive = (pid: number) => {
   }
 };
 
-interface JournalCacheEntry {
+export interface JournalCacheEntry {
   lastSeq: number;
   rows: TurnRow[];
   turns: DurableTurn[];
@@ -50,10 +51,85 @@ interface JournalCacheEntry {
   hasLiveForeignOwner: boolean;
 }
 
+interface JournalReadResult {
+  recovered: RecoveredConversation;
+  rows: TurnRow[];
+  turns: DurableTurn[];
+  lastSeq: number;
+  hasLiveForeignOwner: boolean;
+  dbVersion: string;
+}
+
+export type JournalInTransactionRecovery =
+  | {needsAbandon: true}
+  | {
+      needsAbandon: false;
+      recovered: RecoveredConversation;
+      hasLiveForeignOwner: boolean;
+      cacheEntry?: JournalCacheEntry;
+    };
+
+function hasDeadForeignOwner(rows: readonly TurnRow[]): boolean {
+  return rows.some(
+    row =>
+      (row.state === 'pending' || row.state === 'running') && row.owner !== owner && !isProcessAlive(row.owner_pid),
+  );
+}
+
 function legacySignature(legacy: StoredMessage[]): string {
   if (!legacy.length) return '0';
+  const hash = createHash('sha256');
+  hash.update(String(legacy.length));
+  for (const message of legacy) {
+    hash.update('\0');
+    hash.update(String(message.revision));
+    hash.update('\x1f');
+    hash.update(message.role);
+    hash.update('\x1f');
+    hash.update(message.state);
+    hash.update('\x1f');
+    hash.update(String(message.content.length));
+    hash.update('\x1f');
+    hash.update(message.content);
+    if (message.toolCallId !== undefined) {
+      hash.update('\x1ftcid=');
+      hash.update(message.toolCallId);
+    }
+    if (message.toolName !== undefined) {
+      hash.update('\x1ftn=');
+      hash.update(message.toolName);
+    }
+    if (message.toolCalls?.length) {
+      hash.update('\x1ftcs=');
+      hash.update(String(message.toolCalls.length));
+      hash.update(':');
+      hash.update(JSON.stringify(message.toolCalls));
+    }
+    if (message.reasoning !== undefined) {
+      hash.update('\x1frs=');
+      hash.update(String(message.reasoning.length));
+      hash.update(':');
+      hash.update(message.reasoning);
+    }
+    if (message.providerReplay !== undefined) {
+      hash.update('\x1fpr=');
+      hash.update(String(message.providerReplay.parts.length));
+      hash.update(':');
+      hash.update(JSON.stringify(message.providerReplay));
+    }
+    if (message.attachments?.length) {
+      hash.update('\x1fatt=');
+      hash.update(String(message.attachments.length));
+      hash.update(':');
+      hash.update(JSON.stringify(message.attachments));
+    }
+    if (message.inheritedContinuation !== undefined) {
+      hash.update('\x1fic=');
+      hash.update(JSON.stringify(message.inheritedContinuation));
+    }
+  }
   const last = legacy[legacy.length - 1]!;
-  return `${legacy.length}:${last.revision}:${last.state}:${last.content.length}`;
+  return `${legacy.length}:${last.revision}:${last.state}:${hash.digest('hex').slice(0, 16)}`;
 }
 
 function cloneRecovered(recovered: RecoveredConversation): RecoveredConversation {
@@ -238,10 +314,11 @@ export class ExecutionJournal {
     this.append(id, row.id, {type: 'turn.finished', state, ...(errorCode ? {errorCode} : {})});
     this.bumpRevision(id);
   }
-  abandonDead(id: string): void {
+  abandonDead(id: string): boolean {
     const rows = this.db
       .query("SELECT * FROM execution_turns WHERE conversation=? AND state IN ('pending','running')")
       .all(id) as TurnRow[];
+    let abandoned = false;
     for (const row of rows)
       if (row.owner !== owner && !isProcessAlive(row.owner_pid)) {
         this.finish(id, row.user_revision, 'interrupted', 'PROCESS_EXIT');
@@ -262,7 +339,155 @@ export class ExecutionJournal {
             .run(JSON.stringify(data), id, row.user_revision);
         }
         this.bumpRevision(id);
+        abandoned = true;
       }
+    return abandoned;
+  }
+  abandonDeadTransaction(id: string): boolean {
+    if (this.db.inTransaction) return this.abandonDead(id);
+    return this.db.transaction(() => this.abandonDead(id)).immediate();
+  }
+  commitCacheEntry(id: string, entry: JournalCacheEntry): void {
+    this.setCache(id, entry);
+  }
+  private readOnlyRecover(
+    id: string,
+    legacy: StoredMessage[],
+    cached: JournalCacheEntry | undefined,
+  ): {needsAbandon: true} | {needsAbandon: false; result: JournalReadResult} {
+    const rows = this.db
+      .query('SELECT * FROM execution_turns WHERE conversation=? ORDER BY user_revision')
+      .all(id) as TurnRow[];
+
+    if (hasDeadForeignOwner(rows)) return {needsAbandon: true};
+
+    let turns: DurableTurn[];
+    let lastSeq: number;
+    const canExtend =
+      cached !== undefined &&
+      rows.length >= cached.rows.length &&
+      cached.rows.every((prev, i) => rows[i]!.id === prev.id && rows[i]!.user_revision === prev.user_revision);
+
+    if (canExtend) {
+      const stats = this.db
+        .query('SELECT COUNT(*) AS count, COALESCE(MAX(seq),0) AS maxSeq FROM conversation_events WHERE conversation=?')
+        .get(id) as {count: number; maxSeq: number};
+      if (stats.count >= cached.lastSeq && stats.maxSeq === stats.count) {
+        const delta =
+          stats.maxSeq > cached.lastSeq
+            ? (this.db
+                .query(
+                  'SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? AND seq>? ORDER BY seq',
+                )
+                .all(id, cached.lastSeq) as EventRow[])
+            : [];
+        if (delta.length === stats.maxSeq - cached.lastSeq) {
+          turns = rows.map((row, index) => ({
+            id: row.id,
+            userRevision: row.user_revision,
+            state: turnStateSchema.parse(row.state),
+            events: index < cached.turns.length ? [...cached.turns[index]!.events] : [],
+          }));
+          const byId = new Map(turns.map(turn => [turn.id, turn]));
+          let expectedSeq = cached.lastSeq + 1;
+          for (const record of delta) {
+            const turn = byId.get(record.turn_id);
+            if (record.seq !== expectedSeq++ || !turn) throw new FutrynError('STORAGE');
+            const event: ConversationEvent = {
+              seq: record.seq,
+              turnId: record.turn_id,
+              at: record.at,
+              data: executionEventDataSchema.parse(JSON.parse(record.data)),
+            };
+            turn.events.push(event);
+          }
+          lastSeq = stats.maxSeq;
+        } else {
+          const records = this.db
+            .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
+            .all(id) as EventRow[];
+          turns = groupEvents(rows, records);
+          lastSeq = records.at(-1)?.seq ?? 0;
+        }
+      } else {
+        const records = this.db
+          .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
+          .all(id) as EventRow[];
+        turns = groupEvents(rows, records);
+        lastSeq = records.at(-1)?.seq ?? 0;
+      }
+    } else {
+      const records = this.db
+        .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
+        .all(id) as EventRow[];
+      turns = groupEvents(rows, records);
+      lastSeq = records.at(-1)?.seq ?? 0;
+    }
+
+    const {messages, pendingInput, messageSources} = reconstructConversation(
+      rows,
+      turns,
+      legacy,
+      new Set(
+        (this.db.query('SELECT id FROM input_retractions WHERE conversation=?').all(id) as {id: string}[]).map(
+          row => row.id,
+        ),
+      ),
+    );
+    const saved = this.db.query('SELECT task,context FROM conversation_checkpoints WHERE conversation=?').get(id) as {
+      task: string | null;
+      context: string | null;
+    } | null;
+
+    const recovered: RecoveredConversation = {
+      messages,
+      turns,
+      ...(messageSources.length ? {messageSources} : {}),
+      ...(pendingInput.size ? {pendingInput: [...pendingInput].map(([steerId, message]) => ({steerId, message}))} : {}),
+      ...(saved?.task ? {task: activeTaskCheckpointSchema.parse(JSON.parse(saved.task))} : {}),
+      ...(saved?.context ? {compaction: contextSnapshotSchema.parse(JSON.parse(saved.context))} : {}),
+    };
+    const hasLiveForeignOwner = rows.some(
+      row => (row.state === 'pending' || row.state === 'running') && row.owner !== owner,
+    );
+    return {
+      needsAbandon: false,
+      result: {recovered, rows, turns, lastSeq, hasLiveForeignOwner, dbVersion: this.dbVersion(id)},
+    };
+  }
+  /**
+   * Read-only recovery pass intended to run inside the caller's deferred read transaction.
+   * Never acquires a write lock; returns `{needsAbandon: true}` if a dead foreign owner must be
+   * cleaned up in a separate immediate write transaction first.
+   */
+  recoverInCurrentTransaction(id: string, legacy: StoredMessage[]): JournalInTransactionRecovery {
+    try {
+      const sig = legacySignature(legacy);
+      const cached = this.cache.get(id);
+      const version = this.dbVersion(id);
+      if (cached && !cached.hasLiveForeignOwner && cached.dbVersion === version && cached.legacySignature === sig) {
+        return {needsAbandon: false, recovered: cloneRecovered(cached.recovered), hasLiveForeignOwner: false};
+      }
+      const pass = this.readOnlyRecover(id, legacy, cached);
+      if (pass.needsAbandon) return {needsAbandon: true};
+      return {
+        needsAbandon: false,
+        recovered: pass.result.recovered,
+        hasLiveForeignOwner: pass.result.hasLiveForeignOwner,
+        cacheEntry: {
+          lastSeq: pass.result.lastSeq,
+          rows: pass.result.rows,
+          turns: pass.result.turns,
+          legacySignature: sig,
+          recovered: pass.result.recovered,
+          dbVersion: pass.result.dbVersion,
+          hasLiveForeignOwner: pass.result.hasLiveForeignOwner,
+        },
+      };
+    } catch {
+      this.cache.delete(id);
+      throw new FutrynError('STORAGE');
+    }
   }
   task(id: string, task: ActiveTaskCheckpoint): void {
     const data = activeTaskCheckpointSchema.parse(this.clean(task));
@@ -301,108 +526,29 @@ export class ExecutionJournal {
         return cloneRecovered(cached.recovered);
       }
 
-      const result = this.db
-        .transaction(() => {
+      if (this.db.inTransaction) {
+        let pass = this.readOnlyRecover(id, legacy, cached);
+        if (pass.needsAbandon) {
           this.abandonDead(id);
-          const rows = this.db
-            .query('SELECT * FROM execution_turns WHERE conversation=? ORDER BY user_revision')
-            .all(id) as TurnRow[];
+          pass = this.readOnlyRecover(id, legacy, undefined);
+          if (pass.needsAbandon) throw new FutrynError('STORAGE');
+        }
+        return cloneRecovered(pass.result.recovered);
+      }
 
-          let turns: DurableTurn[];
-          let lastSeq: number;
-          const canExtend =
-            cached !== undefined &&
-            rows.length >= cached.rows.length &&
-            cached.rows.every((prev, i) => rows[i]!.id === prev.id && rows[i]!.user_revision === prev.user_revision);
-
-          if (canExtend) {
-            const stats = this.db
-              .query(
-                'SELECT COUNT(*) AS count, COALESCE(MAX(seq),0) AS maxSeq FROM conversation_events WHERE conversation=?',
-              )
-              .get(id) as {count: number; maxSeq: number};
-            if (stats.count >= cached.lastSeq && stats.maxSeq === stats.count) {
-              const delta =
-                stats.maxSeq > cached.lastSeq
-                  ? (this.db
-                      .query(
-                        'SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? AND seq>? ORDER BY seq',
-                      )
-                      .all(id, cached.lastSeq) as EventRow[])
-                  : [];
-              if (delta.length === stats.maxSeq - cached.lastSeq) {
-                turns = rows.map((row, index) => ({
-                  id: row.id,
-                  userRevision: row.user_revision,
-                  state: turnStateSchema.parse(row.state),
-                  events: index < cached.turns.length ? [...cached.turns[index]!.events] : [],
-                }));
-                const byId = new Map(turns.map(turn => [turn.id, turn]));
-                let expectedSeq = cached.lastSeq + 1;
-                for (const record of delta) {
-                  const turn = byId.get(record.turn_id);
-                  if (record.seq !== expectedSeq++ || !turn) throw new FutrynError('STORAGE');
-                  const event: ConversationEvent = {
-                    seq: record.seq,
-                    turnId: record.turn_id,
-                    at: record.at,
-                    data: executionEventDataSchema.parse(JSON.parse(record.data)),
-                  };
-                  turn.events.push(event);
-                }
-                lastSeq = stats.maxSeq;
-              } else {
-                const records = this.db
-                  .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
-                  .all(id) as EventRow[];
-                turns = groupEvents(rows, records);
-                lastSeq = records.at(-1)?.seq ?? 0;
-              }
-            } else {
-              const records = this.db
-                .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
-                .all(id) as EventRow[];
-              turns = groupEvents(rows, records);
-              lastSeq = records.at(-1)?.seq ?? 0;
-            }
-          } else {
-            const records = this.db
-              .query('SELECT seq,turn_id,at,data FROM conversation_events WHERE conversation=? ORDER BY seq')
-              .all(id) as EventRow[];
-            turns = groupEvents(rows, records);
-            lastSeq = records.at(-1)?.seq ?? 0;
-          }
-
-          const {messages, pendingInput, messageSources} = reconstructConversation(
-            rows,
-            turns,
-            legacy,
-            new Set(
-              (this.db.query('SELECT id FROM input_retractions WHERE conversation=?').all(id) as {id: string}[]).map(
-                row => row.id,
-              ),
-            ),
-          );
-          const saved = this.db
-            .query('SELECT task,context FROM conversation_checkpoints WHERE conversation=?')
-            .get(id) as {task: string | null; context: string | null} | null;
-
-          const recovered: RecoveredConversation = {
-            messages,
-            turns,
-            ...(messageSources.length ? {messageSources} : {}),
-            ...(pendingInput.size
-              ? {pendingInput: [...pendingInput].map(([steerId, message]) => ({steerId, message}))}
-              : {}),
-            ...(saved?.task ? {task: activeTaskCheckpointSchema.parse(JSON.parse(saved.task))} : {}),
-            ...(saved?.context ? {compaction: contextSnapshotSchema.parse(JSON.parse(saved.context))} : {}),
-          };
-          const hasLiveForeignOwner = rows.some(
-            row => (row.state === 'pending' || row.state === 'running') && row.owner !== owner,
-          );
-          return {recovered, rows, turns, lastSeq, hasLiveForeignOwner};
-        })
-        .immediate();
+      // Read-first: deferred read transaction takes no write lock when no dead foreign owner exists.
+      const readPass = this.db.transaction(() => this.readOnlyRecover(id, legacy, cached))();
+      const result = readPass.needsAbandon
+        ? this.db
+            .transaction(() => {
+              // Re-verify inside the write transaction before abandoning any foreign turn.
+              this.abandonDead(id);
+              const after = this.readOnlyRecover(id, legacy, undefined);
+              if (after.needsAbandon) throw new FutrynError('STORAGE');
+              return after.result;
+            })
+            .immediate()
+        : readPass.result;
 
       this.setCache(id, {
         lastSeq: result.lastSeq,
@@ -410,7 +556,7 @@ export class ExecutionJournal {
         turns: result.turns,
         legacySignature: sig,
         recovered: result.recovered,
-        dbVersion: this.dbVersion(id),
+        dbVersion: result.dbVersion,
         hasLiveForeignOwner: result.hasLiveForeignOwner,
       });
       return cloneRecovered(result.recovered);

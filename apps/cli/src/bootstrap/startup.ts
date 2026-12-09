@@ -1,6 +1,6 @@
 import {realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {resolve} from 'node:path';
+import {join, resolve} from 'node:path';
 import {
   FutrynError,
   type Account,
@@ -215,6 +215,7 @@ export function startup(
   const chatgpt = new ChatGPTOAuth(redactor, {
     fetch: services.fetch,
     hostID: `urn:uuid:${settings.read().chatgptHostID!}`,
+    lockDir: join(directory, 'locks'),
     ...services.chatgpt,
   });
   const outbox = new MigrationOutbox(db);

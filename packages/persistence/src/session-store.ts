@@ -45,7 +45,13 @@ import {
 } from '@cosmew/contracts';
 
 import {inheritedContinuationSchema, type InheritedContinuation} from '@cosmew/contracts';
-import {ExecutionJournal, getSharedDbRevisions, isProcessAlive, type SharedDbRevisions} from './event-store';
+import {
+  ExecutionJournal,
+  getSharedDbRevisions,
+  isProcessAlive,
+  type JournalCacheEntry,
+  type SharedDbRevisions,
+} from './event-store';
 
 /** Media kept per conversation (ADR 0041); older results lose their media first. */
 export const MAX_SESSION_ATTACHMENT_BYTES = 64 * 1024 * 1024;
@@ -379,32 +385,88 @@ export class SqliteConversations implements ConversationStore {
   }
 
   recover(id: string): import('@cosmew/contracts').RecoveredConversation {
-    const cached = this.recoverCache.get(id);
-    const versionBefore = this.dbVersion(id);
-    if (cached && !cached.hasLiveForeignOwner && cached.dbVersion === versionBefore) {
-      return cloneRecoveredConversation(cached.value);
+    try {
+      const cached = this.recoverCache.get(id);
+      const versionBefore = this.dbVersion(id);
+      if (cached && !cached.hasLiveForeignOwner && cached.dbVersion === versionBefore) {
+        return cloneRecoveredConversation(cached.value);
+      }
+
+      const readAll = ():
+        | {kind: 'needsAbandon'}
+        | {
+            kind: 'ok';
+            recovery: import('@cosmew/contracts').RecoveredConversation;
+            journalEntry?: JournalCacheEntry;
+            version: string;
+            hasLiveForeignOwner: boolean;
+            hasMedia: boolean;
+          } => {
+        const messages = (
+          this.db
+            .query('SELECT revision,role,content,state,parts FROM messages WHERE conversation=? ORDER BY revision')
+            .all(id) as StoredRow[]
+        ).map(decodeRow);
+        const journalPass = this.journal.recoverInCurrentTransaction(id, messages);
+        if (journalPass.needsAbandon) return {kind: 'needsAbandon'};
+        const media = this.loadAttachments(id);
+        const recovery = journalPass.recovered.messages
+          ? {...journalPass.recovered, messages: this.withAttachments(id, journalPass.recovered.messages, media)}
+          : journalPass.recovered;
+        const version = this.dbVersion(id);
+        return {
+          kind: 'ok',
+          recovery,
+          journalEntry: journalPass.cacheEntry,
+          version,
+          hasLiveForeignOwner: journalPass.hasLiveForeignOwner,
+          hasMedia: recovery.messages.some(message => message.attachments?.length),
+        };
+      };
+
+      const inTxn = this.db.inTransaction;
+      let outcome = inTxn ? readAll() : this.db.transaction(readAll)();
+      if (outcome.kind === 'needsAbandon') {
+        if (inTxn) {
+          this.journal.abandonDead(id);
+          outcome = readAll();
+          if (outcome.kind === 'needsAbandon') throw new FutrynError('STORAGE');
+        } else {
+          this.journal.abandonDeadTransaction(id);
+          outcome = this.db.transaction(readAll)();
+          if (outcome.kind === 'needsAbandon') {
+            outcome = this.db
+              .transaction(() => {
+                this.journal.abandonDead(id);
+                return readAll();
+              })
+              .immediate();
+            if (outcome.kind === 'needsAbandon') throw new FutrynError('STORAGE');
+          }
+        }
+      }
+
+      if (!inTxn) {
+        if (outcome.hasMedia) this.retainMediaFor(id);
+        if (outcome.journalEntry) {
+          this.journal.commitCacheEntry(id, {...outcome.journalEntry, dbVersion: outcome.version});
+        }
+        setBoundedCache(
+          this.recoverCache,
+          id,
+          {
+            dbVersion: outcome.version,
+            hasLiveForeignOwner: outcome.hasLiveForeignOwner,
+            value: outcome.recovery,
+          },
+          MAX_SESSION_CACHE_ENTRIES,
+        );
+      }
+      return cloneRecoveredConversation(outcome.recovery);
+    } catch {
+      this.recoverCache.delete(id);
+      throw new FutrynError('STORAGE');
     }
-    const messages = (
-      this.db
-        .query('SELECT revision,role,content,state,parts FROM messages WHERE conversation=? ORDER BY revision')
-        .all(id) as StoredRow[]
-    ).map(decodeRow);
-    const recovered = this.journal.recover(id, messages);
-    const withMedia = recovered.messages
-      ? {...recovered, messages: this.withAttachments(id, recovered.messages)}
-      : recovered;
-    if (withMedia.messages.some(message => message.attachments?.length)) this.retainMediaFor(id);
-    setBoundedCache(
-      this.recoverCache,
-      id,
-      {
-        dbVersion: this.dbVersion(id),
-        hasLiveForeignOwner: this.journal.hasLiveForeignOwner(id),
-        value: withMedia,
-      },
-      MAX_SESSION_CACHE_ENTRIES,
-    );
-    return cloneRecoveredConversation(withMedia);
   }
   /**
    * Media of one tool result (ADR 0041). Bounded per conversation: when the total passes
@@ -449,7 +511,7 @@ export class SqliteConversations implements ConversationStore {
         if (
           stat.isSymbolicLink() ||
           !stat.isDirectory() ||
-          stat.mode & 0o077 ||
+          (process.platform !== 'win32' && stat.mode & 0o077) ||
           (process.getuid && stat.uid !== process.getuid())
         )
           throw new FutrynError('STORAGE');
@@ -477,7 +539,7 @@ export class SqliteConversations implements ConversationStore {
             const expected = Buffer.from(parsed.plan, 'utf8');
             if (
               !existing.isFile() ||
-              existing.mode & 0o077 ||
+              (process.platform !== 'win32' && existing.mode & 0o077) ||
               (process.getuid && existing.uid !== process.getuid()) ||
               existing.size !== expected.length
             )
@@ -1136,11 +1198,14 @@ export class SqliteConversations implements ConversationStore {
         new Date().toISOString(),
         this.redact(content).slice(0, 16000),
       );
-    this.db
-      .query(
-        'DELETE FROM prompt_history WHERE rowid IN (SELECT rowid FROM prompt_history ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 5000)',
-      )
-      .run();
+    // COUNT(*) uses SQLite's table-count fast path; avoid walking/sorting prompt_history until over cap.
+    const {count} = this.db.query('SELECT COUNT(*) AS count FROM prompt_history').get() as {count: number};
+    if (count > 5000)
+      this.db
+        .query(
+          'DELETE FROM prompt_history WHERE rowid IN (SELECT rowid FROM prompt_history ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 5000)',
+        )
+        .run();
   }
   promptHistory(input: {
     scope: PromptHistoryScope;
@@ -1203,7 +1268,14 @@ export class SqliteConversations implements ConversationStore {
         const {id, revision, messageCount} = row;
         // Listing also detects abandoned foreign turns through recover().
         const orphan = row.liveOwner != null && row.liveOwner !== process.pid && !isProcessAlive(row.liveOwner);
-        if (orphan) this.recoverOrphan(id);
+        let lastState = row.lastState;
+        if (orphan) {
+          this.recoverOrphan(id);
+          const refreshed = this.db
+            .query('SELECT state FROM messages WHERE conversation=? ORDER BY revision DESC LIMIT 1')
+            .get(id) as {state: SessionSummary['lastState']} | null;
+          lastState = refreshed?.state ?? lastState;
+        }
         return {
           id,
           revision,
@@ -1211,7 +1283,7 @@ export class SqliteConversations implements ConversationStore {
           title:
             row.title?.trim() || row.firstUser?.replace(/\s+/g, ' ').trim().slice(0, 60) || `Session ${id.slice(0, 8)}`,
           selection: selectionSchema.parse(JSON.parse(row.selection)),
-          lastState: row.lastState ?? 'idle',
+          lastState: lastState ?? 'idle',
           preview:
             row.lastContent === null ? 'No messages yet' : row.lastContent.replace(/\s+/g, ' ').trim().slice(0, 80),
         };
@@ -1288,82 +1360,124 @@ export class SqliteConversations implements ConversationStore {
       if (cached && !cached.hasLiveForeignOwner && cached.dbVersion === versionBefore) {
         return cloneSessionRecord(cached.value);
       }
-      const row = this.db.query('SELECT id, selection, revision, title FROM conversations WHERE id=?').get(id) as {
-        id: string;
-        selection: string;
-        revision: number;
-        title: string | null;
-      } | null;
-      if (!row) {
-        this.invalidate(id);
-        return undefined;
-      }
-      const selection = selectionSchema.parse(JSON.parse(row.selection));
-      let messages = (
-        this.db
-          .query(
-            'SELECT revision, role, content, state, parts FROM messages WHERE conversation=? ORDER BY revision ASC',
-          )
-          .all(row.id) as StoredRow[]
-      ).map(decodeRow);
-      const rawRecovery = this.journal.recover(id, messages);
-      if (this.dbVersion(id) !== versionBefore) {
-        messages = (
+
+      const readAll = ():
+        | {kind: 'missing'}
+        | {kind: 'needsAbandon'}
+        | {
+            kind: 'ok';
+            record: SessionRecord;
+            recovery: import('@cosmew/contracts').RecoveredConversation;
+            journalEntry?: JournalCacheEntry;
+            version: string;
+            hasLiveForeignOwner: boolean;
+            hasMedia: boolean;
+          } => {
+        const row = this.db.query('SELECT id, selection, revision, title FROM conversations WHERE id=?').get(id) as {
+          id: string;
+          selection: string;
+          revision: number;
+          title: string | null;
+        } | null;
+        if (!row) return {kind: 'missing'};
+        const selection = selectionSchema.parse(JSON.parse(row.selection));
+        const messages = (
           this.db
             .query(
               'SELECT revision, role, content, state, parts FROM messages WHERE conversation=? ORDER BY revision ASC',
             )
             .all(row.id) as StoredRow[]
         ).map(decodeRow);
-      }
-      const media = this.loadAttachments(id);
-      if (media.size) this.retainMediaFor(id);
-      const recovery = rawRecovery.messages
-        ? {...rawRecovery, messages: this.withAttachments(id, rawRecovery.messages, media)}
-        : rawRecovery;
-      const extraUsage = this.db.query('SELECT data FROM session_usage WHERE conversation=?').get(id) as {
-        data: string;
-      } | null;
-      const withMedia = this.withAttachments(id, messages, media).map(
-        ({inheritedContinuation: _source, ...message}) => message,
-      );
-      const firstUser = messages.find(m => m.role === 'user')?.content ?? '';
-      const lastMsg = messages.at(-1);
-      const record: SessionRecord = {
-        id: row.id,
-        title:
-          row.title?.trim() || firstUser.replace(/\s+/g, ' ').trim().slice(0, 60) || `Session ${row.id.slice(0, 8)}`,
-        selection,
-        revision: row.revision,
-        messageCount: messages.filter(m => m.state === 'committed').length,
-        lastState: lastMsg?.state ?? 'idle',
-        preview: lastMsg ? lastMsg.content.replace(/\s+/g, ' ').trim().slice(0, 80) : 'No messages yet',
-        messages: withMedia,
-        ...(extraUsage ? {additionalUsage: usageSchema.parse(JSON.parse(extraUsage.data))} : {}),
-        recovery,
-        turns: (
+        const journalPass = this.journal.recoverInCurrentTransaction(id, messages);
+        if (journalPass.needsAbandon) return {kind: 'needsAbandon'};
+        const rawRecovery = journalPass.recovered;
+        const media = this.loadAttachments(id);
+        const recovery = rawRecovery.messages
+          ? {...rawRecovery, messages: this.withAttachments(id, rawRecovery.messages, media)}
+          : rawRecovery;
+        const extraUsage = this.db.query('SELECT data FROM session_usage WHERE conversation=?').get(id) as {
+          data: string;
+        } | null;
+        const withMedia = this.withAttachments(id, messages, media).map(
+          ({inheritedContinuation: _source, ...message}) => message,
+        );
+        const firstUser = messages.find(m => m.role === 'user')?.content ?? '';
+        const lastMsg = messages.at(-1);
+        const turns = (
           this.db.query('SELECT data FROM turn_receipts WHERE conversation=? ORDER BY revision').all(id) as {
             data: string;
           }[]
-        ).map(row => {
-          return turnReceiptSchema.parse(JSON.parse(row.data));
-        }),
+        ).map(receiptRow => turnReceiptSchema.parse(JSON.parse(receiptRow.data)));
+        const record: SessionRecord = {
+          id: row.id,
+          title:
+            row.title?.trim() || firstUser.replace(/\s+/g, ' ').trim().slice(0, 60) || `Session ${row.id.slice(0, 8)}`,
+          selection,
+          revision: row.revision,
+          messageCount: messages.filter(m => m.state === 'committed').length,
+          lastState: lastMsg?.state ?? 'idle',
+          preview: lastMsg ? lastMsg.content.replace(/\s+/g, ' ').trim().slice(0, 80) : 'No messages yet',
+          messages: withMedia,
+          ...(extraUsage ? {additionalUsage: usageSchema.parse(JSON.parse(extraUsage.data))} : {}),
+          recovery,
+          turns,
+        };
+        const version = this.dbVersion(id);
+        return {
+          kind: 'ok',
+          record,
+          recovery,
+          journalEntry: journalPass.cacheEntry,
+          version,
+          hasLiveForeignOwner: journalPass.hasLiveForeignOwner,
+          hasMedia: media.size > 0,
+        };
       };
-      const versionAfter = this.dbVersion(id);
-      const hasLiveForeignOwner = this.journal.hasLiveForeignOwner(id);
-      setBoundedCache(
-        this.recoverCache,
-        id,
-        {dbVersion: versionAfter, hasLiveForeignOwner, value: recovery},
-        MAX_SESSION_CACHE_ENTRIES,
-      );
-      setBoundedCache(
-        this.sessionCache,
-        id,
-        {dbVersion: versionAfter, hasLiveForeignOwner, value: record},
-        MAX_SESSION_CACHE_ENTRIES,
-      );
-      return cloneSessionRecord(record);
+
+      const inTxn = this.db.inTransaction;
+      let outcome = inTxn ? readAll() : this.db.transaction(readAll)();
+      if (outcome.kind === 'needsAbandon') {
+        if (inTxn) {
+          this.journal.abandonDead(id);
+          outcome = readAll();
+          if (outcome.kind === 'needsAbandon') throw new FutrynError('STORAGE');
+        } else {
+          this.journal.abandonDeadTransaction(id);
+          outcome = this.db.transaction(readAll)();
+          if (outcome.kind === 'needsAbandon') {
+            outcome = this.db
+              .transaction(() => {
+                this.journal.abandonDead(id);
+                return readAll();
+              })
+              .immediate();
+            if (outcome.kind === 'needsAbandon') throw new FutrynError('STORAGE');
+          }
+        }
+      }
+      if (outcome.kind === 'missing') {
+        this.invalidate(id);
+        return undefined;
+      }
+      if (!inTxn) {
+        if (outcome.hasMedia) this.retainMediaFor(id);
+        if (outcome.journalEntry) {
+          this.journal.commitCacheEntry(id, {...outcome.journalEntry, dbVersion: outcome.version});
+        }
+        setBoundedCache(
+          this.recoverCache,
+          id,
+          {dbVersion: outcome.version, hasLiveForeignOwner: outcome.hasLiveForeignOwner, value: outcome.recovery},
+          MAX_SESSION_CACHE_ENTRIES,
+        );
+        setBoundedCache(
+          this.sessionCache,
+          id,
+          {dbVersion: outcome.version, hasLiveForeignOwner: outcome.hasLiveForeignOwner, value: outcome.record},
+          MAX_SESSION_CACHE_ENTRIES,
+        );
+      }
+      return cloneSessionRecord(outcome.record);
     } catch {
       this.invalidate(id);
       throw new FutrynError('STORAGE');

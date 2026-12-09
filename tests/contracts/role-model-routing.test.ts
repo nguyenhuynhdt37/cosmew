@@ -752,3 +752,205 @@ test('subagent routing enforces requestedModel > [agents.<role>].model > small_m
   );
   expect(toollessSmall.childModels.get('c-explore')).toBe('parent-model');
 });
+
+test('routed compaction with a smaller context window falls back to primary instead of silently omitting older history', async () => {
+  const {summarizeWithCompactionRouting} = await import('../../packages/core/src/context/model-compaction');
+  const routedRequests: ModelRequest[] = [];
+  const primaryRequests: ModelRequest[] = [];
+  const primarySelection = {accountId: crypto.randomUUID(), modelId: 'primary-large'};
+  const routedSelection = {accountId: primarySelection.accountId, modelId: 'small-compact'};
+  const routedModel: ModelPort = {
+    async *stream(request) {
+      routedRequests.push(structuredClone(request));
+      yield {type: 'textDelta', text: 'Should not summarize truncated history.'};
+      yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+  const primaryModel: ModelPort = {
+    async *stream(request) {
+      primaryRequests.push(structuredClone(request));
+      yield {type: 'textDelta', text: 'Complete primary handoff with full history.'};
+      yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+
+  // Multi-turn history (~9K tokens) overflows routed 4K window even after tool truncation,
+  // but comfortably fits the primary 32K window.
+  const visible = Array.from({length: 6}, (_, index) => [
+    {role: 'user' as const, content: `Turn ${index}: ` + 'constraint '.repeat(320)},
+    {role: 'assistant' as const, content: `Reply ${index}: ` + 'analysis '.repeat(320)},
+  ]).flat();
+
+  let fallbackTriggered = false;
+  const result = await summarizeWithCompactionRouting({
+    model: primaryModel,
+    selection: primarySelection,
+    routedTarget: {
+      model: routedModel,
+      selection: routedSelection,
+      info: modelSchema.parse({
+        id: 'small-compact',
+        name: 'Small Compact',
+        capabilities: {
+          text: 'supported',
+          tools: 'supported',
+          streaming: 'supported',
+          vision: 'unknown',
+          reasoning: 'unsupported',
+        },
+        contextLimit: 4_000,
+        outputLimit: 512,
+        pricing: null,
+        source: 'provider',
+        fetchedAt: new Date(0).toISOString(),
+        metadataSource: null,
+        metadataFetchedAt: null,
+      }),
+    },
+    visible,
+    window: 32_000,
+    onPrimaryFallback: () => {
+      fallbackTriggered = true;
+    },
+  });
+
+  expect(result.text).toBe('Complete primary handoff with full history.');
+  expect(fallbackTriggered).toBe(true);
+  expect(routedRequests).toHaveLength(0);
+  expect(primaryRequests).toHaveLength(1);
+  expect(primaryRequests[0]!.messages.some(m => m.content.includes('Older exchanges omitted'))).toBe(false);
+  expect(primaryRequests[0]!.messages.some(m => m.content.includes('Turn 0:'))).toBe(true);
+});
+
+test('compaction PreModelRequest/PostModelRequest hooks report routed model id and accumulate usage across primary fallback', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-compact-hooks-routing-'));
+  const db = openPrivateDatabase(dir);
+  cleanups.push(() => {
+    db.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+  const store = new SqliteConversations(db);
+  const hookCalls: Array<{
+    event: string;
+    model?: string;
+    samplingKind?: string;
+    modelRequestStatus?: string;
+    tokenUsage?: {inputTokens: number; outputTokens: number; totalTokens: number};
+  }> = [];
+
+  const mainSelection = {accountId: crypto.randomUUID(), modelId: 'main-opus'};
+  const routedSelection = {accountId: mainSelection.accountId, modelId: 'compact-mini'};
+  let failRoutedAfterUsage = false;
+
+  const primaryModel: ModelPort = {
+    async *stream(request) {
+      const isCompact = request.messages.at(-1)?.content.startsWith(COMPACTION_PROMPT.slice(0, 30));
+      if (isCompact) {
+        yield {type: 'textDelta', text: 'Primary fallback compact summary.'};
+        yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 500, outputTokens: 80, costUSD: null}};
+        return;
+      }
+      yield {type: 'textDelta', text: 'Bulk response '.repeat(120)};
+      yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+
+  const routedModel: ModelPort = {
+    async *stream() {
+      if (failRoutedAfterUsage) {
+        yield {type: 'usage', usage: {inputTokens: 120, outputTokens: 15, costUSD: null}};
+        throw new FutrynError('PROTOCOL');
+      }
+      yield {type: 'textDelta', text: 'Routed compact summary.'};
+      yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 90, outputTokens: 20, costUSD: null}};
+    },
+    generate: async () => {
+      throw new FutrynError('UNSUPPORTED');
+    },
+  };
+
+  const conv = new Conversation(mainSelection, primaryModel, store, undefined, undefined, undefined, undefined, {
+    contextLimit: () => 16_000,
+    sleep: async () => {},
+    resolveCompactionModel: () => ({model: routedModel, selection: routedSelection, providerId: 'fixture'}),
+    hooks: {
+      snapshot: () => ({supported: true, hooks: []}),
+      async run(input) {
+        if (input.event === 'PreModelRequest' || input.event === 'PostModelRequest') {
+          hookCalls.push({
+            event: input.event,
+            model: input.model,
+            samplingKind: input.samplingKind,
+            modelRequestStatus: 'modelRequestStatus' in input ? input.modelRequestStatus : undefined,
+            tokenUsage: 'tokenUsage' in input ? input.tokenUsage : undefined,
+          });
+        }
+        return {action: 'continue', events: []};
+      },
+    },
+  });
+
+  for (let i = 0; i < 3; i++) {
+    for await (const _ of conv.send(`Turn ${i} details ` + 'context '.repeat(40))) {
+      /* drain */
+    }
+  }
+
+  // 1) Routed compaction succeeds -> both Pre and Post report compact-mini.
+  hookCalls.length = 0;
+  const first = await conv.compact();
+  expect(first.compacted).toBe(true);
+  expect(hookCalls).toEqual([
+    {
+      event: 'PreModelRequest',
+      model: 'compact-mini',
+      samplingKind: 'compaction',
+      modelRequestStatus: undefined,
+      tokenUsage: undefined,
+    },
+    {
+      event: 'PostModelRequest',
+      model: 'compact-mini',
+      samplingKind: 'compaction',
+      modelRequestStatus: 'completed',
+      tokenUsage: {inputTokens: 90, outputTokens: 20, totalTokens: 110},
+    },
+  ]);
+
+  for (let i = 0; i < 3; i++) {
+    for await (const _ of conv.send(`Second batch ${i} ` + 'context '.repeat(40))) {
+      /* drain */
+    }
+  }
+
+  // 2) Routed compaction emits usage then fails -> fallback to primary accumulates usage and reports main-opus on Post.
+  failRoutedAfterUsage = true;
+  hookCalls.length = 0;
+  const second = await conv.compact();
+  expect(second.compacted).toBe(true);
+  expect(hookCalls).toEqual([
+    {
+      event: 'PreModelRequest',
+      model: 'compact-mini',
+      samplingKind: 'compaction',
+      modelRequestStatus: undefined,
+      tokenUsage: undefined,
+    },
+    {
+      event: 'PostModelRequest',
+      model: 'main-opus',
+      samplingKind: 'compaction',
+      modelRequestStatus: 'completed',
+      tokenUsage: {inputTokens: 620, outputTokens: 95, totalTokens: 715},
+    },
+  ]);
+});

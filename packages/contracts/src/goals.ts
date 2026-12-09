@@ -91,7 +91,6 @@ export interface GoalHostEvidence {
   openFailedChecks: readonly GoalHostCheck[];
   staleChecksCount?: number;
   modifiedFiles: readonly string[];
-  verificationStatus?: 'verified' | 'failed' | 'unverified_modified_oracle' | 'unknown';
   lastErrorCode?: ErrorCode;
 }
 

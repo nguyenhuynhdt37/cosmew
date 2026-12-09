@@ -55,6 +55,8 @@ export {
   GitWorktrees,
   WorktreeError,
   type GitWorktreesOptions,
+  type PruneOrphanWorktreesOptions,
+  type PruneOrphanWorktreesResult,
   type WorktreeFinish,
   type WorktreeInfo,
   type WorktreeRefusal,

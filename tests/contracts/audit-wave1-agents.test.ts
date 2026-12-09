@@ -135,6 +135,7 @@ test('pending reservation prevents concurrent siblings from oversubscribing pare
 
   const m = createManager({
     hooks,
+    maxChildTokens: 1000,
     limits: () => ({budget: {maxTokens: 1000}, usage: null, elapsedMs: 0}),
   });
 

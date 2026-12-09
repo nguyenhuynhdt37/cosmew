@@ -299,6 +299,7 @@ export class CacheTelemetry {
     if (!prefix) return;
     const {inputTokens, outputTokens, costUSD} = usage;
     const cacheReadTokens = usage.cacheReadTokens ?? null;
+    const cacheWriteTokens = usage.cacheWriteTokens ?? null;
     const ttl = metadata?.cache?.ttlMs;
     const sameBinding =
       old?.replay.binding?.endpointHash === metadata?.replay.binding?.endpointHash &&
@@ -325,8 +326,9 @@ export class CacheTelemetry {
         ...prefix,
         inputTokens,
         cacheReadTokens,
-        cacheWriteTokens: usage.cacheWriteTokens ?? null,
-        uncachedInputTokens: inputTokens === null ? null : Math.max(0, inputTokens - (cacheReadTokens ?? 0)),
+        cacheWriteTokens,
+        uncachedInputTokens:
+          inputTokens === null ? null : Math.max(0, inputTokens - (cacheReadTokens ?? 0) - (cacheWriteTokens ?? 0)),
         outputTokens,
         reasoningTokens: usage.reasoningTokens ?? null,
         estimatedCostUSD: usage.costEstimated === false ? null : costUSD,

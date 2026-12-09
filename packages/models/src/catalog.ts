@@ -223,7 +223,7 @@ export function parseCatalogPage(
     chatgpt || kind === 'ollama' || kind === 'gemini'
       ? data.models
       : kind === 'bedrock'
-        ? data.modelSummaries
+        ? (data.modelSummaries ?? data.inferenceProfileSummaries)
         : data.data;
   if (!Array.isArray(items) || items.length > 10000) throw new FutrynError('PROTOCOL');
   const models: ModelInfo[] = [];
@@ -231,6 +231,14 @@ export function parseCatalogPage(
     const item = object(value);
     // Compatible ChatGPT endpoints may omit visibility; hide only an explicit non-list entry.
     if (chatgpt && item.visibility !== undefined && item.visibility !== 'list') continue;
+    if (
+      kind === 'bedrock' &&
+      item.inferenceProfileId !== undefined &&
+      item.status !== undefined &&
+      String(item.status).toUpperCase() !== 'ACTIVE'
+    ) {
+      continue;
+    }
     const rawID = chatgpt
       ? item.slug
       : kind === 'ollama'
@@ -271,7 +279,14 @@ export async function readCatalogPages(
     count += entries.length;
     if (count > 10000) throw new FutrynError('PROTOCOL');
     for (const model of entries) models.set(model.id, model);
-    const next = kind === 'gemini' ? data.nextPageToken : data.has_more === true ? data.last_id : undefined;
+    const next =
+      kind === 'gemini'
+        ? data.nextPageToken
+        : kind === 'bedrock'
+          ? data.nextToken
+          : data.has_more === true
+            ? data.last_id
+            : undefined;
     if (data.has_more === true && typeof next !== 'string') throw new FutrynError('PROTOCOL');
     if (!next) return [...models.values()];
     if (typeof next !== 'string' || cursors.has(next) || page === 19) throw new FutrynError('PROTOCOL');
@@ -432,6 +447,11 @@ export class ModelCatalog {
       };
     try {
       const kind = this.transport.provider.catalog;
+      const azureBasePath =
+        this.transport.provider.protocol === 'azure'
+          ? new URL(this.transport.provider.baseURL).pathname.replace(/\/$/, '').toLowerCase()
+          : '';
+      const azureHasOpenAIPrefix = azureBasePath.endsWith('/openai') || azureBasePath.endsWith('/openai/v1');
       const readPage = (cursor?: string) => {
         const path = this.transport.provider.modelCatalogURL
           ? (() => {
@@ -448,7 +468,9 @@ export class ModelCatalog {
                   return controlOrigin ? `${controlOrigin}/${query}` : query;
                 })()
               : this.transport.provider.protocol === 'azure' && this.transport.provider.azure?.useDeploymentBasedUrls
-                ? 'openai/models'
+                ? azureHasOpenAIPrefix
+                  ? 'models'
+                  : 'openai/models'
                 : 'models' +
                   (cursor
                     ? kind === 'gemini'
@@ -457,7 +479,49 @@ export class ModelCatalog {
                     : '');
         return this.transport.json(path, signal);
       };
-      const models = await readCatalogPages(await readPage(), kind, this.transport.provider.baseURL, readPage, chatgpt);
+      const discoverBedrockInferenceProfiles = async (): Promise<ModelInfo[]> => {
+        if (kind !== 'bedrock' || this.transport.provider.modelCatalogURL) return [];
+        const controlOrigin = bedrockControlPlaneOrigin(this.transport.provider);
+        const readProfilesPage = (cursor?: string) => {
+          const query = cursor ? `inference-profiles?nextToken=${encodeURIComponent(cursor)}` : 'inference-profiles';
+          return this.transport.json(controlOrigin ? `${controlOrigin}/${query}` : query, signal);
+        };
+        try {
+          return await readCatalogPages(
+            await readProfilesPage(),
+            kind,
+            this.transport.provider.baseURL,
+            readProfilesPage,
+            false,
+          );
+        } catch (error) {
+          // Gracefully degrade when IAM lacks bedrock:ListInferenceProfiles or a gateway omits this endpoint.
+          if (signal?.aborted) throw error;
+          return [];
+        }
+      };
+      const [primaryModels, bedrockProfiles] = await Promise.all([
+        (async () => readCatalogPages(await readPage(), kind, this.transport.provider.baseURL, readPage, chatgpt))(),
+        discoverBedrockInferenceProfiles(),
+      ]);
+      const models: ModelInfo[] = [...primaryModels];
+      if (bedrockProfiles.length > 0) {
+        const byId = new Map(primaryModels.map(m => [m.id, m]));
+        for (const profile of bedrockProfiles) {
+          if (byId.has(profile.id)) continue;
+          const baseId = profile.id.replace(/^(?:us|eu|apac|global)\./i, '');
+          const foundation = byId.get(baseId);
+          if (foundation) {
+            for (const cap of ['text', 'tools', 'streaming', 'vision', 'reasoning'] as const) {
+              if (profile.capabilities[cap] === 'unknown' && foundation.capabilities[cap] !== 'unknown') {
+                profile.capabilities[cap] = foundation.capabilities[cap];
+              }
+            }
+          }
+          byId.set(profile.id, profile);
+          models.push(profile);
+        }
+      }
       const merged = new Map(
         // ChatGPT's account catalog supersedes configured preset fallbacks. Keep explicit
         // user IDs, including legacy manual IDs that are not configured fallbacks.

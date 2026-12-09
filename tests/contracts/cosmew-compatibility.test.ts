@@ -44,8 +44,8 @@ test('CosmewError and legacy error names are the same constructor', () => {
   expect(error.name).toBe('CosmewError');
 });
 
-test('shared contract version is 1.112', () => {
-  expect(CONTRACT_VERSION).toBe('1.112');
+test('shared contract version is 1.113', () => {
+  expect(CONTRACT_VERSION).toBe('1.113');
 });
 
 test('project permission settings prefer Cosmew root and fall back to legacy roots', () => {

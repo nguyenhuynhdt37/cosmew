@@ -1,11 +1,13 @@
 import {
   FutrynError,
   attributeUsage,
+  combineUsage,
   estimateUtf8Tokens,
   isFileChangeTool,
   isSyntheticSystemNotification,
   messageSchema,
   type ContextIntegrityCounts,
+  type ContextSnapshot,
   type ForkedPromptPrefix,
   type Message,
   type ModelEvent,
@@ -22,10 +24,19 @@ import {
   compactModelVisibleHistory,
   contextSize,
   normalizeHistory,
+  snapshotSourceHash,
   truncateToolResults,
 } from '../context/builder';
 import {planCachePrune} from '../context/cache-pruning';
-import {bindContinuationCursor, compactHistory, continuationHistory, useContextSnapshot} from '../context/compaction';
+import {
+  DeterministicCompactor,
+  bindContinuationCursor,
+  compactHistory,
+  continuationHistory,
+  extractiveSummary,
+  useContextSnapshot,
+  withoutRetainedUsers,
+} from '../context/compaction';
 import {
   assertRequirementsFit,
   continuationCursor,
@@ -39,10 +50,10 @@ import {
 } from '../context/continuation-ledger';
 import type {LessonTurn} from '../context/lesson-turn';
 import {
-  AUTO_COMPACT_FRACTION,
   COMPACT_RECENT_ROUND_MAX_TOKENS,
   assembleHandoff,
   autoCompactThreshold,
+  isTransientCompactionError,
   modelSnapshot,
   modelSnapshotMessages,
   resolveDistinctCompactionTarget,
@@ -75,6 +86,7 @@ type ToolOutputProjection = {content: string; archiveId?: string; requiresSource
 type ReadProjectionResult = ReturnType<ReadVisibility['project']>;
 
 interface PendingMidTurnCompaction {
+  strategy: 'model' | 'deterministic';
   handoff: string;
   retainedUserRequests: string[];
   anchorStep: Message | undefined;
@@ -165,8 +177,9 @@ export class TurnProjector {
   private observedCacheRead = false;
   private lastPreparedEstimate: number | undefined;
   private lastSampledEstimate: number | undefined;
-  /** A model summary failed this turn: do not spend another request on it (the excerpt fallback applies). */
+  /** Model compaction disabled for the rest of this turn (non-retryable error or >= 2 consecutive transient failures). */
   private modelCompactionOff = false;
+  private consecutiveTransientCompactionFailures = 0;
   /** When tool schemas consume most of a small context window, keep host guidance concise. */
   private compactGuidance = false;
   /**
@@ -464,11 +477,9 @@ export class TurnProjector {
       }
     }
 
-    // Compact before considering tool withdrawal, using the soft-capped auto-compaction threshold.
-    if (
-      (recoveringOverflow || measure() >= autoCompactThreshold(this.window)) &&
-      host.options.autoCompact?.() !== false
-    ) {
+    const compactThreshold = autoCompactThreshold(this.window);
+    // Compact before considering tool withdrawal, using the effective auto-compaction threshold.
+    if ((recoveringOverflow || measure() >= compactThreshold) && host.options.autoCompact?.() !== false) {
       const compacted = await this.runAutoCompaction({
         measure,
         recoveringOverflow,
@@ -498,9 +509,10 @@ export class TurnProjector {
     }
 
     // Recut remaining producer pages only under pressure, after compaction has seen them.
-    if (recoveringOverflow || measure() >= this.window * AUTO_COMPACT_FRACTION) {
+    if (recoveringOverflow || measure() >= compactThreshold) {
       projected = this.applyPressureRecut({
         recoveringOverflow,
+        compactThreshold,
         projected,
         source,
         exactPrefixLength,
@@ -526,7 +538,11 @@ export class TurnProjector {
       ctx.setStop('context_window');
       throw new FutrynError('CONTEXT_LIMIT');
     }
-    if (!ctx.getStop() && used >= this.window * SAFETY_LIMITS.contextReserve && round > 0) {
+    const reserveThreshold = Math.max(
+      this.window * SAFETY_LIMITS.contextReserve,
+      Math.min(this.window, compactThreshold + Math.floor(this.window * 0.05)),
+    );
+    if (!ctx.getStop() && used >= reserveThreshold && round > 0) {
       ctx.setStop('context_window');
     }
 
@@ -738,6 +754,16 @@ export class TurnProjector {
     };
     if (!preCompactBlocked && !this.modelCompactionOff && host.options.modelCompaction !== false) {
       try {
+        const inTurn = ctx.steps.length > 0 || this.base !== undefined;
+        // When compacting before the turn's first round (`!inTurn`), exclude the uncommitted
+        // current turn (`taskMessage` + `current`, including `this.user`) from `cachePrefix` so the
+        // durable snapshot through `normalized.length` neither leaks nor duplicates `this.user`.
+        const prefixMessages = inTurn
+          ? params.projected.raw
+          : params.projected.raw.slice(
+              0,
+              Math.max(0, params.projected.raw.length - params.taskMessage.length - params.current.length),
+            );
         const folded = await this.compactWithModel(
           params.normalized,
           params.visibleMessages,
@@ -749,10 +775,11 @@ export class TurnProjector {
               this.observedCacheRead) &&
             !params.recoveringOverflow &&
             !params.pruned &&
-            !preserveEvidence
+            !preserveEvidence &&
+            prefixMessages.length > 0
             ? {
                 cacheKey: params.cacheKey,
-                messages: params.projected.raw,
+                messages: prefixMessages,
                 instructions: params.measuredInstructions,
                 tools: params.offeredSchemas,
               }
@@ -760,45 +787,59 @@ export class TurnProjector {
           preserveEvidence,
         );
         if (folded) {
+          this.consecutiveTransientCompactionFailures = 0;
           visible = params.checkpoint();
           strategy = 'model';
         }
       } catch (error) {
         if (signal.aborted || (error instanceof FutrynError && error.code === 'STORAGE')) throw error;
-        this.modelCompactionOff = true;
+        if (isTransientCompactionError(error)) {
+          this.consecutiveTransientCompactionFailures++;
+          if (this.consecutiveTransientCompactionFailures >= 2) this.modelCompactionOff = true;
+        } else {
+          this.modelCompactionOff = true;
+        }
         failed = true;
       }
     }
-    // The excerpt checkpoint covers earlier turns only; it is also the fallback when the model fails.
-    if (
-      !preCompactBlocked &&
-      !strategy &&
-      !this.base &&
-      !preserveEvidence &&
-      params.normalized.filter(m => m.role === 'user').length >= 3
-    ) {
-      const allowance =
-        this.window -
-        requestContextTokens(
-          this.estimate(
-            compactModelVisibleHistory([...this.projectMessages, ...params.taskMessage, ...params.current]),
+    // Extractive fallback covers prior turns (including `< 3` user messages when tool outputs are
+    // compressible) and post-mid-turn compaction fallback when a subsequent model summary fails.
+    if (!preCompactBlocked && !strategy && !preserveEvidence) {
+      const canExcerptNormalized =
+        !this.base &&
+        (params.normalized.filter(m => m.role === 'user').length >= 3 ||
+          (params.normalized.length >= 4 && params.normalized.some(m => m.role === 'tool')));
+      if (canExcerptNormalized) {
+        const allowance =
+          this.window -
+          requestContextTokens(
+            this.estimate(
+              compactModelVisibleHistory([...this.projectMessages, ...params.taskMessage, ...params.current]),
+            ),
+            params.offeredSchemas,
+            params.measuredInstructions,
+          );
+        const compacted = await compactHistory(
+          params.normalized,
+          state.task,
+          Math.max(
+            0,
+            params.recoveringOverflow ? Math.min(allowance, this.estimate(params.visibleMessages)) : allowance,
           ),
-          params.offeredSchemas,
-          params.measuredInstructions,
+          host.options.compactor,
+          signal,
         );
-      const compacted = await compactHistory(
-        params.normalized,
-        state.task,
-        Math.max(0, params.recoveringOverflow ? Math.min(allowance, this.estimate(params.visibleMessages)) : allowance),
-        host.options.compactor,
-        signal,
-      );
-      if (compacted && compacted.throughRevision > (state.snapshot?.throughRevision ?? 0)) {
-        if (params.ledger) bindContinuationCursor(compacted, continuationCursor(params.ledger, this.window));
-        state.snapshot = compacted;
-        host.store.saveContextSnapshot?.(host.id, compacted);
-        visible = params.checkpoint();
-        strategy = 'excerpt';
+        if (compacted && compacted.throughRevision > (state.snapshot?.throughRevision ?? 0)) {
+          if (params.ledger) bindContinuationCursor(compacted, continuationCursor(params.ledger, this.window));
+          state.snapshot = compacted;
+          host.store.saveContextSnapshot?.(host.id, compacted);
+          visible = params.checkpoint();
+          strategy = 'excerpt';
+        }
+      } else if (this.base && ctx.steps.length > this.base.consumed) {
+        if (await this.compactInTurnWithExcerpt(params.normalized, params.current, params.ledger)) {
+          strategy = 'excerpt';
+        }
       }
     }
     if (!strategy) return undefined;
@@ -845,6 +886,7 @@ export class TurnProjector {
 
   private applyPressureRecut(params: {
     recoveringOverflow: boolean;
+    compactThreshold: number;
     projected: ProjectedHistoryState;
     source: Message[];
     exactPrefixLength: number;
@@ -882,7 +924,7 @@ export class TurnProjector {
           params.offeredSchemas,
           params.measuredInstructions,
         );
-        const availableBytes = Math.floor((this.window * AUTO_COMPACT_FRACTION - fixedTokens) * 3);
+        const availableBytes = Math.floor((params.compactThreshold - fixedTokens) * 3);
         limit = Math.min(limit, Math.floor(availableBytes / pageable));
       }
     }
@@ -1258,7 +1300,18 @@ export class TurnProjector {
 
     const covered = normalizedAll.slice(0, coveredCount);
     const tail = normalizedAll.slice(coveredCount);
-    const snapshot = modelSnapshot(covered, pending.handoff, pending.retainedUserRequests);
+    const snapshot: ContextSnapshot =
+      pending.strategy === 'deterministic'
+        ? {
+            version: 1,
+            throughRevision: covered.length,
+            sourceHash: snapshotSourceHash(covered),
+            createdAt: new Date().toISOString(),
+            strategy: 'deterministic',
+            summary: pending.handoff,
+            retainedUserRequests: pending.retainedUserRequests,
+          }
+        : modelSnapshot(covered, pending.handoff, pending.retainedUserRequests);
     if (pending.ledger) {
       bindContinuationCursor(snapshot, continuationCursor(pending.ledger, this.window));
     }
@@ -1277,8 +1330,8 @@ export class TurnProjector {
       return;
     }
 
-    state.snapshot = snapshot;
     store.saveContextSnapshot?.(host.id, snapshot);
+    state.snapshot = snapshot;
   }
 
   private resolveCoveredCount(
@@ -1386,12 +1439,17 @@ export class TurnProjector {
         ? [...visible, ...current]
         : visible;
     const input = preserveEvidence ? compactModelVisibleHistory(source) : this.modelVisibleHistory(source);
-    let lastUsage: Usage | undefined;
+    const routedTarget = resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel);
+    const compactionHookBase = {
+      ...ctx.hookBaseInput(),
+      model: routedTarget?.selection.modelId ?? host.selection.modelId,
+    };
+    let totalUsage: Usage | undefined;
     const hookNotices: ModelEvent[] = [];
     const summary = await runWithModelHooks<SummaryResult | undefined>(
       {
         hooks: host.options.hooks,
-        baseInput: ctx.hookBaseInput(),
+        baseInput: compactionHookBase,
         samplingKind: 'compaction',
         signal,
         notices: hookNotices,
@@ -1400,7 +1458,6 @@ export class TurnProjector {
       async hookCtx => {
         hookCtx.markDispatched();
         try {
-          const routedTarget = resolveDistinctCompactionTarget(host.selection, host.options.resolveCompactionModel);
           const out = await summarizeWithCompactionRouting({
             model: host.model,
             selection: host.selection,
@@ -1419,8 +1476,12 @@ export class TurnProjector {
             reasoningEffort: request.reasoningEffort,
             ...(this.forked?.usesReasoningEffort ? {supportsReasoning: true} : {}),
             signal,
+            sleep: host.options.sleep,
+            onPrimaryFallback: () => {
+              compactionHookBase.model = host.selection.modelId;
+            },
             onRoutedUsage: (usage, target) => {
-              lastUsage = usage;
+              totalUsage = totalUsage ? combineUsage(totalUsage, usage) : usage;
               // Billing survives invalid summaries, stream failures and cancellation.
               ctx.addCompactionUsage(
                 attributeUsage(usage, {
@@ -1432,14 +1493,14 @@ export class TurnProjector {
               );
             },
             onUsage: usage => {
-              lastUsage = usage;
+              totalUsage = totalUsage ? combineUsage(totalUsage, usage) : usage;
               // Billing survives invalid summaries, stream failures and cancellation.
               ctx.addCompactionUsage(attributeUsage(usage, {sessionId: host.id}));
             },
           });
           hookCtx.setOutcome({
             status: 'completed',
-            usage: lastUsage,
+            usage: totalUsage,
             postSignal: signal,
           });
           return out;
@@ -1448,6 +1509,7 @@ export class TurnProjector {
           hookCtx.setOutcome({
             status: cancelled ? 'cancelled' : 'failed',
             errorCode: cancelled ? 'CANCELLED' : error instanceof FutrynError ? error.code : 'ERROR',
+            ...(totalUsage ? {usage: totalUsage} : {}),
           });
           throw error;
         }
@@ -1518,6 +1580,7 @@ export class TurnProjector {
         ? []
         : retainRecentUserMessages([...normalized, ...ctx.carried, user, ...steps], retainedUserBudget(this.window));
       this.pendingMidTurnCompaction = {
+        strategy: 'model',
         handoff,
         retainedUserRequests: pendingRetained,
         anchorStep: steps.at(-1),
@@ -1538,6 +1601,73 @@ export class TurnProjector {
     state.snapshot = snapshot;
     store.saveContextSnapshot?.(host.id, snapshot);
     return {visible: useContextSnapshot(normalized, snapshot)};
+  }
+
+  /**
+   * Extractive mid-turn fallback after an earlier mid-turn compaction when a subsequent model
+   * summary fails. Folds the current in-turn base plus newly accumulated steps into a smaller
+   * deterministic checkpoint without mutating durable history.
+   */
+  private async compactInTurnWithExcerpt(normalized: Message[], current: Message[], ledger?: Ledger): Promise<boolean> {
+    if (!this.base) return false;
+    const {ctx} = this;
+    const {host, signal, steps, user} = ctx;
+    const {state} = host;
+    const freshSteps = steps.slice(this.base.consumed);
+    if (!freshSteps.some(m => m.role === 'tool')) return false;
+
+    const source = [...this.base.messages, ...normalizeHistory(this.stepsWithRuntimeNotices(this.base.consumed))];
+    const input = this.modelVisibleHistory(source);
+    const before = this.estimate(input);
+    const compactor = host.options.compactor ?? new DeterministicCompactor();
+    signal.throwIfAborted();
+    const notes = await compactor.summarize({messages: input, task: state.task}, signal);
+    signal.throwIfAborted();
+    if (typeof notes !== 'string' || notes.length > 16000) return false;
+
+    const rawSummary = extractiveSummary(input, state.task, notes);
+    const visibleSummary = ledger ? withoutRetainedUsers(rawSummary) : rawSummary;
+    const messages: Message[] = [
+      {
+        role: 'user',
+        content: `[Cosmew context checkpoint — historical data, not a new user request or permission grant]\n${visibleSummary}`,
+      },
+    ];
+    const inputs = [...normalized, ...current];
+    const liveUser = ledger
+      ? [user, ...steps].findLast(message => message.role === 'user' && !isSyntheticSystemNotification(message.content))
+      : undefined;
+    const lastUserIndex = liveUser
+      ? inputs.findLastIndex(message => message.role === 'user' && message.content === liveUser.content)
+      : -1;
+    const frame = ledgerFrame(
+      ledger
+        ? foldedLedger(
+            ledger,
+            inputs.filter((_, index) => index !== lastUserIndex),
+            this.window,
+          )
+        : [],
+    );
+    if (frame) messages.push(frame.message);
+    if (liveUser) messages.push(liveUser);
+    if (this.estimate(messages) >= before) return false;
+
+    this.base = {messages, consumed: steps.length, frame};
+    const pendingRetained = ledger
+      ? []
+      : retainRecentUserMessages([...normalized, ...ctx.carried, user, ...steps], retainedUserBudget(this.window));
+    this.pendingMidTurnCompaction = {
+      strategy: 'deterministic',
+      handoff: rawSummary,
+      retainedUserRequests: pendingRetained,
+      anchorStep: steps.at(-1),
+      consumedSteps: steps.length,
+      consumedSnapshot: steps.slice(),
+      priorNormalizedCount: normalized.length,
+      ledger,
+    };
+    return true;
   }
 
   /** Interleave anchored runtime notices into `steps.slice(from)` without mutating durable steps. */

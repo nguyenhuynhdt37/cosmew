@@ -1,9 +1,9 @@
 import {turnBudgetSchema} from './telemetry';
 import {z} from 'zod';
 import {SKILL_VISIBILITIES} from './skills';
-import {attachmentSchema} from './tools';
+import {attachmentSchema, MAX_ATTACHMENT_BYTES} from './tools';
 
-export const CONTRACT_VERSION = '1.112' as const;
+export const CONTRACT_VERSION = '1.113' as const;
 
 /**
  * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
@@ -39,13 +39,17 @@ export const protocolSchema = z.enum([
   'vertex-anthropic',
 ]);
 
+const ANTHROPIC_FAST_MODE_MODEL = /^claude-(?:opus|sonnet|haiku)-(?:[4-9]|[1-9]\d)(?:[.-]\d+)?(?:[-@].+)?$/i;
+
 /** Whether a direct provider accepts its Fast Mode wire option for this model. */
 export function supportsFastMode(
   provider: {id: string; protocol: string} | null | undefined,
   modelId: string | null | undefined,
 ): boolean {
   if (!provider || !modelId) return false;
-  if (provider.protocol === 'anthropic') return true;
+  if (provider.protocol === 'anthropic' || provider.protocol === 'vertex-anthropic') {
+    return ANTHROPIC_FAST_MODE_MODEL.test(modelId);
+  }
   if (provider.id !== 'openai' && provider.id !== 'chatgpt-api') return false;
   // The provider registry stores the short names for the OpenAI wire protocols.
   if (
@@ -57,8 +61,8 @@ export function supportsFastMode(
     return false;
 
   if (/^(?:gpt-4|o3(?:-|$)|o4-mini(?:-|$))/i.test(modelId)) return true;
-  const version = /^gpt-([56])(?:\.\d+)?(?:-(.+))?$/i.exec(modelId);
-  return Boolean(version && (version[1] === '6' || !/^(?:nano|chat)/i.test(version[2] ?? '')));
+  const version = /^gpt-([5-9]|[1-9]\d)(?:\.\d+)?(?:-(.+))?$/i.exec(modelId);
+  return Boolean(version && !/^(?:nano|chat)/i.test(version[2] ?? ''));
 }
 
 export const envNameSchema = z.string().regex(/^[A-Z_][A-Z0-9_]{0,99}$/);
@@ -394,14 +398,23 @@ export const messageSchema = z
     /** Assistant messages with tool calls: the model's reasoning, sent back only to providers that require it (ADR 0048). */
     reasoning: z.string().optional(),
     providerReplay: providerReplaySchema.optional(),
-    /** User or tool media (ADRs 0041/0072). User image bytes are ephemeral; never journaled. */
+    /** User or tool media (ADRs 0041/0072/0193). User attachment bytes are ephemeral; never journaled. */
     attachments: z.array(attachmentSchema).max(8).optional(),
   })
   .superRefine((m, ctx) => {
     const issue = (message: string) => ctx.addIssue({code: 'custom', message});
     if (m.attachments && m.role === 'assistant') issue('only user or tool messages carry attachments');
-    if (m.role === 'user' && m.attachments?.some(a => a.mime === 'application/pdf'))
-      issue('user attachments must be images');
+    if (m.role === 'user' && m.attachments) {
+      for (const attachment of m.attachments) {
+        if (attachment.mime !== 'application/pdf') continue;
+        const padding = attachment.data.endsWith('==') ? 2 : attachment.data.endsWith('=') ? 1 : 0;
+        const decodedBytes = (attachment.data.length * 3) / 4 - padding;
+        if (attachment.data.length === 0 || attachment.data.length % 4 !== 0 || decodedBytes > MAX_ATTACHMENT_BYTES) {
+          issue('user PDF attachments must carry valid bounded base64 data');
+          break;
+        }
+      }
+    }
     if (m.providerReplay && m.role !== 'assistant') issue('only assistant messages carry provider replay');
     if (m.providerReplay) {
       const ids = m.providerReplay.parts.filter(p => p.type === 'tool-call').map(p => p.callId);

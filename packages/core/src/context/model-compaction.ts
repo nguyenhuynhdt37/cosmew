@@ -1,6 +1,9 @@
 import {
-  FutrynError,
+  AUTO_COMPACT_MAX_FRACTION,
+  AUTO_COMPACT_MIN_FRACTION,
   CONTEXT_COMPACTION_FRACTION,
+  FutrynError,
+  effectiveAutoCompactThreshold,
   isFileChangeTool,
   type ContextSnapshot,
   type Message,
@@ -29,29 +32,9 @@ export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
  * still fit. Applied uniformly across all context window sizes (ADR 0183).
  */
 export const AUTO_COMPACT_FRACTION = CONTEXT_COMPACTION_FRACTION;
-/** Lower safety floor for `COSMEW_AUTO_COMPACT_PCT` overrides (10%). */
-export const AUTO_COMPACT_MIN_FRACTION = 0.1;
-/** Upper safety ceiling for `COSMEW_AUTO_COMPACT_PCT` overrides (85%). */
-export const AUTO_COMPACT_MAX_FRACTION = 0.85;
+export {AUTO_COMPACT_MIN_FRACTION, AUTO_COMPACT_MAX_FRACTION};
 /** Maximum verbatim tokens kept from the latest evidence round after mid-turn compaction. */
 export const COMPACT_RECENT_ROUND_MAX_TOKENS = 16_000;
-
-function parseAutoCompactFraction(env: NodeJS.ProcessEnv): number {
-  const raw = env.COSMEW_AUTO_COMPACT_PCT?.trim();
-  if (!raw) return AUTO_COMPACT_FRACTION;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) return AUTO_COMPACT_FRACTION;
-  const normalized = parsed > 1 ? parsed / 100 : parsed;
-  return Math.min(AUTO_COMPACT_MAX_FRACTION, Math.max(AUTO_COMPACT_MIN_FRACTION, normalized));
-}
-
-function parseAutoCompactTokenLimit(env: NodeJS.ProcessEnv): number | undefined {
-  const raw = env.COSMEW_AUTO_COMPACT_TOKEN_LIMIT?.trim();
-  if (!raw) return undefined;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return Math.floor(parsed);
-}
 
 /**
  * Proactive auto-compaction trigger in tokens for a usable context `window`. Uses the uniform
@@ -61,10 +44,33 @@ function parseAutoCompactTokenLimit(env: NodeJS.ProcessEnv): number | undefined 
  * (never exceeding the fraction limit) mirror Claude Code and Codex CLI controls.
  */
 export function autoCompactThreshold(window: number, env: NodeJS.ProcessEnv = process.env): number {
-  if (!Number.isFinite(window) || window <= 0) return 0;
-  const fractionLimit = Math.floor(window * parseAutoCompactFraction(env));
-  const tokenLimit = parseAutoCompactTokenLimit(env);
-  return tokenLimit !== undefined ? Math.min(fractionLimit, tokenLimit) : fractionLimit;
+  return effectiveAutoCompactThreshold(window, env);
+}
+
+/** Transient provider failures eligible for a single short retry during compaction summarization. */
+export function isTransientCompactionError(error: unknown): error is FutrynError {
+  return error instanceof FutrynError && error.retryable && (error.code === 'RATE_LIMIT' || error.code === 'TRANSPORT');
+}
+
+const COMPACTION_TRANSIENT_RETRY_DEFAULT_MS = 250;
+const COMPACTION_TRANSIENT_RETRY_MAX_MS = 500;
+
+function defaultCompactionSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new FutrynError('CANCELLED'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new FutrynError('CANCELLED'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, {once: true});
+  });
 }
 /** Longest summary accepted; a model that rambles past it is cut rather than refused. */
 const SUMMARY_MAX_CHARS = 32_000;
@@ -115,6 +121,11 @@ export interface SummarizeWithModelInput {
   replay?: PromptReplayProfile;
   /** Keep every prior tool result in the summary request or defer compaction. */
   preserveEvidence?: boolean;
+  /**
+   * Refuse silently dropping leading exchanges (`[Older exchanges omitted...]`) and throw
+   * `CONTEXT_LIMIT` instead so routed smaller-window models fall back cleanly to the primary model.
+   */
+  disallowHistoryOmission?: boolean;
   /** Model context window, including the summarizer's own output reservation. */
   window: number;
   outputLimit?: number;
@@ -123,6 +134,10 @@ export interface SummarizeWithModelInput {
   /** Model-reported reasoning support or current turn effort; summary requests use at most `'medium'` when supported. */
   reasoningEffort?: string;
   supportsReasoning?: boolean;
+  /** Optional sleep hook for transient retry backoff (tests). */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Maximum transient retries for `RATE_LIMIT`/`TRANSPORT` errors (default 1; 0 on routed fallback attempts). */
+  maxTransientRetries?: number;
   /** Final request snapshot, exactly once even if validation, transport or cancellation fails. */
   onUsage?: (usage: Usage) => void;
 }
@@ -191,7 +206,7 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
     // Media tokens can dominate history even after text truncation.
     const withoutMedia = stripAttachmentsForCompaction(visible);
     if (visible.some(message => message.attachments?.length)) messages = selectFitting(withoutMedia);
-    if (!messages) {
+    if (!messages && !input.disallowHistoryOmission) {
       const source = truncateToolResults(withoutMedia, SUMMARIZER_TOOL_LIMITS.at(-1)!);
       const boundaries = source.flatMap((message, index) => (index > 0 && message.role === 'user' ? [index] : []));
       const omitted: Message = {
@@ -269,15 +284,43 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
   try {
     let lastError: unknown;
     let completed = false;
+    let transientRetries = 0;
+    const maxTransientRetries = input.maxTransientRetries ?? 1;
     for (const effort of [compactionEffort, ...fallbackEfforts]) {
-      try {
-        await streamSummary(effort);
-        completed = true;
-        break;
-      } catch (error) {
-        lastError = error;
-        if (!isRetryableUnsupported(error)) throw error;
+      for (;;) {
+        try {
+          await streamSummary(effort);
+          completed = true;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (
+            transientRetries < maxTransientRetries &&
+            isTransientCompactionError(error) &&
+            !text &&
+            !usage &&
+            !signal?.aborted
+          ) {
+            transientRetries++;
+            finish = undefined;
+            const delayMs =
+              error.retryAfterMs !== null
+                ? Math.min(COMPACTION_TRANSIENT_RETRY_MAX_MS, Math.max(0, error.retryAfterMs))
+                : COMPACTION_TRANSIENT_RETRY_DEFAULT_MS;
+            try {
+              await (input.sleep ?? defaultCompactionSleep)(delayMs, signal);
+            } catch (sleepError) {
+              if (signal?.aborted) throw new FutrynError('CANCELLED');
+              throw sleepError;
+            }
+            if (signal?.aborted) throw new FutrynError('CANCELLED');
+            continue;
+          }
+          if (isRetryableUnsupported(error)) break;
+          throw error;
+        }
       }
+      if (completed) break;
     }
     if (!completed) throw lastError;
   } finally {
@@ -334,9 +377,10 @@ export async function summarizeWithCompactionRouting(
   input: SummarizeWithModelInput & {
     routedTarget?: CompactionModelTarget;
     onRoutedUsage?: (usage: Usage, target: CompactionModelTarget) => void;
+    onPrimaryFallback?: (target: CompactionModelTarget) => void;
   },
 ): Promise<SummaryResult> {
-  const {routedTarget, onRoutedUsage, ...primary} = input;
+  const {routedTarget, onRoutedUsage, onPrimaryFallback, ...primary} = input;
   if (
     routedTarget &&
     (routedTarget.selection.accountId !== primary.selection.accountId ||
@@ -356,15 +400,19 @@ export async function summarizeWithCompactionRouting(
         instructions: primary.instructions,
         additionalInstructions: primary.additionalInstructions,
         preserveEvidence: primary.preserveEvidence,
+        disallowHistoryOmission: routedWindow < primary.window,
         window: routedWindow,
         outputLimit: routedOutputLimit,
         maxEstimatedCostUSD: primary.maxEstimatedCostUSD,
         signal: primary.signal,
+        sleep: primary.sleep,
+        maxTransientRetries: 0,
         onUsage: onRoutedUsage ? usage => onRoutedUsage(usage, routedTarget) : primary.onUsage,
       });
     } catch (error) {
       if (isCompactionCancelled(error, primary.signal)) throw error;
-      // Routed compaction model failed; fall back cleanly to the session's primary model.
+      // Routed compaction model failed or lacked window capacity; fall back cleanly to the primary model.
+      onPrimaryFallback?.(routedTarget);
     }
   }
   return await summarizeWithModel(primary);

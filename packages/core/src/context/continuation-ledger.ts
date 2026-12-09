@@ -33,6 +33,8 @@ export interface Check {
   seq: number;
   startedSeq: number;
   callId: string;
+  /** Terminal session id when this check completed via `write_stdin`. */
+  sessionId?: string;
   command: string;
   learnedCommand?: LessonCommand;
   exitCode?: number | null;
@@ -214,7 +216,7 @@ export function deriveContinuationLedger(
       }
     }
   }
-  for (const check of checks) check.stale = check.seq < lastWrite;
+  for (const check of checks) check.stale = check.startedSeq < lastWrite;
   // Legacy and fork copies already belong to the local durable conversation.
   const legacy = recovery.messages.flatMap((message, index): Requirement[] => {
     const source = inherited.get(index);
@@ -283,6 +285,7 @@ export function deriveContinuationLedger(
       const prior = session ? running.get(session) : undefined;
       if (prior && typeof result.exitCode === 'number') {
         const check = checkFromResult(call, result, seq, at, commandText(prior.call));
+        check.sessionId = session;
         check.learnedCommand = prior.check.learnedCommand;
         check.startedSeq = prior.check.startedSeq;
         prior.check.resolved = true;
@@ -298,7 +301,7 @@ export function deriveContinuationLedger(
     const previous = open.get(key) ?? [];
     if (check.status === 'passed') {
       for (const prior of previous)
-        if (check.seq > lastWrite && prior.seq < check.seq) {
+        if (check.startedSeq > lastWrite && prior.seq < check.startedSeq) {
           prior.resolved = true;
           prior.resolvedBy = check.id;
         }
@@ -394,15 +397,24 @@ function requirementItem(requirement: Requirement): LedgerItem {
 
 const COMMAND_RENDER_LIMIT = 200;
 
+function sliceSafeUtf16(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return text.slice(0, end);
+}
+
 /**
- * Render-time bound for a recorded command: first line, at most 200 characters. `check.command`
- * itself stays whole because exact matching and learned commands depend on it.
+ * Render-time bound for a recorded command: first line, at most 200 UTF-16 code units without
+ * splitting a surrogate pair. `check.command` itself stays whole because exact matching and
+ * learned commands depend on it.
  */
 function boundedCommand(command: string): string {
   const newline = command.indexOf('\n');
   const firstLine = newline < 0 ? command : command.slice(0, newline);
   if (newline < 0 && command.length <= COMMAND_RENDER_LIMIT) return command;
-  const head = firstLine.slice(0, COMMAND_RENDER_LIMIT);
+  const head = sliceSafeUtf16(firstLine, COMMAND_RENDER_LIMIT);
   const extraLines = newline < 0 ? 0 : command.split('\n').length - 1;
   return `${head}… (${extraLines > 0 ? `+${extraLines} lines, ` : ''}${command.length} chars)`;
 }
@@ -540,7 +552,16 @@ function visibleCheckIndexed(check: Check, toolResults: ReadonlyMap<string, Inde
   if (!indexed || indexed.count !== 1 || !indexed.toolCalls) return false;
   let callMatched = false;
   for (const call of indexed.toolCalls) {
-    if (call.id === check.callId && commandKey(call) && commandText(call) === check.command) {
+    if (call.id !== check.callId) continue;
+    if (commandKey(call) && commandText(call) === check.command) {
+      callMatched = true;
+      break;
+    }
+    if (
+      call.name === 'write_stdin' &&
+      check.sessionId !== undefined &&
+      (call.input as {session_id?: unknown})?.session_id === check.sessionId
+    ) {
       callMatched = true;
       break;
     }

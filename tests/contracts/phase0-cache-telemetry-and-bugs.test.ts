@@ -297,7 +297,7 @@ test('conversation records model usage per request and compares across turns wit
       inputTokens: 100,
       cacheReadTokens: 75,
       cacheWriteTokens: 10,
-      uncachedInputTokens: 25,
+      uncachedInputTokens: 15,
       outputTokens: 6,
       reasoningTokens: 3,
       estimatedCostUSD: 0.125,

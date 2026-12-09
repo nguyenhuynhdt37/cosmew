@@ -99,7 +99,7 @@ async function withFixture(
     const request = new Request(input, init);
     expect(request.headers.get('authorization')).toBe('Bearer fake-provider-key-marker');
     if (request.method === 'GET') {
-      expect(new URL(request.url).pathname).toBe('/v1/models');
+      expect(new URL(request.url).pathname).toBe(firstParty ? '/api/v1/models' : '/v1/models');
       requests.push('models');
       return Response.json({data: [{id: 'fixture-model'}]});
     }
@@ -159,7 +159,7 @@ async function withFixture(
           id: 'fixture',
           name: 'Fixture',
           protocol: 'chat',
-          baseURL: firstParty ? 'https://api.x.ai/v1' : 'https://fixture.invalid/v1',
+          baseURL: firstParty ? 'https://openrouter.ai/api/v1' : 'https://fixture.invalid/v1',
           auth: 'api-key',
           catalog: 'openai',
           metadataVersion: 1,

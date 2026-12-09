@@ -97,28 +97,53 @@ describe('ExecutionGate', () => {
   });
 
   test.each([
-    ['explicit', shared('a'), barrier],
-    ['boolean', false, true],
-    ['empty exclusive keys', shared('a'), exclusive()],
-  ] as const)('%s barrier waits for every holder and blocks all later calls', async (_, readerMode, barrierMode) => {
+    ['explicit', shared('a'), exclusive('b'), barrier],
+    ['boolean', false, false, true],
+    ['empty exclusive keys', shared('a'), exclusive('b'), exclusive()],
+  ] as const)(
+    '%s barrier waits for every holder and blocks all later calls',
+    async (_, firstMode, secondMode, barrierMode) => {
+      const {acquire, granted} = queue(new ExecutionGate(4));
+      const first = acquire('first', firstMode);
+      const second = acquire('second', secondMode);
+      const full = acquire('barrier', barrierMode);
+      const laterRead = acquire('read c', shared('c'));
+      const laterEdit = acquire('edit d', exclusive('d'));
+      await Promise.resolve();
+      expect(granted).toEqual(['first', 'second']);
+      (await first)();
+      await Promise.resolve();
+      expect(granted).toEqual(['first', 'second']);
+      (await second)();
+      await Promise.resolve();
+      expect(granted).toEqual(['first', 'second', 'barrier']);
+      (await full)();
+      await Promise.resolve();
+      expect(granted).toEqual(['first', 'second', 'barrier', 'read c', 'edit d']);
+      for (const release of await Promise.all([laterRead, laterEdit])) release();
+    },
+  );
+
+  test('wildcard shared locks overlap each other and disjoint reads but conflict with exclusive-key writers', async () => {
     const {acquire, granted} = queue(new ExecutionGate(4));
-    const read = acquire('read a', readerMode);
-    const edit = acquire('edit b', exclusive('b'));
-    const full = acquire('barrier', barrierMode);
-    const laterRead = acquire('read c', shared('c'));
-    const laterEdit = acquire('edit d', exclusive('d'));
+    const wildA = acquire('wild a', false);
+    const wildB = acquire('wild b', shared());
+    const editB = acquire('edit b', exclusive('b'));
+    const wildC = acquire('wild c', shared());
+    const readC = acquire('read c', shared('c'));
     await Promise.resolve();
-    expect(granted).toEqual(['read a', 'edit b']);
-    (await read)();
+    expect(granted).toEqual(['wild a', 'wild b', 'read c']);
+
+    (await wildA)();
     await Promise.resolve();
-    expect(granted).toEqual(['read a', 'edit b']);
-    (await edit)();
+    expect(granted).toEqual(['wild a', 'wild b', 'read c']);
+    (await wildB)();
     await Promise.resolve();
-    expect(granted).toEqual(['read a', 'edit b', 'barrier']);
-    (await full)();
+    expect(granted).toEqual(['wild a', 'wild b', 'read c', 'edit b']);
+    (await editB)();
     await Promise.resolve();
-    expect(granted).toEqual(['read a', 'edit b', 'barrier', 'read c', 'edit d']);
-    for (const release of await Promise.all([laterRead, laterEdit])) release();
+    expect(granted).toEqual(['wild a', 'wild b', 'read c', 'edit b', 'wild c']);
+    for (const release of await Promise.all([readC, wildC])) release();
   });
 
   test('aborting a queued writer immediately releases its place in the queue', async () => {
@@ -248,7 +273,7 @@ describe('TurnTools', () => {
     expect(await drain.next()).toMatchObject({done: true, value: {results: [{callId: 'a'}, {callId: 'b'}]}});
   });
 
-  test('a read of the edited path waits while a disjoint read and directory scans overlap', async () => {
+  test('same-path reads and wildcard directory scans wait for an active edit while disjoint reads and parallel scans overlap', async () => {
     const h = turn();
     const edit = h.dispatch('edit', 'edit', {path: 'nested/../a.ts'});
     const readA = h.dispatch('read a', 'read', {path: resolve(root, 'a.ts')});
@@ -256,11 +281,12 @@ describe('TurnTools', () => {
     const glob = h.dispatch('glob', 'glob', {path: '.'});
     const grep = h.dispatch('grep', 'grep', {path: '.'});
     const lsp = h.dispatch('lsp', 'lsp', {path: 'a.ts', operation: 'hover'});
+    const pathlessLsp = h.dispatch('lsp pathless', 'lsp', {operation: 'workspaceSymbol'});
     await Promise.resolve();
-    expect(h.started).toEqual(['edit', 'read b', 'glob', 'grep']);
+    expect(h.started).toEqual(['edit', 'read b']);
     await h.finish(edit);
-    expect(h.started).toEqual(['edit', 'read b', 'glob', 'grep', 'read a', 'lsp']);
-    await Promise.all([readA, readB, glob, grep, lsp].map(h.finish));
+    expect(h.started).toEqual(['edit', 'read b', 'read a', 'glob', 'grep', 'lsp', 'lsp pathless']);
+    await Promise.all([readA, readB, glob, grep, lsp, pathlessLsp].map(h.finish));
   });
 
   test('a patch locks all add, update, delete and move targets together', async () => {

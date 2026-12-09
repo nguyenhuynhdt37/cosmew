@@ -1,4 +1,4 @@
-import {existsSync, lstatSync, mkdirSync, realpathSync, rmSync} from 'node:fs';
+import {existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {dirname, join, relative, resolve} from 'node:path';
@@ -95,6 +95,22 @@ export interface WorktreeFinish {
   removed: boolean;
 }
 
+export interface PruneOrphanWorktreesOptions {
+  /** Minimum age (ms) before an unchanged worktree is considered orphaned. Defaults to 1 hour. */
+  maxAgeMs?: number;
+  /** Agent IDs owned by the active session that must never be pruned. */
+  activeAgentIds?: ReadonlySet<string>;
+  /** Optional clock override (epoch ms) for deterministic testing. */
+  now?: number;
+}
+
+export interface PruneOrphanWorktreesResult {
+  removed: string[];
+  kept: string[];
+}
+
+const DEFAULT_ORPHAN_WORKTREE_MAX_AGE_MS = 60 * 60 * 1000;
+
 export interface GitWorktreesOptions {
   workspaceRoot: string;
   /**
@@ -149,8 +165,8 @@ export class GitWorktrees {
       });
       return {
         status: result.exitCode,
-        stdout: new TextDecoder().decode(result.stdout),
-        stderr: new TextDecoder().decode(result.stderr),
+        stdout: new TextDecoder('utf-8', {ignoreBOM: true}).decode(result.stdout),
+        stderr: new TextDecoder('utf-8', {ignoreBOM: true}).decode(result.stderr),
         error: undefined as string | undefined,
       };
     } catch {
@@ -413,5 +429,101 @@ export class GitWorktrees {
     if (existsSync(info.path)) rmSync(info.path, {recursive: true, force: true});
     this.git(info.repositoryRoot, ['worktree', 'prune']);
     this.git(info.repositoryRoot, ['branch', '-D', info.branch]);
+  }
+
+  /**
+   * Safely prunes stale, unchanged orphan worktrees for the current repository.
+   * Never deletes worktrees with uncommitted/untracked/committed changes, active session worktrees,
+   * worktrees newer than `maxAgeMs`, symlinks, or non-empty directories that cannot be inspected.
+   */
+  pruneOrphanWorktrees(maxAgeOrOptions?: number | PruneOrphanWorktreesOptions): PruneOrphanWorktreesResult {
+    const removed: string[] = [];
+    const kept: string[] = [];
+    const options: PruneOrphanWorktreesOptions =
+      typeof maxAgeOrOptions === 'number' ? {maxAgeMs: maxAgeOrOptions} : (maxAgeOrOptions ?? {});
+    const maxAgeMs =
+      typeof options.maxAgeMs === 'number' && Number.isFinite(options.maxAgeMs) && options.maxAgeMs >= 0
+        ? options.maxAgeMs
+        : DEFAULT_ORPHAN_WORKTREE_MAX_AGE_MS;
+    const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
+    const activeAgentIds = options.activeAgentIds;
+
+    if (!existsSync(this.baseDirectory)) return {removed, kept};
+    const isPrivateOwnedDir = (dir: string): boolean => {
+      const info = lstatSync(dir, {throwIfNoEntry: false});
+      if (!info || !info.isDirectory() || info.isSymbolicLink()) return false;
+      if (process.platform === 'win32') return true;
+      const uid = process.getuid?.();
+      if (uid !== undefined && info.uid !== uid) return false;
+      return (info.mode & 0o077) === 0;
+    };
+    if (!isPrivateOwnedDir(this.baseDirectory)) return {removed, kept};
+
+    const inside = this.git(this.workspaceRoot, ['rev-parse', '--is-inside-work-tree']);
+    if (inside.error || inside.status !== 0 || inside.stdout.trim() !== 'true') return {removed, kept};
+    const top = this.git(this.workspaceRoot, ['rev-parse', '--show-toplevel']);
+    if (top.status !== 0) return {removed, kept};
+    const repositoryRoot = realpathSync.native(top.stdout.trim());
+    const repoKey = createHash('sha256').update(repositoryRoot).digest('hex').slice(0, 12);
+    const parent = join(this.baseDirectory, repoKey);
+    if (!existsSync(parent) || !isPrivateOwnedDir(parent)) return {removed, kept};
+
+    let entries: string[];
+    try {
+      entries = readdirSync(parent).sort();
+    } catch {
+      return {removed, kept};
+    }
+
+    for (const entry of entries) {
+      if (!/^[A-Za-z0-9-]{8,64}$/.test(entry)) continue;
+      if (activeAgentIds?.has(entry)) {
+        kept.push(entry);
+        continue;
+      }
+      const entryPath = join(parent, entry);
+      const stat = lstatSync(entryPath, {throwIfNoEntry: false});
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) continue;
+      if (maxAgeMs > 0 && now - stat.mtimeMs < maxAgeMs) {
+        kept.push(entry);
+        continue;
+      }
+      let info: WorktreeInfo | undefined;
+      try {
+        info = this.open(entry);
+      } catch {
+        info = undefined;
+      }
+      if (info) {
+        if (this.hasChanges(info)) {
+          kept.push(entry);
+          continue;
+        }
+        this.remove(info);
+        removed.push(entry);
+        continue;
+      }
+      // Only remove an unopenable directory if it is completely empty; never discard uninspectable work.
+      let childEntries: string[];
+      try {
+        childEntries = readdirSync(entryPath);
+      } catch {
+        kept.push(entry);
+        continue;
+      }
+      if (childEntries.length === 0) {
+        rmSync(entryPath, {recursive: true, force: true});
+        this.git(repositoryRoot, ['worktree', 'prune']);
+        this.git(repositoryRoot, ['branch', '-d', `futryn/agent-${entry}`]);
+        removed.push(entry);
+      } else {
+        kept.push(entry);
+      }
+    }
+
+    if (removed.length > 0) {
+      this.git(repositoryRoot, ['worktree', 'prune']);
+    }
+    return {removed, kept};
   }
 }

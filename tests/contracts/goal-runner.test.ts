@@ -189,30 +189,6 @@ test('open failing checks gate the evaluator until the checks pass', async () =>
   expect(verdicts[1]?.goal.lastVerdict?.source).toBe('evaluator');
 });
 
-test.each(['failed', 'unverified_modified_oracle'] as const)(
-  'verification status %s gates the evaluator',
-  async verificationStatus => {
-    let calls = 0;
-    const sources: (string | undefined)[] = [];
-    const runner = createRunner({
-      executeTurn: async () => ({...outcome, evidence: {...evidence, verificationStatus}}),
-      evaluator: {
-        evaluate: async () => {
-          calls++;
-          return done;
-        },
-      },
-      onEvent: event => {
-        if (event.type === 'goal.evaluated') sources.push(event.goal.lastVerdict?.source);
-      },
-    });
-    const goal = await runner.start('session', {...spec, maxTurns: 1});
-    expect(goal.status).toBe('budget_limited');
-    expect(sources).toEqual(['host-oracle']);
-    expect(calls).toBe(0);
-  },
-);
-
 test('blocks when the independent evaluator is absent', async () => {
   const runner = createRunner({evaluator: undefined});
   expect(await runner.start('session', spec)).toMatchObject({

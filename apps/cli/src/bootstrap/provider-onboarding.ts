@@ -227,6 +227,11 @@ export function createProviderRuntime(deps: {
         googleAdc,
         observeRequest,
         acceptProbeStream,
+        invalidateCredential: (provider, account) => {
+          if (provider.auth === 'oauth') deps.chatgpt.invalidate(account);
+          else if (provider.auth === 'command') deps.tokens.invalidate(provider.id);
+          else if (provider.auth === 'google-adc') googleAdc.invalidate();
+        },
       },
     );
   };
@@ -350,26 +355,32 @@ export function createProviderRuntime(deps: {
     const ref = modelRef.trim();
     if (!ref) return undefined;
     const signedInAccounts = deps.settings.read().accounts.filter(a => a.status !== 'logged-out');
+    const cachedForAccount = (account: Account): ModelInfo[] => {
+      try {
+        const includeConfigured = deps.registry.get(account.providerId)?.source === 'config';
+        return catalog(account).cached(includeConfigured);
+      } catch {
+        return [];
+      }
+    };
     const colonIdx = ref.indexOf(':');
     if (colonIdx > 0) {
       const prefix = ref.slice(0, colonIdx).trim();
       const targetModelId = ref.slice(colonIdx + 1).trim();
-      const matchedAccount = signedInAccounts.find(
-        a => a.id === prefix || a.alias === prefix || a.providerId === prefix,
-      );
-      if (matchedAccount) {
-        const model = catalog(matchedAccount)
-          .cached()
-          .find(m => m.id === targetModelId);
-        if (model) return {selection: {accountId: matchedAccount.id, modelId: model.id}, model};
+      if (prefix && targetModelId) {
+        const matchedAccounts = signedInAccounts.filter(
+          a => a.id === prefix || a.alias === prefix || a.providerId === prefix,
+        );
+        for (const matchedAccount of matchedAccounts) {
+          const model = cachedForAccount(matchedAccount).find(m => m.id === targetModelId);
+          if (model) return {selection: {accountId: matchedAccount.id, modelId: model.id}, model};
+        }
       }
     }
     try {
       const defaultAccount = deps.accounts.get(defaultAccountId);
       if (defaultAccount.status !== 'logged-out') {
-        const onDefault = catalog(defaultAccount)
-          .cached()
-          .find(m => m.id === ref);
+        const onDefault = cachedForAccount(defaultAccount).find(m => m.id === ref);
         if (onDefault) return {selection: {accountId: defaultAccount.id, modelId: onDefault.id}, model: onDefault};
       }
     } catch {
@@ -377,9 +388,7 @@ export function createProviderRuntime(deps: {
     }
     for (const acc of signedInAccounts) {
       if (acc.id === defaultAccountId) continue;
-      const found = catalog(acc)
-        .cached()
-        .find(m => m.id === ref);
+      const found = cachedForAccount(acc).find(m => m.id === ref);
       if (found) return {selection: {accountId: acc.id, modelId: found.id}, model: found};
     }
     return undefined;

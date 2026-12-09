@@ -341,3 +341,69 @@ export function inheritChildLimits(
     },
   };
 }
+
+/**
+ * Computes the per-child reservation held against the parent's caps while this child runs.
+ * When the user configured an explicit `[agents] max_child_*` ceiling tighter than the parent's
+ * remaining budget, that ceiling bounds the reservation directly. Otherwise, to prevent the first
+ * child from locking 100% of the parent's remaining caps and starving parallel siblings with
+ * `AGENT_BUDGET_EXHAUSTED`, reserve a fair-share slice across `remainingSlots` while the child's
+ * own limits and live aggregate parent cap enforcement still guard against overruns.
+ */
+export function computeChildReservation(
+  parent: SubagentParentLimits | undefined,
+  reserved: ChildReservation,
+  limits: SubagentChildLimits,
+  config: HostAgentsConfig,
+  remainingSlots: number,
+): SubagentChildLimits {
+  const slots = Math.max(1, Math.floor(remainingSlots));
+  if (!parent || slots <= 1) return limits;
+
+  const spentTokens = tokensOf(parent.usage) + reserved.tokens;
+  const spentOutput = (parent.usage?.outputTokens ?? 0) + reserved.outputTokens;
+  const spentBudgetCost = knownCostUSD(parent.usage) + reserved.budgetCostUSD;
+  const spentCapCost = knownCostUSD(parent.usage) + reserved.capCostUSD;
+
+  const budget: TurnBudget = {...limits.budget};
+  let maxOutputTokens = limits.maxOutputTokens;
+  let maxEstimatedCostUSD = limits.maxEstimatedCostUSD;
+
+  if (parent.budget.maxTokens !== undefined && budget.maxTokens !== undefined) {
+    const remaining = parent.budget.maxTokens - spentTokens;
+    const hasExplicitCap = config.maxChildTokens !== undefined;
+    if (!hasExplicitCap && remaining > 0) {
+      budget.maxTokens = Math.min(budget.maxTokens, Math.max(1, Math.floor(remaining / slots)));
+    }
+  }
+  if (parent.budget.maxCostUSD !== undefined && budget.maxCostUSD !== undefined) {
+    const remaining = parent.budget.maxCostUSD - spentBudgetCost;
+    const hasExplicitCap = config.maxChildCostUSD !== undefined;
+    if (!hasExplicitCap && remaining > 0) {
+      budget.maxCostUSD = Math.min(budget.maxCostUSD, remaining / slots);
+    }
+  }
+  if (parent.maxOutputTokens !== undefined && maxOutputTokens !== undefined) {
+    const remaining = parent.maxOutputTokens - spentOutput;
+    const hasExplicitCap = config.maxChildTokens !== undefined;
+    if (!hasExplicitCap && remaining > 0) {
+      maxOutputTokens = Math.min(maxOutputTokens, Math.max(1, Math.floor(remaining / slots)));
+    }
+  }
+  if (parent.maxEstimatedCostUSD !== undefined && maxEstimatedCostUSD !== undefined) {
+    const remaining = parent.maxEstimatedCostUSD - spentCapCost;
+    const hasExplicitCap = config.maxChildCostUSD !== undefined;
+    if (!hasExplicitCap && remaining > 0) {
+      maxEstimatedCostUSD = Math.min(maxEstimatedCostUSD, remaining / slots);
+    }
+  }
+  if (budget.maxTokens !== undefined && maxOutputTokens !== undefined) {
+    maxOutputTokens = Math.min(maxOutputTokens, budget.maxTokens);
+  }
+
+  return {
+    ...(maxOutputTokens !== undefined ? {maxOutputTokens: Math.max(1, Math.floor(maxOutputTokens))} : {}),
+    ...(maxEstimatedCostUSD !== undefined ? {maxEstimatedCostUSD} : {}),
+    budget,
+  };
+}

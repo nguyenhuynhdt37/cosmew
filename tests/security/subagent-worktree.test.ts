@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -508,4 +509,90 @@ test('workspace file listing and ignore checks invoke trusted system Git rather 
     if (previousPath === undefined) delete process.env.PATH;
     else process.env.PATH = previousPath;
   }
+});
+
+test('handoff preserves UTF-8 BOM from base blob so unmodified parent BOM files do not report false CONFLICT', () => {
+  const {root, worktrees} = repository();
+  const bomBase = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hello\n', 'utf8')]);
+  const bomChild = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('updated\n', 'utf8')]);
+  writeFileSync(join(root, 'bom.txt'), bomBase);
+  git(root, 'add', 'bom.txt');
+  git(root, 'commit', '-q', '-m', 'add bom file');
+
+  const info = worktrees.create(ID);
+  writeFileSync(join(info.path, 'bom.txt'), bomChild);
+
+  const note = worktrees.handoff(info);
+  expect(note).not.toContain('CONFLICT: parent differs from base');
+  expect(note).toContain('bom.txt');
+  expect(note).toContain('binary or unsupported text encoding/line endings');
+  expect(worktrees.finish(info).removed).toBe(false);
+  worktrees.remove(info);
+});
+
+test('handoff refuses case-variant protected metadata paths case-insensitively', () => {
+  const {root, worktrees} = repository();
+  const info = worktrees.create(ID);
+  mkdirSync(join(info.path, '.COSMEW'), {recursive: true});
+  writeFileSync(join(info.path, '.COSMEW', 'settings.json'), '{"allow":[]}\n');
+  mkdirSync(join(info.path, 'nested', '.Git'), {recursive: true});
+  writeFileSync(join(info.path, 'nested', '.Git', 'config'), '[core]\n');
+
+  const note = worktrees.handoff(info);
+  expect(note).toContain('protected path');
+  expect(note).not.toContain('*** Begin Patch');
+  expect(existsSync(join(root, '.COSMEW'))).toBe(false);
+  worktrees.remove(info);
+});
+
+test('pruneOrphanWorktrees removes stale unchanged orphans while preserving changed, active, fresh, and uninspectable directories', () => {
+  const {root, worktrees} = repository();
+  const staleCleanId = '11111111-1111-4111-8111-111111111111';
+  const staleDirtyId = '22222222-2222-4222-8222-222222222222';
+  const activeCleanId = '33333333-3333-4333-8333-333333333333';
+  const freshCleanId = '44444444-4444-4444-8444-444444444444';
+  const staleEmptyDirId = '55555555-5555-4555-8555-555555555555';
+  const staleUninspectableId = '66666666-6666-4666-8666-666666666666';
+
+  const staleClean = worktrees.create(staleCleanId);
+  const staleDirty = worktrees.create(staleDirtyId);
+  writeFileSync(join(staleDirty.path, 'pending.txt'), 'uncommitted work\n');
+  const activeClean = worktrees.create(activeCleanId);
+  const freshClean = worktrees.create(freshCleanId);
+
+  const repoParent = join(staleClean.path, '..');
+  const emptyDir = join(repoParent, staleEmptyDirId);
+  mkdirSync(emptyDir, {mode: 0o700});
+  const uninspectableDir = join(repoParent, staleUninspectableId);
+  mkdirSync(uninspectableDir, {mode: 0o700});
+  writeFileSync(join(uninspectableDir, 'notes.txt'), 'keep me\n');
+
+  const oldDate = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  for (const dir of [staleClean.path, staleDirty.path, activeClean.path, emptyDir, uninspectableDir]) {
+    utimesSync(dir, oldDate, oldDate);
+  }
+
+  const pruned = worktrees.pruneOrphanWorktrees({
+    maxAgeMs: 60 * 60 * 1000,
+    activeAgentIds: new Set([activeCleanId]),
+  });
+
+  expect(pruned.removed).toEqual([staleCleanId, staleEmptyDirId]);
+  expect(pruned.kept).toEqual([staleDirtyId, activeCleanId, freshCleanId, staleUninspectableId]);
+
+  expect(existsSync(staleClean.path)).toBe(false);
+  expect(git(root, 'branch', '--list', staleClean.branch).stdout.trim()).toBe('');
+  expect(existsSync(emptyDir)).toBe(false);
+
+  // Changed, active, fresh, and uninspectable directories must remain intact.
+  expect(existsSync(staleDirty.path)).toBe(true);
+  expect(readFileSync(join(staleDirty.path, 'pending.txt'), 'utf8')).toBe('uncommitted work\n');
+  expect(existsSync(activeClean.path)).toBe(true);
+  expect(existsSync(freshClean.path)).toBe(true);
+  expect(existsSync(join(uninspectableDir, 'notes.txt'))).toBe(true);
+
+  worktrees.remove(staleDirty);
+  worktrees.remove(activeClean);
+  worktrees.remove(freshClean);
+  rmSync(uninspectableDir, {recursive: true, force: true});
 });

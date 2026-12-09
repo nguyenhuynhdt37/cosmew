@@ -31,12 +31,24 @@ test('Fast Mode is gated by the provider protocol and model family', () => {
     [
       'openai',
       'responses',
-      ['gpt-5.4', 'gpt-5-mini', 'gpt-5.6-sol', 'GPT-6.2-SOL', 'gpt-4o', 'gpt-4.1-mini', 'o3', 'o4-mini'],
+      [
+        'gpt-5.4',
+        'gpt-5-mini',
+        'gpt-5.6-sol',
+        'GPT-6.2-SOL',
+        'gpt-7',
+        'gpt-50',
+        'gpt-4o',
+        'gpt-4.1-mini',
+        'o3',
+        'o4-mini',
+      ],
     ],
     ['openai', 'chat', ['gpt-5', 'o3-mini']],
     ['openai', 'openai-chat', ['gpt-4o']],
     ['chatgpt-api', 'openai-responses', ['gpt-5.4', 'gpt-6.2-sol']],
     ['anthropic', 'anthropic', ['claude-opus-4-6', 'claude-sonnet-4-6']],
+    ['vertex', 'vertex-anthropic', ['claude-opus-4-6', 'claude-sonnet-4-6']],
   ] as const) {
     for (const model of models) expect(supportsFastMode({id, protocol}, model)).toBe(true);
   }
@@ -44,7 +56,6 @@ test('Fast Mode is gated by the provider protocol and model family', () => {
     ['openai', 'responses', 'gpt-5-nano'],
     ['openai', 'responses', 'gpt-5.4-nano'],
     ['openai', 'responses', 'gpt-5-chat-latest'],
-    ['openai', 'responses', 'gpt-50'],
     ['openai', 'responses', 'o30'],
     ['openai', 'responses', 'o4'],
     ['openai', 'responses', 'gpt-3.5-turbo'],
@@ -55,7 +66,8 @@ test('Fast Mode is gated by the provider protocol and model family', () => {
     ['openrouter', 'responses', 'gpt-5.4'],
     ['ollama', 'chat', 'gpt-5.4'],
     ['bedrock', 'bedrock', 'claude-opus-4-6'],
-    ['vertex', 'vertex-anthropic', 'claude-opus-4-6'],
+    ['anthropic', 'anthropic', 'claude-3-5-sonnet-20241022'],
+    ['vertex', 'vertex-anthropic', 'claude-3-5-sonnet-20241022'],
   ] as const) {
     expect(supportsFastMode({id, protocol}, model)).toBe(false);
   }

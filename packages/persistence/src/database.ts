@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 import {migrateRemovedCodexRuntime, migrateRemovedRuntimes} from './runtime-removal';
 
-const MAX_COMPATIBLE_SCHEMA = 16;
+const CURRENT_SCHEMA_VERSION = 17;
 
 export const databasesWithSettingsRevision = new WeakSet<Database>();
 
@@ -29,32 +29,50 @@ export function openPrivateDatabase(directory: string): Database {
     db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;');
     const version = (db.query('PRAGMA user_version').get() as {user_version: number}).user_version;
     // Schemas 14 (team_tasks) and 15 (three indexes) are additive and their objects are preserved.
-    if (version > MAX_COMPATIBLE_SCHEMA) {
+    if (version > CURRENT_SCHEMA_VERSION) {
       const error = new FutrynError('STORAGE');
-      error.message = `Database user_version ${version} exceeds the supported maximum of ${MAX_COMPATIBLE_SCHEMA}.`;
+      error.message = `Database user_version ${version} exceeds the supported maximum of ${CURRENT_SCHEMA_VERSION}.`;
       throw error;
     }
     // WAL needs no other connection in rollback-journal mode. An older Cosmew still running on this
     // state keeps one open: stay in the current mode (without waiting for its lock) instead of failing.
     db.exec('PRAGMA busy_timeout=0;');
+    let journalMode = '';
     try {
-      db.query('PRAGMA journal_mode=WAL').get();
+      const modeRow = db.query('PRAGMA journal_mode=WAL').get() as {journal_mode?: string} | null;
+      journalMode = (modeRow?.journal_mode ?? '').toLowerCase();
     } catch {
       // Locked by another connection; the current journal mode remains valid.
+      try {
+        const current = db.query('PRAGMA journal_mode').get() as {journal_mode?: string} | null;
+        journalMode = (current?.journal_mode ?? '').toLowerCase();
+      } catch {
+        // Keep synchronous=FULL when journal mode cannot be inspected.
+      }
     }
     db.exec('PRAGMA busy_timeout=3000;');
     // WAL with synchronous=NORMAL preserves ACID crash durability without fsyncing every stream flush.
+    // On rollback journals, synchronous=NORMAL risks database corruption on power loss; keep FULL.
+    const synchronous = journalMode === 'wal' ? 'NORMAL' : 'FULL';
     db.exec(
-      'PRAGMA synchronous=NORMAL; PRAGMA cache_size=-32768; PRAGMA mmap_size=134217728; PRAGMA temp_store=MEMORY;',
+      `PRAGMA synchronous=${synchronous}; PRAGMA cache_size=-32768; PRAGMA mmap_size=134217728; PRAGMA temp_store=MEMORY;`,
     );
-    db.transaction(() => {
-      db.exec(`CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
+    if (version < CURRENT_SCHEMA_VERSION) {
+      db.transaction(() => {
+        const currentVersion = (db.query('PRAGMA user_version').get() as {user_version: number}).user_version;
+        if (currentVersion > CURRENT_SCHEMA_VERSION) {
+          const error = new FutrynError('STORAGE');
+          error.message = `Database user_version ${currentVersion} exceeds the supported maximum of ${CURRENT_SCHEMA_VERSION}.`;
+          throw error;
+        }
+        if (currentVersion === CURRENT_SCHEMA_VERSION) return;
+        db.exec(`CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, selection TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS messages (conversation TEXT NOT NULL REFERENCES conversations(id), revision INTEGER NOT NULL,
           role TEXT NOT NULL, content TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(conversation,revision));
         CREATE TABLE IF NOT EXISTS turn_receipts (conversation TEXT NOT NULL REFERENCES conversations(id), revision INTEGER NOT NULL,
           data TEXT NOT NULL, PRIMARY KEY(conversation,revision));`);
-      db.exec(`CREATE TABLE IF NOT EXISTS settings_revision (
+        db.exec(`CREATE TABLE IF NOT EXISTS settings_revision (
           id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
         INSERT OR IGNORE INTO settings_revision VALUES(1, 0);
         CREATE TRIGGER IF NOT EXISTS settings_revision_insert AFTER INSERT ON settings BEGIN
@@ -67,12 +85,12 @@ export function openPrivateDatabase(directory: string): Database {
         CREATE TRIGGER IF NOT EXISTS settings_revision_delete AFTER DELETE ON settings BEGIN
           UPDATE settings_revision SET revision=revision+1 WHERE id=1;
         END;`);
-      // v3 (ADR 0017): tool calls and tool results are stored as JSON next to the message text.
-      const columns = db.query('PRAGMA table_info(messages)').all() as {name: string}[];
-      if (!columns.some(column => column.name === 'parts')) db.exec('ALTER TABLE messages ADD COLUMN parts TEXT');
-      db.exec(`CREATE TABLE IF NOT EXISTS tool_audit (at TEXT NOT NULL, call_id TEXT NOT NULL, tool TEXT NOT NULL, target TEXT,
+        // v3 (ADR 0017): tool calls and tool results are stored as JSON next to the message text.
+        const columns = db.query('PRAGMA table_info(messages)').all() as {name: string}[];
+        if (!columns.some(column => column.name === 'parts')) db.exec('ALTER TABLE messages ADD COLUMN parts TEXT');
+        db.exec(`CREATE TABLE IF NOT EXISTS tool_audit (at TEXT NOT NULL, call_id TEXT NOT NULL, tool TEXT NOT NULL, target TEXT,
         phase TEXT NOT NULL, decision TEXT, reason TEXT, outcome TEXT, code TEXT);`);
-      db.exec(`CREATE TABLE IF NOT EXISTS execution_turns (
+        db.exec(`CREATE TABLE IF NOT EXISTS execution_turns (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         user_revision INTEGER NOT NULL, end_revision INTEGER, state TEXT NOT NULL,
         owner_pid INTEGER NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(conversation,id));
@@ -82,16 +100,16 @@ export function openPrivateDatabase(directory: string): Database {
         PRIMARY KEY(conversation,seq), FOREIGN KEY(conversation,turn_id) REFERENCES execution_turns(conversation,id));
         CREATE TABLE IF NOT EXISTS conversation_checkpoints (
         conversation TEXT PRIMARY KEY REFERENCES conversations(id), task TEXT, context TEXT);`);
-      const auditColumns = db.query('PRAGMA table_info(tool_audit)').all() as {name: string}[];
-      if (!auditColumns.some(column => column.name === 'scope_hash'))
-        db.exec('ALTER TABLE tool_audit ADD COLUMN scope_hash TEXT');
-      db.exec(`CREATE TABLE IF NOT EXISTS next_turn_input (
+        const auditColumns = db.query('PRAGMA table_info(tool_audit)').all() as {name: string}[];
+        if (!auditColumns.some(column => column.name === 'scope_hash'))
+          db.exec('ALTER TABLE tool_audit ADD COLUMN scope_hash TEXT');
+        db.exec(`CREATE TABLE IF NOT EXISTS next_turn_input (
         position INTEGER PRIMARY KEY AUTOINCREMENT,
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL UNIQUE, content TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS next_turn_input_session ON next_turn_input(conversation,position);`);
-      // v6 (wave 1, ADR 0041/0042): tool media apart from messages and the journal (bounded per
-      // conversation by the store), nested AGENTS.md directories discovered by reads, the plan.
-      db.exec(`CREATE TABLE IF NOT EXISTS tool_attachments (
+        // v6 (wave 1, ADR 0041/0042): tool media apart from messages and the journal (bounded per
+        // conversation by the store), nested AGENTS.md directories discovered by reads, the plan.
+        db.exec(`CREATE TABLE IF NOT EXISTS tool_attachments (
         position INTEGER PRIMARY KEY AUTOINCREMENT,
         conversation TEXT NOT NULL REFERENCES conversations(id), call_id TEXT NOT NULL,
         bytes INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(conversation, call_id));
@@ -118,44 +136,44 @@ export function openPrivateDatabase(directory: string): Database {
         finished_at TEXT,
         error_code TEXT);
         CREATE INDEX IF NOT EXISTS subagent_sessions_parent ON subagent_sessions(parent_conversation, created_at);`);
-      // S5c: additive column for worktree-isolated children (no schema version bump).
-      const subagentColumns = db.query('PRAGMA table_info(subagent_sessions)').all() as {name: string}[];
-      if (!subagentColumns.some(column => column.name === 'isolation'))
-        db.exec('ALTER TABLE subagent_sessions ADD COLUMN isolation TEXT');
-      // v7 (ADR 0045): chat-only subscription runtimes are removed; their accounts are logged out.
-      if (version < 7) migrateRemovedRuntimes(db);
-      // v8 (ADR 0049): the Codex app-server runtime is removed; its accounts and leases are deleted.
-      if (version < 8) migrateRemovedCodexRuntime(db);
-      // v9 (ADR 0069): append-only input retraction receipts; never rewrite execution evidence.
-      db.exec(`CREATE TABLE IF NOT EXISTS input_retractions (
+        // S5c: additive column for worktree-isolated children (no schema version bump).
+        const subagentColumns = db.query('PRAGMA table_info(subagent_sessions)').all() as {name: string}[];
+        if (!subagentColumns.some(column => column.name === 'isolation'))
+          db.exec('ALTER TABLE subagent_sessions ADD COLUMN isolation TEXT');
+        // v7 (ADR 0045): chat-only subscription runtimes are removed; their accounts are logged out.
+        if (currentVersion < 7) migrateRemovedRuntimes(db);
+        // v8 (ADR 0049): the Codex app-server runtime is removed; its accounts and leases are deleted.
+        if (currentVersion < 8) migrateRemovedCodexRuntime(db);
+        // v9 (ADR 0069): append-only input retraction receipts; never rewrite execution evidence.
+        db.exec(`CREATE TABLE IF NOT EXISTS input_retractions (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         at TEXT NOT NULL, PRIMARY KEY(conversation,id));`);
-      db.exec(
-        `CREATE TABLE IF NOT EXISTS turn_checkpoints (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES conversations(id), workspace TEXT NOT NULL, data TEXT NOT NULL);`,
-      );
-      db.exec(
-        `CREATE TABLE IF NOT EXISTS rewind_events (position INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL, session_id TEXT NOT NULL, target_session_id TEXT NOT NULL, scope TEXT NOT NULL, at TEXT NOT NULL);`,
-      );
-      // ADR 0141: additive history for mediated one-step undo and redo.
-      db.exec(`CREATE TABLE IF NOT EXISTS redo_snapshots (
+        db.exec(
+          `CREATE TABLE IF NOT EXISTS turn_checkpoints (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES conversations(id), workspace TEXT NOT NULL, data TEXT NOT NULL);`,
+        );
+        db.exec(
+          `CREATE TABLE IF NOT EXISTS rewind_events (position INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL, session_id TEXT NOT NULL, target_session_id TEXT NOT NULL, scope TEXT NOT NULL, at TEXT NOT NULL);`,
+        );
+        // ADR 0141: additive history for mediated one-step undo and redo.
+        db.exec(`CREATE TABLE IF NOT EXISTS redo_snapshots (
         id TEXT PRIMARY KEY, workspace TEXT NOT NULL, target_session_id TEXT REFERENCES conversations(id),
         state TEXT NOT NULL CHECK(state IN ('undoing','ready','redoing','invalidated')), data TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS redo_snapshots_workspace ON redo_snapshots(workspace);
         CREATE INDEX IF NOT EXISTS rewind_events_target ON rewind_events(target_session_id,scope);`);
-      db.exec(`CREATE TABLE IF NOT EXISTS session_goals (
+        db.exec(`CREATE TABLE IF NOT EXISTS session_goals (
         conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
         data TEXT NOT NULL,
         updated_at TEXT NOT NULL);`);
-      // v10 (ADR 0074): explicit workspace identity and prompt time; unknown legacy data stays NULL.
-      const conversationColumns = db.query('PRAGMA table_info(conversations)').all() as {name: string}[];
-      if (!conversationColumns.some(c => c.name === 'workspace'))
-        db.exec('ALTER TABLE conversations ADD COLUMN workspace TEXT');
-      if (!columns.some(c => c.name === 'created_at')) db.exec('ALTER TABLE messages ADD COLUMN created_at TEXT');
-      if (version < 10) {
-        db.exec(`UPDATE conversations SET workspace=(SELECT workspace FROM turn_checkpoints WHERE session_id=conversations.id LIMIT 1) WHERE workspace IS NULL;
+        // v10 (ADR 0074): explicit workspace identity and prompt time; unknown legacy data stays NULL.
+        const conversationColumns = db.query('PRAGMA table_info(conversations)').all() as {name: string}[];
+        if (!conversationColumns.some(c => c.name === 'workspace'))
+          db.exec('ALTER TABLE conversations ADD COLUMN workspace TEXT');
+        if (!columns.some(c => c.name === 'created_at')) db.exec('ALTER TABLE messages ADD COLUMN created_at TEXT');
+        if (currentVersion < 10) {
+          db.exec(`UPDATE conversations SET workspace=(SELECT workspace FROM turn_checkpoints WHERE session_id=conversations.id LIMIT 1) WHERE workspace IS NULL;
           UPDATE messages SET created_at=(SELECT json_extract(data,'$.startedAt') FROM turn_receipts r WHERE r.conversation=messages.conversation AND r.revision=messages.revision) WHERE role='user' AND created_at IS NULL;`);
-      }
-      db.exec(`CREATE TABLE IF NOT EXISTS prompt_history (
+        }
+        db.exec(`CREATE TABLE IF NOT EXISTS prompt_history (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         workspace TEXT, at TEXT NOT NULL, content TEXT NOT NULL,
         PRIMARY KEY(conversation,id));
@@ -163,8 +181,8 @@ export function openPrivateDatabase(directory: string): Database {
         CREATE INDEX IF NOT EXISTS turn_checkpoints_session ON turn_checkpoints(session_id, workspace);
         CREATE INDEX IF NOT EXISTS conversations_workspace ON conversations(workspace);
         CREATE INDEX IF NOT EXISTS prompt_history_workspace_recent ON prompt_history(workspace, at DESC);`);
-      if (version < 10) {
-        db.exec(`INSERT OR IGNORE INTO prompt_history(conversation,id,workspace,at,content)
+        if (currentVersion < 10) {
+          db.exec(`INSERT OR IGNORE INTO prompt_history(conversation,id,workspace,at,content)
           SELECT m.conversation, 'message:' || m.revision, c.workspace, m.created_at, substr(m.content,1,16000)
           FROM messages m JOIN conversations c ON c.id=m.conversation
           WHERE m.role='user' AND m.created_at IS NOT NULL;
@@ -172,23 +190,23 @@ export function openPrivateDatabase(directory: string): Database {
           SELECT e.conversation,json_extract(e.data,'$.steerId'),c.workspace,e.at,substr(json_extract(e.data,'$.message.content'),1,16000)
           FROM conversation_events e JOIN conversations c ON c.id=e.conversation
           WHERE json_extract(e.data,'$.type')='user.steered';`);
-      }
-      db.exec(
-        'DELETE FROM prompt_history WHERE rowid IN (SELECT rowid FROM prompt_history ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 5000)',
-      );
-      // v11 (ADR 0089): inspectable shell snapshots; execution is never reconstructed.
-      db.exec(`CREATE TABLE IF NOT EXISTS background_task_history (
+        }
+        db.exec(
+          'DELETE FROM prompt_history WHERE rowid IN (SELECT rowid FROM prompt_history ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 5000)',
+        );
+        // v11 (ADR 0089): inspectable shell snapshots; execution is never reconstructed.
+        db.exec(`CREATE TABLE IF NOT EXISTS background_task_history (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         updated_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(conversation,id));
         CREATE INDEX IF NOT EXISTS background_task_history_recent ON background_task_history(updated_at DESC);`);
-      // v12: billing without an agent receipt must not invent a conversation turn.
-      db.exec(`CREATE TABLE IF NOT EXISTS session_usage (
+        // v12: billing without an agent receipt must not invent a conversation turn.
+        db.exec(`CREATE TABLE IF NOT EXISTS session_usage (
         conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, data TEXT NOT NULL);`);
-      if (!conversationColumns.some(column => column.name === 'title'))
-        db.exec('ALTER TABLE conversations ADD COLUMN title TEXT');
-      // v16 (ADR 0163): durable account and model verification receipts.
-      if (version < 16) {
-        db.exec(`CREATE TABLE IF NOT EXISTS account_verifications (
+        if (!conversationColumns.some(column => column.name === 'title'))
+          db.exec('ALTER TABLE conversations ADD COLUMN title TEXT');
+        // v16 (ADR 0163): durable account and model verification receipts.
+        if (currentVersion < 16) {
+          db.exec(`CREATE TABLE IF NOT EXISTS account_verifications (
           account_id TEXT NOT NULL, auth_generation INTEGER NOT NULL,
           provider_id TEXT NOT NULL, model_id TEXT NOT NULL, verified_at_ms INTEGER NOT NULL,
           PRIMARY KEY(account_id, auth_generation, provider_id, model_id));
@@ -205,10 +223,25 @@ export function openPrivateDatabase(directory: string): Database {
           END;
           CREATE TRIGGER IF NOT EXISTS account_verifications_clear AFTER DELETE ON settings BEGIN
             DELETE FROM account_verifications;
-          END;
-          PRAGMA user_version=16;`);
-      }
-    }).immediate();
+          END;`);
+        }
+        // v17: secondary indexes for journal recovery, archive pruning, task history, and tool audit.
+        if (currentVersion < 17) {
+          db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_turns_conv_rev ON execution_turns(conversation, user_revision);
+          CREATE INDEX IF NOT EXISTS idx_execution_turns_conv_state ON execution_turns(conversation, state);
+          CREATE INDEX IF NOT EXISTS idx_bg_task_history_conv_updated ON background_task_history(conversation, updated_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_tool_audit_at ON tool_audit(at);`);
+          const hasArchive = !!db
+            .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_output_archive'")
+            .get();
+          if (hasArchive) {
+            db.exec(`CREATE INDEX IF NOT EXISTS idx_tool_output_archive_created ON tool_output_archive(created);
+            CREATE INDEX IF NOT EXISTS idx_tool_output_archive_session ON tool_output_archive(session);`);
+          }
+          db.exec('PRAGMA user_version=17;');
+        }
+      }).immediate();
+    }
     databasesWithSettingsRevision.add(db);
     return db;
   } catch (error) {

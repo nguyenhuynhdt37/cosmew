@@ -13,6 +13,7 @@ import {resolveThinkingWire, thinkingProtocolFor} from './effort-wire';
 import {
   isCacheControlRejectionError,
   isEncryptedHistoryError,
+  isFastModeRejectionError,
   isPromptCacheRetentionRejectionError,
   normalizeError,
   ProviderTransport,
@@ -22,6 +23,7 @@ import {
   ANTHROPIC_WRITE_RATE,
   applyAnthropicCacheControl,
   applyBedrockCachePoints,
+  applyRefreshedAuthHeaders,
   captureProviderReplay,
   createWireLanguageModel,
   estimateRequestInputTokens,
@@ -81,6 +83,7 @@ export interface MediaOptions {
 }
 
 type UserPart = Exclude<Extract<ModelMessage, {role: 'user'}>['content'], string>[number];
+type AssistantPart = Exclude<Extract<ModelMessage, {role: 'assistant'}>['content'], string>[number];
 
 const mediaNote = (count: number) =>
   `[${count} attachment(s) from this result were not sent: the current model cannot view images or PDFs.]`;
@@ -174,25 +177,28 @@ export function toModelMessages(messages: Message[], media: MediaOptions = {}): 
         replay.endpointHash === bound.endpointHash
       ) {
         const namespace = replayNamespaceFor(replay.protocol);
-        out.push({
-          role: 'assistant',
-          content: replay.parts.map(part => {
-            const providerOptions = part.metadata ? {[namespace]: part.metadata} : undefined;
-            if (part.type === 'tool-call') {
-              const call = m.toolCalls?.find(c => c.id === part.callId);
-              if (!call) throw new FutrynError('INVALID_INPUT');
-              return {
-                type: 'tool-call' as const,
-                toolCallId: call.id,
-                toolName: call.name,
-                input: call.input,
-                providerOptions,
-              };
-            }
-            return {type: part.type, text: part.text, providerOptions};
-          }),
-        });
-        continue;
+        const parts: AssistantPart[] = [];
+        for (const part of replay.parts) {
+          if (part.type === 'text' && part.text === '' && part.metadata?.type !== 'compaction') continue;
+          const providerOptions = part.metadata ? {[namespace]: part.metadata} : undefined;
+          if (part.type === 'tool-call') {
+            const call = m.toolCalls?.find(c => c.id === part.callId);
+            if (!call) throw new FutrynError('INVALID_INPUT');
+            parts.push({
+              type: 'tool-call',
+              toolCallId: call.id,
+              toolName: call.name,
+              input: call.input,
+              providerOptions,
+            });
+            continue;
+          }
+          parts.push({type: part.type, text: part.text, providerOptions});
+        }
+        if (parts.length > 0) {
+          out.push({role: 'assistant', content: parts});
+          continue;
+        }
       }
     }
     if (m.role === 'assistant' && m.toolCalls) {
@@ -227,6 +233,8 @@ type CompatibilityAttemptOptions = {
   onPromptCacheRetentionSent?: () => void;
   disableTextVerbosity?: boolean;
   onTextVerbositySent?: () => void;
+  disableAnthropicFastMode?: boolean;
+  onAnthropicFastModeSent?: () => void;
 };
 
 export class ProviderAdapter implements ModelPort {
@@ -237,6 +245,8 @@ export class ProviderAdapter implements ModelPort {
   private promptCacheRetentionUnsupported = false;
   /** Set on an OpenAI/ChatGPT Responses endpoint that rejects `text.verbosity` before any output. */
   private textVerbosityUnsupported = false;
+  /** Set on an Anthropic endpoint/model that rejects Fast Mode `speed: 'fast'` before any output. */
+  private anthropicFastModeUnsupported = false;
   constructor(
     private readonly transport: ProviderTransport,
     private readonly modelId: string,
@@ -376,6 +386,8 @@ export class ProviderAdapter implements ModelPort {
       disablePromptCacheRetention: compat.disablePromptCacheRetention ?? false,
       textVerbosityUnsupported: this.textVerbosityUnsupported,
       disableTextVerbosity: compat.disableTextVerbosity ?? false,
+      anthropicFastModeUnsupported: this.anthropicFastModeUnsupported,
+      disableAnthropicFastMode: compat.disableAnthropicFastMode ?? false,
       resolveCacheKey: promptCacheKey,
     });
     const key = await this.transport.credential(signal);
@@ -388,74 +400,86 @@ export class ProviderAdapter implements ModelPort {
     // between chunks), not the whole response, so a long streamed answer or file is never cut.
     const idle = idleDeadline(p.streamIdleTimeoutMs ?? GENERATION_LIMITS.streamIdleTimeoutMs);
     const controller = new AbortController();
-    const abortSignal = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), idle.signal]);
-    controller.signal.addEventListener('abort', idle.stop, {once: true});
-    const model = createWireLanguageModel({
-      provider: p,
-      modelId: this.modelId,
-      key,
-      fallbackApiKey: 'hannes-no-credential',
-      wire,
-      providerCacheEnabled: flags.providerCache,
-      dispatch: (url, init) => this.requestWithRetries(url, init, idle.touch, requestMaxRetries),
-      responseHeaders,
-      onPromptCacheRetentionSent: compat.onPromptCacheRetentionSent,
-      onTextVerbositySent: compat.onTextVerbositySent,
-    });
-    const baseMessages = toModelMessages(request.messages, {
-      protocol: p.protocol,
-      supportsPdf: !isChatWire(p),
-      replayBinding: replay.binding,
-      vision: this.info?.capabilities.vision,
-      replayReasoning,
-    });
-    const useBedrockCache = p.protocol === 'bedrock' && !this.promptCacheUnsupported;
-    const cached = useAnthropicCache
-      ? applyAnthropicCacheControl(
-          request.instructions,
-          baseMessages,
-          tools,
-          toolNames,
-          flags.providerCache ? {ttl} : undefined,
-        )
-      : useBedrockCache
-        ? applyBedrockCachePoints(request.instructions, baseMessages, tools, toolNames)
-        : null;
-    const finalMessages = cached ? cached.messages : baseMessages;
-    const finalTools = cached ? cached.tools : tools;
-    const systemPrompt = cached ? cached.system : request.instructions || undefined;
-    return {
-      model,
-      ...(systemPrompt ? {system: systemPrompt} : {}),
-      messages: finalMessages,
-      ...(sdkMaxOutputTokens !== undefined ? {maxOutputTokens: sdkMaxOutputTokens} : {}),
-      ...(wire.providerOptionsByProtocol ? {providerOptions: wire.providerOptionsByProtocol} : {}),
-      maxRetries: 0,
-      abortSignal,
-      idleSignal: idle.signal,
-      tools: request.tools.length ? finalTools : undefined,
-      ...(request.toolChoice !== undefined && request.tools.length > 0 ? {toolChoice: request.toolChoice} : {}),
-      experimental_telemetry: {isEnabled: false, recordInputs: false, recordOutputs: false},
-      controller,
-      responseHeaders,
-      extendedAnthropicCache,
-      replay,
-      toolNames: new Set(toolNames),
-      promptSample:
-        flags.cacheAwarePrune || flags.providerCache
-          ? {
-              replay,
-              ...(flags.providerCache && wire.resolvedCacheKey ? {keyRouting: true as const} : {}),
-              cache: resolveCacheEconomics(
-                p,
-                this.info,
-                useAnthropicCache,
-                ttl,
-                wire.directOpenAIResponses || wire.directOpenAIChat || p.id === 'chatgpt-api',
-              ),
-            }
-          : undefined,
+    const cleanupIdle = () => {
+      idle.stop();
+      signal?.removeEventListener('abort', cleanupIdle);
     };
+    const abortSignal = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), idle.signal]);
+    controller.signal.addEventListener('abort', cleanupIdle, {once: true});
+    signal?.addEventListener('abort', cleanupIdle, {once: true});
+    let handedOff = false;
+    try {
+      const model = createWireLanguageModel({
+        provider: p,
+        modelId: this.modelId,
+        key,
+        fallbackApiKey: 'hannes-no-credential',
+        wire,
+        providerCacheEnabled: flags.providerCache,
+        dispatch: (url, init) => this.requestWithRetries(url, init, idle.touch, requestMaxRetries),
+        responseHeaders,
+        onPromptCacheRetentionSent: compat.onPromptCacheRetentionSent,
+        onTextVerbositySent: compat.onTextVerbositySent,
+        onAnthropicFastModeSent: compat.onAnthropicFastModeSent,
+      });
+      const baseMessages = toModelMessages(request.messages, {
+        protocol: p.protocol,
+        supportsPdf: !isChatWire(p),
+        replayBinding: replay.binding,
+        vision: this.info?.capabilities.vision,
+        replayReasoning,
+      });
+      const useBedrockCache = p.protocol === 'bedrock' && !this.promptCacheUnsupported;
+      const cached = useAnthropicCache
+        ? applyAnthropicCacheControl(
+            request.instructions,
+            baseMessages,
+            tools,
+            toolNames,
+            flags.providerCache ? {ttl} : undefined,
+          )
+        : useBedrockCache
+          ? applyBedrockCachePoints(request.instructions, baseMessages, tools, toolNames)
+          : null;
+      const finalMessages = cached ? cached.messages : baseMessages;
+      const finalTools = cached ? cached.tools : tools;
+      const systemPrompt = cached ? cached.system : request.instructions || undefined;
+      handedOff = true;
+      return {
+        model,
+        ...(systemPrompt ? {system: systemPrompt} : {}),
+        messages: finalMessages,
+        ...(sdkMaxOutputTokens !== undefined ? {maxOutputTokens: sdkMaxOutputTokens} : {}),
+        ...(wire.providerOptionsByProtocol ? {providerOptions: wire.providerOptionsByProtocol} : {}),
+        maxRetries: 0,
+        abortSignal,
+        idleSignal: idle.signal,
+        tools: request.tools.length ? finalTools : undefined,
+        ...(request.toolChoice !== undefined && request.tools.length > 0 ? {toolChoice: request.toolChoice} : {}),
+        experimental_telemetry: {isEnabled: false, recordInputs: false, recordOutputs: false},
+        controller,
+        responseHeaders,
+        extendedAnthropicCache,
+        replay,
+        toolNames: new Set(toolNames),
+        promptSample:
+          flags.cacheAwarePrune || flags.providerCache
+            ? {
+                replay,
+                ...(flags.providerCache && wire.resolvedCacheKey ? {keyRouting: true as const} : {}),
+                cache: resolveCacheEconomics(
+                  p,
+                  this.info,
+                  useAnthropicCache,
+                  ttl,
+                  wire.directOpenAIResponses || wire.directOpenAIChat || p.id === 'chatgpt-api',
+                ),
+              }
+            : undefined,
+      };
+    } finally {
+      if (!handedOff) cleanupIdle();
+    }
   }
 
   private anthropicCacheTtl(enabled = readOptimizationFlags().providerCache): AnthropicCacheTtl {
@@ -509,10 +533,17 @@ export class ProviderAdapter implements ModelPort {
     return undefined;
   }
 
+  private withRefreshedAuth(init: RequestInit, key: string | undefined): RequestInit {
+    const headers = new Headers(init.headers);
+    applyRefreshedAuthHeaders(headers, this.transport.provider, key);
+    return {...init, headers};
+  }
+
   /**
    * Codex request retries (`request_max_retries`, retry_5xx + retry_transport, not 429): a request
    * that fails before its response streams is resent with backoff; a failed stream is the agent
-   * loop's to re-sample.
+   * loop's to re-sample. Short-lived credential sources (ADC, token command, OAuth) also get a
+   * single invalidate-and-refresh retry on HTTP 401.
    */
   private async requestWithRetries(
     url: string | URL | Request,
@@ -520,19 +551,39 @@ export class ProviderAdapter implements ModelPort {
     activity: () => void,
     maxRetries = this.transport.provider.requestMaxRetries ?? GENERATION_LIMITS.requestMaxRetries,
   ) {
-    for (let attempt = 0; ; attempt++) {
+    let authRefreshed = false;
+    let transportAttempt = 0;
+    let currentInit = init;
+    for (;;) {
       try {
-        return await this.transport.request(url, init, Infinity, activity);
+        return await this.transport.request(url, currentInit, Infinity, activity);
       } catch (error) {
+        if (
+          error instanceof FutrynError &&
+          error.code === 'AUTH' &&
+          !authRefreshed &&
+          this.transport.canInvalidateCredential() &&
+          !init.signal?.aborted
+        ) {
+          authRefreshed = true;
+          this.transport.invalidateCredential();
+          activity();
+          const freshKey = await this.transport.credential(init.signal ?? undefined);
+          currentInit = this.withRefreshedAuth(currentInit, freshKey);
+          continue;
+        }
         const retry =
           error instanceof FutrynError &&
           error.code === 'TRANSPORT' &&
           error.retryable &&
-          attempt < maxRetries &&
+          transportAttempt < maxRetries &&
           !init.signal?.aborted;
         if (!retry) throw error;
+        transportAttempt++;
         activity();
-        await wait(error.retryAfterMs ?? codexBackoffMs(attempt + 1), init.signal ?? undefined);
+        await wait(error.retryAfterMs ?? codexBackoffMs(transportAttempt), init.signal ?? undefined);
+        const freshKey = await this.transport.credential(init.signal ?? undefined);
+        currentInit = this.withRefreshedAuth(currentInit, freshKey);
       }
     }
   }
@@ -547,6 +598,8 @@ export class ProviderAdapter implements ModelPort {
       onPromptCacheRetentionSent: () => void;
       disableTextVerbosity: boolean;
       onTextVerbositySent: () => void;
+      disableAnthropicFastMode: boolean;
+      onAnthropicFastModeSent: () => void;
       markObservedOutput: () => void;
     }) => AsyncIterable<T>,
   ): AsyncIterable<T> {
@@ -554,14 +607,17 @@ export class ProviderAdapter implements ModelPort {
     let strippedReplay = false;
     let retriedWithoutRetention = false;
     let retriedWithoutTextVerbosity = false;
+    let retriedWithoutAnthropicFastMode = false;
     for (;;) {
       let observedOutput = false;
       let sentPromptCacheRetention = false;
       let sentTextVerbosity = false;
+      let sentAnthropicFastMode = false;
       const markObservedOutput = () => {
         observedOutput = true;
         if (retriedWithoutRetention) this.promptCacheRetentionUnsupported = true;
         if (retriedWithoutTextVerbosity) this.textVerbosityUnsupported = true;
+        if (retriedWithoutAnthropicFastMode) this.anthropicFastModeUnsupported = true;
       };
       try {
         yield* attempt({
@@ -574,10 +630,15 @@ export class ProviderAdapter implements ModelPort {
           onTextVerbositySent: () => {
             sentTextVerbosity = true;
           },
+          disableAnthropicFastMode: retriedWithoutAnthropicFastMode,
+          onAnthropicFastModeSent: () => {
+            sentAnthropicFastMode = true;
+          },
           markObservedOutput,
         });
         if (retriedWithoutRetention) this.promptCacheRetentionUnsupported = true;
         if (retriedWithoutTextVerbosity) this.textVerbosityUnsupported = true;
+        if (retriedWithoutAnthropicFastMode) this.anthropicFastModeUnsupported = true;
         return;
       } catch (e) {
         // A streamed tool may already have executed in core. Retrying here after
@@ -589,6 +650,30 @@ export class ProviderAdapter implements ModelPort {
             continue;
           }
           if (this.reduceAnthropicCache(e)) continue;
+          const anthropicWire = isAnthropicWire(this.transport.provider.protocol);
+          if (
+            anthropicWire &&
+            !this.anthropicFastModeUnsupported &&
+            !retriedWithoutAnthropicFastMode &&
+            isFastModeRejectionError(e)
+          ) {
+            this.anthropicFastModeUnsupported = true;
+            retriedWithoutAnthropicFastMode = true;
+            continue;
+          }
+          if (
+            anthropicWire &&
+            !this.anthropicFastModeUnsupported &&
+            !retriedWithoutAnthropicFastMode &&
+            sentAnthropicFastMode &&
+            e instanceof FutrynError &&
+            e.code === 'INVALID_INPUT' &&
+            !isEncryptedHistoryError(e) &&
+            !isCacheControlRejectionError(e)
+          ) {
+            retriedWithoutAnthropicFastMode = true;
+            continue;
+          }
           const responsesWire = isResponsesWire(this.transport.provider);
           const explicitRetentionRejection = isPromptCacheRetentionRejectionError(e);
           if (
@@ -655,6 +740,8 @@ export class ProviderAdapter implements ModelPort {
         onPromptCacheRetentionSent: attempt.onPromptCacheRetentionSent,
         disableTextVerbosity: attempt.disableTextVerbosity,
         onTextVerbositySent: attempt.onTextVerbositySent,
+        disableAnthropicFastMode: attempt.disableAnthropicFastMode,
+        onAnthropicFastModeSent: attempt.onAnthropicFastModeSent,
       })) {
         if (event.type === 'started') started = true;
         else attempt.markObservedOutput();
@@ -681,6 +768,7 @@ export class ProviderAdapter implements ModelPort {
     const held = new Map<string, {name: string; input: unknown}>();
     let invalidToolError = false;
     const afterInvalidTool: ToolCall[] = [];
+    const emittedCallIds: string[] = [];
     try {
       if (!skipStarted) yield {type: 'started', requestId: request.requestId};
       const result = streamText({...options, onError: () => {}});
@@ -749,7 +837,10 @@ export class ProviderAdapter implements ModelPort {
             // A non-length tool error ends the response. Hold later calls until
             // we know they belong to a length-limited response.
             if (invalidToolError) afterInvalidTool.push(call);
-            else yield {type: 'toolCallComplete', call};
+            else {
+              emittedCallIds.push(call.id);
+              yield {type: 'toolCallComplete', call};
+            }
           }
         } else if (part.type === 'finish') {
           const quota = options.responseHeaders.value ? parseRateLimitHeaders(options.responseHeaders.value) : [];
@@ -769,18 +860,30 @@ export class ProviderAdapter implements ModelPort {
           )
             throw new FutrynError('PROTOCOL');
           if (length) {
-            for (const call of afterInvalidTool) yield {type: 'toolCallComplete', call};
+            for (const call of afterInvalidTool) {
+              emittedCallIds.push(call.id);
+              yield {type: 'toolCallComplete', call};
+            }
           } else {
-            for (const [id, call] of held)
-              yield {type: 'toolCallComplete', call: normalizeToolCall(id, call.name, call.input)};
+            for (const [id, call] of held) {
+              const normalized = normalizeToolCall(id, call.name, call.input);
+              emittedCallIds.push(normalized.id);
+              yield {type: 'toolCallComplete', call: normalized};
+            }
           }
           // Codex Completed { end_turn: Some(false) }: the only such signal these transports expose is
           // Anthropic's `pause_turn` (the AI SDK folds it into "stop" but keeps the raw reason).
           const raw = (part as {rawFinishReason?: unknown}).rawFinishReason;
-          // The SDK replay envelope may contain omitted call parts that do not
-          // belong in the next request's assistant/tool sequence.
-          const providerReplay =
+          // The SDK replay envelope may contain omitted or differently ordered call parts (e.g. when
+          // recoverable invalid calls were held until finish); drop replay whenever its tool-call
+          // sequence diverges from emitted calls so subsequent requests / --resume never hit INVALID_INPUT.
+          const rawReplay =
             length && (pending.size || held.size) ? undefined : this.captureReplay(await result.content);
+          const replayCallIds = rawReplay?.parts.filter(p => p.type === 'tool-call').map(p => p.callId) ?? [];
+          const replayMatchesCalls =
+            replayCallIds.length === emittedCallIds.length &&
+            replayCallIds.every((id, index) => id === emittedCallIds[index]);
+          const providerReplay = rawReplay && replayMatchesCalls ? rawReplay : undefined;
           if (providerReplay) yield {type: 'providerReplay', replay: providerReplay};
           const commentaryOnly =
             calls.size === 0 && part.finishReason === 'stop' && isCommentaryOnlyReplay(providerReplay);
@@ -832,6 +935,8 @@ export class ProviderAdapter implements ModelPort {
           onPromptCacheRetentionSent: attempt.onPromptCacheRetentionSent,
           disableTextVerbosity: attempt.disableTextVerbosity,
           onTextVerbositySent: attempt.onTextVerbositySent,
+          disableAnthropicFastMode: attempt.disableAnthropicFastMode,
+          onAnthropicFastModeSent: attempt.onAnthropicFastModeSent,
         },
         attempt.markObservedOutput,
       );
@@ -894,12 +999,24 @@ export class ProviderAdapter implements ModelPort {
         new Set(result.toolCalls.map(c => c.toolCallId)).size !== result.toolCalls.length
       )
         throw new FutrynError('PROTOCOL');
-      const providerReplay = this.captureReplay(result.content);
+      const rawReplay = this.captureReplay(result.content);
+      const calls = result.toolCalls.map(call => normalizeToolCall(call.toolCallId, call.toolName, call.input));
+      let providerReplay = rawReplay;
+      let orderedCalls = calls;
+      if (rawReplay) {
+        const replayCallIds = rawReplay.parts.filter(p => p.type === 'tool-call').map(p => p.callId);
+        const byId = new Map(calls.map(c => [c.id, c]));
+        if (replayCallIds.length === calls.length && replayCallIds.every(id => byId.has(id))) {
+          orderedCalls = replayCallIds.map(id => byId.get(id)!);
+        } else {
+          providerReplay = undefined;
+        }
+      }
       const quota = options.responseHeaders.value ? parseRateLimitHeaders(options.responseHeaders.value) : [];
       return {
         ...(providerReplay ? {providerReplay} : {}),
         text: result.text,
-        calls: result.toolCalls.map(call => normalizeToolCall(call.toolCallId, call.toolName, call.input)),
+        calls: orderedCalls,
         usage: this.attributedUsage(
           usageSchema.parse({
             ...normalizeWireUsage(result.totalUsage, this.info, options.extendedAnthropicCache),

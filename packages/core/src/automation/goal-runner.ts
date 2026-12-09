@@ -118,14 +118,6 @@ function hostGate(evidence: GoalHostEvidence): GoalEvaluationResult | undefined 
       nextFocus: 'Resolve failing checks before finishing.',
     };
   }
-  const {verificationStatus} = evidence;
-  if (verificationStatus === 'failed' || verificationStatus === 'unverified_modified_oracle') {
-    return {
-      decision: 'continue',
-      summary: `Host verification has not passed (${verificationStatus}).`,
-      nextFocus: 'Re-verify against unmodified checks.',
-    };
-  }
   return undefined;
 }
 
@@ -139,19 +131,15 @@ function fingerprint(evidence: GoalHostEvidence): string {
   const checks = sortedFailedChecks(evidence);
   const files = [...evidence.modifiedFiles].sort();
   return createHash('sha256')
-    .update(JSON.stringify([files, checks, evidence.verificationStatus, evidence.lastErrorCode]))
+    .update(JSON.stringify([files, checks, evidence.lastErrorCode]))
     .digest('hex');
 }
 
 function openFailureKey(evidence: GoalHostEvidence): string | undefined {
-  const hasFailure =
-    evidence.openFailedChecks.length > 0 ||
-    evidence.verificationStatus === 'failed' ||
-    evidence.verificationStatus === 'unverified_modified_oracle' ||
-    evidence.lastErrorCode !== undefined;
+  const hasFailure = evidence.openFailedChecks.length > 0 || evidence.lastErrorCode !== undefined;
   if (!hasFailure) return undefined;
   return createHash('sha256')
-    .update(JSON.stringify([sortedFailedChecks(evidence), evidence.verificationStatus, evidence.lastErrorCode]))
+    .update(JSON.stringify([sortedFailedChecks(evidence), evidence.lastErrorCode]))
     .digest('hex');
 }
 

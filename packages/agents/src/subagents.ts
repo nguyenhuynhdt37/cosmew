@@ -40,6 +40,7 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import {
+  computeChildReservation,
   deductChildLimits,
   exceedsAgentDepth,
   inheritChildLimits,
@@ -94,6 +95,8 @@ export interface ChildRunContext {
   selection: Selection;
   modelInfo: ModelInfo;
   reasoningEffort?: string;
+  /** True when the caller explicitly requested a `model` argument on the `agent` tool call. */
+  explicitModel?: boolean;
   forkContext: boolean;
   forkedPromptPrefix?: ForkedPromptPrefix;
   initialMessages: Message[];
@@ -217,6 +220,7 @@ interface PreparedChildSetup {
   profile: AgentProfile;
   parent: ReturnType<SubagentManagerDeps['getParentState']>;
   inheritedLimits: SubagentChildLimits;
+  initialReservation: SubagentChildLimits;
   resolved: {selection: Selection; modelInfo: ModelInfo; reasoningEffort?: string};
   slot: SlotReservation;
   pendingReservationId: string;
@@ -226,6 +230,8 @@ interface PreparedChildSetup {
 export class SubagentManager implements SubagentExecutionPort {
   readonly scheduler: SubagentScheduler;
   private readonly terminalSummaryCache = new Map<string, SubagentSummaryView>();
+  private readonly resuming = new Map<string, Promise<void>>();
+  private readonly closing = new Set<string>();
   private readonly currentDepth: number;
 
   constructor(private readonly deps: SubagentManagerDeps) {
@@ -464,20 +470,6 @@ export class SubagentManager implements SubagentExecutionPort {
       }
     }
 
-    const parentReservationKey = parentIdOverride ?? parent.sessionId;
-    const inherited = inheritChildLimits(
-      parent.limits,
-      this.reservedForChildren(parentReservationKey),
-      cfg,
-      profile.defaultBudget,
-    );
-    if (!inherited.ok) {
-      return {
-        ok: false,
-        outcome: {status: 'error', code: 'AGENT_BUDGET_EXHAUSTED', content: inherited.message, ...targetField},
-      };
-    }
-
     const effectiveProfile = taskReasoningEffort ? {...profile, reasoningEffort: taskReasoningEffort} : profile;
     const resolvedModel = this.resolveModel(
       effectiveProfile,
@@ -505,6 +497,7 @@ export class SubagentManager implements SubagentExecutionPort {
       };
     }
 
+    const remainingSlotsBeforeReserve = Math.max(1, this.scheduler.maxThreads() - this.scheduler.activeCount());
     const slot = this.scheduler.tryReserveSlot();
     if (!slot.ok) {
       return {
@@ -518,9 +511,27 @@ export class SubagentManager implements SubagentExecutionPort {
       };
     }
 
+    const parentReservationKey = parentIdOverride ?? parent.sessionId;
+    const reserved = this.reservedForChildren(parentReservationKey);
+    const inherited = inheritChildLimits(parent.limits, reserved, cfg, profile.defaultBudget);
+    if (!inherited.ok) {
+      slot.reservation.release();
+      return {
+        ok: false,
+        outcome: {status: 'error', code: 'AGENT_BUDGET_EXHAUSTED', content: inherited.message, ...targetField},
+      };
+    }
+
+    const initialReservation = computeChildReservation(
+      parent.limits,
+      reserved,
+      inherited.limits,
+      cfg,
+      remainingSlotsBeforeReserve,
+    );
     const pendingMap = getPendingReservationMap(this.scheduler);
     const pendingReservationId = crypto.randomUUID();
-    pendingMap.set(pendingReservationId, {parentId: parentReservationKey, limits: inherited.limits});
+    pendingMap.set(pendingReservationId, {parentId: parentReservationKey, limits: initialReservation});
     let reservationReleased = false;
     const releasePendingReservation = () => {
       if (reservationReleased) return;
@@ -536,6 +547,7 @@ export class SubagentManager implements SubagentExecutionPort {
         profile,
         parent,
         inheritedLimits: inherited.limits,
+        initialReservation,
         resolved: resolvedModel.value,
         slot: slot.reservation,
         pendingReservationId,
@@ -558,6 +570,7 @@ export class SubagentManager implements SubagentExecutionPort {
     priorTurnCount?: number;
     continues?: boolean;
     nextLimits?: SubagentChildLimits;
+    nextReservation?: SubagentChildLimits;
     closeWorktree: () => Promise<string>;
     rawSummary: string;
     includeSummaryInEvent: boolean;
@@ -578,6 +591,7 @@ export class SubagentManager implements SubagentExecutionPort {
       priorTurnCount,
       continues = false,
       nextLimits,
+      nextReservation,
       closeWorktree,
       rawSummary,
       includeSummaryInEvent,
@@ -597,14 +611,15 @@ export class SubagentManager implements SubagentExecutionPort {
     const worktreeNote = !continues ? await closeWorktree() : '';
     const summary = [worktreeNote, rawSummary].filter(Boolean).join('\n\n');
 
+    const resolvedNextReservation = nextReservation ?? nextLimits;
     if (finalUsage) {
       if (task) {
         task.usage = priorUsage ? combineUsage(priorUsage, finalUsage) : finalUsage;
-        if (continues) task.reservation = nextLimits;
+        if (continues) task.reservation = resolvedNextReservation;
       }
       this.foldChildUsage(task, finalUsage, !continues);
     } else if (task) {
-      task.reservation = continues ? nextLimits : undefined;
+      task.reservation = continues ? resolvedNextReservation : undefined;
     }
 
     if (task) {
@@ -760,6 +775,7 @@ export class SubagentManager implements SubagentExecutionPort {
       profile,
       parent,
       inheritedLimits,
+      initialReservation,
       resolved,
       slot,
       pendingReservationId,
@@ -810,7 +826,11 @@ export class SubagentManager implements SubagentExecutionPort {
       const initialMessages = forkContext ? prepareForkedParentMessages(parent.messages) : [];
       agentId = this.deps.store.create(selection);
       for (const message of initialMessages) {
-        this.deps.store.append(agentId, message, 'committed');
+        if (this.deps.store.appendContext) {
+          this.deps.store.appendContext(agentId, message);
+        } else {
+          this.deps.store.append(agentId, message, 'committed');
+        }
         if (message.attachments?.length && message.toolCallId) {
           this.deps.store.saveAttachments?.(agentId, message.toolCallId, message.attachments);
         }
@@ -894,14 +914,11 @@ export class SubagentManager implements SubagentExecutionPort {
       // Re-verify parent caps after async hooks/worktree setup in case parent or siblings
       // consumed additional budget while this spawn was waiting.
       let effectiveLimits = inheritedLimits;
+      let effectiveReservation = initialReservation;
       const latestParent = this.deps.getParentState();
       if (latestParent.limits) {
-        const rechecked = inheritChildLimits(
-          latestParent.limits,
-          this.reservedForChildren(latestParent.sessionId, pendingReservationId),
-          cfg,
-          profile.defaultBudget,
-        );
+        const recheckReserved = this.reservedForChildren(latestParent.sessionId, pendingReservationId);
+        const rechecked = inheritChildLimits(latestParent.limits, recheckReserved, cfg, profile.defaultBudget);
         if (!rechecked.ok) {
           try {
             this.deps.store.updateSubagentSession?.(agentId, {
@@ -920,6 +937,14 @@ export class SubagentManager implements SubagentExecutionPort {
           };
         }
         effectiveLimits = rechecked.limits;
+        const remainingSlots = Math.max(1, this.scheduler.maxThreads() - this.scheduler.activeCount() + 1);
+        effectiveReservation = computeChildReservation(
+          latestParent.limits,
+          recheckReserved,
+          effectiveLimits,
+          cfg,
+          remainingSlots,
+        );
       }
 
       const task: ActiveSubagentTask = {
@@ -940,7 +965,7 @@ export class SubagentManager implements SubagentExecutionPort {
         usage: null,
         turnUsage: null,
         steps: [],
-        reservation: effectiveLimits,
+        reservation: effectiveReservation,
         abortController: childAbort,
         inbox: [],
         waiters: 0,
@@ -996,6 +1021,7 @@ export class SubagentManager implements SubagentExecutionPort {
         selection,
         modelInfo,
         reasoningEffort,
+        ...(input.model?.trim() ? {explicitModel: true} : {}),
         forkContext,
         ...(forkedPromptPrefix ? {forkedPromptPrefix} : {}),
         initialMessages,
@@ -1118,10 +1144,10 @@ export class SubagentManager implements SubagentExecutionPort {
   }
 
   /** Limits promised to this parent's running and pending children (reserved at spawn, released when they finish or abort). */
-  private reservedForChildren(parentId: string, excludePendingId?: string) {
+  private reservedForChildren(parentId: string, excludePendingId?: string, excludeAgentId?: string) {
     const entries: Array<{limits?: SubagentChildLimits; usage: Usage | null}> = this.scheduler
       .listTasks(parentId)
-      .filter(task => task.status === 'running' && !!task.reservation)
+      .filter(task => task.agentId !== excludeAgentId && task.status === 'running' && !!task.reservation)
       .map(task => ({limits: task.reservation, usage: task.turnUsage ?? null}));
     const pendingMap = getPendingReservationMap(this.scheduler);
     for (const [id, entry] of pendingMap) {
@@ -1131,6 +1157,24 @@ export class SubagentManager implements SubagentExecutionPort {
     return reserveForChildren(entries);
   }
 
+  /** Aborts running siblings once parent usage plus live children's reported usage exceeds any parent cap. */
+  private abortSiblingsIfAggregateExceeded(task: ActiveSubagentTask | undefined): void {
+    const parent = this.deps.getParentState();
+    if (!parent.limits) return;
+    let aggregate = parent.limits.usage;
+    const siblings = this.scheduler.listTasks(task?.parentConversationId);
+    for (const live of siblings) {
+      if (live.status !== 'running' || !live.turnUsage) continue;
+      aggregate = combineUsage(aggregate, live.turnUsage);
+    }
+    if (!parentCapsExceeded({...parent.limits, usage: aggregate})) return;
+    for (const sibling of siblings) {
+      if (sibling === task || sibling.status !== 'running') continue;
+      sibling.cancelReason ??= 'parent';
+      sibling.abortController.abort();
+    }
+  }
+
   /** Folds a finished turn's usage into the parent, releases its reservation and stops siblings if the aggregate overran. */
   private foldChildUsage(task: ActiveSubagentTask | undefined, usage: Usage, release: boolean): void {
     this.deps.addParentUsage(task ? attributeUsage(usage, {agentId: task.agentId, sessionId: task.agentId}) : usage);
@@ -1138,13 +1182,7 @@ export class SubagentManager implements SubagentExecutionPort {
       task.turnUsage = null;
       if (release) task.reservation = undefined;
     }
-    const parent = this.deps.getParentState();
-    if (!parent.limits || !parentCapsExceeded(parent.limits)) return;
-    for (const sibling of this.scheduler.listTasks(task?.parentConversationId)) {
-      if (sibling === task || sibling.status !== 'running') continue;
-      sibling.cancelReason ??= 'parent';
-      sibling.abortController.abort();
-    }
+    this.abortSiblingsIfAggregateExceeded(task);
   }
 
   /** Deletes an unchanged worktree or keeps one with changes; returns the note for the child's result. */
@@ -1314,6 +1352,7 @@ export class SubagentManager implements SubagentExecutionPort {
           task.turnUsage = event.usage;
           task.usage = priorUsage ? combineUsage(priorUsage, event.usage) : event.usage;
           onUsage(event.usage);
+          this.abortSiblingsIfAggregateExceeded(task);
           progress();
         } else if (event.type === 'toolCallComplete') {
           flushText();
@@ -1429,6 +1468,7 @@ export class SubagentManager implements SubagentExecutionPort {
 
           const wantsContinue = status === 'completed' && task.inbox.length > 0 && !this.scheduler.closed;
           let nextLimits = context.limits;
+          let nextReservation: SubagentChildLimits | undefined;
           let continues = false;
           if (wantsContinue) {
             const deducted = deductChildLimits(context.limits, finalUsage, turnElapsedMs);
@@ -1452,10 +1492,24 @@ export class SubagentManager implements SubagentExecutionPort {
             } else {
               continues = true;
               nextLimits = deducted.limits;
+              const remainingSlots = Math.max(1, this.scheduler.maxThreads() - this.scheduler.activeCount() + 1);
+              nextReservation = computeChildReservation(
+                effectiveParentLimits,
+                this.reservedForChildren(task.parentConversationId, undefined, task.agentId),
+                nextLimits,
+                this.config(),
+                remainingSlots,
+              );
             }
           }
 
           const nextPrompt = continues ? task.inbox.splice(0).join('\n\n') : '';
+          if (!continues) {
+            // Commit to exiting before awaiting worktree close / settlement so concurrent agent_message calls
+            // wait for task.done and resume cleanly instead of pushing into an inbox that will never be drained.
+            task.settling = true;
+            task.inbox.splice(0);
+          }
           await this.settleChildRun({
             agentId: task.agentId,
             task,
@@ -1470,6 +1524,7 @@ export class SubagentManager implements SubagentExecutionPort {
             priorTurnCount,
             continues,
             nextLimits,
+            nextReservation,
             closeWorktree: closeWorktreeOnce,
             rawSummary: summary,
             includeSummaryInEvent: true,
@@ -1558,6 +1613,7 @@ export class SubagentManager implements SubagentExecutionPort {
         task.reservation = undefined;
         task.turnUsage = null;
         task.currentTool = undefined;
+        task.settling = false;
         if (task.status === 'running') {
           task.status = 'failed';
           task.finishedAt ??= Date.now();
@@ -1584,8 +1640,14 @@ export class SubagentManager implements SubagentExecutionPort {
     summary: string,
     errorCode?: string,
   ): void {
+    if (!this.deps.deliverToParent) return;
     // A parent blocked in agent_wait receives the result as that tool's output instead.
-    if (task.waiters > 0 || !this.deps.deliverToParent) return;
+    // Record the deferred notification so an aborted waiter can flush it if waiters drop to 0 without returning finals.
+    if (task.waiters > 0) {
+      task.deferredNotification = {status, summary, ...(errorCode ? {errorCode} : {})};
+      return;
+    }
+    task.deferredNotification = undefined;
     const runningSiblings = this.scheduler
       .listTasks(task.parentConversationId)
       .filter(sibling => sibling.agentId !== task.agentId && sibling.background && sibling.status === 'running')
@@ -1638,184 +1700,244 @@ export class SubagentManager implements SubagentExecutionPort {
     if (!parsed.success)
       return {status: 'error', code: 'INVALID_INPUT', content: 'Expected {id, message} for agent_message.'};
     const {id, message} = parsed.data;
-    if (this.scheduler.closed)
-      return {status: 'error', code: 'CANCELLED', content: 'The session is closing; the message was not sent.'};
-    const owned = this.ownedRecord(id);
-    if (!owned) return {status: 'error', code: 'NOT_FOUND', content: `No subagent with id "${this.deps.redact(id)}".`};
-    const {record} = owned;
-    const task = this.scheduler.getTask(id);
     const text = this.deps.redact(message.trim());
     if (!text) return {status: 'error', code: 'INVALID_INPUT', content: 'message must not be empty.'};
-    if (record.status === 'closed' || task?.cancelReason === 'close')
-      return {status: 'error', code: 'AGENT_CLOSED', content: `Subagent ${id} is closed and cannot receive messages.`};
 
-    if (task && task.status === 'running') {
-      const outcome = this.deps.steerChild?.(id, text);
-      if (outcome?.accepted)
-        return {status: 'ok', content: JSON.stringify({id, status: 'running', delivery: 'steered'})};
-      if (!task.background)
+    let owned!: {record: SubagentSessionRecord; parentId: string};
+    let task: ActiveSubagentTask | undefined;
+    for (;;) {
+      signal?.throwIfAborted();
+      if (this.scheduler.closed)
+        return {status: 'error', code: 'CANCELLED', content: 'The session is closing; the message was not sent.'};
+      const ownedNow = this.ownedRecord(id);
+      if (!ownedNow)
+        return {status: 'error', code: 'NOT_FOUND', content: `No subagent with id "${this.deps.redact(id)}".`};
+      const taskNow = this.scheduler.getTask(id);
+      if (ownedNow.record.status === 'closed' || taskNow?.cancelReason === 'close' || this.closing.has(id))
         return {
           status: 'error',
-          code: 'AGENT_BUSY',
-          content: 'Foreground subagent cannot queue follow-up messages while busy; wait for it to finish first.',
+          code: 'AGENT_CLOSED',
+          content: `Subagent ${id} is closed and cannot receive messages.`,
         };
-      task.inbox.push(text);
-      return {status: 'ok', content: JSON.stringify({id, status: 'running', delivery: 'queued'})};
+
+      // Serialize concurrent resume attempts for the same idle agentId so two callers never spawn
+      // two parallel background loops (or race on async worktrees.acquire).
+      const inflightResume = this.resuming.get(id);
+      if (inflightResume) {
+        await awaitWithAbort(inflightResume, signal);
+        continue;
+      }
+
+      if (taskNow && taskNow.status === 'running') {
+        if (taskNow.background && taskNow.settling && taskNow.done) {
+          await awaitWithAbort(taskNow.done, signal);
+          continue;
+        }
+        const outcome = this.deps.steerChild?.(id, text);
+        if (outcome?.accepted)
+          return {status: 'ok', content: JSON.stringify({id, status: 'running', delivery: 'steered'})};
+        if (!taskNow.background)
+          return {
+            status: 'error',
+            code: 'AGENT_BUSY',
+            content: 'Foreground subagent cannot queue follow-up messages while busy; wait for it to finish first.',
+          };
+        taskNow.inbox.push(text);
+        return {status: 'ok', content: JSON.stringify({id, status: 'running', delivery: 'queued'})};
+      }
+
+      owned = ownedNow;
+      task = taskNow;
+      break;
     }
 
+    const {record} = owned;
     // Idle (completed/failed/cancelled/interrupted): reopen the child's conversation for another turn.
     // Like run(), a background loop can only be started from the root session (S5c security review).
     if (!record.selection) return {status: 'error', code: 'NOT_FOUND', content: 'The subagent has no recorded model.'};
-    const setupResult = this.prepareChildSetup({
-      mode: 'resume',
-      agentType: record.agentType,
-      description: record.description,
-      requestedModel: `${record.selection.accountId}:${record.selection.modelId}`,
-      defaultAccountId: record.selection.accountId,
-      taskReasoningEffort: task?.reasoningEffort,
-      background: true,
-      isolated: record.isolation === 'worktree',
-      parentIdOverride: owned.parentId,
-    });
-    if (!setupResult.ok) return setupResult.outcome;
 
-    const {cfg, profile, parent, inheritedLimits, resolved, slot, pendingReservationId, releasePendingReservation} =
-      setupResult.value;
-    const {modelInfo, reasoningEffort} = resolved;
-    let handedOff = false;
-    let reopened = false;
-    let registeredTask: ActiveSubagentTask | undefined;
+    const resumeGate = Promise.withResolvers<void>();
+    this.resuming.set(id, resumeGate.promise);
     try {
-      let worktree: SubagentWorktree | undefined;
-      if (record.isolation === 'worktree') {
-        const acquiredRaw = this.deps.worktrees!.acquire(id) as
-          ReturnType<SubagentWorktreePort['acquire']> | Promise<ReturnType<SubagentWorktreePort['acquire']>>;
-        const acquired = acquiredRaw instanceof Promise ? await acquiredRaw : acquiredRaw;
-        if (!acquired.ok) return {status: 'error', code: acquired.code, content: this.deps.redact(acquired.message)};
-        worktree = acquired.worktree;
-        reopened = true;
-      }
-      signal?.throwIfAborted();
-      if (this.scheduler.closed) {
-        return {status: 'error', code: 'CANCELLED', content: 'The session is closing; the message was not sent.'};
-      }
-      let effectiveLimits = inheritedLimits;
-      const latestParent = this.deps.getParentState();
-      if (latestParent.limits) {
-        const rechecked = inheritChildLimits(
-          latestParent.limits,
-          this.reservedForChildren(owned.parentId, pendingReservationId),
-          cfg,
-          profile.defaultBudget,
-        );
-        if (!rechecked.ok) {
-          return {status: 'error', code: 'AGENT_BUDGET_EXHAUSTED', content: rechecked.message};
-        }
-        effectiveLimits = rechecked.limits;
-      }
-      const inspected = this.inspectSubagent(id);
-      const task2: ActiveSubagentTask = task ?? {
-        agentId: id,
-        parentConversationId: owned.parentId,
-        parentTurnId: parent.turnId ?? null,
-        callId: record.callId,
-        depth: record.depth,
+      const setupResult = this.prepareChildSetup({
+        mode: 'resume',
         agentType: record.agentType,
         description: record.description,
-        modelId: record.selection.modelId,
-        ...(reasoningEffort ? {reasoningEffort} : {}),
-        forkContext: false,
+        requestedModel: `${record.selection.accountId}:${record.selection.modelId}`,
+        defaultAccountId: record.selection.accountId,
+        taskReasoningEffort: task?.reasoningEffort,
         background: true,
-        status: 'running',
-        startedAt: Date.now(),
-        toolCount: inspected?.toolCount ?? 0,
-        usage: inspected?.usage ?? null,
-        steps: inspected?.steps.slice(-64) ?? [],
-        abortController: new AbortController(),
-        inbox: [],
-        waiters: 0,
-        listeners: new Set(),
-        ...(record.isolation ? {isolation: record.isolation} : {}),
-      };
-      task2.status = 'running';
-      task2.reasoningEffort = reasoningEffort;
-      task2.reservation = effectiveLimits;
-      task2.background = true;
-      task2.parentTurnId = parent.turnId ?? null;
-      task2.cancelReason = undefined;
-      task2.abortController = new AbortController();
-      task2.finalSummary = undefined;
-      task2.errorCode = undefined;
-      task2.finishedAt = undefined;
-      task2.turnUsage = null;
-      this.terminalSummaryCache.delete(id);
-      this.scheduler.registerTask(task2);
-      registeredTask = task2;
-      releasePendingReservation();
-      this.deps.store.updateSubagentSession?.(id, {status: 'running', finishedAt: null, errorCode: null});
-      const context: ChildRunContext = {
-        agentId: id,
-        parentConversationId: owned.parentId,
-        parentTurnId: parent.turnId ?? null,
-        callId: record.callId,
-        depth: record.depth,
-        maxDepth: cfg.maxDepth,
+        isolated: record.isolation === 'worktree',
+        parentIdOverride: owned.parentId,
+      });
+      if (!setupResult.ok) return setupResult.outcome;
+
+      const {
+        cfg,
         profile,
-        description: record.description,
-        prompt: text,
-        selection: record.selection,
-        modelInfo,
-        ...(reasoningEffort ? {reasoningEffort} : {}),
-        forkContext: false,
-        initialMessages: [],
-        attribution: {agentId: id, agentType: record.agentType, description: record.description},
-        resume: true,
-        contextNotes: profile.custom ? [this.deps.redact(profile.custom.guidance)] : [],
-        limits: effectiveLimits,
-        ...(worktree ? {worktree} : {}),
-      };
+        parent,
+        inheritedLimits,
+        initialReservation,
+        resolved,
+        slot,
+        pendingReservationId,
+        releasePendingReservation,
+      } = setupResult.value;
+      const {modelInfo, reasoningEffort} = resolved;
+      let handedOff = false;
+      let reopened = false;
+      let registeredTask: ActiveSubagentTask | undefined;
       try {
-        this.deps.onBackgroundEvent?.({
-          type: 'subagent.started',
-          callId: record.callId,
+        let worktree: SubagentWorktree | undefined;
+        if (record.isolation === 'worktree') {
+          const acquiredRaw = this.deps.worktrees!.acquire(id) as
+            ReturnType<SubagentWorktreePort['acquire']> | Promise<ReturnType<SubagentWorktreePort['acquire']>>;
+          const acquired = acquiredRaw instanceof Promise ? await acquiredRaw : acquiredRaw;
+          if (!acquired.ok) return {status: 'error', code: acquired.code, content: this.deps.redact(acquired.message)};
+          worktree = acquired.worktree;
+          reopened = true;
+        }
+        signal?.throwIfAborted();
+        if (this.scheduler.closed) {
+          return {status: 'error', code: 'CANCELLED', content: 'The session is closing; the message was not sent.'};
+        }
+        const freshOwned = this.ownedRecord(id);
+        if (!freshOwned || freshOwned.record.status === 'closed' || this.closing.has(id)) {
+          return {
+            status: 'error',
+            code: 'AGENT_CLOSED',
+            content: `Subagent ${id} is closed and cannot receive messages.`,
+          };
+        }
+        let effectiveLimits = inheritedLimits;
+        let effectiveReservation = initialReservation;
+        const latestParent = this.deps.getParentState();
+        if (latestParent.limits) {
+          const recheckReserved = this.reservedForChildren(owned.parentId, pendingReservationId);
+          const rechecked = inheritChildLimits(latestParent.limits, recheckReserved, cfg, profile.defaultBudget);
+          if (!rechecked.ok) {
+            return {status: 'error', code: 'AGENT_BUDGET_EXHAUSTED', content: rechecked.message};
+          }
+          effectiveLimits = rechecked.limits;
+          const remainingSlots = Math.max(1, this.scheduler.maxThreads() - this.scheduler.activeCount() + 1);
+          effectiveReservation = computeChildReservation(
+            latestParent.limits,
+            recheckReserved,
+            effectiveLimits,
+            cfg,
+            remainingSlots,
+          );
+        }
+        const inspected = this.inspectSubagent(id);
+        const task2: ActiveSubagentTask = task ?? {
           agentId: id,
+          parentConversationId: owned.parentId,
+          parentTurnId: parent.turnId ?? null,
+          callId: record.callId,
+          depth: record.depth,
           agentType: record.agentType,
           description: record.description,
           modelId: record.selection.modelId,
           ...(reasoningEffort ? {reasoningEffort} : {}),
+          forkContext: false,
           background: true,
-        });
-      } catch {
-        /* observers cannot break resume */
-      }
-      handedOff = true;
-      this.startBackgroundLoop(task2, context, slot);
-      this.notifyListeners(task2);
-      return {status: 'ok', content: JSON.stringify({id, status: 'running', delivery: 'resumed'})};
-    } finally {
-      if (!handedOff) {
+          status: 'running',
+          startedAt: Date.now(),
+          toolCount: inspected?.toolCount ?? 0,
+          usage: inspected?.usage ?? null,
+          steps: inspected?.steps.slice(-64) ?? [],
+          abortController: new AbortController(),
+          inbox: [],
+          waiters: 0,
+          listeners: new Set(),
+          ...(record.isolation ? {isolation: record.isolation} : {}),
+        };
+        task2.status = 'running';
+        task2.settling = false;
+        task2.inbox.splice(0);
+        task2.deferredNotification = undefined;
+        task2.reasoningEffort = reasoningEffort;
+        task2.reservation = effectiveReservation;
+        task2.background = true;
+        task2.parentTurnId = parent.turnId ?? null;
+        task2.cancelReason = undefined;
+        task2.abortController = new AbortController();
+        task2.finalSummary = undefined;
+        task2.errorCode = undefined;
+        task2.finishedAt = undefined;
+        task2.turnUsage = null;
+        this.terminalSummaryCache.delete(id);
+        this.scheduler.registerTask(task2);
+        registeredTask = task2;
         releasePendingReservation();
-        if (registeredTask) {
-          registeredTask.reservation = undefined;
-          registeredTask.turnUsage = null;
-          if (registeredTask.status === 'running') {
-            registeredTask.status = 'failed';
-            registeredTask.finishedAt ??= Date.now();
-            registeredTask.errorCode ??= 'EXECUTION_FAILED';
-            try {
-              this.deps.store.updateSubagentSession?.(id, {
-                status: 'failed',
-                finishedAt: new Date(registeredTask.finishedAt).toISOString(),
-                errorCode: registeredTask.errorCode,
-              });
-            } catch {
-              /* best-effort cleanup */
+        this.deps.store.updateSubagentSession?.(id, {status: 'running', finishedAt: null, errorCode: null});
+        const context: ChildRunContext = {
+          agentId: id,
+          parentConversationId: owned.parentId,
+          parentTurnId: parent.turnId ?? null,
+          callId: record.callId,
+          depth: record.depth,
+          maxDepth: cfg.maxDepth,
+          profile,
+          description: record.description,
+          prompt: text,
+          selection: record.selection,
+          modelInfo,
+          ...(reasoningEffort ? {reasoningEffort} : {}),
+          forkContext: false,
+          initialMessages: [],
+          attribution: {agentId: id, agentType: record.agentType, description: record.description},
+          resume: true,
+          contextNotes: profile.custom ? [this.deps.redact(profile.custom.guidance)] : [],
+          limits: effectiveLimits,
+          ...(worktree ? {worktree} : {}),
+        };
+        try {
+          this.deps.onBackgroundEvent?.({
+            type: 'subagent.started',
+            callId: record.callId,
+            agentId: id,
+            agentType: record.agentType,
+            description: record.description,
+            modelId: record.selection.modelId,
+            ...(reasoningEffort ? {reasoningEffort} : {}),
+            background: true,
+          });
+        } catch {
+          /* observers cannot break resume */
+        }
+        handedOff = true;
+        this.startBackgroundLoop(task2, context, slot);
+        this.notifyListeners(task2);
+        return {status: 'ok', content: JSON.stringify({id, status: 'running', delivery: 'resumed'})};
+      } finally {
+        if (!handedOff) {
+          releasePendingReservation();
+          if (registeredTask) {
+            registeredTask.reservation = undefined;
+            registeredTask.turnUsage = null;
+            if (registeredTask.status === 'running') {
+              registeredTask.status = 'failed';
+              registeredTask.finishedAt ??= Date.now();
+              registeredTask.errorCode ??= 'EXECUTION_FAILED';
+              try {
+                this.deps.store.updateSubagentSession?.(id, {
+                  status: 'failed',
+                  finishedAt: new Date(registeredTask.finishedAt).toISOString(),
+                  errorCode: registeredTask.errorCode,
+                });
+              } catch {
+                /* best-effort cleanup */
+              }
             }
           }
+          slot.release();
+          if (reopened) await this.finishWorktree(id);
         }
-        slot.release();
-        if (reopened) await this.finishWorktree(id);
       }
+    } finally {
+      this.resuming.delete(id);
+      resumeGate.resolve();
     }
   }
 
@@ -1885,8 +2007,13 @@ export class SubagentManager implements SubagentExecutionPort {
       const tasks = ids.map(id => this.scheduler.getTask(id)).filter((t): t is ActiveSubagentTask => !!t);
       for (const task of tasks) task.waiters++;
       let release: (() => void) | undefined;
+      let returnedToCaller = false;
       try {
         await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new FutrynError('CANCELLED'));
+            return;
+          }
           const wake = () => {
             if (Object.keys(collect()).length) resolve();
           };
@@ -1901,12 +2028,35 @@ export class SubagentManager implements SubagentExecutionPort {
           };
           wake();
         });
+        if (signal?.aborted) throw new FutrynError('CANCELLED');
+        finals = collect();
+        returnedToCaller = true;
       } finally {
         release?.();
-        for (const task of tasks) task.waiters = Math.max(0, task.waiters - 1);
+        for (const task of tasks) {
+          task.waiters = Math.max(0, task.waiters - 1);
+          if (returnedToCaller && finals[task.agentId]) {
+            task.deferredNotification = undefined;
+          } else if (
+            !returnedToCaller &&
+            task.waiters === 0 &&
+            task.deferredNotification &&
+            !this.scheduler.closed &&
+            task.cancelReason !== 'close' &&
+            task.cancelReason !== 'shutdown' &&
+            task.cancelReason !== 'parent'
+          ) {
+            const pending = task.deferredNotification;
+            task.deferredNotification = undefined;
+            this.notifyParent(task, pending.status, pending.summary, pending.errorCode);
+          }
+        }
       }
-      signal?.throwIfAborted();
-      finals = collect();
+    } else {
+      for (const id of Object.keys(finals)) {
+        const task = this.scheduler.getTask(id);
+        if (task) task.deferredNotification = undefined;
+      }
     }
     const timedOut = !Object.keys(finals).length;
     return {status: 'ok', content: JSON.stringify({status: finals, timed_out: timedOut})};
@@ -1920,30 +2070,47 @@ export class SubagentManager implements SubagentExecutionPort {
     const {id} = parsed.data;
     const owned = this.ownedRecord(id);
     if (!owned) return {status: 'error', code: 'NOT_FOUND', content: `No subagent with id "${this.deps.redact(id)}".`};
-    const task = this.scheduler.getTask(id);
+    const initialTask = this.scheduler.getTask(id);
     const previous =
-      task?.cancelReason === 'close'
+      initialTask?.cancelReason === 'close'
         ? 'closed'
-        : (task?.status ?? (owned.record.status === 'running' ? 'interrupted' : owned.record.status));
-    if (task) {
-      task.cancelReason = 'close';
-      task.abortController.abort();
-      try {
-        await task.done;
-      } catch {
-        /* the loop already recorded the outcome */
+        : (initialTask?.status ?? (owned.record.status === 'running' ? 'interrupted' : owned.record.status));
+    this.closing.add(id);
+    try {
+      const inflightResume = this.resuming.get(id);
+      if (inflightResume) {
+        try {
+          await inflightResume;
+        } catch {
+          /* ignore resume failure during close */
+        }
       }
-      this.scheduler.removeTask(id);
-    }
-    if (previous !== 'closed') {
-      try {
-        this.deps.store.updateSubagentSession?.(id, {status: 'closed', finishedAt: new Date().toISOString()});
-      } catch {
-        /* best effort; the in-memory task is gone */
+      const task = this.scheduler.getTask(id);
+      if (task) {
+        task.deferredNotification = undefined;
+        task.cancelReason = 'close';
+        task.abortController.abort();
+        try {
+          await task.done;
+        } catch {
+          /* the loop already recorded the outcome */
+        }
+        this.scheduler.removeTask(id);
+      } else if (previous === 'interrupted' && owned.record.isolation === 'worktree') {
+        await this.finishWorktree(id);
       }
+      if (previous !== 'closed') {
+        try {
+          this.deps.store.updateSubagentSession?.(id, {status: 'closed', finishedAt: new Date().toISOString()});
+        } catch {
+          /* best effort; the in-memory task is gone */
+        }
+      }
+      this.terminalSummaryCache.delete(id);
+      return {status: 'ok', content: JSON.stringify({previous_status: previous})};
+    } finally {
+      this.closing.delete(id);
     }
-    this.terminalSummaryCache.delete(id);
-    return {status: 'ok', content: JSON.stringify({previous_status: previous})};
   }
 
   /** User-initiated stop (`/agents`): abort a running child; it stays resumable and the parent is told. */
@@ -2044,6 +2211,23 @@ export class SubagentManager implements SubagentExecutionPort {
       .map(record => this.inspectSubagent(record.id))
       .filter((item): item is SubagentSummaryView => item !== undefined);
   }
+}
+
+async function awaitWithAbort(promise: Promise<void>, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  if (!signal) {
+    await promise;
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(new FutrynError('CANCELLED'));
+    signal.addEventListener('abort', onAbort, {once: true});
+    void promise.finally(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
+  if (signal.aborted) throw new FutrynError('CANCELLED');
 }
 
 function sanitizeRawAgentInput(raw: unknown): unknown {

@@ -334,7 +334,9 @@ const chatUsage: ChatUsageConverter = usage => {
     };
   }
   const raw = usage as Record<string, any>;
-  const prompt = firstTokenCount(raw.prompt_tokens, raw.input_tokens, raw.inputTokens, raw.promptTokens);
+  const promptTokens = firstTokenCount(raw.prompt_tokens, raw.promptTokens);
+  const inputTokens = tokenCount(raw.input_tokens);
+  const prompt = firstTokenCount(promptTokens, inputTokens, raw.inputTokens);
   const completion = firstTokenCount(raw.completion_tokens, raw.output_tokens, raw.outputTokens, raw.completionTokens);
   const cached = firstTokenCount(
     raw.prompt_tokens_details?.cached_tokens,
@@ -350,9 +352,14 @@ const chatUsage: ChatUsageConverter = usage => {
   const cacheWrite = firstTokenCount(
     raw.prompt_tokens_details?.cache_write_tokens,
     raw.prompt_tokens_details?.cache_creation_tokens,
+    raw.prompt_tokens_details?.cache_creation_input_tokens,
     raw.input_token_details?.cache_write_tokens,
+    raw.input_token_details?.cache_creation_tokens,
+    raw.input_token_details?.cache_creation_input_tokens,
     raw.inputTokenDetails?.cacheWriteTokens,
     raw.prompt_cache_write_tokens,
+    raw.cache_creation_input_tokens,
+    raw.cache_creation_tokens,
     raw.cache_write_input_tokens,
   );
   const reasoning = firstTokenCount(
@@ -362,17 +369,34 @@ const chatUsage: ChatUsageConverter = usage => {
     raw.reasoning_tokens,
     raw.reasoningTokens,
   );
-  const noCache = firstTokenCount(
+  const explicitNoCache = firstTokenCount(
     raw.prompt_tokens_details?.no_cache_tokens,
     raw.input_token_details?.no_cache_tokens,
     raw.inputTokenDetails?.noCacheTokens,
   );
+  // Anthropic-style proxies report `input_tokens` as uncached input alongside top-level
+  // `cache_read_input_tokens` / `cache_creation_input_tokens` (distinct from OpenAI `prompt_tokens`
+  // or Responses `input_tokens` + `input_token_details`, which already include cached tokens).
+  const isAnthropicStyleInput =
+    promptTokens === undefined &&
+    inputTokens !== undefined &&
+    explicitNoCache === undefined &&
+    raw.prompt_tokens_details === undefined &&
+    raw.input_token_details === undefined &&
+    raw.inputTokenDetails === undefined &&
+    (tokenCount(raw.cache_read_input_tokens) !== undefined ||
+      tokenCount(raw.cache_creation_input_tokens) !== undefined);
+  const totalInput = isAnthropicStyleInput ? inputTokens + (cached ?? 0) + (cacheWrite ?? 0) : prompt;
+  const noCache = isAnthropicStyleInput
+    ? inputTokens
+    : (explicitNoCache ??
+      (prompt !== undefined && (cached !== undefined || cacheWrite !== undefined)
+        ? Math.max(0, prompt - (cached ?? 0) - (cacheWrite ?? 0))
+        : undefined));
   return {
     inputTokens: {
-      total: prompt,
-      noCache:
-        noCache ??
-        (prompt !== undefined && cached !== undefined ? Math.max(0, prompt - cached - (cacheWrite ?? 0)) : undefined),
+      total: totalInput,
+      noCache,
       cacheRead: cached,
       cacheWrite,
     },
@@ -458,21 +482,35 @@ export const normalizeToolCall = (id: unknown, name: unknown, input: unknown): T
 export function idleDeadline(ms: number): {signal: AbortSignal; touch: () => void; stop: () => void} {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
   let lastActivity = performance.now();
+  const arm = (delay: number) => {
+    timer = setTimeout(check, delay);
+    if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+  };
   const check = () => {
+    if (stopped) return;
     const remaining = ms - (performance.now() - lastActivity);
     if (remaining > 0) {
-      timer = setTimeout(check, Math.ceil(remaining));
+      arm(Math.ceil(remaining));
       return;
     }
     timer = undefined;
     controller.abort(new DOMException('Model stream idle', 'TimeoutError'));
   };
-  const stop = () => clearTimeout(timer);
+  const stop = () => {
+    stopped = true;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
   const touch = () => {
     lastActivity = performance.now();
   };
-  timer = setTimeout(check, ms);
+  arm(ms);
   return {signal: controller.signal, touch, stop};
 }
 
@@ -658,6 +696,42 @@ function applyWireAuthHeaders(headers: Headers, provider: Provider, key: string 
   }
 }
 
+/** Update outgoing request headers with a freshly resolved credential before retrying an HTTP request. */
+export function applyRefreshedAuthHeaders(headers: Headers, provider: Provider, key: string | undefined): void {
+  if (provider.protocol === 'vertex' || provider.protocol === 'vertex-anthropic') {
+    applyWireAuthHeaders(headers, provider, key, 'vertex');
+    return;
+  }
+  if (provider.protocol === 'bedrock') {
+    applyWireAuthHeaders(headers, provider, key, 'bedrock');
+    return;
+  }
+  if (!key) {
+    applyWireAuthHeaders(headers, provider, undefined, 'standard');
+    return;
+  }
+  if (provider.protocol === 'azure' && provider.auth === 'api-key') {
+    headers.delete('authorization');
+    headers.set('api-key', key);
+    return;
+  }
+  if (headers.has('authorization')) {
+    headers.set('authorization', `Bearer ${key}`);
+  } else if (headers.has('x-api-key')) {
+    headers.set('x-api-key', key);
+  } else if (headers.has('x-goog-api-key')) {
+    headers.set('x-goog-api-key', key);
+  } else if (headers.has('api-key')) {
+    headers.set('api-key', key);
+  } else if (provider.protocol === 'anthropic') {
+    headers.set('x-api-key', key);
+  } else if (provider.protocol === 'gemini' && provider.auth === 'api-key') {
+    headers.set('x-goog-api-key', key);
+  } else {
+    headers.set('authorization', `Bearer ${key}`);
+  }
+}
+
 function createWireFetch(
   provider: Provider,
   key: string | undefined,
@@ -687,6 +761,7 @@ type BedrockReasoningOptions = {
 
 export interface WireConfiguration {
   useOpenAIPriority: boolean;
+  anthropicFastModeSent: boolean;
   directOpenAIResponses: boolean;
   directOpenAIChat: boolean;
   useChatCacheKey: boolean;
@@ -739,6 +814,8 @@ export function resolveWireConfiguration(params: {
   disablePromptCacheRetention: boolean;
   textVerbosityUnsupported?: boolean;
   disableTextVerbosity?: boolean;
+  anthropicFastModeUnsupported?: boolean;
+  disableAnthropicFastMode?: boolean;
   resolveCacheKey: (rawKey: string) => string;
 }): WireConfiguration {
   const {
@@ -755,10 +832,14 @@ export function resolveWireConfiguration(params: {
     disablePromptCacheRetention,
     textVerbosityUnsupported = false,
     disableTextVerbosity = false,
+    anthropicFastModeUnsupported = false,
+    disableAnthropicFastMode = false,
     resolveCacheKey,
   } = params;
 
   const useFastMode = request.fastMode === true && supportsFastMode(p, modelId);
+  const useAnthropicFastMode =
+    useFastMode && isAnthropicWire(p.protocol) && !anthropicFastModeUnsupported && !disableAnthropicFastMode;
   const useOpenAIPriority = useFastMode && (isResponsesWire(p) || isChatWire(p));
   const effort = request.reasoningEffort;
   const supportedEfforts = info?.reasoningEfforts ?? info?.reasoningOptions?.efforts;
@@ -844,27 +925,27 @@ export function resolveWireConfiguration(params: {
   // The OpenAI-compatible AI SDK adapter names its provider options after the configured
   // provider (`<id>.chat` -> `<id>`). This is the only generic Chat transport option we
   // pass through: model metadata must explicitly advertise the effort first (above).
-  const providerOptionsByProtocol: ProviderOptionsMap =
-    useFastMode && p.protocol === 'anthropic'
-      ? {
-          ...thinkingProviderOptions,
-          anthropic: {
-            ...(thinkingProviderOptions && 'anthropic' in thinkingProviderOptions
-              ? thinkingProviderOptions.anthropic
-              : {}),
-            speed: 'fast',
-          },
-        }
-      : (thinkingProviderOptions ??
-        bedrockReasoningOptions ??
-        (providerOptions === undefined
-          ? undefined
-          : isResponsesWire(p) || useOpenAIPriority
-            ? {openai: providerOptions}
-            : {[p.id]: providerOptions}));
+  const providerOptionsByProtocol: ProviderOptionsMap = useAnthropicFastMode
+    ? {
+        ...thinkingProviderOptions,
+        anthropic: {
+          ...(thinkingProviderOptions && 'anthropic' in thinkingProviderOptions
+            ? thinkingProviderOptions.anthropic
+            : {}),
+          speed: 'fast',
+        },
+      }
+    : (thinkingProviderOptions ??
+      bedrockReasoningOptions ??
+      (providerOptions === undefined
+        ? undefined
+        : isResponsesWire(p) || useOpenAIPriority
+          ? {openai: providerOptions}
+          : {[p.id]: providerOptions}));
 
   return {
     useOpenAIPriority,
+    anthropicFastModeSent: useAnthropicFastMode,
     directOpenAIResponses,
     directOpenAIChat,
     useChatCacheKey,
@@ -889,6 +970,7 @@ export function createWireLanguageModel(params: {
   responseHeaders: {value?: Headers};
   onPromptCacheRetentionSent?: () => void;
   onTextVerbositySent?: () => void;
+  onAnthropicFastModeSent?: () => void;
 }): LanguageModel {
   const {
     provider: p,
@@ -901,6 +983,7 @@ export function createWireLanguageModel(params: {
     responseHeaders,
     onPromptCacheRetentionSent,
     onTextVerbositySent,
+    onAnthropicFastModeSent,
   } = params;
 
   const customFetch = createWireFetch(p, key, dispatch, responseHeaders, 'standard', (url, init, headers) => {
@@ -931,6 +1014,9 @@ export function createWireLanguageModel(params: {
     }
     if (wire.textVerbositySent && typeof init?.body === 'string' && init.body.includes('"verbosity"')) {
       onTextVerbositySent?.();
+    }
+    if (wire.anthropicFastModeSent && typeof init?.body === 'string' && init.body.includes('"speed"')) {
+      onAnthropicFastModeSent?.();
     }
     let body = init?.body;
     if (wire.useChatCacheKey && wire.resolvedCacheKey && typeof body === 'string') {
@@ -968,6 +1054,24 @@ export function createWireLanguageModel(params: {
           throw new FutrynError('PROTOCOL');
         }
       }
+      if (wire.anthropicFastModeSent && bodyObj.speed === 'fast') {
+        onAnthropicFastModeSent?.();
+      }
+      const betaHeader = headers.get('anthropic-beta');
+      if (betaHeader) {
+        const headerBetas = betaHeader
+          .split(',')
+          .map(value => value.trim())
+          .filter(Boolean);
+        const existingBetas = Array.isArray(bodyObj.anthropic_beta)
+          ? bodyObj.anthropic_beta.filter(
+              (value): value is string => typeof value === 'string' && value.trim().length > 0,
+            )
+          : [];
+        const mergedBetas = [...new Set([...existingBetas, ...headerBetas])];
+        if (mergedBetas.length > 0) bodyObj.anthropic_beta = mergedBetas;
+      }
+      headers.delete('anthropic-beta');
       const targetModel = typeof bodyObj.model === 'string' && bodyObj.model ? bodyObj.model : modelId;
       const isStream = bodyObj.stream === true;
       delete bodyObj.model;
@@ -1002,7 +1106,7 @@ export function createWireLanguageModel(params: {
     })(modelId);
   } else if (p.protocol === 'azure') {
     const azureBaseURL = p.azure?.useDeploymentBasedUrls
-      ? `${p.baseURL.replace(/\/$/, '').replace(/\/openai$/, '')}/openai/deployments/${encodeURIComponent(modelId)}`
+      ? `${p.baseURL.replace(/\/$/, '').replace(/\/openai(?:\/v1)?$/i, '')}/openai/deployments/${encodeURIComponent(modelId)}`
       : p.baseURL;
     const azureSettings = {baseURL: azureBaseURL, apiKey: key ?? fallbackApiKey, fetch: customFetch};
     model = isAzureResponses(p)

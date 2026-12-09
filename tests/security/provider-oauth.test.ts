@@ -1,4 +1,8 @@
 import {afterEach, expect, test} from 'bun:test';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {OpenRouterPKCE, Redactor} from '@cosmew/security';
 import {FutrynError, type Account, type CredentialRef, type CredentialVault} from '@cosmew/contracts';
 import {ChatGPTOAuth} from '../../apps/cli/src/subscriptions/chatgpt-oauth';
@@ -272,4 +276,119 @@ test('ChatGPTOAuth initial authorization_code exchange still requires refresh_to
   const challenge = await oauth.begin();
   await expect(oauth.complete(challenge.id)).rejects.toMatchObject({code: 'PROTOCOL'});
   expect(f.requests()).toBe(1);
+});
+
+test('ChatGPTOAuth invalidate and forceRefresh bypass cached unexpired tokens on HTTP 401', async () => {
+  let seq = 0;
+  const f = chatgptFixture(() => {
+    seq++;
+    return Response.json({
+      access_token: `rotated-access-${seq}`,
+      refresh_token: `rotated-refresh-${seq}`,
+      expires_in: 3600,
+    });
+  });
+  f.seed({access: 'still-unexpired-access', refresh: 'r0', expires: f.clock.now + 3600_000, clientID: 'client-1'});
+
+  expect(await f.oauth.accessToken(f.account, f.vault)).toBe('still-unexpired-access');
+  expect(f.requests()).toBe(0);
+
+  f.oauth.invalidate(f.account);
+  expect(await f.oauth.accessToken(f.account, f.vault)).toBe('rotated-access-1');
+  expect(f.requests()).toBe(1);
+  // Subsequent call uses the newly rotated token without refreshing again.
+  expect(await f.oauth.accessToken(f.account, f.vault)).toBe('rotated-access-1');
+  expect(f.requests()).toBe(1);
+
+  // Explicit forceRefresh triggers a fresh exchange.
+  expect(await f.oauth.accessToken(f.account, f.vault, undefined, {forceRefresh: true})).toBe('rotated-access-2');
+  expect(f.requests()).toBe(2);
+});
+
+test('ChatGPTOAuth cross-process lockfile serializes rotating refresh tokens and recovers stale locks', async () => {
+  const lockDir = mkdtempSync(join(realpathSync(tmpdir()), 'cosmew-oauth-lock-'));
+  cleanup.push(() => rmSync(lockDir, {recursive: true, force: true}));
+
+  let refreshCount = 0;
+  let releaseFirst!: () => void;
+  const firstEntered = Promise.withResolvers<void>();
+  const gate = new Promise<void>(resolve => {
+    releaseFirst = resolve;
+  });
+
+  const f = chatgptFixture(async form => {
+    refreshCount++;
+    expect(form.get('refresh_token')).toBe('r-initial');
+    firstEntered.resolve();
+    await gate;
+    return Response.json({
+      access_token: `shared-rotated-${refreshCount}`,
+      refresh_token: `r-rotated-${refreshCount}`,
+      expires_in: 3600,
+    });
+  });
+  f.seed({access: 'expired-access', refresh: 'r-initial', expires: f.clock.now, clientID: 'client-1'});
+
+  // Two distinct ChatGPTOAuth instances (simulating two OS processes) sharing the same vault + lockDir.
+  const procA = new ChatGPTOAuth(f.redactor, {issuer: f.issuer, now: () => f.clock.now, lockDir});
+  const procB = new ChatGPTOAuth(f.redactor, {issuer: f.issuer, now: () => f.clock.now, lockDir});
+
+  const pA = procA.accessToken(f.account, f.vault);
+  await firstEntered.promise;
+  const pB = procB.accessToken(f.account, f.vault);
+  await Bun.sleep(40);
+  releaseFirst();
+
+  const [tokA, tokB] = await Promise.all([pA, pB]);
+  expect(tokA).toBe('shared-rotated-1');
+  expect(tokB).toBe('shared-rotated-1');
+  expect(refreshCount).toBe(1);
+
+  // Stale lockfile from a crashed process is automatically reclaimed after lockStaleMs.
+  const digest = createHash('sha256').update(f.key).digest('hex').slice(0, 32);
+  const staleLock = join(lockDir, `chatgpt-refresh-${digest}.lock`);
+  writeFileSync(staleLock, JSON.stringify({pid: 999999, token: 'crashed', at: Date.now() - 60_000}));
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(staleLock, past, past);
+
+  const procC = new ChatGPTOAuth(f.redactor, {
+    issuer: f.issuer,
+    now: () => f.clock.now + 7200_000,
+    lockDir,
+    lockStaleMs: 100,
+  });
+  f.seed({access: 'expired-2', refresh: 'r-initial', expires: f.clock.now, clientID: 'client-1'});
+  expect(await procC.accessToken(f.account, f.vault)).toBe('shared-rotated-2');
+  expect(refreshCount).toBe(2);
+});
+
+test('ChatGPTOAuth callback racing with cancel(id) returns HTTP 400 cleanly instead of throwing TypeError', async () => {
+  const f = chatgptFixture(() => Response.json({error: 'invalid_grant'}, {status: 400}));
+  let capturedAuthURL = '';
+  const oauth = new ChatGPTOAuth(f.redactor, {
+    issuer: f.issuer,
+    now: () => f.clock.now,
+    openURL: async url => {
+      capturedAuthURL = url;
+    },
+  });
+  const challenge = await oauth.begin();
+  const auth = new URL(capturedAuthURL);
+  const callback = new URL(auth.searchParams.get('redirect_uri')!);
+  callback.searchParams.set('state', auth.searchParams.get('state')!);
+  callback.searchParams.set('code', 'race-code');
+  callback.searchParams.set('client_id', 'client-1');
+
+  // Simulate the race where login entry is deleted from logins map just before the callback handler runs.
+  const logins = (oauth as unknown as {logins: Map<string, unknown>}).logins;
+  const saved = logins.get(challenge.id);
+  logins.delete(challenge.id);
+  try {
+    const res = await fetch(callback);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('cancelled');
+  } finally {
+    if (saved) logins.set(challenge.id, saved);
+    oauth.cancel(challenge.id);
+  }
 });

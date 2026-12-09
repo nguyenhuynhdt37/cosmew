@@ -348,7 +348,7 @@ describe('2. persistence fork(), delete() and database init transaction', () => 
     cleanup.push(() => db1.close());
     const db2 = openPrivateDatabase(dir);
     cleanup.push(() => db2.close());
-    expect((db2.query('PRAGMA user_version').get() as {user_version: number}).user_version).toBe(16);
+    expect((db2.query('PRAGMA user_version').get() as {user_version: number}).user_version).toBe(17);
   });
 });
 
