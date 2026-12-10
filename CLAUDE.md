@@ -73,6 +73,7 @@ The user settings store also persists `verbose` (expands tool output in the norm
 ## Conventions specific to this repo
 
 - Permission invariant (docs/architecture/dependency-rules.md): validate → normalize target → evaluate policy → persist intent → revalidate → execute → record. Nothing may bypass the permission engine, including builtin tools, plugins, MCP, SDK and recovery.
+- Record every user-visible change (fixes, features, security, upgrade notes, unverified parts) in `CHANGELOG.md` under `## [Unreleased]` in the same commit; a version bump renames it to `## [x.y.z] - YYYY-MM-DD`. The release workflow publishes that section as the GitHub Release notes and fails without it (`scripts/release-notes.ts`, `tests/contracts/release-notes.test.ts`).
 - Record new dependencies (name, version, license) in `docs/delivery/dependency-catalog.md` when adding them.
 - Tests must be meaningful (invariants, cancellation, failure modes); do not use mock success to prove compatibility. Fixtures are in `tests/fixtures.ts`. Live provider verification is recorded separately from fixture evidence.
 - Update docs in the same change (docs are mostly Vietnamese; ADR/acceptance files under `docs/delivery` record evidence). Upstream research must record URL/path, access date, revision and evidence limits; prefer "Needs verification" over guessing.

@@ -95,6 +95,10 @@ jobs:
             echo "version=$VER" >> "$GITHUB_OUTPUT"
             echo "tag=v$VER" >> "$GITHUB_OUTPUT"
           fi
+      - name: Require a CHANGELOG.md entry for this version
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: bun scripts/release-notes.ts "$VERSION" > /dev/null
       - name: Quality gate (typecheck, lint, test)
         run: |
           bun run typecheck
@@ -250,8 +254,15 @@ jobs:
           TAG: ${{ needs.verify.outputs.tag }}
           EVENT_NAME: ${{ github.event_name }}
           TARGET_SHA: ${{ github.sha }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
+          # Release notes come from this version's CHANGELOG.md section (scripts/release-notes.ts);
+          # only a new release needs them, a rerun keeps the published notes.
+          write_notes() {
+            NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+            bun scripts/release-notes.ts "$VERSION" --out "$NOTES_FILE"
+          }
           ASSETS=(
             dist/bin/cosmew-darwin-arm64
             dist/bin/cosmew-darwin-x64
@@ -288,13 +299,17 @@ jobs:
               gh release upload "$TAG" "${missing[@]}"
             fi
           elif [[ "$EVENT_NAME" == "push" ]] || gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            write_notes
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "Cosmew $TAG" \
+              --notes-file "$NOTES_FILE" \
               --generate-notes \
               --verify-tag
           else
+            write_notes
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "Cosmew $TAG" \
+              --notes-file "$NOTES_FILE" \
               --generate-notes \
               --target "$TARGET_SHA"
           fi

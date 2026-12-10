@@ -31,6 +31,7 @@ Chuẩn là Claude Code CLI (ADR 0061, thay ADR 0053/0055 và phần Codex của
 
 - Đọc phần liên quan của [docs](docs/README.md), [events contract](docs/contracts/agent-events.md), [dependency rules](docs/architecture/dependency-rules.md) trước khi sửa. Không deep-import file private `src/` giữa packages, không tạo circular dependencies hay import từ `tests/` vào mã nguồn sản phẩm (kiểm tra tự động qua `scripts/check-architecture.ts`, ADR 0194).
 - Đổi public contract: tăng version, cập nhật consumers và ghi ADR.
+- Changelog: mọi thay đổi người dùng thấy được (sửa lỗi, tính năng, bảo mật, lưu ý nâng cấp, phần chưa kiểm chứng) ghi vào `CHANGELOG.md` dưới `## [Unreleased]` trong cùng commit. Khi bump version, đổi mục đó thành `## [x.y.z] - YYYY-MM-DD`. Release CI lấy đúng mục này làm ghi chú GitHub Release và dừng nếu thiếu (`scripts/release-notes.ts`); `tests/contracts/release-notes.test.ts` fail nếu version trong `apps/cli/package.json` chưa có mục.
 - Dependency mới: ghi tên/version/license vào `docs/delivery/dependency-catalog.md` khi thêm (đối chiếu tự động bởi `scripts/check-architecture.ts`).
 - Viết test có ý nghĩa (invariants, quyền, cancellation, lỗi); không dùng mock success để chứng minh tương thích OS/live. Cập nhật docs cùng thay đổi.
 - Dẫn chứng upstream ghi URL/path, ngày, revision; chưa xác minh thì ghi "Needs verification". Không tuyên bố "Product MVP complete" khi chưa nghiệm thu thật.
