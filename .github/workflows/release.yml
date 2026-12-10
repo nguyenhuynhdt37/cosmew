@@ -186,14 +186,29 @@ jobs:
           rm -rf dist/archive-stage
           mkdir -p dist/archive-stage
 
+          # Archives must be byte-identical when this job is re-run for the same commit: the
+          # release step refuses to replace a published asset whose SHA-256 differs. Pin entry
+          # order, timestamps (commit time), ownership and modes; gzip -n drops the name/mtime.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export TZ=UTC LC_ALL=C
+          normalize_stage() {
+            find "$1" -type d -exec chmod 755 {} +
+            find "$1" -type f -exec chmod 644 {} +
+            find "$1" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+          }
+
           for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
             stage_dir="dist/archive-stage/cosmew-${target}"
             mkdir -p "$stage_dir"
             cp "dist/bin/cosmew-${target}" "$stage_dir/cosmew"
-            chmod +x "$stage_dir/cosmew"
             cp -R packages/workspace/skills "$stage_dir/skills"
             cp LICENSE "$stage_dir/LICENSE"
-            tar -czf "dist/bin/cosmew-${target}.tar.gz" -C dist/archive-stage "cosmew-${target}"
+            normalize_stage "$stage_dir"
+            chmod 755 "$stage_dir/cosmew"
+            tar --sort=name --format=gnu --owner=0 --group=0 --numeric-owner \
+              --mtime="@${SOURCE_DATE_EPOCH}" \
+              -cf - -C dist/archive-stage "cosmew-${target}" \
+              | gzip -9 -n > "dist/bin/cosmew-${target}.tar.gz"
           done
 
           win_stage_dir="dist/archive-stage/cosmew-windows-x64"
@@ -201,7 +216,11 @@ jobs:
           cp dist/bin/cosmew-windows-x64.exe "$win_stage_dir/cosmew.exe"
           cp -R packages/workspace/skills "$win_stage_dir/skills"
           cp LICENSE "$win_stage_dir/LICENSE"
-          (cd dist/archive-stage && zip -qr ../bin/cosmew-windows-x64.zip cosmew-windows-x64)
+          normalize_stage "$win_stage_dir"
+          (
+            cd dist/archive-stage
+            find cosmew-windows-x64 -print | sort | zip -q -X -9 ../bin/cosmew-windows-x64.zip -@
+          )
 
           (
             cd dist/bin
