@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-13
+
 ### Sửa lỗi
 
 - **Push lên `main` không phát hành lên npm:** workflow Release chỉ chạy khi đẩy tag `v*.*.*`. Nay push lên `main` cũng chạy; nếu `cosmew@<version>` đã có trên npm thì bỏ qua toàn bộ (không build, không test), nên push thường không bump version vẫn xanh. Phát hành vẫn dùng OIDC trusted publishing, không cần token hay OTP. Nếu `main` chưa bump version thì không có gì được publish. Chưa xác minh bằng một lần push `main` thật.
@@ -39,6 +41,10 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 - File nén release (`.tar.gz`, `.zip`) được đóng gói tất định (thứ tự entry, mtime theo commit, owner `0:0`, quyền chuẩn hoá, `gzip -n`, `zip -X`). Chạy lại job release cho cùng một commit giờ ra đúng SHA-256 đã đăng, nên không còn bị bước chống ghi đè chặn (ADR 0194).
 - Ghi chú GitHub Release lấy từ `CHANGELOG.md`; release dừng ngay ở bước verify nếu phiên bản chưa có mục changelog.
+
+### Lưu ý
+
+- **Template hook `dangerous-command-guard` trên Windows:** template viết bằng cú pháp shell POSIX nên `cmd.exe` thoát với mã 1 và chỉ cảnh báo, chưa chặn được lệnh nguy hiểm. Các test live của template chỉ chạy ngoài Windows. Chưa sửa và chưa kiểm chứng trên máy Windows thật.
 
 ## [0.5.1] - 2026-12-10
 
