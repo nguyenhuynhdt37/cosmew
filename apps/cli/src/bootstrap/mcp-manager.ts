@@ -1296,6 +1296,11 @@ export class McpManager {
       if (error instanceof FutrynError) throw error;
       if (error instanceof McpOAuthError) {
         const issue = new FutrynError('AUTH');
+        if (error.issue === 'registration-failed' && error.registrationStatus === 403) {
+          issue.message =
+            'The OAuth provider refused to register Cosmew (HTTP 403). Check whether the provider supports Cosmew or requires client approval.';
+          throw issue;
+        }
         issue.message =
           MCP_OAUTH_ISSUES[error.issue] +
           (action.type === 'login'

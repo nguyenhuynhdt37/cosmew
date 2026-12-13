@@ -23,7 +23,10 @@ import {LATEST_PROTOCOL_VERSION} from '@modelcontextprotocol/sdk/types.js';
 import type {McpOAuthIssue} from '@cosmew/contracts';
 
 export class McpOAuthError extends UnauthorizedError {
-  constructor(readonly issue: McpOAuthIssue) {
+  constructor(
+    readonly issue: McpOAuthIssue,
+    readonly registrationStatus?: number,
+  ) {
     super('MCP_OAUTH_FAILED');
   }
 }
@@ -71,6 +74,8 @@ interface Login {
   expiresAt: number;
   stage: McpOAuthIssue;
   tokenAuthMethod: string;
+  registrationEndpoint?: string;
+  registrationStatus?: number;
   reachedOrigin: boolean;
   originTransportError?: unknown;
 }
@@ -476,9 +481,9 @@ export class McpOAuthService {
     this.pending = operation.catch(() => {});
     return operation;
   }
-  reportIssue(endpoint: string, issue: McpOAuthIssue): McpOAuthError {
+  reportIssue(endpoint: string, issue: McpOAuthIssue, registrationStatus?: number): McpOAuthError {
     this.issues.set(endpoint, issue);
-    return new McpOAuthError(issue);
+    return new McpOAuthError(issue, registrationStatus);
   }
   async status(input: string): Promise<McpOAuthStatus> {
     const endpoint = canonicalMcpEndpoint(input);
@@ -639,19 +644,28 @@ export class McpOAuthService {
           ...(init?.signal ? [init.signal] : []),
         ]);
         if (refreshToken === undefined) {
-          let targetOrigin = '';
+          let target: URL | undefined;
           try {
-            targetOrigin = new URL(request).origin;
+            target = new URL(request);
           } catch {
             /* Let fetchFor validate malformed URLs. */
           }
           return this.fetchFor(endpoint, request, {...init, signal: callerSignal}).then(
             response => {
-              if (targetOrigin === endpointOrigin) login.reachedOrigin = true;
+              if (target?.origin === endpointOrigin) login.reachedOrigin = true;
+              // Record only the status of the advertised registration POST, not provider-controlled error text.
+              if (
+                !response.ok &&
+                login.stage === 'registration-failed' &&
+                login.registrationEndpoint &&
+                target?.href === login.registrationEndpoint &&
+                init?.method?.toUpperCase() === 'POST'
+              )
+                login.registrationStatus = response.status;
               return response;
             },
             err => {
-              if (targetOrigin === endpointOrigin && !login.reachedOrigin && isTransientTransportError(err)) {
+              if (target?.origin === endpointOrigin && !login.reachedOrigin && isTransientTransportError(err)) {
                 login.originTransportError = err;
               }
               throw err;
@@ -695,7 +709,8 @@ export class McpOAuthService {
       ) {
         throw new Error(UNREACHABLE_SERVER_MESSAGE);
       }
-      throw this.reportIssue(endpoint, error instanceof McpOAuthError ? error.issue : login.stage);
+      const issue = error instanceof McpOAuthError ? error.issue : login.stage;
+      throw this.reportIssue(endpoint, issue, issue === 'registration-failed' ? login.registrationStatus : undefined);
     } finally {
       if (timer) clearTimeout(timer);
       login.verifier = undefined;
@@ -832,7 +847,11 @@ class BoundProvider implements OAuthClientProvider {
     if (!client && !login) throw new UnauthorizedError('MCP_AUTH_REQUIRED');
     if (login) {
       login.stage = client ? 'authorization-failed' : 'registration-failed';
-      if (!client) login.tokenAuthMethod = discovery ? (registrationAuthMethod(discovery) ?? 'none') : 'none';
+      if (!client && discovery) {
+        login.tokenAuthMethod = registrationAuthMethod(discovery) ?? 'none';
+        const endpoint = discovery.authorizationServerMetadata?.registration_endpoint;
+        login.registrationEndpoint = endpoint ? canonicalMcpEndpoint(endpoint) : undefined;
+      }
     }
     return client;
   }

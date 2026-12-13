@@ -12,7 +12,6 @@ const UNSUPPORTED_OAUTH_MESSAGES = [
   MCP_OAUTH_ISSUES['metadata-invalid'],
   MCP_OAUTH_ISSUES['client-registration-required'],
   MCP_OAUTH_ISSUES['unsupported-flow'],
-  MCP_OAUTH_ISSUES['registration-failed'],
 ];
 
 export const supportsBrowserSignIn = (server: McpManagedServer): boolean =>

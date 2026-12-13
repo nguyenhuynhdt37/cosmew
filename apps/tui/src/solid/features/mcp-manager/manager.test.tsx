@@ -486,13 +486,16 @@ describe('McpManagerDialog OpenCode UX', () => {
         }),
       ],
     };
-    let mode: 'fail-secret' | 'fallback-oauth' = 'fail-secret';
+    let mode: 'fail-secret' | 'registration-denied' | 'fallback-oauth' = 'fail-secret';
     const fixture = dialogFixture({
       mcpManagerSnapshot: async () => oauthSnap,
       manageMcp: async action => {
         actions.push(action);
         if (mode === 'fail-secret' && action.type === 'credentials') {
           throw new Error('Bearer private-secret https://auth.test/?code=private-secret');
+        }
+        if (mode === 'registration-denied' && action.type === 'login') {
+          throw new McpManagementError('AUTH', 'The OAuth provider refused to register Cosmew (HTTP 403).');
         }
         if (mode === 'fallback-oauth' && action.type === 'login' && !action.bearer) {
           throw new McpManagementError('INVALID_INPUT', MCP_OAUTH_ISSUES['client-registration-required']);
@@ -526,9 +529,16 @@ describe('McpManagerDialog OpenCode UX', () => {
       expect(view.frame()).toContain('Could not save the API key.');
       expect(seenFrames.join('\n')).not.toContain('private-secret');
 
-      // Switch to browser OAuth fallback test
-      mode = 'fallback-oauth';
+      // A registration denial is displayed instead of forcing the token prompt.
+      mode = 'registration-denied';
       await view.press(ESC); // back to choose
+      await choose(view, 'Sign in with browser');
+      await waitLoaded(view);
+      expect(view.frame()).toContain('HTTP 403');
+      expect(view.frame()).toContain('Sign in with browser');
+
+      // Providers without a compatible browser flow can still use the token fallback.
+      mode = 'fallback-oauth';
       await choose(view, 'Sign in with browser');
       await waitLoaded(view);
       expect(view.frame()).toContain('Browser sign-in isn’t available for remote.');

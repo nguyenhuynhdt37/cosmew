@@ -32,7 +32,7 @@ const MCP_OAUTH_ISSUE_DESCRIPTIONS: Record<McpOAuthIssue, string> = {
   'metadata-invalid': 'Browser login metadata could not be verified. Use an API key if the provider gives one.',
   'client-registration-required': 'This service expects a registered app or an API key.',
   'unsupported-flow': 'Automatic browser login is not supported here. Paste an API key instead.',
-  'registration-failed': 'Browser app registration failed. Retry or use an API key.',
+  'registration-failed': 'Browser app registration failed before sign-in. Check whether the provider supports Cosmew.',
   'authorization-failed': 'Browser sign-in did not finish. Try again or paste an API key.',
   'token-exchange-failed': 'Could not finish sign-in. Try signing in again.',
 };
@@ -43,7 +43,8 @@ const MCP_OAUTH_ISSUE_DESCRIPTIONS_VI: Record<McpOAuthIssue, string> = {
     'Không xác minh được thông tin đăng nhập qua trình duyệt. Dùng khóa API nếu nhà cung cấp có hỗ trợ.',
   'client-registration-required': 'Dịch vụ này yêu cầu app đã đăng ký hoặc khóa API.',
   'unsupported-flow': 'Dịch vụ này chưa hỗ trợ đăng nhập tự động qua trình duyệt. Hãy dán khóa API.',
-  'registration-failed': 'Không đăng ký được app cho trình duyệt. Thử lại hoặc dùng khóa API.',
+  'registration-failed':
+    'Không đăng ký được ứng dụng trước khi đăng nhập. Kiểm tra xem nhà cung cấp có hỗ trợ Cosmew không.',
   'authorization-failed': 'Đăng nhập qua trình duyệt chưa hoàn tất. Thử lại hoặc dán khóa API.',
   'token-exchange-failed': 'Không hoàn tất được đăng nhập. Hãy thử đăng nhập lại.',
 };

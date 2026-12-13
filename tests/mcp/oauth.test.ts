@@ -31,7 +31,7 @@ function fixture(
     noRegistration?: boolean;
     noMetadata?: boolean;
     challengeOnly?: boolean;
-    rejectRegistration?: boolean;
+    rejectRegistration?: number;
     tokenAuthMethod?: string;
     revoke?: number;
     strictRedirectUri?: boolean;
@@ -79,7 +79,10 @@ function fixture(
       }
       if (url.pathname === '/register') {
         if (options.rejectRegistration)
-          return Response.json({error: 'invalid_client_metadata', error_description: 'PRIVATE_DETAIL'}, {status: 403});
+          return Response.json(
+            {error: 'invalid_client_metadata', error_description: 'PRIVATE_DETAIL'},
+            {status: options.rejectRegistration},
+          );
         const body = (await request.json()) as {redirect_uris: string[]; token_endpoint_auth_method: string};
         if (options.tokenAuthMethod && body.token_endpoint_auth_method !== options.tokenAuthMethod)
           return Response.json({error: 'invalid_client_metadata'}, {status: 400});
@@ -223,18 +226,23 @@ test('fresh login follows the protected-resource metadata from the 401 challenge
   expect(remote.tokenCalls).toBe(1);
 });
 
-for (const [option, issue] of [
-  ['noRegistration', 'client-registration-required'],
-  ['noMetadata', 'metadata-unavailable'],
-  ['rejectRegistration', 'registration-failed'],
+for (const [options, issue, registrationStatus] of [
+  [{noRegistration: true}, 'client-registration-required', undefined],
+  [{noMetadata: true}, 'metadata-unavailable', undefined],
+  [{rejectRegistration: 400}, 'registration-failed', 400],
+  [{rejectRegistration: 403}, 'registration-failed', 403],
 ] as const) {
-  test(`OAuth diagnoses ${issue} without opening a browser or exposing the provider error`, async () => {
-    const remote = fixture({[option]: true});
+  test(`OAuth diagnoses ${issue}${registrationStatus ? ` (HTTP ${registrationStatus})` : ''} before browser sign-in`, async () => {
+    const remote = fixture(options);
     let opened = false;
     const state = setup(async () => {
       opened = true;
     });
-    await expect(state.service.login(remote.endpoint)).rejects.toMatchObject({message: 'MCP_OAUTH_FAILED', issue});
+    await expect(state.service.login(remote.endpoint)).rejects.toMatchObject({
+      message: 'MCP_OAUTH_FAILED',
+      issue,
+      registrationStatus,
+    });
     expect(opened).toBe(false);
     expect(remote.tokenCalls).toBe(0);
     expect(await state.service.status(remote.endpoint)).toMatchObject({status: 'needs-login', issue});

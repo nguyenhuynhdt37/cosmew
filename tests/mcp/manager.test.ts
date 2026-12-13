@@ -420,6 +420,46 @@ test('new MCP configuration diagnoses a registered-client requirement and fences
   expect(await f.manager.auth.bearer(url)).toBeUndefined();
 });
 
+test('manager reports an OAuth registration denial without recommending an API key or echoing provider text', async () => {
+  const origin = 'http://127.0.0.1:39199';
+  const url = origin + '/mcp';
+  const fetcher: typeof fetch = Object.assign(
+    async (input: string | URL | Request) => {
+      switch (String(input)) {
+        case url:
+          return new Response(null, {status: 401});
+        case `${origin}/.well-known/oauth-protected-resource/mcp`:
+          return Response.json({resource: url, authorization_servers: [origin]});
+        case `${origin}/.well-known/oauth-authorization-server`:
+          return Response.json({
+            issuer: origin,
+            authorization_endpoint: `${origin}/authorize`,
+            token_endpoint: `${origin}/token`,
+            registration_endpoint: `${origin}/register`,
+            response_types_supported: ['code'],
+            code_challenge_methods_supported: ['S256'],
+          });
+        case `${origin}/register`:
+          return Response.json({error: 'invalid_client_metadata', error_description: 'PRIVATE_DETAIL'}, {status: 403});
+        default:
+          return new Response(null, {status: 404});
+      }
+    },
+    {preconnect: () => {}},
+  );
+  const {manager} = fixture(fetcher);
+  await manager.perform({type: 'add', name: 'remote', config: {transport: 'http', url}});
+  await expect(manager.perform({type: 'login', name: 'remote'})).rejects.toMatchObject({
+    code: 'AUTH',
+    message:
+      'The OAuth provider refused to register Cosmew (HTTP 403). Check whether the provider supports Cosmew or requires client approval.',
+  });
+  expect((await manager.snapshot()).servers[0]?.auth).toMatchObject({
+    state: 'needs-login',
+    issue: 'registration-failed',
+  });
+});
+
 test('McpManager registers only sensitive env and header secrets without over-redacting normal config values', async () => {
   const f = fixture();
   writeFileSync(

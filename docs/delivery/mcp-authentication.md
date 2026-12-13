@@ -32,4 +32,8 @@ For an official GitHub MCP endpoint, use `cosmew mcp login NAME` in a terminal o
 
 ## New-server OAuth discovery and recovery
 
+An HTTP 403 from the advertised OAuth client registration endpoint means the provider refused client registration before browser sign-in. Cosmew shows that status without copying the provider response body or automatically prompting for an API key. Check the provider's supported clients or approval requirements.
+
+**Figma remote MCP:** On 2026-12-13, Cosmew source at `7fdab48a` discovered Figma's OAuth metadata successfully, but `https://api.figma.com/v1/oauth/mcp/register` returned HTTP 403 for `Cosmew` with both `/oauth/callback` and `/callback` loopback paths. This verifies the rejection, not an authenticated Cosmew session. Figma's [remote setup guide](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/) and [MCP catalog](https://www.figma.com/mcp-catalog/) (accessed 2026-12-13) limit remote access to supported clients; Cosmew was not listed. Use a supported client for Figma remote access or try Figma's [desktop MCP server](https://developers.figma.com/docs/figma-mcp-server/local-server-installation/) if your Figma seat qualifies.
+
 Cosmew reads the OAuth challenge before explicit login when discovery has not been saved. It verifies the advertised issuer and resource, negotiates supported registration methods, and shows a diagnosis by stage. When a provider supplies a bearer token, **Set bearer credential** in the server details or `cosmew mcp credentials NAME` uses the existing vault. See [ADR 0109](../adr/0109-mcp-oauth-discovery-and-recovery.md).
