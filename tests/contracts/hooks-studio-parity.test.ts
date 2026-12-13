@@ -36,6 +36,11 @@ import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {hooksCli} from '../../apps/cli/src/hooks-cli';
 import {memoryVault} from '../fixtures';
 
+// Hook commands run through cmd.exe on Windows and /bin/sh elsewhere (HookExecutor).
+const SHELL_SEP = process.platform === 'win32' ? ' & ' : '; ';
+// The curated guard templates are POSIX-shell scripts (`command -v ... >/dev/null`), so their live runs are POSIX-only.
+const POSIX_SHELL = process.platform !== 'win32';
+
 const cleanups: Array<() => void | Promise<void>> = [];
 
 afterEach(async () => {
@@ -381,7 +386,7 @@ describe('ADR 0184 — FilePermissionSettings Hook CRUD & Zero Auto-Trust', () =
     const userHook = h.permissionSettings.addHook(
       'user',
       'PreToolUse',
-      {type: 'command', command: `printf "ran\\n" >> ${JSON.stringify(markerFile)}`},
+      {type: 'command', command: `echo ran >> ${JSON.stringify(markerFile)}`},
       'Bash',
     );
 
@@ -581,36 +586,38 @@ describe('ADR 0184 — HooksManager Actions, Plugin Ownership Guard & HookExecut
     expect(dryRes.ok).toBe(true);
     expect(dryRes.testResult).toMatchObject({mode: 'dry-run', matched: true, executed: false, valid: true});
 
-    const liveBlockRes = await h.manager.manage({
-      type: 'test',
-      id: guardId,
-      live: true,
-      sampleInput: {toolName: 'Bash', toolInput: {command: 'rm -rf /'}},
-    });
-    expect(liveBlockRes.ok).toBe(false);
-    expect(liveBlockRes.testResult).toMatchObject({
-      mode: 'live',
-      matched: true,
-      executed: true,
-      exitCode: 2,
-      blocked: true,
-    });
-    expect(liveBlockRes.testResult?.reason).toMatch(/rm -rf/i);
+    if (POSIX_SHELL) {
+      const liveBlockRes = await h.manager.manage({
+        type: 'test',
+        id: guardId,
+        live: true,
+        sampleInput: {toolName: 'Bash', toolInput: {command: 'rm -rf /'}},
+      });
+      expect(liveBlockRes.ok).toBe(false);
+      expect(liveBlockRes.testResult).toMatchObject({
+        mode: 'live',
+        matched: true,
+        executed: true,
+        exitCode: 2,
+        blocked: true,
+      });
+      expect(liveBlockRes.testResult?.reason).toMatch(/rm -rf/i);
 
-    const liveSafeRes = await h.manager.manage({
-      type: 'test',
-      id: guardId,
-      live: true,
-      sampleInput: {toolName: 'Bash', toolInput: {command: 'git status --short'}},
-    });
-    expect(liveSafeRes.ok).toBe(true);
-    expect(liveSafeRes.testResult).toMatchObject({
-      mode: 'live',
-      matched: true,
-      executed: true,
-      exitCode: 0,
-      blocked: false,
-    });
+      const liveSafeRes = await h.manager.manage({
+        type: 'test',
+        id: guardId,
+        live: true,
+        sampleInput: {toolName: 'Bash', toolInput: {command: 'git status --short'}},
+      });
+      expect(liveSafeRes.ok).toBe(true);
+      expect(liveSafeRes.testResult).toMatchObject({
+        mode: 'live',
+        matched: true,
+        executed: true,
+        exitCode: 0,
+        blocked: false,
+      });
+    }
 
     // disable -> enable -> edit -> validate -> import-scan -> import -> remove
     const disRes = await h.manager.manage({type: 'disable', id: guardId});
@@ -687,7 +694,7 @@ describe('ADR 0184 — HooksManager Actions, Plugin Ownership Guard & HookExecut
       {
         event: 'PreToolUse',
         matcher: 'Bash',
-        command: `printf "leaked" > ${JSON.stringify(planMarker)}`,
+        command: `echo leaked > ${JSON.stringify(planMarker)}`,
         timeoutMs: 5000,
         scope: 'user',
       },
@@ -708,7 +715,7 @@ describe('ADR 0184 — HooksManager Actions, Plugin Ownership Guard & HookExecut
       {
         event: 'PreToolUse',
         matcher: 'Bash',
-        command: `printf "stdout=%s\\n" ${JSON.stringify(secret)}; printf "stderr=%s\\n" ${JSON.stringify(secret)} >&2; exit 2`,
+        command: `echo stdout=${JSON.stringify(secret)}${SHELL_SEP}echo stderr=${JSON.stringify(secret)} 1>&2${SHELL_SEP}exit 2`,
         timeoutMs: 5000,
         scope: 'user',
       },
@@ -895,49 +902,51 @@ describe('ADR 0184 — Hooks CLI Full Lifecycle & Remote IPC Integration', () =>
     const dryJson = JSON.parse(dryOut.stdout) as {mode: string; matched: boolean; executed: boolean; valid: boolean};
     expect(dryJson).toMatchObject({mode: 'dry-run', matched: true, executed: false, valid: true});
 
-    // 6. test live (blocking destructive command -> exit=2, blocked=true, CLI exitCode=1)
-    const liveBlockOut = await captureCli(() =>
-      hooksCli(
-        [
-          'test',
-          hookId,
-          '--live',
-          '--tool',
-          'Bash',
-          '--input-json',
-          JSON.stringify({toolInput: {command: 'rm -rf /'}}),
-          '--json',
-        ],
-        cliOpts,
-      ),
-    );
-    const liveBlockJson = JSON.parse(liveBlockOut.stdout) as {
-      mode: string;
-      executed: boolean;
-      blocked: boolean;
-      exitCode: number;
-    };
-    expect(liveBlockJson).toMatchObject({mode: 'live', executed: true, blocked: true, exitCode: 2});
-    expect(liveBlockOut.exitCode).toBe(1);
+    if (POSIX_SHELL) {
+      // 6. test live (blocking destructive command -> exit=2, blocked=true, CLI exitCode=1)
+      const liveBlockOut = await captureCli(() =>
+        hooksCli(
+          [
+            'test',
+            hookId,
+            '--live',
+            '--tool',
+            'Bash',
+            '--input-json',
+            JSON.stringify({toolInput: {command: 'rm -rf /'}}),
+            '--json',
+          ],
+          cliOpts,
+        ),
+      );
+      const liveBlockJson = JSON.parse(liveBlockOut.stdout) as {
+        mode: string;
+        executed: boolean;
+        blocked: boolean;
+        exitCode: number;
+      };
+      expect(liveBlockJson).toMatchObject({mode: 'live', executed: true, blocked: true, exitCode: 2});
+      expect(liveBlockOut.exitCode).toBe(1);
 
-    // 7. test live (safe command -> exit=0, blocked=false)
-    const liveOkOut = await captureCli(() =>
-      hooksCli(
-        [
-          'test',
-          hookId,
-          '--live',
-          '--tool',
-          'Bash',
-          '--input-json',
-          JSON.stringify({toolInput: {command: 'git status'}}),
-          '--json',
-        ],
-        cliOpts,
-      ),
-    );
-    const liveOkJson = JSON.parse(liveOkOut.stdout) as {executed: boolean; blocked: boolean; exitCode: number};
-    expect(liveOkJson).toMatchObject({executed: true, blocked: false, exitCode: 0});
+      // 7. test live (safe command -> exit=0, blocked=false)
+      const liveOkOut = await captureCli(() =>
+        hooksCli(
+          [
+            'test',
+            hookId,
+            '--live',
+            '--tool',
+            'Bash',
+            '--input-json',
+            JSON.stringify({toolInput: {command: 'git status'}}),
+            '--json',
+          ],
+          cliOpts,
+        ),
+      );
+      const liveOkJson = JSON.parse(liveOkOut.stdout) as {executed: boolean; blocked: boolean; exitCode: number};
+      expect(liveOkJson).toMatchObject({executed: true, blocked: false, exitCode: 0});
+    }
 
     // 8. validate
     const valOut = await captureCli(() => hooksCli(['validate', '--json'], cliOpts));
@@ -1019,14 +1028,16 @@ describe('ADR 0184 — Hooks CLI Full Lifecycle & Remote IPC Integration', () =>
     expect(addedUser.ok).toBe(true);
     expect(addedUser.hook?.status).toBe('active');
 
-    const tested = await remote.manageHooks({
-      type: 'test',
-      id: addedUser.hook!.id,
-      live: true,
-      sampleInput: {toolName: 'Bash', toolInput: {command: 'rm -rf /'}},
-    });
-    expect(tested.ok).toBe(false);
-    expect(tested.testResult).toMatchObject({mode: 'live', executed: true, exitCode: 2, blocked: true});
+    if (POSIX_SHELL) {
+      const tested = await remote.manageHooks({
+        type: 'test',
+        id: addedUser.hook!.id,
+        live: true,
+        sampleInput: {toolName: 'Bash', toolInput: {command: 'rm -rf /'}},
+      });
+      expect(tested.ok).toBe(false);
+      expect(tested.testResult).toMatchObject({mode: 'live', executed: true, exitCode: 2, blocked: true});
+    }
 
     // Add local hook over IPC -> zero auto-trust preserved
     const addedLocal = await remote.manageHooks({

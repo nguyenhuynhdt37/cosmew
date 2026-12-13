@@ -408,20 +408,26 @@ describe('update check caching and user preferences', () => {
 
 describe('self-update execution (package managers, source, and SHA-256 standalone)', () => {
   test('builds exact upgrade commands per package manager and executes via runner', async () => {
-    expect(packageManagerUpgradeCommand('npm', '0.3.0')).toEqual({
+    expect(packageManagerUpgradeCommand('npm', '0.3.0', undefined, 'linux')).toEqual({
       command: 'npm',
       args: ['install', '-g', 'cosmew@0.3.0'],
     });
-    expect(packageManagerUpgradeCommand('bun', '0.3.0')).toEqual({command: 'bun', args: ['add', '-g', 'cosmew@0.3.0']});
-    expect(packageManagerUpgradeCommand('pnpm', '0.3.0')).toEqual({
+    expect(packageManagerUpgradeCommand('bun', '0.3.0', undefined, 'linux')).toEqual({
+      command: 'bun',
+      args: ['add', '-g', 'cosmew@0.3.0'],
+    });
+    expect(packageManagerUpgradeCommand('pnpm', '0.3.0', undefined, 'linux')).toEqual({
       command: 'pnpm',
       args: ['add', '-g', 'cosmew@0.3.0'],
     });
-    expect(packageManagerUpgradeCommand('yarn', '0.3.0')).toEqual({
+    expect(packageManagerUpgradeCommand('yarn', '0.3.0', undefined, 'linux')).toEqual({
       command: 'yarn',
       args: ['global', 'add', 'cosmew@0.3.0'],
     });
-    expect(packageManagerUpgradeCommand('homebrew', '0.3.0')).toEqual({command: 'brew', args: ['upgrade', 'cosmew']});
+    expect(packageManagerUpgradeCommand('homebrew', '0.3.0', undefined, 'linux')).toEqual({
+      command: 'brew',
+      args: ['upgrade', 'cosmew'],
+    });
 
     await withTempDir(async dir => {
       const invoked: Array<{command: string; args: string[]}> = [];

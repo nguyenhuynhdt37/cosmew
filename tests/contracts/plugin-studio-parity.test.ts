@@ -665,6 +665,7 @@ describe('ADR 0184 — Plugin Manager, Catalog, Import, Rollback, Doctor & Redir
     });
 
     patchEnv('HOME', fakeHome);
+    patchEnv('USERPROFILE', fakeHome);
     patchEnv('CODEX_HOME', join(fakeHome, '.codex'));
 
     // Direct discoverPluginImports verification
@@ -1071,6 +1072,7 @@ describe('ADR 0184 — Plugin CLI & Remote IPC Integration', () => {
 
     patchGlobalFetch(offlineFetch);
     patchEnv('HOME', fakeHome);
+    patchEnv('USERPROFILE', fakeHome);
     patchEnv('CODEX_HOME', join(fakeHome, '.codex'));
 
     // 1. recommended --json
