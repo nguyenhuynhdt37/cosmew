@@ -39,6 +39,7 @@ export type HeadlessEvent = {
     | '1.111'
     | '1.112'
     | '1.113'
+    | '1.114'
     | typeof CONTRACT_VERSION;
   seq: number;
 } & (

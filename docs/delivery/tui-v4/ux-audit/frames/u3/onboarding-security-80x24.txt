@@ -1,6 +1,6 @@
 ────────────────────────────────────────────────────────────────────────────────
  Security notes:
- Step 3 of 4
+ Step 4 of 5
  Cosmew can make mistakes.
  Review edits and commands before approving them.
  Trusted code reduces prompt injection risk.

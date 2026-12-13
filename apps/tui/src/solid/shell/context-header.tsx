@@ -4,8 +4,10 @@ import type {MouseEvent} from '@opentui/core';
 import type {DisplayMode} from '@cosmew/sdk';
 import {basename} from 'node:path';
 import {textWidth} from '../../input/text';
+import {formatTaskBreakdown} from '../../core/features/background-tasks/tasks';
 import {useInputEnabled} from '../contexts/input-scope';
 import {useTheme} from '../contexts/theme';
+import {useUiLanguage, useUiText} from '../contexts/ui-language';
 import {Box, safeText, Text, truncateText, useUiTheme} from '../ui';
 
 export type ContextHeaderAction = 'sessions' | 'diff' | 'tasks' | 'view';
@@ -18,6 +20,8 @@ export interface FullscreenContextHeaderProps {
   diffDeletions: number;
   diffOpen: boolean;
   runningTasks: number;
+  /** Optional kind split of the running tasks; shown instead of the bare count when the strip is wide. */
+  taskBreakdown?: {agents: number; shells: number; servers: number};
   displayMode: DisplayMode;
   width: number;
   isActive?: boolean;
@@ -74,6 +78,21 @@ function isPrimaryClick(event: MouseEvent): boolean {
 export function FullscreenContextHeader(props: FullscreenContextHeaderProps) {
   const theme = useTheme();
   const ui = useUiTheme();
+  const {language} = useUiLanguage();
+  const labels = useUiText(
+    {
+      files: (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`,
+      tasks: (count: number) => `${count} ${count === 1 ? 'task' : 'tasks'}`,
+      inline: 'Inline',
+      fullscreen: 'Fullscreen',
+    },
+    {
+      files: count => `${count} tệp`,
+      tasks: count => `${count} tác vụ`,
+      inline: 'Nội tuyến',
+      fullscreen: 'Toàn màn hình',
+    },
+  );
   const enabled = useInputEnabled(() => props.isActive !== false);
   const workspace = createMemo(() => props.workspace);
   const sessionTitle = createMemo(() => props.sessionTitle);
@@ -96,21 +115,26 @@ export function FullscreenContextHeader(props: FullscreenContextHeaderProps) {
         const files = diffFiles();
         const label =
           totalWidth >= 72
-            ? `Δ ${files} ${files === 1 ? 'file' : 'files'} +${diffAdditions()} -${diffDeletions()}${diffOpen() ? ' ●' : ''}`
+            ? `Δ ${labels().files(files)} +${diffAdditions()} -${diffDeletions()}${diffOpen() ? ' ●' : ''}`
             : `Δ ${files}`;
         rightItems.push({text: label, color: ui.color('accent'), action: 'diff'});
       }
       if (runningTasks() > 0) {
         const tasks = runningTasks();
+        const known = props.taskBreakdown
+          ? props.taskBreakdown.agents + props.taskBreakdown.shells + props.taskBreakdown.servers
+          : 0;
+        const split =
+          props.taskBreakdown && known === tasks ? formatTaskBreakdown(props.taskBreakdown, language()) : '';
         rightItems.push({
-          text: `${tasks} ${tasks === 1 ? 'task' : 'tasks'}`,
+          text: split && totalWidth >= 96 ? split : labels().tasks(tasks),
           color: theme.color('warning'),
           action: 'tasks',
         });
       }
       if (totalWidth >= 60) {
         rightItems.push({
-          text: displayMode() === 'inline' ? 'Inline' : 'Fullscreen',
+          text: labels()[displayMode()],
           color: ui.color('dim'),
           action: 'view',
         });

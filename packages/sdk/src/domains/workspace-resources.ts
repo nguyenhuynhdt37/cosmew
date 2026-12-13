@@ -1,4 +1,5 @@
 import {
+  isSessionInScope,
   CosmewError,
   SKILL_VISIBILITIES,
   agentMessageInputSchema,
@@ -47,6 +48,7 @@ import {quotaItems, type AccountLimits} from '../limits';
 import {
   DEFAULT_USER_PREFERENCES,
   isDisplayMode,
+  isUiLanguage,
   McpManagementError,
   pickSync,
   type AgentMode,
@@ -626,6 +628,7 @@ export class WorkspaceResourcesController {
         collect(source.accountId, source.providerId, source.quota, source.modelId);
     } else {
       for (const summary of this.host.ports.listSessions()) {
+        if (!isSessionInScope(summary, this.host.ports.workspace)) continue;
         const record = this.host.ports.getSession(summary.id);
         const usages = [...(record?.turns ?? []).map(turn => turn.usage), record?.additionalUsage];
         for (const usage of usages) {
@@ -766,17 +769,22 @@ export class WorkspaceResourcesController {
 
   userPreferences(): UserPreferences {
     const stored = this.host.ports.userPreferencesStore?.readPreferences() ?? this.sessionPreferences;
-    return {
+    const preferences = {
       ...DEFAULT_USER_PREFERENCES,
       ...stored,
       displayMode: isDisplayMode(stored.displayMode) ? stored.displayMode : DEFAULT_USER_PREFERENCES.displayMode,
     };
+    if (!isUiLanguage(preferences.uiLanguage)) delete preferences.uiLanguage;
+    return preferences;
   }
 
   updateUserPreferences(patch: Partial<UserPreferences>): UserPreferences {
     const sanitized: Partial<UserPreferences> = {...patch};
     if ('displayMode' in sanitized && !isDisplayMode(sanitized.displayMode)) {
       delete sanitized.displayMode;
+    }
+    if ('uiLanguage' in sanitized && !isUiLanguage(sanitized.uiLanguage)) {
+      delete sanitized.uiLanguage;
     }
     if (this.host.ports.userPreferencesStore) this.host.ports.userPreferencesStore.writePreferences(sanitized);
     else this.sessionPreferences = {...this.sessionPreferences, ...sanitized};

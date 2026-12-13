@@ -2,6 +2,8 @@
 
 Accepted 2026-11-21. Amends ADR 0014 and ADR 0075.
 
+[ADR 0197](0197-tui-display-language.md) adds a display-language picker before the theme step for new users.
+
 Cosmew's first interactive launch asks the user to select a theme, offers the shared Connect flow with
 `Skip for now`, and shows security notes. Enter acknowledges the notes. The existing folder consent
 dialog follows for an untrusted workspace. The user can open the TUI without an account. Help, non-TTY

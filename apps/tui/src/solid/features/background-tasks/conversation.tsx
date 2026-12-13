@@ -16,6 +16,7 @@ import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {
   backspaceUnicode,
   Box,
@@ -55,10 +56,11 @@ export function formatAgentComposeLine(
   sendKey: string,
   cancelKey: string,
   sending = false,
+  language: 'en' | 'vi' = 'en',
 ): string {
-  const suffix = ` · ${sendKey} send · ${cancelKey} cancel`;
-  if (sending) return `Sending…${suffix}`;
-  const prefix = 'Message: ';
+  const suffix = ` · ${sendKey} ${language === 'vi' ? 'gửi' : 'send'} · ${cancelKey} ${language === 'vi' ? 'hủy' : 'cancel'}`;
+  if (sending) return `${language === 'vi' ? 'Đang gửi…' : 'Sending…'}${suffix}`;
+  const prefix = language === 'vi' ? 'Tin nhắn: ' : 'Message: ';
   const cursor = '▏';
   const cleanDraft = safeText(draft);
   const budget = width - stringCells(prefix) - stringCells(cursor) - stringCells(suffix);
@@ -158,6 +160,8 @@ export function AgentConversation(props: {
   onPresentation?(value: AgentPresentation): void;
 }) {
   const client = useClient();
+  const tr = useTranslateText();
+  const {language} = useUiLanguage();
   const state = useClientState();
   const overlay = useOverlay();
   const terminal = useTerminalSize();
@@ -231,7 +235,9 @@ export function AgentConversation(props: {
       const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'SEND_FAILED';
       const safeCode = /^[A-Z_]{1,64}$/.test(code) ? code : 'SEND_FAILED';
       compose.update({
-        delivery: controller.signal.aborted ? 'Send cancelled; draft retained.' : `${safeCode}; draft retained.`,
+        delivery: controller.signal.aborted
+          ? tr('Send cancelled; draft retained.', 'Đã hủy gửi và giữ bản nháp.')
+          : `${safeCode}; draft retained.`,
       });
     } finally {
       compose.update({pending: null});
@@ -392,7 +398,12 @@ export function AgentConversation(props: {
   const canMessage = () => Boolean(client.toolsEnabled() && data().owned && data().owned!.status !== 'closed');
   const openCompose = () => {
     if (!client.toolsEnabled()) {
-      setDelivery('Cannot message agent: tools are disabled for the current model.');
+      setDelivery(
+        tr(
+          'Cannot message agent: tools are disabled for the current model.',
+          'Không thể nhắn tác nhân vì công cụ đang tắt cho mô hình hiện tại.',
+        ),
+      );
       return;
     }
     const owned = data().owned;
@@ -407,7 +418,7 @@ export function AgentConversation(props: {
     const items: ActionPill[] = [
       {
         id: 'back',
-        label: '← Back',
+        label: tr('← Back', '← Quay lại'),
         onTrigger: props.onBack,
       },
     ];
@@ -430,7 +441,7 @@ export function AgentConversation(props: {
     if (props.task.status === 'running') {
       items.push({
         id: 'stop',
-        label: '■ Stop',
+        label: tr('■ Stop', '■ Dừng'),
         tone: 'error',
         onTrigger: props.onStop,
       });
@@ -438,20 +449,20 @@ export function AgentConversation(props: {
     if (canMessage()) {
       items.push({
         id: 'message',
-        label: compact ? '✎ Msg' : '✎ Message',
+        label: compact ? tr('✎ Msg', '✎ Nhắn') : tr('✎ Message', '✎ Nhắn tin'),
         onTrigger: openCompose,
       });
     }
     items.push({
       id: 'detailed',
-      label: compact ? '☷ Det' : '☷ Detailed',
+      label: compact ? tr('☷ Det', '☷ Chi tiết') : tr('☷ Detailed', '☷ Xem chi tiết'),
       active: detailed(),
       onTrigger: () => setDetailed(value => !value),
     });
     if (!following()) {
       items.push({
         id: 'follow',
-        label: compact ? '⇣ End' : '⇣ Follow',
+        label: compact ? tr('⇣ End', '⇣ Cuối') : tr('⇣ Follow', '⇣ Theo dõi'),
         tone: 'accent',
         onTrigger: toBottom,
       });
@@ -461,12 +472,12 @@ export function AgentConversation(props: {
 
   const footerItems = createMemo<FooterActionItem[]>(() => {
     const items: FooterActionItem[] = [
-      {id: 'back', keys: backKey(), label: 'back', onTrigger: props.onBack},
-      {id: 'message', keys: composeKey(), label: 'message', onTrigger: openCompose},
+      {id: 'back', keys: backKey(), label: tr('back', 'quay lại'), onTrigger: props.onBack},
+      {id: 'message', keys: composeKey(), label: tr('message', 'nhắn tin'), onTrigger: openCompose},
       {
         id: 'tool',
         keys: nextToolKey(),
-        label: 'tool',
+        label: tr('tool', 'công cụ'),
         onTrigger: () => {
           focusActivity(1);
         },
@@ -474,7 +485,7 @@ export function AgentConversation(props: {
       {
         id: 'toggle',
         keys: toggleKey(),
-        label: 'toggle',
+        label: tr('toggle', 'bật/tắt'),
         onTrigger: () => {
           const current = focused();
           if (current && activityIds().includes(current)) toggleActivity(current);
@@ -483,14 +494,14 @@ export function AgentConversation(props: {
       {
         id: 'expand',
         keys: expandKey(),
-        label: detailed() ? 'collapse' : 'expand tools',
+        label: detailed() ? tr('collapse', 'thu gọn') : tr('expand tools', 'mở rộng công cụ'),
         onTrigger: () => {
           setDetailed(value => !value);
         },
       },
     ];
     if (props.task.status === 'running') {
-      items.push({id: 'stop', keys: stopKey(), label: 'stop', onTrigger: props.onStop});
+      items.push({id: 'stop', keys: stopKey(), label: tr('stop', 'dừng'), onTrigger: props.onStop});
     }
     return items;
   });
@@ -626,11 +637,11 @@ export function AgentConversation(props: {
             }}
           >
             <Text bold color={ui.color('accent')} wrap="truncate-end">
-              {`← ${safeText(props.backLabel ?? 'Main chat')}`}
+              {`← ${safeText(props.backLabel ?? tr('Main chat', 'Cuộc trò chuyện chính'))}`}
             </Text>
           </Box>
           <Text bold flexShrink={1} minWidth={0} wrap="truncate-end">
-            {` / Agent · ${safeText(data().owned?.agentType ?? props.task.kind)} · `}
+            {` / ${tr('Agent', 'Tác nhân')} · ${safeText(data().owned?.agentType ?? props.task.kind)} · `}
             <Text
               color={theme.color(
                 props.task.interrupted || props.task.status === 'stopped'
@@ -685,10 +696,16 @@ export function AgentConversation(props: {
               fallback={
                 <Text dimColor>
                   {!client.toolsEnabled()
-                    ? 'Tools are disabled for the current model; no recorded transcript available.'
+                    ? tr(
+                        'Tools are disabled for the current model; no recorded transcript available.',
+                        'Mô hình hiện tại đã tắt công cụ. Không có bản ghi cuộc trò chuyện.',
+                      )
                     : isRunning()
-                      ? 'Waiting for agent activity…'
-                      : 'No transcript entries recorded for this agent.'}
+                      ? tr('Waiting for agent activity…', 'Đang chờ tác nhân hoạt động…')
+                      : tr(
+                          'No transcript entries recorded for this agent.',
+                          'Chưa có bản ghi cuộc trò chuyện của tác nhân này.',
+                        )}
                 </Text>
               }
             >
@@ -727,7 +744,7 @@ export function AgentConversation(props: {
           <TextLine width={props.width} wrap="truncate-end" color={ui.color('dim')}>
             {delivery() ||
               props.message ||
-              `${data().owned?.toolCount ?? 0} ${(data().owned?.toolCount ?? 0) === 1 ? 'tool' : 'tools'} · ${following() ? 'following' : `${followKey()} follow`}${data().conversation.snapshot ? ' · activity snapshot' : ''}${props.agentPosition ? ` · agent ${props.agentPosition} (${previousAgentKey()}/${nextAgentKey()})` : ''}`}
+              `${data().owned?.toolCount ?? 0} ${tr((data().owned?.toolCount ?? 0) === 1 ? 'tool' : 'tools', 'công cụ')} · ${following() ? tr('following', 'đang theo dõi') : `${followKey()} ${tr('follow', 'theo dõi')}`}${data().conversation.snapshot ? tr(' · activity snapshot', ' · ảnh chụp hoạt động') : ''}${props.agentPosition ? ` · agent ${props.agentPosition} (${previousAgentKey()}/${nextAgentKey()})` : ''}`}
           </TextLine>
         </Box>
         <Show
@@ -739,7 +756,7 @@ export function AgentConversation(props: {
           }
         >
           <TextLine width={props.width} wrap="truncate-end">
-            {formatAgentComposeLine(draft(), props.width, composeSendKey(), composeCancelKey(), sending())}
+            {formatAgentComposeLine(draft(), props.width, composeSendKey(), composeCancelKey(), sending(), language())}
           </TextLine>
         </Show>
       </Box>

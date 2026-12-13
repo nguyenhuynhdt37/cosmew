@@ -1,10 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import {onCleanup, Show} from 'solid-js';
+import type {UiLanguage} from '@cosmew/sdk';
 import type {CommandChoice} from '../../core/features/commands';
 import {InputScope} from '../contexts/input-scope';
 import type {OverlayRouter} from '../contexts/overlay';
 import {useTheme} from '../contexts/theme';
-import {cancelledResult, closedResult} from '../features/panels';
+import {cancelledResult, closedResult, commandResult} from '../features/panels';
 import {PickerDialog} from '../features/picker';
 import {Box, LiveDialog, TextLine, safeText} from '../ui';
 
@@ -28,7 +29,16 @@ export function titlePart(text: string, limit: number): string {
   return characters.length <= limit ? characters.join('') : `${characters.slice(0, limit - 1).join('')}…`;
 }
 
-export function dismissalResult(route: string, raw: string) {
+const EXTENSION_ROUTE_LABELS = new Map([
+  ['mcp', 'trình quản lý MCP'],
+  ['plugins', 'trình quản lý plugin'],
+  ['hooks', 'trình quản lý hook'],
+  ['extensions', 'tiện ích mở rộng'],
+]);
+
+export function dismissalResult(route: string, raw: string, language: UiLanguage = 'en') {
+  const extension = EXTENSION_ROUTE_LABELS.get(route);
+  if (language === 'vi' && extension) return commandResult(raw, `Đã đóng ${extension}`);
   switch (route) {
     case 'sessions':
       return cancelledResult(raw, 'Resume');

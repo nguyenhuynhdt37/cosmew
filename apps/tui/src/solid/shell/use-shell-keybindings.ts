@@ -4,6 +4,7 @@ import {callClient} from '../../client-call';
 import type {CosmewClient} from '../contexts/client';
 import {createKeybindings, type useKeyRouter} from '../contexts/keymap';
 import type {OverlayRouter} from '../contexts/overlay';
+import {useTranslateText} from '../contexts/ui-language';
 import {completionContext} from '../features/autocomplete';
 import type {ComposerController} from '../features/composer';
 import type {useNotices} from '../features/notices';
@@ -52,6 +53,7 @@ export interface ShellKeybindingsOptions {
 
 export function useShellKeybindings(options: ShellKeybindingsOptions): void {
   const {client, renderer, overlay, notices, plan, permissions, transcript, composer, submission} = options;
+  const tr = useTranslateText();
 
   createKeybindings(
     {
@@ -86,7 +88,7 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
       options.closeOverlay();
     } else {
       dialogPress = {key, at: now};
-      const message = `Press ${key} again to close`;
+      const message = tr(`Press ${key} again to close`, `Nhấn ${key} lần nữa để đóng`);
       if (options.setOverlayExitHint) options.setOverlayExitHint(message);
       else notices.addNotice(message);
       clearTimeout(dialogPressTimer);

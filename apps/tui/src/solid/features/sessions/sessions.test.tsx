@@ -556,6 +556,40 @@ test('actions and delete sub-views keep 2-column preview inspector, clickable Br
   }
 });
 
+test('pressing Tab repeatedly cycles All, Active and Running and never starts a new chat', async () => {
+  let created = 0;
+  const fixture = dialogFixture({
+    listSessions: () => [session],
+    getSession: id => ({...session, id, messages: []}),
+    startSession: () => {
+      created++;
+      return {id: `new-${created}`, selection, messages: []};
+    },
+  });
+  const view = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 100, rows: 40});
+  try {
+    const seen: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      await view.press('\t');
+      await settle();
+      seen.push(/\[([A-Za-z ]+) \(\d+\)\]/.exec(view.frame())?.[1] ?? '?');
+    }
+    expect(created).toBe(0);
+    expect(seen).toEqual([
+      'Active Chat',
+      'Running',
+      'All Sessions',
+      'Active Chat',
+      'Running',
+      'All Sessions',
+      'Active Chat',
+    ]);
+    expect(view.frame()).toContain('Resume session');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('StudioTabs click, Tab/Shift+Tab, StudioOverview, and + New Chat work without stealing digits from filter', async () => {
   const sessOne: SessionSummary = {
     ...session,
@@ -842,4 +876,119 @@ test('SessionsDialog fills full-screen 120x40 viewport with ✕ Esc, footerDivid
   } finally {
     await narrow.unmount();
   }
+});
+
+describe('project grouping, general chats and the Running tab', () => {
+  const live = (extra: Partial<SessionSummary>): SessionSummary => ({...session, ...extra});
+
+  test('history is grouped by project with General chats; other projects are listed but cannot be resumed', async () => {
+    let resumed = 0;
+    const fixture = dialogFixture({
+      listSessions: () => [session],
+      resumeSession: id => {
+        resumed++;
+        return {id, selection, messages: []};
+      },
+    });
+    const workspace = fixture.client.status().workspace;
+    const sessions = [
+      live({id: 'cur', title: 'Current work', scope: 'project', workspace}),
+      live({id: 'gen', title: 'Loose question', scope: 'global'}),
+      live({id: 'far', title: 'Elsewhere task', scope: 'project', workspace: '/somewhere/else/app'}),
+    ];
+    const grouped = dialogFixture({
+      listSessions: () => sessions,
+      getSession: id => ({...sessions.find(s => s.id === id)!, messages: []}),
+      resumeSession: id => {
+        resumed++;
+        return {id, selection, messages: []};
+      },
+    });
+    const view = await renderSolid(() => <SessionsDialog />, {client: grouped.client, width: 100, rows: 40});
+    try {
+      const frame = view.frame();
+      expect(frame).toContain('(this project)');
+      expect(frame).toContain('General chats');
+      expect(frame).toContain('app · …/else/app');
+      expect(frame.indexOf('Current work')).toBeLessThan(frame.indexOf('Loose question'));
+      expect(frame.indexOf('Loose question')).toBeLessThan(frame.indexOf('Elsewhere task'));
+      // Highlight the foreign-project chat and try to open it.
+      await view.press('\x1b[B');
+      await view.press('\x1b[B');
+      await view.press('\r');
+      expect(view.frame()).toContain('Start Cosmew there to resume it');
+      expect(resumed).toBe(0);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('a general chat resumes from any project', async () => {
+    const chat = live({id: 'gen', title: 'Loose question', scope: 'global'});
+    const fixture = dialogFixture({
+      listSessions: () => [chat],
+      getSession: () => ({...chat, messages: []}),
+      resumeSession: id => ({id, selection, messages: []}),
+    });
+    const view = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 100, rows: 40});
+    try {
+      expect(view.frame()).toContain('General chats');
+      await view.press('\r');
+      await view.press('\r');
+      expect(fixture.client.status().activeSessionId).toBe('gen');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('Running tab lists sessions with live work, shows elapsed time and counts, and Enter jumps into it', async () => {
+    const startedAt = new Date(Date.now() - 125_000).toISOString();
+    const sessions = [
+      live({id: 'idle', title: 'Quiet chat', activity: {state: 'idle', shellTasks: 0, agentTasks: 0}}),
+      live({
+        id: 'busy',
+        title: 'Dev server host',
+        activity: {state: 'idle', shellTasks: 1, agentTasks: 2},
+      }),
+      live({
+        id: 'turn',
+        title: 'Long refactor',
+        activity: {state: 'running', startedAt, shellTasks: 0, agentTasks: 0},
+      }),
+    ];
+    const fixture = dialogFixture({
+      listSessions: () => sessions,
+      getSession: id => ({...sessions.find(s => s.id === id)!, messages: []}),
+      resumeSession: id => ({id, selection, messages: []}),
+    });
+    const view = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 100, rows: 40});
+    try {
+      expect(view.frame()).toContain('Running (2)');
+      await view.press('\t');
+      await view.press('\t');
+      const frame = view.frame();
+      expect(frame).toContain('[Running (2) !]');
+      expect(frame).not.toContain('Quiet chat');
+      expect(frame).toContain('Dev server host');
+      expect(frame).toContain('Long refactor');
+      expect(frame).toMatch(/2 agents · 1 shell|1 shell · /);
+      expect(view.frame()).toMatch(/running · 2m/);
+      await view.press('\r');
+      expect(fixture.client.status().activeSessionId).toBe('busy');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('Running tab is empty when nothing runs in the background', async () => {
+    const fixture = dialogFixture({listSessions: () => [session]});
+    const view = await renderSolid(() => <SessionsDialog />, {client: fixture.client, width: 100, rows: 40});
+    try {
+      await view.press('\t');
+      await view.press('\t');
+      expect(view.frame()).toContain('Nothing is running in the background.');
+    } finally {
+      await view.unmount();
+    }
+  });
 });

@@ -4,6 +4,7 @@ import type {JSX} from '@opentui/solid';
 import {useInputEnabled} from '../contexts/input-scope';
 import {createKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
+import {useTranslateText} from '../contexts/ui-language';
 import {
   isPrimaryMouseClick,
   OpenDialogFooter,
@@ -46,6 +47,7 @@ function resolveDefaultFocus(
 
 /** Full-viewport confirmation dialog with OpenCode's left/right button focus, keyboard shortcuts, and 1-click mouse support. */
 export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
+  const tr = useTranslateText();
   const theme = useTheme();
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false && !props.busy);
@@ -109,8 +111,9 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
     },
   );
 
-  const confirmText = () => safeText(props.confirmLabel ?? 'Confirm');
-  const cancelText = () => safeText(props.cancelLabel ?? 'Cancel');
+  const confirmText = () => safeText(props.confirmLabel ?? tr('Confirm', 'Xác nhận'));
+  const cancelText = () => safeText(props.cancelLabel ?? tr('Cancel', 'Hủy'));
+  const busyText = () => props.busyText ?? tr('Working…', 'Đang xử lý…');
   const confirmToneColor = () => ui.color(props.confirmTone ?? 'accent');
 
   const renderButton = (kind: 'cancel' | 'confirm') => {
@@ -156,7 +159,7 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
   };
 
   const footerPrimary = (): OpenDialogFooterAction[] => {
-    if (props.busy) return [{id: 'busy', title: props.busyText ?? 'Working…', disabled: true}];
+    if (props.busy) return [{id: 'busy', title: busyText(), disabled: true}];
     const focused = active();
     return [
       {id: 'cancel', title: cancelText().toLowerCase(), keybind: 'esc', onTrigger: () => choose('cancel')},
@@ -178,7 +181,7 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
         <OpenDialogHeader
           title={props.title}
           subtitle={props.subtitle}
-          closeLabel="esc back"
+          closeLabel={tr('esc back', 'esc quay lại')}
           width={props.width}
           isActive={!props.busy}
           onClose={() => choose('cancel')}
@@ -189,7 +192,7 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
           width={props.width}
           inset={inset()}
           isActive={!props.busy}
-          secondary={[{id: 'switch', title: 'switch', keybind: '←/→', onTrigger: toggle}]}
+          secondary={[{id: 'switch', title: tr('switch', 'đổi nút'), keybind: '←/→', onTrigger: toggle}]}
           primary={footerPrimary()}
         />
       }
@@ -230,10 +233,7 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
 
         {props.children}
 
-        <Show
-          when={!props.busy}
-          fallback={<Text color={ui.color('accent')}>{`… ${safeText(props.busyText ?? 'Working…')}`}</Text>}
-        >
+        <Show when={!props.busy} fallback={<Text color={ui.color('accent')}>{`… ${safeText(busyText())}`}</Text>}>
           <Box flexDirection="row" gap={2} paddingTop={1}>
             {renderButton('cancel')}
             {renderButton('confirm')}

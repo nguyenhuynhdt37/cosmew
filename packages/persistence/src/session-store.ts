@@ -15,6 +15,8 @@ import {dirname, join, resolve} from 'node:path';
 import type {Database} from 'bun:sqlite';
 import {
   FutrynError,
+  GLOBAL_WORKSPACE_ID,
+  sessionScopeFromWorkspace,
   attachmentSchema,
   combineUsage,
   isSyntheticSystemNotification,
@@ -1178,6 +1180,27 @@ export class SqliteConversations implements ConversationStore {
     this.db.query('UPDATE conversations SET workspace=? WHERE id=? AND workspace IS NULL').run(workspace, id);
     this.invalidate(id);
   }
+  /**
+   * A project-independent chat (ADR 0196) that gained workspace tools before its first message becomes a
+   * project session. A session with history keeps its identity.
+   */
+  promoteEmptyGlobalSession(id: string, workspace: string): boolean {
+    return this.retagEmptyWorkspace(id, GLOBAL_WORKSPACE_ID, workspace);
+  }
+  /** A new chat-only session is created under the launch workspace and retagged before it has any message. */
+  demoteEmptyToGlobal(id: string, workspace: string): boolean {
+    return this.retagEmptyWorkspace(id, workspace, GLOBAL_WORKSPACE_ID);
+  }
+  private retagEmptyWorkspace(id: string, from: string, to: string): boolean {
+    const result = this.db
+      .query(
+        `UPDATE conversations SET workspace=? WHERE id=? AND workspace=?
+         AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation=conversations.id)`,
+      )
+      .run(to, id, from);
+    if (result.changes > 0) this.invalidate(id);
+    return result.changes > 0;
+  }
   /** Read identity without triggering conversation recovery or loading its history. */
   workspace(id: string): string | null | undefined {
     const row = this.db.query('SELECT workspace FROM conversations WHERE id=?').get(id) as {
@@ -1229,32 +1252,41 @@ export class SqliteConversations implements ConversationStore {
     return rows.map(r => ({...r, id: `${r.sessionId}:${r.id}`, content: this.redact(r.content).slice(0, 16000)}));
   }
   /** Project picker summaries directly from SQLite without materializing historical messages. */
-  private projectedSessions(workspace?: string): SessionSummary[] {
+  private projectedSessions(workspace?: string, includeOthers = false): SessionSummary[] {
     try {
+      const scoped = workspace !== undefined && !includeOthers;
+      // With `includeOthers`, the current project and global chats are ranked first inside the row limit so a
+      // busy neighbour project cannot push them out of the picker.
+      const rankOwn = workspace !== undefined && includeOthers;
       const rows = this.db
         .query(
           `
         WITH recent AS (
-          SELECT id, selection, revision, title, rowid AS sessionOrder,
+          SELECT id, selection, revision, title, workspace, rowid AS sessionOrder,
             COALESCE((SELECT MAX(m.rowid) FROM messages m WHERE m.conversation=conversations.id),0) AS messageOrder
           FROM conversations
-          WHERE id NOT IN (SELECT id FROM subagent_sessions) ${workspace === undefined ? '' : 'AND workspace=?'}
-          ORDER BY messageOrder DESC, sessionOrder DESC LIMIT 200
+          WHERE id NOT IN (SELECT id FROM subagent_sessions) ${scoped ? 'AND workspace=?' : ''}
+          ORDER BY ${rankOwn ? '(workspace=? OR workspace=?) DESC, ' : ''}messageOrder DESC, sessionOrder DESC LIMIT 200
         )
         SELECT recent.*,
           (SELECT count(*) FROM messages WHERE conversation=recent.id AND state='committed') AS messageCount,
           (SELECT content FROM messages WHERE conversation=recent.id AND role='user' ORDER BY revision LIMIT 1) AS firstUser,
           last.content AS lastContent, last.state AS lastState,
           (SELECT owner_pid FROM execution_turns WHERE conversation=recent.id
-            AND state IN ('pending','running') ORDER BY user_revision DESC LIMIT 1) AS liveOwner
+            AND state IN ('pending','running') ORDER BY user_revision DESC LIMIT 1) AS liveOwner,
+          (SELECT MIN(e.at) FROM conversation_events e WHERE e.conversation=recent.id AND e.turn_id=(
+            SELECT id FROM execution_turns WHERE conversation=recent.id
+            AND state IN ('pending','running') ORDER BY user_revision DESC LIMIT 1)) AS turnStartedAt
         FROM recent LEFT JOIN messages last ON last.rowid=(
           SELECT rowid FROM messages WHERE conversation=recent.id ORDER BY revision DESC LIMIT 1
         )
         ORDER BY recent.messageOrder DESC, recent.sessionOrder DESC
       `,
         )
-        .all(...(workspace === undefined ? [] : [workspace])) as {
+        .all(...(scoped ? [workspace] : rankOwn ? [workspace, GLOBAL_WORKSPACE_ID] : [])) as {
         id: string;
+        workspace: string | null;
+        turnStartedAt: string | null;
         selection: string;
         revision: number;
         title: string | null;
@@ -1276,10 +1308,22 @@ export class SqliteConversations implements ConversationStore {
             .get(id) as {state: SessionSummary['lastState']} | null;
           lastState = refreshed?.state ?? lastState;
         }
+        const scope = sessionScopeFromWorkspace(row.workspace);
+        const running = row.liveOwner != null && !orphan;
         return {
           id,
           revision,
           messageCount,
+          ...(scope === 'project'
+            ? {workspace: row.workspace!, ...(workspace === undefined ? {} : {local: row.workspace === workspace})}
+            : {}),
+          scope,
+          activity: {
+            state: running ? ('running' as const) : ('idle' as const),
+            ...(running && row.turnStartedAt ? {startedAt: row.turnStartedAt} : {}),
+            shellTasks: 0,
+            agentTasks: 0,
+          },
           title:
             row.title?.trim() || row.firstUser?.replace(/\s+/g, ' ').trim().slice(0, 60) || `Session ${id.slice(0, 8)}`,
           selection: selectionSchema.parse(JSON.parse(row.selection)),
@@ -1304,8 +1348,9 @@ export class SqliteConversations implements ConversationStore {
     }
   }
 
-  list(workspace?: string): SessionSummary[] {
-    return this.projectedSessions(workspace);
+  /** `includeOthers` keeps sessions of other projects (labelled by `workspace`/`scope`) for grouped history. */
+  list(workspace?: string, options: {includeOthers?: boolean} = {}): SessionSummary[] {
+    return this.projectedSessions(workspace, options.includeOthers === true);
   }
   /** Read quota-bearing sources without loading transcripts, attachments, or recovery journals. */
   listQuotaSources(workspace: string): Pick<UsageBreakdown, 'accountId' | 'providerId' | 'modelId' | 'quota'>[] {
@@ -1316,11 +1361,11 @@ export class SqliteConversations implements ConversationStore {
         WITH receipts AS (
           SELECT r.data, '$.usage.breakdown' AS path
           FROM conversations c JOIN turn_receipts r ON r.conversation = c.id
-          WHERE c.workspace = ?1 AND c.id NOT IN (SELECT id FROM subagent_sessions)
+          WHERE c.workspace IN (?1, ?2) AND c.id NOT IN (SELECT id FROM subagent_sessions)
           UNION ALL
           SELECT u.data, '$.breakdown'
           FROM conversations c JOIN session_usage u ON u.conversation = c.id
-          WHERE c.workspace = ?1 AND c.id NOT IN (SELECT id FROM subagent_sessions)
+          WHERE c.workspace IN (?1, ?2) AND c.id NOT IN (SELECT id FROM subagent_sessions)
         )
         SELECT source.value AS data
         FROM receipts, json_each(receipts.data, receipts.path) AS source
@@ -1328,7 +1373,7 @@ export class SqliteConversations implements ConversationStore {
           AND json_type(source.value, '$.accountId') = 'text'
       `,
         )
-        .all(workspace) as {data: string}[];
+        .all(workspace, GLOBAL_WORKSPACE_ID) as {data: string}[];
       return rows.flatMap(row => {
         const parsed = usageBreakdownSchema.safeParse(JSON.parse(row.data));
         if (!parsed.success) return [];

@@ -5,6 +5,7 @@ import {createTestRenderer} from '@opentui/core/testing';
 import {ThemeEngine} from '../../theme/theme';
 import {ClientProvider, type CosmewClient} from '../contexts/client';
 import {ThemeProvider} from '../contexts/theme';
+import {UiLanguageProvider} from '../contexts/ui-language';
 import {KeymapProvider} from '../contexts/keymap';
 import {OverlayProvider} from '../contexts/overlay';
 import {TerminalSizeProvider} from '../contexts/terminal-size';
@@ -55,7 +56,9 @@ export async function renderSolid(tree: () => JSX.Element, options: SolidRenderO
         <ThemeProvider engine={engine}>
           <TerminalSizeProvider>
             <KeymapProvider>
-              <OverlayProvider>{tree()}</OverlayProvider>
+              <OverlayProvider>
+                <UiLanguageProvider client={options.client}>{tree()}</UiLanguageProvider>
+              </OverlayProvider>
             </KeymapProvider>
           </TerminalSizeProvider>
         </ThemeProvider>

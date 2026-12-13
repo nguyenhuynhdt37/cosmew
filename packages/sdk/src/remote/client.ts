@@ -102,6 +102,7 @@ const SNAPSHOT_KEY_ALIASES: Partial<Record<CosmewClientMethodName, keyof RemoteS
   listProviderPresets: 'providerPresets',
   listAccounts: 'accounts',
   listSessions: 'sessions',
+  listAllSessions: 'allSessions',
 };
 
 export interface RemoteCosmewClient extends Omit<CosmewClient, 'sendMessage'> {}

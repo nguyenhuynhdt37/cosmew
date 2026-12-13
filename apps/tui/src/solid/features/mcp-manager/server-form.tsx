@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
+import {englishMcpText, type McpTranslate} from '../../../core/features/mcp-manager/copy';
 import {usePaste} from '@opentui/solid';
 import {createMemo, For, onCleanup, Show} from 'solid-js';
 import type {McpManagedServer, McpManagementAction} from '@cosmew/sdk';
@@ -122,7 +124,10 @@ function tokenizeNaturalArgs(input: string, allowOptionalCommas = false): string
 }
 
 /** Parse arguments from either a JSON string array or shell-style space-separated tokens with quotes. */
-export function parseMcpArgsInput(raw: string): {ok: true; args: string[]} | {ok: false; error: string} {
+export function parseMcpArgsInput(
+  raw: string,
+  tr: McpTranslate = englishMcpText,
+): {ok: true; args: string[]} | {ok: false; error: string} {
   const trimmed = raw.trim();
   if (!trimmed) return {ok: true, args: []};
 
@@ -134,7 +139,10 @@ export function parseMcpArgsInput(raw: string): {ok: true; args: string[]} | {ok
       }
       return {
         ok: false,
-        error: 'Arguments must be a JSON array of strings, for example ["--port", "3000"].',
+        error: tr(
+          'Arguments must be a JSON array of strings, for example ["--port", "3000"].',
+          'Tham số phải là mảng chuỗi JSON, ví dụ ["--port", "3000"].',
+        ),
       };
     } catch {
       if (trimmed.endsWith(']')) {
@@ -145,7 +153,10 @@ export function parseMcpArgsInput(raw: string): {ok: true; args: string[]} | {ok
       }
       return {
         ok: false,
-        error: 'Arguments must be a JSON array of strings, for example ["--port", "3000"].',
+        error: tr(
+          'Arguments must be a JSON array of strings, for example ["--port", "3000"].',
+          'Tham số phải là mảng chuỗi JSON, ví dụ ["--port", "3000"].',
+        ),
       };
     }
   }
@@ -154,7 +165,10 @@ export function parseMcpArgsInput(raw: string): {ok: true; args: string[]} | {ok
   if (!tokens) {
     return {
       ok: false,
-      error: 'Arguments contain an unclosed quote. Close the quote or use a JSON array.',
+      error: tr(
+        'Arguments contain an unclosed quote. Close the quote or use a JSON array.',
+        'Tham số thiếu dấu nháy đóng. Đóng dấu nháy hoặc dùng mảng JSON.',
+      ),
     };
   }
   return {ok: true, args: tokens};
@@ -174,60 +188,83 @@ export interface McpFormCallbacks {
   setNoticeTone?: (tone: 'info' | 'success' | 'error') => void;
 }
 
-export function buildManualServerForm(transport: 'http' | 'stdio', cb: McpFormCallbacks): void {
-  const nameError = (name: string) => setupNameError(name, cb.existingNames());
+export function buildManualServerForm(
+  transport: 'http' | 'stdio',
+  cb: McpFormCallbacks,
+  tr: McpTranslate = englishMcpText,
+): void {
+  const nameError = (name: string) => setupNameError(name, cb.existingNames(), tr);
   if (transport === 'http') {
     cb.openForm(
-      ['Web address (URL)', 'Display name'],
+      [tr('Web address (URL)', 'Địa chỉ web (URL)'), tr('Display name', 'Tên hiển thị')],
       values => {
         const url = new URL(values[0]!).href;
         cb.ask(
           {type: 'add', name: values[1]!, config: {transport, url, enabled: true}},
-          `Add and connect '${values[1]}' (${url})?`,
-          {title: 'Add online MCP server', confirmLabel: 'Add & connect'},
+          tr(`Add and connect '${values[1]}' (${url})?`, `Thêm và kết nối '${values[1]}' (${url})?`),
+          {
+            title: tr('Add online MCP server', 'Thêm máy chủ MCP trực tuyến'),
+            confirmLabel: tr('Add & connect', 'Thêm và kết nối'),
+          },
         );
       },
       false,
       undefined,
       {
-        title: 'Add online MCP server',
+        title: tr('Add online MCP server', 'Thêm máy chủ MCP trực tuyến'),
         hints: [
-          'Paste the MCP URL, for example https://developers.openai.com/mcp',
-          'A friendly name for this tool. Auto-suggested from the URL — press Enter to keep it.',
+          tr(
+            'Paste the MCP URL, for example https://developers.openai.com/mcp',
+            'Dán URL máy chủ MCP, ví dụ https://developers.openai.com/mcp',
+          ),
+          tr(
+            'A friendly name for this tool. Auto-suggested from the URL — press Enter to keep it.',
+            'Tên dễ nhớ của công cụ, được gợi ý từ URL. Nhấn Enter để giữ tên.',
+          ),
         ],
         suggestName: true,
-        validate: (values, at) => (at === 0 ? remoteUrlError(values[0]!) : nameError(values[1]!)),
+        validate: (values, at) => (at === 0 ? remoteUrlError(values[0]!, tr) : nameError(values[1]!)),
       },
     );
     return;
   }
 
   cb.openForm(
-    ['Display name', 'Command to run', 'Arguments (optional)'],
+    [
+      tr('Display name', 'Tên hiển thị'),
+      tr('Command to run', 'Lệnh cần chạy'),
+      tr('Arguments (optional)', 'Tham số (tùy chọn)'),
+    ],
     values => {
-      const parsed = parseMcpArgsInput(values[2] ?? '');
+      const parsed = parseMcpArgsInput(values[2] ?? '', tr);
       if (!parsed.ok) return;
       const args = parsed.args;
       cb.ask(
         {type: 'add', name: values[0]!, config: {transport, command: values[1]!, args, enabled: true}},
-        `Add and start local tool '${values[0]}' (${values[1]} ${args.join(' ')})?`,
-        {title: 'Add local MCP server', confirmLabel: 'Add & start'},
+        tr(
+          `Add and start local tool '${values[0]}' (${values[1]} ${args.join(' ')})?`,
+          `Thêm và chạy công cụ cục bộ '${values[0]}' (${values[1]} ${args.join(' ')})?`,
+        ),
+        {title: tr('Add local MCP server', 'Thêm máy chủ MCP cục bộ'), confirmLabel: tr('Add & start', 'Thêm và chạy')},
       );
     },
     false,
     undefined,
     {
-      title: 'Add local MCP server',
+      title: tr('Add local MCP server', 'Thêm máy chủ MCP cục bộ'),
       hints: [
-        'A short name you will recognize, for example local-docs',
-        'Program name, for example npx, uvx, or node',
-        'Extra options, for example -y @modelcontextprotocol/server-filesystem . (leave blank if none)',
+        tr('A short name you will recognize, for example local-docs', 'Tên ngắn dễ nhận ra, ví dụ local-docs'),
+        tr('Program name, for example npx, uvx, or node', 'Tên chương trình, ví dụ npx, uvx hoặc node'),
+        tr(
+          'Extra options, for example -y @modelcontextprotocol/server-filesystem . (leave blank if none)',
+          'Tham số bổ sung, ví dụ -y @modelcontextprotocol/server-filesystem . (bỏ trống nếu không có)',
+        ),
       ],
       validate: (values, at) => {
         if (at === 0) return nameError(values[0]!);
-        if (at === 1 && !values[1]?.trim()) return 'Enter the command name to run.';
+        if (at === 1 && !values[1]?.trim()) return tr('Enter the command name to run.', 'Nhập tên lệnh cần chạy.');
         if (at === 2) {
-          const parsed = parseMcpArgsInput(values[2] ?? '');
+          const parsed = parseMcpArgsInput(values[2] ?? '', tr);
           if (!parsed.ok) return parsed.error;
         }
       },
@@ -235,7 +272,11 @@ export function buildManualServerForm(transport: 'http' | 'stdio', cb: McpFormCa
   );
 }
 
-export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbacks): void {
+export function buildEditServerForm(
+  server: McpManagedServer,
+  cb: McpFormCallbacks,
+  tr: McpTranslate = englishMcpText,
+): void {
   let endpoint = '';
   if (server.transport === 'http' && server.endpoint) {
     try {
@@ -246,7 +287,9 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
     }
   }
   cb.openForm(
-    server.transport === 'http' ? ['New web address (URL)'] : ['New command to run', 'New arguments (optional)'],
+    server.transport === 'http'
+      ? [tr('New web address (URL)', 'Địa chỉ web mới (URL)')]
+      : [tr('New command to run', 'Lệnh mới cần chạy'), tr('New arguments (optional)', 'Tham số mới (tùy chọn)')],
     values => {
       try {
         if (server.transport === 'http') {
@@ -255,11 +298,14 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
             throw new Error();
           cb.ask(
             {type: 'edit', name: server.name, config: {transport: 'http', url: url.href, enabled: server.enabled}},
-            `Replace ${server.name} endpoint with ${url.href}? Old headers are cleared; stored credential handling follows host policy.`,
-            {title: `Edit ${server.name}`, confirmLabel: 'Replace'},
+            tr(
+              `Replace ${server.name} endpoint with ${url.href}? Old headers are cleared; stored credential handling follows host policy.`,
+              `Đổi điểm cuối của ${server.name} sang ${url.href}? Các tiêu đề HTTP cũ sẽ bị xóa. Thông tin xác thực đã lưu được xử lý theo chính sách của máy chủ.`,
+            ),
+            {title: tr(`Edit ${server.name}`, `Sửa ${server.name}`), confirmLabel: tr('Replace', 'Thay thế')},
           );
         } else {
-          const parsed = parseMcpArgsInput(values[1] ?? '');
+          const parsed = parseMcpArgsInput(values[1] ?? '', tr);
           if (!values[0] || !parsed.ok) throw new Error();
           const args = parsed.args;
           cb.ask(
@@ -268,31 +314,48 @@ export function buildEditServerForm(server: McpManagedServer, cb: McpFormCallbac
               name: server.name,
               config: {transport: 'stdio', command: values[0]!, args, enabled: server.enabled},
             },
-            `Replace ${server.name} with ${values[0]} ${args.join(' ')}? Existing environment variables are kept. Connecting starts this executable.`,
-            {title: `Edit ${server.name}`, confirmLabel: 'Replace'},
+            tr(
+              `Replace ${server.name} with ${values[0]} ${args.join(' ')}? Existing environment variables are kept. Connecting starts this executable.`,
+              `Thay lệnh của ${server.name} bằng ${values[0]} ${args.join(' ')}? Các biến môi trường hiện tại sẽ được giữ. Khi kết nối, chương trình này sẽ chạy.`,
+            ),
+            {title: tr(`Edit ${server.name}`, `Sửa ${server.name}`), confirmLabel: tr('Replace', 'Thay thế')},
           );
         }
       } catch {
         cb.setNoticeTone?.('error');
-        cb.setMessage('Invalid replacement. Use a credential-free HTTP URL or executable and valid arguments.');
+        cb.setMessage(
+          tr(
+            'Invalid replacement. Use a credential-free HTTP URL or executable and valid arguments.',
+            'Giá trị thay thế không hợp lệ. Dùng URL HTTP không chứa thông tin xác thực hoặc chương trình và tham số hợp lệ.',
+          ),
+        );
       }
     },
     false,
     server.transport === 'http' ? [endpoint] : ['', ''],
     {
-      title: `Edit ${server.name}`,
+      title: tr(`Edit ${server.name}`, `Sửa ${server.name}`),
       hints:
         server.transport === 'stdio'
           ? [
-              'The program to start, for example node or npx',
-              'For example ["--port", "3000"] or --port 3000 "/my path". Leave empty for none.',
+              tr('The program to start, for example node or npx', 'Tên chương trình cần chạy, ví dụ node hoặc npx'),
+              tr(
+                'For example ["--port", "3000"] or --port 3000 "/my path". Leave empty for none.',
+                'Ví dụ ["--port", "3000"] hoặc --port 3000 "/my path". Bỏ trống nếu không có.',
+              ),
             ]
-          : ['Enter the replacement http:// or https:// endpoint URL.'],
+          : [
+              tr(
+                'Enter the replacement http:// or https:// endpoint URL.',
+                'Nhập URL điểm cuối http:// hoặc https:// mới.',
+              ),
+            ],
       validate: (values, at) => {
-        if (server.transport === 'http') return remoteUrlError(values[0]!);
-        if (at === 0 && !values[0]?.trim()) return 'Enter the executable to start.';
+        if (server.transport === 'http') return remoteUrlError(values[0]!, tr);
+        if (at === 0 && !values[0]?.trim())
+          return tr('Enter the executable to start.', 'Nhập tên chương trình cần chạy.');
         if (at === 1) {
-          const parsed = parseMcpArgsInput(values[1] ?? '');
+          const parsed = parseMcpArgsInput(values[1] ?? '', tr);
           if (!parsed.ok) return parsed.error;
         }
       },
@@ -514,6 +577,7 @@ export function OpenMcpFormDialog(props: {
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const tr = useTranslateText();
   const inset = () => openDialogInset(props.width);
   let mounted = true;
   onCleanup(() => {
@@ -572,7 +636,7 @@ export function OpenMcpFormDialog(props: {
       ? [
           {
             id: 'switch-fields',
-            title: 'switch fields',
+            title: tr('switch fields', 'đổi trường'),
             keybind: 'tab',
             onTrigger: () => {
               props.setMessage('');
@@ -583,7 +647,7 @@ export function OpenMcpFormDialog(props: {
       : []),
     {
       id: 'clear',
-      title: 'clear',
+      title: tr('clear', 'xóa'),
       keybind: 'ctrl+u',
       onTrigger: () => {
         props.setMessage('');
@@ -598,10 +662,10 @@ export function OpenMcpFormDialog(props: {
   ]);
 
   const primaryFooter = createMemo<OpenDialogFooterAction[]>(() => [
-    {id: 'back', title: 'back', keybind: 'esc', onTrigger: props.onCancel},
+    {id: 'back', title: tr('back', 'quay lại'), keybind: 'esc', onTrigger: props.onCancel},
     {
       id: 'submit',
-      title: isLastStep() ? 'confirm' : 'next',
+      title: isLastStep() ? tr('confirm', 'xác nhận') : tr('next', 'tiếp theo'),
       keybind: 'enter',
       tone: 'accent',
       onTrigger: props.onSubmit,
@@ -614,9 +678,16 @@ export function OpenMcpFormDialog(props: {
       embedded={props.embedded}
       header={
         <OpenDialogHeader
-          title={props.form.title ?? 'MCP server settings'}
-          subtitle={props.form.labels.length > 1 ? `Step ${props.form.at + 1}/${props.form.labels.length}` : undefined}
-          closeLabel="esc back"
+          title={props.form.title ?? tr('MCP server settings', 'Thiết lập máy chủ MCP')}
+          subtitle={
+            props.form.labels.length > 1
+              ? tr(
+                  `Step ${props.form.at + 1}/${props.form.labels.length}`,
+                  `Bước ${props.form.at + 1}/${props.form.labels.length}`,
+                )
+              : undefined
+          }
+          closeLabel={tr('esc back', 'esc quay lại')}
           width={props.width}
           isActive={active()}
           onClose={props.onCancel}

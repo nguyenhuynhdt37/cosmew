@@ -269,6 +269,8 @@ test('/tasks shell output and AgentConversation respond to mouse clicks on Bread
   try {
     await ui.executeSlashCommand('/tasks');
     expect(ui.frame()).toContain('Watch logs');
+    // Agents are listed before shell tasks, so the shell is the second row.
+    await ui.handleKey('ArrowDown');
     await ui.handleKey('Enter');
     await ui.waitFor('tail-row-19');
     expect(ui.frame()).toContain('← Tasks / Watch logs');
@@ -286,8 +288,8 @@ test('/tasks shell output and AgentConversation respond to mouse clicks on Bread
     await clickText(ui, '← Tasks');
     expect(ui.frame()).toContain('Background tasks & agents');
 
-    // Open AgentConversation for second item and test [■ Stop] and [← Back] clicks
-    await ui.handleKey('ArrowDown');
+    // Open AgentConversation (first row, in the Agents section) and test [■ Stop] and [← Back] clicks
+    await ui.handleKey('ArrowUp');
     await ui.handleKey('Enter');
     await ui.waitFor('WORKER_STREAM_LINE');
     await clickText(ui, '[■ Stop]');

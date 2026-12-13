@@ -4,9 +4,28 @@ import {
   parseGoalCommand,
   parseLoopCommand,
   parseScheduleCommand,
+  type PluginManagementAction,
 } from '@cosmew/contracts';
 import {callClient} from '../../../client-call';
-import type {CommandAction, CommandHost} from './types';
+import {formatPluginResult} from '../plugins/presentation';
+import {formatPluginDoctorCheck} from '../plugins/doctor-copy';
+import {commandTranslator, type CommandAction, type CommandHost} from './types';
+
+const PLUGIN_TRUST_LABELS = {
+  'no-exec': 'không có mã thực thi',
+  trusted: 'đã tin cậy',
+  untrusted: 'chờ phê duyệt',
+  'trust-changed': 'mã đã thay đổi',
+};
+
+function reportPluginsReloaded(host: CommandHost, count: number, untrusted: number) {
+  host.notice(
+    commandTranslator(host)(
+      `Reloaded ${count} plugin${count === 1 ? '' : 's'}${untrusted ? ` (${untrusted} awaiting SHA-256 trust)` : ''}.`,
+      `Đã tải lại ${count} plugin${untrusted ? ` (${untrusted} đang chờ phê duyệt mã SHA-256)` : ''}.`,
+    ),
+  );
+}
 
 interface QuotedToken {
   value: string;
@@ -114,6 +133,11 @@ export const workspaceHandlers = {
   },
   plugins: async ({host, args}) => {
     const {client} = host;
+    const tr = commandTranslator(host);
+    const language = host.uiLanguage ?? 'en';
+    const reportAction = async (action: PluginManagementAction) => {
+      host.notice(formatPluginResult(action, await client.managePlugin(action, host.signal), language));
+    };
     if (!args) {
       host.open('plugins');
       return;
@@ -135,61 +159,66 @@ export const workspaceHandlers = {
       return;
     }
     if (verb === 'doctor' || verb === 'check') {
-      const res = await client.managePlugin({type: 'doctor', ...(target ? {id: target} : {})}, host.signal);
+      const action = {type: 'doctor', ...(target ? {id: target} : {})} as const;
+      const res = await client.managePlugin(action, host.signal);
+      const statusLabels = {healthy: 'hoạt động tốt', warning: 'cảnh báo', error: 'lỗi'};
       if (res.doctor && res.doctor.length > 0) {
         const summary = res.doctor
           .map(report => {
             const icon = report.status === 'healthy' ? '✔' : report.status === 'warning' ? '⚠' : '✖';
-            const issues = report.checks.filter(c => c.status !== 'ok').map(c => c.summary);
-            return `${icon} ${report.pluginId} (${report.status}${issues.length ? `: ${issues.slice(0, 2).join('; ')}` : ''})`;
+            const issues = report.checks.filter(c => c.status !== 'ok').map(c => formatPluginDoctorCheck(c, language));
+            return `${icon} ${report.pluginId} (${tr(report.status, statusLabels[report.status])}${issues.length ? `: ${issues.slice(0, 2).join('; ')}` : ''})`;
           })
           .join(' · ');
-        host.notice(summary || res.message);
+        host.notice(summary || formatPluginResult(action, res, language));
       } else {
-        host.notice(res.message);
+        host.notice(formatPluginResult(action, res, language));
       }
       return;
     }
     if (verb === 'rollback') {
       if (!target) {
-        host.notice('Usage: /plugin rollback <id>');
+        host.notice(tr('Usage: /plugin rollback <id>', 'Cách dùng: /plugin rollback <id>'));
         return;
       }
-      const res = await client.managePlugin({type: 'rollback', id: target}, host.signal);
-      host.notice(res.message);
+      await reportAction({type: 'rollback', id: target});
       return;
     }
     if (verb === 'list') {
       const snap = client.plugins();
       if (!snap.supported) {
-        host.notice('Not implemented: plugin host.');
+        host.notice(tr('Not implemented: plugin host.', 'Backend này chưa hỗ trợ quản lý plugin.'));
         return;
       }
       const mktNote = snap.marketplaces?.length
-        ? ` | Marketplaces: ${snap.marketplaces.map(m => `${m.name}(${m.plugins.length})`).join(', ')}`
+        ? ` | ${tr('Marketplaces', 'Kho plugin')}: ${snap.marketplaces.map(m => `${m.name}(${m.plugins.length})`).join(', ')}`
         : '';
       if (snap.plugins.length === 0) {
         host.notice(
-          `No plugins installed in ${snap.directory}. Use /plugin install <path|owner/repo|plugin@marketplace>.${mktNote}`,
+          tr(
+            `No plugins installed in ${snap.directory}. Use /plugin install <path|owner/repo|plugin@marketplace>.${mktNote}`,
+            `Chưa có plugin nào trong ${snap.directory}. Dùng /plugin install <path|owner/repo|plugin@marketplace>.${mktNote}`,
+          ),
         );
       } else {
         host.notice(
-          snap.plugins.map(p => `${p.id}@${p.version} [${p.enabled ? 'on' : 'off'}·${p.trustState}]`).join(' · ') +
-            mktNote,
+          snap.plugins
+            .map(p => {
+              const enabled = p.enabled ? tr('on', 'bật') : tr('off', 'tắt');
+              return `${p.id}@${p.version} [${enabled}·${tr(p.trustState, PLUGIN_TRUST_LABELS[p.trustState])}]`;
+            })
+            .join(' · ') + mktNote,
         );
       }
       return;
     }
     if (verb === 'reload') {
       const snap = await client.reloadPlugins(host.signal);
-      host.notice(
-        `Reloaded ${snap.plugins.length} plugin${snap.plugins.length === 1 ? '' : 's'}${snap.untrustedCount ? ` (${snap.untrustedCount} awaiting SHA-256 trust)` : ''}.`,
-      );
+      reportPluginsReloaded(host, snap.plugins.length, snap.untrustedCount);
       return;
     }
     if (verb === 'update') {
-      const res = await client.managePlugin({type: 'update', ...(target ? {id: target} : {})}, host.signal);
-      host.notice(res.message);
+      await reportAction({type: 'update', ...(target ? {id: target} : {})});
       return;
     }
     if (verb === 'marketplace' || verb === 'marketplaces') {
@@ -203,7 +232,10 @@ export const workspaceHandlers = {
         const list = client.plugins().marketplaces ?? [];
         host.notice(
           list.length === 0
-            ? 'No marketplaces registered. Use /plugin marketplace add <owner/repo|path>.'
+            ? tr(
+                'No marketplaces registered. Use /plugin marketplace add <owner/repo|path>.',
+                'Chưa đăng ký kho plugin nào. Dùng /plugin marketplace add <owner/repo|path>.',
+              )
             : list
                 .map(
                   m =>
@@ -217,25 +249,19 @@ export const workspaceHandlers = {
         return;
       }
       if (sub === 'add' && mktArg) {
-        const res = await client.managePlugin({type: 'marketplace_add', source: mktArg}, host.signal);
-        host.notice(res.message);
+        await reportAction({type: 'marketplace_add', source: mktArg});
         return;
       }
       if ((sub === 'remove' || sub === 'rm') && mktArg) {
-        const res = await client.managePlugin({type: 'marketplace_remove', name: mktArg}, host.signal);
-        host.notice(res.message);
+        await reportAction({type: 'marketplace_remove', name: mktArg});
         return;
       }
       if (sub === 'refresh' || sub === 'update') {
-        const res = await client.managePlugin(
-          {type: 'marketplace_refresh', ...(mktArg ? {name: mktArg} : {})},
-          host.signal,
-        );
-        host.notice(res.message);
+        await reportAction({type: 'marketplace_refresh', ...(mktArg ? {name: mktArg} : {})});
         return;
       }
       host.notice(
-        'Usage: /plugin marketplaces · /plugin marketplace list | add <owner/repo|path> | remove <name> | refresh [name]',
+        `${tr('Usage', 'Cách dùng')}: /plugin marketplaces · /plugin marketplace list | add <owner/repo|path> | remove <name> | refresh [name]`,
       );
       return;
     }
@@ -245,11 +271,12 @@ export const workspaceHandlers = {
         host.open('plugins', 'install');
         return;
       }
-      const installUsage =
-        'Usage: /plugin install <path|owner/repo|npm:pkg|plugin@marketplace> [--ref REF] [--subpath DIR]';
+      const installUsage = `${tr('Usage', 'Cách dùng')}: /plugin install <path|owner/repo|npm:pkg|plugin@marketplace> [--ref REF] [--subpath DIR]`;
       const parsedArgs = tokenizeQuotedArgs(rawRest);
       if (parsedArgs.unclosedQuote) {
-        host.notice(`Unclosed quote in /plugin install arguments. ${installUsage}`);
+        host.notice(
+          `${tr('Unclosed quote in /plugin install arguments.', 'Thiếu dấu ngoặc kép hoặc ngoặc đơn đóng trong tham số /plugin install.')} ${installUsage}`,
+        );
         return;
       }
       let sourcePath = '';
@@ -280,7 +307,7 @@ export const workspaceHandlers = {
           if (flag === '--ref' || flag === '--branch') {
             const read = readFlagValue(inlineValue, i);
             if (read.missing) {
-              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              host.notice(`${tr('Missing value for', 'Thiếu giá trị cho')} ${flag}. ${installUsage}`);
               return;
             }
             ref = read.value;
@@ -288,7 +315,7 @@ export const workspaceHandlers = {
           } else if (flag === '--subpath' || flag === '--path') {
             const read = readFlagValue(inlineValue, i);
             if (read.missing) {
-              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              host.notice(`${tr('Missing value for', 'Thiếu giá trị cho')} ${flag}. ${installUsage}`);
               return;
             }
             subpath = read.value;
@@ -296,7 +323,7 @@ export const workspaceHandlers = {
           } else if (flag === '--marketplace') {
             const read = readFlagValue(inlineValue, i);
             if (read.missing) {
-              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              host.notice(`${tr('Missing value for', 'Thiếu giá trị cho')} ${flag}. ${installUsage}`);
               return;
             }
             marketplace = read.value;
@@ -304,16 +331,21 @@ export const workspaceHandlers = {
           } else if (flag === '--scope') {
             const read = readFlagValue(inlineValue, i);
             if (read.missing) {
-              host.notice(`Missing value for ${flag}. ${installUsage}`);
+              host.notice(`${tr('Missing value for', 'Thiếu giá trị cho')} ${flag}. ${installUsage}`);
               return;
             }
             if (read.value!.toLowerCase() !== 'user') {
-              host.notice(`Unsupported --scope "${read.value}". Cosmew plugins are installed in user scope.`);
+              host.notice(
+                tr(
+                  `Unsupported --scope "${read.value}". Cosmew plugins are installed in user scope.`,
+                  `Không hỗ trợ --scope "${read.value}". Cosmew cài plugin ở phạm vi người dùng.`,
+                ),
+              );
               return;
             }
             i = read.nextIdx;
           } else {
-            host.notice(`Unknown option "${flag}". ${installUsage}`);
+            host.notice(`${tr('Unknown option', 'Tùy chọn không hợp lệ')} "${flag}". ${installUsage}`);
             return;
           }
         } else if (!sourcePath) {
@@ -327,16 +359,12 @@ export const workspaceHandlers = {
       if (marketplace && !/[/:@\\]/.test(sourcePath)) {
         sourcePath = `${sourcePath}@${marketplace}`;
       }
-      const res = await client.managePlugin(
-        {type: 'install', sourcePath, ...(ref ? {ref} : {}), ...(subpath ? {subpath} : {})},
-        host.signal,
-      );
-      host.notice(res.message);
+      await reportAction({type: 'install', sourcePath, ...(ref ? {ref} : {}), ...(subpath ? {subpath} : {})});
       return;
     }
     if (!target || !['uninstall', 'remove', 'rm', 'enable', 'disable', 'trust', 'revoke', 'untrust'].includes(verb)) {
       host.notice(
-        'Usage: /plugin · /plugin browse [query] · /plugin search <query> · /plugin install [spec] · /plugin import · /plugin doctor [id] · /plugin rollback <id> · /plugin list · /plugin update [id] · /plugin marketplaces [list|add|remove|refresh] · /plugin uninstall|enable|disable|trust|revoke <id> · /plugin reload',
+        `${tr('Usage', 'Cách dùng')}: /plugin · /plugin browse [query] · /plugin search <query> · /plugin install [spec] · /plugin import · /plugin doctor [id] · /plugin rollback <id> · /plugin list · /plugin update [id] · /plugin marketplaces [list|add|remove|refresh] · /plugin uninstall|enable|disable|trust|revoke <id> · /plugin reload`,
       );
       return;
     }
@@ -344,11 +372,10 @@ export const workspaceHandlers = {
       const snap = client.plugins();
       const found = snap.plugins.find(p => p.id === target);
       if (!found) {
-        host.notice(`Plugin "${target}" is not installed.`);
+        host.notice(tr(`Plugin "${target}" is not installed.`, `Chưa cài plugin "${target}".`));
         return;
       }
-      const res = await client.managePlugin({type: 'trust', id: target, hash: found.contentHash}, host.signal);
-      host.notice(res.message);
+      await reportAction({type: 'trust', id: target, hash: found.contentHash});
       return;
     }
     const action =
@@ -359,14 +386,11 @@ export const workspaceHandlers = {
           : verb === 'disable'
             ? ({type: 'disable', id: target} as const)
             : ({type: 'revoke', id: target} as const);
-    const res = await client.managePlugin(action, host.signal);
-    host.notice(res.message);
+    await reportAction(action);
   },
   'reload-plugins': async ({host}) => {
     const snap = await host.client.reloadPlugins(host.signal);
-    host.notice(
-      `Reloaded ${snap.plugins.length} plugin${snap.plugins.length === 1 ? '' : 's'}${snap.untrustedCount ? ` (${snap.untrustedCount} awaiting SHA-256 trust)` : ''}.`,
-    );
+    reportPluginsReloaded(host, snap.plugins.length, snap.untrustedCount);
   },
   goal: async ({host, args}) => {
     const {client} = host;

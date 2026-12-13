@@ -1019,6 +1019,9 @@ export class FutrynClient {
   listSessions(): SessionSummary[] {
     return this.sessions.listSessions();
   }
+  listAllSessions(): SessionSummary[] {
+    return this.sessions.listAllSessions();
+  }
   getSession(id: string): SessionRecord | undefined {
     return this.sessions.getSession(id);
   }

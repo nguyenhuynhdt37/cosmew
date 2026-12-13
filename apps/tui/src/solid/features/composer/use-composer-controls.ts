@@ -2,7 +2,8 @@ import {createMemo, createSignal} from 'solid-js';
 import {CosmewError} from '@cosmew/contracts';
 import {callClient} from '../../hooks/client-call';
 import type {ClientStatus, CosmewClient} from '../../contexts/client';
-import {sessionTasks} from '../../../core/features/background-tasks/tasks';
+import {useTranslateText} from '../../contexts/ui-language';
+import {detectServerEndpoint, sessionTasks, sortTasksBySection} from '../../../core/features/background-tasks/tasks';
 
 export interface ComposerControlOptions {
   client: CosmewClient;
@@ -20,6 +21,7 @@ export interface ComposerControlOptions {
 
 export function useComposerControls(options: ComposerControlOptions) {
   const {client} = options;
+  const tr = useTranslateText();
   let killAt: number | null = null;
   let lastNonNoneEffort: string | undefined;
   /** Selected running agent of the footer (`← 1 agent · ↓ to manage`), or null when the input has focus. */
@@ -34,13 +36,19 @@ export function useComposerControls(options: ComposerControlOptions) {
   const killAgents = () => {
     const running = client.subagents().filter(agent => agent.status === 'running' && agent.background);
     if (!running.length) {
-      options.flash('No background agents are running.');
+      options.flash(tr('No background agents are running.', 'Không có tác nhân nào chạy nền.'));
       return;
     }
     const now = Date.now();
     if (killAt === null || now - killAt > 3000) {
       killAt = now;
-      options.flashSlot('Press ctrl+x ctrl+k again to stop background agents', 3000);
+      options.flashSlot(
+        tr(
+          'Press ctrl+x ctrl+k again to stop background agents',
+          'Nhấn ctrl+x ctrl+k lần nữa để dừng các tác nhân chạy nền',
+        ),
+        3000,
+      );
       return;
     }
     killAt = null;
@@ -48,9 +56,16 @@ export function useComposerControls(options: ComposerControlOptions) {
       let stopped = 0;
       try {
         for (const agent of running) if (await callClient(client, 'stopSubagent', agent.id)) stopped++;
-        options.report(`Stopped ${stopped} background agent${stopped === 1 ? '' : 's'}.`);
+        options.report(
+          tr(
+            `Stopped ${stopped} background agent${stopped === 1 ? '' : 's'}.`,
+            `Đã dừng ${stopped} tác nhân chạy nền.`,
+          ),
+        );
       } catch {
-        options.report('Not implemented: this backend cannot stop subagents.');
+        options.report(
+          tr('Not implemented: this backend cannot stop subagents.', 'Backend này chưa hỗ trợ dừng tác nhân phụ.'),
+        );
       }
     })();
   };
@@ -64,10 +79,14 @@ export function useComposerControls(options: ComposerControlOptions) {
     const next = Math.max(0, Math.min(efforts.length - 1, at + (up ? 1 : -1)));
     try {
       void callClient(client, 'setReasoningEffort', efforts[next]!).catch(() =>
-        options.report('Effort change rejected; current effort kept.'),
+        options.report(
+          tr('Effort change rejected; current effort kept.', 'Không đổi được mức suy luận. Vẫn dùng mức hiện tại.'),
+        ),
       );
     } catch {
-      options.report('Effort change rejected; current effort kept.');
+      options.report(
+        tr('Effort change rejected; current effort kept.', 'Không đổi được mức suy luận. Vẫn dùng mức hiện tại.'),
+      );
     }
     return true;
   };
@@ -77,7 +96,12 @@ export function useComposerControls(options: ComposerControlOptions) {
     const model = currentStatus.activeModel;
     const efforts = model?.reasoningEfforts ?? model?.reasoningOptions?.efforts ?? [];
     if (!efforts.length) {
-      options.flashSlot('Active model does not advertise reasoning effort controls.');
+      options.flashSlot(
+        tr(
+          'Active model does not advertise reasoning effort controls.',
+          'Mô hình hiện tại không công bố tùy chọn mức suy luận.',
+        ),
+      );
       return;
     }
     const current = currentStatus.reasoningEffort;
@@ -97,36 +121,52 @@ export function useComposerControls(options: ComposerControlOptions) {
       target = efforts[(at + 1) % efforts.length]!;
     }
     if (!target) {
-      options.flashSlot('Active model has no toggleable reasoning effort levels.');
+      options.flashSlot(
+        tr(
+          'Active model has no toggleable reasoning effort levels.',
+          'Mô hình hiện tại không có mức suy luận có thể chuyển đổi.',
+        ),
+      );
       return;
     }
     try {
       await callClient(client, 'setReasoningEffort', target);
-      if (options.isMounted()) options.flashSlot(`Reasoning effort: ${target}`);
+      if (options.isMounted()) options.flashSlot(`${tr('Reasoning effort', 'Mức suy luận')}: ${target}`);
     } catch {
-      options.report('Effort change rejected; current effort kept.');
+      options.report(
+        tr('Effort change rejected; current effort kept.', 'Không đổi được mức suy luận. Vẫn dùng mức hiện tại.'),
+      );
     }
   };
 
   const toggleFastMode = async () => {
     if (options.busy()) {
-      options.flashSlot('Wait for the active turn before toggling fast mode.');
+      options.flashSlot(
+        tr('Wait for the active turn before toggling fast mode.', 'Chờ lượt hiện tại kết thúc rồi đổi chế độ nhanh.'),
+      );
       return;
     }
     const currentStatus = options.status();
     const next = !currentStatus.fastMode;
     if (next && !currentStatus.fastModeSupported) {
-      options.flashSlot('Fast mode is not supported for the active model.');
+      options.flashSlot(
+        tr('Fast mode is not supported for the active model.', 'Mô hình hiện tại không hỗ trợ chế độ nhanh.'),
+      );
       return;
     }
     try {
       await callClient(client, 'setFastMode', next);
-      if (options.isMounted()) options.flashSlot(next ? 'Fast mode on (⚡ ~2× speed & usage)' : 'Fast mode off');
+      if (options.isMounted())
+        options.flashSlot(
+          next
+            ? tr('Fast mode on (⚡ ~2× speed & usage)', 'Đã bật chế độ nhanh (⚡ tốc độ và mức sử dụng khoảng gấp đôi)')
+            : tr('Fast mode off', 'Đã tắt chế độ nhanh'),
+        );
     } catch (error) {
       options.report(
         error instanceof CosmewError && error.code === 'UNSUPPORTED'
-          ? 'Fast mode is not supported for the active model.'
-          : 'Fast mode change rejected.',
+          ? tr('Fast mode is not supported for the active model.', 'Mô hình hiện tại không hỗ trợ chế độ nhanh.')
+          : tr('Fast mode change rejected.', 'Không đổi được chế độ nhanh.'),
       );
     }
   };
@@ -138,7 +178,7 @@ export function useComposerControls(options: ComposerControlOptions) {
       options.taskRevision();
       taskSession();
       taskToolsEnabled();
-      return sessionTasks(client, {runningOnly: true});
+      return sortTasksBySection(sessionTasks(client, {runningOnly: true}));
     },
     [],
     {
@@ -147,7 +187,12 @@ export function useComposerControls(options: ComposerControlOptions) {
         previous.length === next.length &&
         previous.every((task, index) => {
           const updated = next[index]!;
-          return task.id === updated.id && task.kind === updated.kind && task.description === updated.description;
+          return (
+            task.id === updated.id &&
+            task.kind === updated.kind &&
+            task.description === updated.description &&
+            detectServerEndpoint(task.outputTail)?.url === detectServerEndpoint(updated.outputTail)?.url
+          );
         }),
     },
   );
@@ -184,11 +229,15 @@ export function useComposerControls(options: ComposerControlOptions) {
         : client.stopBackgroundTask(agent.id);
       void stopping
         .then(stopped => {
-          options.report(stopped ? 'Stopping task…' : 'Task is not running.');
+          options.report(
+            stopped ? tr('Stopping task…', 'Đang dừng tác vụ…') : tr('Task is not running.', 'Tác vụ đang không chạy.'),
+          );
         })
-        .catch(() => options.report('Task could not be stopped.'));
+        .catch(() => options.report(tr('Task could not be stopped.', 'Không dừng được tác vụ.')));
     } catch {
-      options.report('Not implemented: this backend cannot stop subagents.');
+      options.report(
+        tr('Not implemented: this backend cannot stop subagents.', 'Backend này chưa hỗ trợ dừng tác nhân phụ.'),
+      );
     }
   });
 

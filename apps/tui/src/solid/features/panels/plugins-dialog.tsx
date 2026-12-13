@@ -12,8 +12,10 @@ import type {
   PluginSnapshot,
 } from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
+import {formatPluginResult} from '../../../core/features/plugins/presentation';
 import {useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {
   Box,
   LiveDialog,
@@ -132,6 +134,8 @@ function findInstalledByCandidate(
 
 export function PluginsDialog(props: PluginsDialogProps) {
   const client = useClient();
+  const translate = useTranslateText();
+  const {language} = useUiLanguage();
   const overlay = useOverlay();
   const {revision, refresh} = useDialogRefresh();
   const size = useDialogSize(props);
@@ -320,7 +324,10 @@ export function PluginsDialog(props: PluginsDialogProps) {
           const res = await client.managePlugin(action, signal);
           if (!mounted) return;
           if (signal.aborted) {
-            const msg = 'Cancelled. Check plugin state before retrying.';
+            const msg = translate(
+              'Cancelled. Check plugin state before retrying.',
+              'Đã hủy. Kiểm tra trạng thái plugin trước khi thử lại.',
+            );
             setNotice({text: msg, tone: 'warning'});
             if (opts?.routeErrorToModal) setModalError(msg);
             return;
@@ -346,23 +353,29 @@ export function PluginsDialog(props: PluginsDialogProps) {
           } else if (action.type === 'reload') {
             setDoctorReports({});
           }
+          const message = formatPluginResult(action, res, language());
           if (!res.ok) {
-            setNotice({text: res.message, tone: 'error'});
-            if (opts?.routeErrorToModal) setModalError(res.message);
+            setNotice({text: message, tone: 'error'});
+            if (opts?.routeErrorToModal) setModalError(message);
           } else {
-            setNotice({text: res.message, tone: 'success'});
+            setNotice({text: message, tone: 'success'});
             setModalError(undefined);
           }
           completedResult = res;
         } catch (error) {
           if (!mounted) return;
           if (signal.aborted) {
-            const msg = 'Cancelled. Check plugin state before retrying.';
+            const msg = translate(
+              'Cancelled. Check plugin state before retrying.',
+              'Đã hủy. Kiểm tra trạng thái plugin trước khi thử lại.',
+            );
             setNotice({text: msg, tone: 'warning'});
             if (opts?.routeErrorToModal) setModalError(msg);
             return;
           }
-          const msg = error instanceof Error && error.message ? error.message : 'Plugin action failed.';
+          const fallback = translate('Plugin action failed.', 'Thao tác với plugin thất bại.');
+          const detail = error instanceof Error ? error.message : '';
+          const msg = !detail ? fallback : language() === 'vi' ? `${fallback} ${detail}` : detail;
           setNotice({text: msg, tone: 'error'});
           if (opts?.routeErrorToModal) setModalError(msg);
         } finally {
@@ -385,7 +398,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
     {
       close: () => {
         setCancelling(true);
-        setNotice({text: 'Cancelling…', tone: 'warning', busy: true});
+        setNotice({text: translate('Cancelling…', 'Đang hủy…'), tone: 'warning', busy: true});
         task.cancel();
       },
     },
@@ -448,55 +461,56 @@ export function PluginsDialog(props: PluginsDialogProps) {
   const visibleTabs = createMemo<readonly OpenDialogTabItem<VisiblePluginTab>[]>(() => [
     {
       id: 'Installed',
-      label: 'Installed',
-      compactLabel: 'Mine',
+      label: translate('Installed', 'Đã cài'),
+      compactLabel: translate('Mine', 'Đã cài'),
       count: plugins().length,
     },
     {
       id: 'Browse',
-      label: 'Browse',
+      label: translate('Browse', 'Khám phá'),
       count: browseTabCount() > 0 || recommendedLoaded() ? browseTabCount() : undefined,
     },
     {
       id: 'Import',
-      label: 'Import',
-      compactLabel: 'Imp',
+      label: translate('Import', 'Nhập'),
+      compactLabel: translate('Imp', 'Nhập'),
       count: importScan.scannedOnce() || importScan.newPluginCount() > 0 ? importScan.newPluginCount() : undefined,
     },
     {
       id: 'Marketplaces',
-      label: 'Marketplaces',
-      compactLabel: 'Mkts',
+      label: translate('Marketplaces', 'Kho plugin'),
+      compactLabel: translate('Mkts', 'Kho'),
       count: marketplaces().length,
     },
   ]);
 
   // ── Installed Tab Options ────────────────────────────────────────────────
 
-  const installedBuilt = createMemo(() => buildInstalledPluginOptions(plugins()));
+  const installedBuilt = createMemo(() => buildInstalledPluginOptions(plugins(), translate));
 
   const installedKeybinds = createMemo<readonly OpenDialogSelectKeybind<string>[]>(() => [
     {
       id: 'install-spec',
       chord: 'ctrl+a',
-      title: 'install',
+      title: translate('install', 'cài'),
       disabled: () => task.busy(),
       onTrigger: () => pushModal({kind: 'install-spec'}),
     },
     {
       id: 'update-all',
       chord: 'ctrl+u',
-      title: 'update all',
+      title: translate('update all', 'cập nhật tất cả'),
       hidden: () => plugins().length === 0,
       disabled: () => task.busy(),
-      onTrigger: () => runAction({type: 'update'}, {busyText: 'Updating all plugins…'}),
+      onTrigger: () =>
+        runAction({type: 'update'}, {busyText: translate('Updating all plugins…', 'Đang cập nhật tất cả plugin…')}),
     },
     {
       id: 'reload',
       chord: 'ctrl+r',
-      title: 'reload',
+      title: translate('reload', 'tải lại'),
       disabled: () => task.busy(),
-      onTrigger: () => runAction({type: 'reload'}, {busyText: 'Reloading plugins…'}),
+      onTrigger: () => runAction({type: 'reload'}, {busyText: translate('Reloading plugins…', 'Đang tải lại plugin…')}),
     },
   ]);
 
@@ -508,6 +522,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
       installedIds: installedIds(),
       installingSpec: installingSpec(),
       groupByCategory: true,
+      translate,
     }),
   );
 
@@ -517,30 +532,52 @@ export function PluginsDialog(props: PluginsDialogProps) {
       {
         id: 'starter:official',
         value: '__starter:official',
-        title: 'Add official Claude marketplace',
+        title: translate('Add official Claude marketplace', 'Thêm kho plugin chính thức của Claude'),
         description: OFFICIAL_CLAUDE_MARKETPLACE,
-        footer: 'Recommended',
+        footer: translate('Recommended', 'Đề xuất'),
         footerTone: 'accent',
         detail: [
-          'Registers anthropics/claude-plugins-official so you can browse and install verified plugins with one click.',
-          'Executable hooks and MCP servers remain paused until you approve their SHA-256 hash.',
+          translate(
+            'Registers anthropics/claude-plugins-official so you can browse and install verified plugins with one click.',
+            'Đăng ký anthropics/claude-plugins-official để bạn duyệt và cài plugin đã xác minh.',
+          ),
+          translate(
+            'Executable hooks and MCP servers remain paused until you approve their SHA-256 hash.',
+            'Hook có thể thực thi và máy chủ MCP vẫn tạm dừng cho đến khi bạn phê duyệt mã SHA-256.',
+          ),
         ],
       },
       {
         id: 'starter:install',
         value: '__starter:install',
-        title: 'Install plugin from spec…',
-        description: 'owner/repo, npm:<pkg>, Git URL, or local directory',
+        title: translate('Install plugin from spec…', 'Cài plugin từ nguồn…'),
+        description: translate(
+          'owner/repo, npm:<pkg>, Git URL, or local directory',
+          'owner/repo, npm:<pkg>, URL Git hoặc thư mục cục bộ',
+        ),
         footer: 'ctrl+a',
-        detail: ['Install any Cosmew, Claude, Codex, or Cursor plugin directly by spec or path.'],
+        detail: [
+          translate(
+            'Install any Cosmew, Claude, Codex, or Cursor plugin directly by spec or path.',
+            'Cài trực tiếp plugin của Cosmew, Claude, Codex hoặc Cursor từ định danh nguồn hay đường dẫn.',
+          ),
+        ],
       },
       {
         id: 'starter:github',
         value: '__starter:github',
-        title: 'Search GitHub plugins…',
-        description: 'Search live GitHub repositories for installable plugins',
+        title: translate('Search GitHub plugins…', 'Tìm plugin trên GitHub…'),
+        description: translate(
+          'Search live GitHub repositories for installable plugins',
+          'Tìm kho mã GitHub có plugin cài được',
+        ),
         footer: 'ctrl+g',
-        detail: ['Runs live GitHub search and lets you install any matching repository with one click.'],
+        detail: [
+          translate(
+            'Runs live GitHub search and lets you install any matching repository with one click.',
+            'Tìm trực tiếp trên GitHub rồi chọn một kho mã phù hợp để cài.',
+          ),
+        ],
       },
     ];
   });
@@ -553,33 +590,33 @@ export function PluginsDialog(props: PluginsDialogProps) {
     {
       id: 'install-spec',
       chord: 'ctrl+a',
-      title: 'install',
+      title: translate('install', 'cài'),
       disabled: () => task.busy(),
       onTrigger: () => pushModal({kind: 'install-spec'}),
     },
     {
       id: 'github-search',
       chord: 'ctrl+g',
-      title: 'github',
+      title: translate('github', 'GitHub'),
       disabled: () => task.busy(),
       onTrigger: () => pushModal({kind: 'github-search-prompt', initialQuery: browseQuery().trim() || undefined}),
     },
     {
       id: 'browse-refresh',
       chord: 'ctrl+r',
-      title: 'refresh',
+      title: translate('refresh', 'làm mới'),
       disabled: () => task.busy(),
       onTrigger: () => triggerBrowseRefresh(),
     },
     {
       id: 'browse-all-catalogs',
       chord: 'ctrl+l',
-      title: 'all catalogs',
+      title: translate('all catalogs', 'tất cả kho'),
       hidden: () => browseMarketplace() === 'All',
       disabled: () => task.busy(),
       onTrigger: () => {
         setBrowseMarketplace('All');
-        setNotice({text: 'Showing all catalogs.', tone: 'info'});
+        setNotice({text: translate('Showing all catalogs.', 'Đang hiển thị tất cả kho plugin.'), tone: 'info'});
       },
     },
   ]);
@@ -590,6 +627,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
     buildPluginImportOptions({
       sources: importScan.sources(),
       importingKey: importingKey(),
+      translate,
     }),
   );
 
@@ -597,10 +635,16 @@ export function PluginsDialog(props: PluginsDialogProps) {
     {
       id: 'import-rescan',
       chord: 'ctrl+r',
-      title: 'rescan',
+      title: translate('rescan', 'quét lại'),
       disabled: () => task.busy() || importScan.scanning(),
       onTrigger: () => {
-        setNotice({text: 'Rescanning Claude Code, Codex, Cursor & Gemini CLI…', tone: 'info'});
+        setNotice({
+          text: translate(
+            'Rescanning Claude Code, Codex, Cursor & Gemini CLI…',
+            'Đang quét lại Claude Code, Codex, Cursor và Gemini CLI…',
+          ),
+          tone: 'info',
+        });
         importScan.rescan();
       },
     },
@@ -608,23 +652,27 @@ export function PluginsDialog(props: PluginsDialogProps) {
 
   // ── Marketplaces Tab Options ─────────────────────────────────────────────
 
-  const marketplacesBuilt = createMemo(() => buildMarketplaceSelectOptions(marketplaces(), installedIds()));
+  const marketplacesBuilt = createMemo(() => buildMarketplaceSelectOptions(marketplaces(), installedIds(), translate));
 
   const marketplacesKeybinds = createMemo<readonly OpenDialogSelectKeybind<string>[]>(() => [
     {
       id: 'add-marketplace',
       chord: 'ctrl+a',
-      title: 'add',
+      title: translate('add', 'thêm'),
       disabled: () => task.busy(),
       onTrigger: () => pushModal({kind: 'add-marketplace'}),
     },
     {
       id: 'refresh-marketplaces',
       chord: 'ctrl+r',
-      title: 'refresh all',
+      title: translate('refresh all', 'làm mới tất cả'),
       hidden: () => marketplaces().length === 0,
       disabled: () => task.busy(),
-      onTrigger: () => runAction({type: 'marketplace_refresh'}, {busyText: 'Refreshing all marketplaces…'}),
+      onTrigger: () =>
+        runAction(
+          {type: 'marketplace_refresh'},
+          {busyText: translate('Refreshing all marketplaces…', 'Đang làm mới tất cả kho plugin…')},
+        ),
     },
   ]);
 
@@ -633,7 +681,10 @@ export function PluginsDialog(props: PluginsDialogProps) {
   const maybePromptTrust = (plugin: InstalledPluginView | undefined, mode: 'push' | 'replace' = 'push') => {
     if (!plugin || !pluginNeedsTrust(plugin)) return false;
     setNotice({
-      text: `${plugin.id} is paused — review grants & approve SHA-256 trust.`,
+      text: translate(
+        `${plugin.id} is paused — review grants & approve SHA-256 trust.`,
+        `${plugin.id} đang tạm dừng. Hãy xem quyền và phê duyệt mã SHA-256.`,
+      ),
       tone: 'warning',
     });
     if (mode === 'replace') replaceModal({kind: 'confirm-trust', pluginId: plugin.id});
@@ -646,23 +697,35 @@ export function PluginsDialog(props: PluginsDialogProps) {
     if (updated.mcpServerNames && updated.mcpServerNames.length > 0) {
       const serverName = updated.mcpServerNames[0]!;
       const hint = props.onOpenMcp
-        ? `Open Plugin Actions → Configure Plugin MCP (${serverName}) if it needs API keys or OAuth.`
-        : `Open /mcp to configure ${serverName} API keys or OAuth.`;
-      setNotice({text: `${res.message} ${hint}`, tone: 'success'});
+        ? translate(
+            `Open Plugin Actions → Configure Plugin MCP (${serverName}) if it needs API keys or OAuth.`,
+            `Mở Thao tác plugin → Cấu hình MCP cho plugin (${serverName}) nếu cần khóa API hoặc OAuth.`,
+          )
+        : translate(
+            `Open /mcp to configure ${serverName} API keys or OAuth.`,
+            `Mở /mcp để cấu hình khóa API hoặc OAuth cho ${serverName}.`,
+          );
+      setNotice({
+        text: `${formatPluginResult({type: 'trust', id: plugin.id, hash: plugin.contentHash}, res, language())} ${hint}`,
+        tone: 'success',
+      });
     }
   };
 
   const triggerBrowseRefresh = () => {
     const mkt = browseMarketplace();
     if (mkt !== 'All' && marketplaces().some(m => m.name === mkt)) {
-      runAction({type: 'marketplace_refresh', name: mkt}, {busyText: `Refreshing ${mkt}…`});
+      runAction(
+        {type: 'marketplace_refresh', name: mkt},
+        {busyText: translate(`Refreshing ${mkt}…`, `Đang làm mới ${mkt}…`)},
+      );
       return;
     }
     if (marketplaces().length > 0) {
       runAction(
         {type: 'marketplace_refresh'},
         {
-          busyText: 'Refreshing catalogs…',
+          busyText: translate('Refreshing catalogs…', 'Đang làm mới danh mục plugin…'),
           after: () => loadRecommendedCatalog(true),
         },
       );
@@ -675,7 +738,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
     runAction(
       {type: 'marketplace_add', source: OFFICIAL_CLAUDE_MARKETPLACE},
       {
-        busyText: 'Adding official Claude marketplace…',
+        busyText: translate('Adding official Claude marketplace…', 'Đang thêm kho plugin chính thức của Claude…'),
         after: res => {
           if (res.ok) loadRecommendedCatalog(true);
         },
@@ -690,7 +753,13 @@ export function PluginsDialog(props: PluginsDialogProps) {
       if (installed) {
         pushModal({kind: 'plugin-actions', pluginId: installed.id});
       } else {
-        setNotice({text: `${item.name} is installed. Switch to Installed to manage.`, tone: 'info'});
+        setNotice({
+          text: translate(
+            `${item.name} is installed. Switch to Installed to manage.`,
+            `Đã cài ${item.name}. Chuyển sang thẻ Đã cài để quản lý.`,
+          ),
+          tone: 'info',
+        });
       }
       return;
     }
@@ -698,7 +767,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
     runAction(
       {type: 'install', sourcePath: item.installSpec},
       {
-        busyText: `Installing ${item.name}…`,
+        busyText: translate(`Installing ${item.name}…`, `Đang cài ${item.name}…`),
         after: res => {
           if (!res.ok) return;
           const installed = res.plugin ?? findInstalledByCatalogItem(item, res.snapshot.plugins);
@@ -711,13 +780,18 @@ export function PluginsDialog(props: PluginsDialogProps) {
   const handleInstallSpecSubmit = (raw: string) => {
     const sourcePath = raw.trim();
     if (!sourcePath) {
-      setModalError('Enter a plugin source (owner/repo, npm:pkg, plugin@marketplace, Git URL, or path).');
+      setModalError(
+        translate(
+          'Enter a plugin source (owner/repo, npm:pkg, plugin@marketplace, Git URL, or path).',
+          'Nhập nguồn plugin (owner/repo, npm:pkg, plugin@marketplace, URL Git hoặc đường dẫn).',
+        ),
+      );
       return;
     }
     runAction(
       {type: 'install', sourcePath},
       {
-        busyText: `Installing ${sourcePath}…`,
+        busyText: translate(`Installing ${sourcePath}…`, `Đang cài ${sourcePath}…`),
         routeErrorToModal: true,
         after: res => {
           if (!res.ok) return;
@@ -735,13 +809,13 @@ export function PluginsDialog(props: PluginsDialogProps) {
   const handleGitHubSearchSubmit = (raw: string) => {
     const query = raw.trim();
     if (!query) {
-      setModalError('Enter keywords to search GitHub plugins.');
+      setModalError(translate('Enter keywords to search GitHub plugins.', 'Nhập từ khóa tìm plugin trên GitHub.'));
       return;
     }
     runAction(
       {type: 'search', query, includeGitHub: true},
       {
-        busyText: `Searching GitHub for "${query}"…`,
+        busyText: translate(`Searching GitHub for "${query}"…`, `Đang tìm “${query}” trên GitHub…`),
         routeErrorToModal: true,
         after: res => {
           if (!res.ok) return;
@@ -749,8 +823,14 @@ export function PluginsDialog(props: PluginsDialogProps) {
           setNotice({
             text:
               entries.length > 0
-                ? `Found ${entries.length} GitHub ${entries.length === 1 ? 'plugin' : 'plugins'} for "${query}".`
-                : `No GitHub plugins matched "${query}".`,
+                ? translate(
+                    `Found ${entries.length} GitHub ${entries.length === 1 ? 'plugin' : 'plugins'} for "${query}".`,
+                    `Tìm thấy ${entries.length} plugin trên GitHub khớp với “${query}”.`,
+                  )
+                : translate(
+                    `No GitHub plugins matched "${query}".`,
+                    `Không tìm thấy plugin trên GitHub khớp với “${query}”.`,
+                  ),
             tone: entries.length > 0 ? 'success' : 'warning',
           });
           replaceModal({kind: 'github-search-results', query, entries});
@@ -777,7 +857,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
         ...(candidate.marketplace ? {marketplace: candidate.marketplace} : {}),
       },
       {
-        busyText: `Importing ${candidate.name}…`,
+        busyText: translate(`Importing ${candidate.name}…`, `Đang nhập ${candidate.name}…`),
         after: res => {
           if (!res.ok) return;
           const installed = res.plugin ?? findInstalledByCandidate(candidate, res.snapshot.plugins);
@@ -798,7 +878,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
     runAction(
       {type: 'marketplace_add', source: mkt.source},
       {
-        busyText: `Registering marketplace ${mkt.name}…`,
+        busyText: translate(`Registering marketplace ${mkt.name}…`, `Đang đăng ký kho plugin ${mkt.name}…`),
       },
     );
   };
@@ -807,7 +887,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
     runAction(
       {type: 'doctor', id: plugin.id},
       {
-        busyText: `Running doctor on ${plugin.id}…`,
+        busyText: translate(`Running doctor on ${plugin.id}…`, `Đang chẩn đoán ${plugin.id}…`),
         after: res => {
           if (!res.ok) return;
           const report = res.doctor?.find(r => r.pluginId === plugin.id) ?? res.doctor?.[0];
@@ -817,8 +897,14 @@ export function PluginsDialog(props: PluginsDialogProps) {
           setNotice({
             text:
               issues === 0
-                ? `Doctor: ${plugin.id} is healthy (${report.checks.length} checks passed).`
-                : `Doctor: ${plugin.id} has ${issues} ${issues === 1 ? 'issue' : 'issues'} (${report.status}).`,
+                ? translate(
+                    `Doctor: ${plugin.id} is healthy (${report.checks.length} checks passed).`,
+                    `Chẩn đoán: ${plugin.id} hoạt động tốt (${report.checks.length} mục đạt).`,
+                  )
+                : translate(
+                    `Doctor: ${plugin.id} has ${issues} ${issues === 1 ? 'issue' : 'issues'} (${report.status}).`,
+                    `Chẩn đoán: ${plugin.id} có ${issues} vấn đề.`,
+                  ),
             tone: report.status === 'healthy' ? 'success' : report.status === 'warning' ? 'warning' : 'error',
           });
           if (opts?.pushIfClosed && modal()?.kind !== 'doctor') {
@@ -845,8 +931,14 @@ export function PluginsDialog(props: PluginsDialogProps) {
         } else {
           setNotice({
             text: server
-              ? `Open /mcp and select "${server}" to configure credentials or OAuth.`
-              : 'Open /mcp to configure MCP environment variables or authentication.',
+              ? translate(
+                  `Open /mcp and select "${server}" to configure credentials or OAuth.`,
+                  `Mở /mcp rồi chọn “${server}” để cấu hình thông tin xác thực hoặc OAuth.`,
+                )
+              : translate(
+                  'Open /mcp to configure MCP environment variables or authentication.',
+                  'Mở /mcp để cấu hình biến môi trường hoặc xác thực MCP.',
+                ),
             tone: 'info',
           });
         }
@@ -856,7 +948,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
         runAction(
           {type: 'enable', id: plugin.id},
           {
-            busyText: `Enabling ${plugin.id}…`,
+            busyText: translate(`Enabling ${plugin.id}…`, `Đang bật ${plugin.id}…`),
             after: res => {
               if (res.ok) runPluginDoctor(res.plugin ?? plugin);
             },
@@ -867,7 +959,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
         runAction(
           {type: 'update', id: plugin.id},
           {
-            busyText: `Updating ${plugin.id}…`,
+            busyText: translate(`Updating ${plugin.id}…`, `Đang cập nhật ${plugin.id}…`),
             after: res => {
               if (!res.ok) return;
               const updated = res.plugin ?? res.snapshot.plugins.find(p => p.id === plugin.id);
@@ -900,7 +992,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
         runAction(
           {type: 'update', id: plugin.id},
           {
-            busyText: `Updating ${plugin.id}…`,
+            busyText: translate(`Updating ${plugin.id}…`, `Đang cập nhật ${plugin.id}…`),
             after: res => {
               if (!res.ok) return;
               const updated = res.plugin ?? res.snapshot.plugins.find(p => p.id === plugin.id);
@@ -915,11 +1007,23 @@ export function PluginsDialog(props: PluginsDialogProps) {
       case 'toggle-enable':
         runAction(
           {type: plugin.enabled ? 'disable' : 'enable', id: plugin.id},
-          {busyText: plugin.enabled ? `Disabling ${plugin.id}…` : `Enabling ${plugin.id}…`},
+          {
+            busyText: plugin.enabled
+              ? translate(`Disabling ${plugin.id}…`, `Đang tắt ${plugin.id}…`)
+              : translate(`Enabling ${plugin.id}…`, `Đang bật ${plugin.id}…`),
+          },
         );
         return;
       case 'revoke-trust':
-        runAction({type: 'revoke', id: plugin.id}, {busyText: `Revoking SHA-256 trust for ${plugin.id}…`});
+        runAction(
+          {type: 'revoke', id: plugin.id},
+          {
+            busyText: translate(
+              `Revoking SHA-256 trust for ${plugin.id}…`,
+              `Đang thu hồi phê duyệt mã SHA-256 của ${plugin.id}…`,
+            ),
+          },
+        );
         return;
       case 'uninstall':
         pushModal({kind: 'confirm-uninstall', pluginId: plugin.id});
@@ -937,7 +1041,10 @@ export function PluginsDialog(props: PluginsDialogProps) {
       return;
     }
     if (action === 'refresh') {
-      runAction({type: 'marketplace_refresh', name: mktName}, {busyText: `Refreshing ${mktName}…`});
+      runAction(
+        {type: 'marketplace_refresh', name: mktName},
+        {busyText: translate(`Refreshing ${mktName}…`, `Đang làm mới ${mktName}…`)},
+      );
       return;
     }
     pushModal({kind: 'confirm-remove-marketplace', marketplace: mktName});
@@ -964,7 +1071,11 @@ export function PluginsDialog(props: PluginsDialogProps) {
               initialValue={m().initialValue}
               error={modalError()}
               busy={task.busy()}
-              busyText={cancelling() ? 'Cancelling…' : 'Installing plugin…'}
+              busyText={
+                cancelling()
+                  ? translate('Cancelling…', 'Đang hủy…')
+                  : translate('Installing plugin…', 'Đang cài plugin…')
+              }
               width={effectiveWidth()}
               embedded={props.embedded}
               onChange={() => {
@@ -979,18 +1090,31 @@ export function PluginsDialog(props: PluginsDialogProps) {
         <Match when={current.kind === 'github-search-prompt' ? current : undefined}>
           {m => (
             <OpenDialogPrompt
-              title="Search GitHub Plugins"
-              subtitle="Live GitHub discovery"
+              title={translate('Search GitHub Plugins', 'Tìm plugin trên GitHub')}
+              subtitle={translate('Live GitHub discovery', 'Tìm trực tiếp trên GitHub')}
               description={[
-                'Search public GitHub repositories for installable Cosmew & Claude plugins.',
-                'Matching results can be installed with 1 click; executable plugins pause until SHA-256 approval.',
+                translate(
+                  'Search public GitHub repositories for installable Cosmew & Claude plugins.',
+                  'Tìm plugin cài được cho Cosmew và Claude trong các kho mã công khai trên GitHub.',
+                ),
+                translate(
+                  'Matching results can be installed with 1 click; executable plugins pause until SHA-256 approval.',
+                  'Chọn kết quả để cài. Plugin có thể thực thi vẫn tạm dừng cho đến khi bạn phê duyệt mã SHA-256.',
+                ),
               ]}
-              placeholder="e.g. chrome devtools, postgres, security hooks…"
+              placeholder={translate(
+                'e.g. chrome devtools, postgres, security hooks…',
+                'Ví dụ: chrome devtools, postgres, security hooks…',
+              )}
               initialValue={m().initialQuery}
-              submitLabel="Search"
+              submitLabel={translate('Search', 'Tìm')}
               error={modalError()}
               busy={task.busy()}
-              busyText={cancelling() ? 'Cancelling…' : 'Searching GitHub…'}
+              busyText={
+                cancelling()
+                  ? translate('Cancelling…', 'Đang hủy…')
+                  : translate('Searching GitHub…', 'Đang tìm trên GitHub…')
+              }
               width={effectiveWidth()}
               embedded={props.embedded}
               onChange={() => {
@@ -1026,19 +1150,31 @@ export function PluginsDialog(props: PluginsDialogProps) {
               plugin={plugin()}
               error={modalError()}
               busy={task.busy()}
-              busyText={cancelling() ? 'Cancelling…' : 'Approving SHA-256 trust…'}
+              busyText={
+                cancelling()
+                  ? translate('Cancelling…', 'Đang hủy…')
+                  : translate('Approving SHA-256 trust…', 'Đang phê duyệt mã SHA-256…')
+              }
               width={effectiveWidth()}
               embedded={props.embedded}
               onConfirm={() => {
                 const p = plugin();
                 if (!p.contentHash) {
-                  setModalError('Plugin is missing a valid SHA-256 content hash.');
+                  setModalError(
+                    translate(
+                      'Plugin is missing a valid SHA-256 content hash.',
+                      'Plugin thiếu mã SHA-256 hợp lệ cho nội dung.',
+                    ),
+                  );
                   return;
                 }
                 runAction(
                   {type: 'trust', id: p.id, hash: p.contentHash},
                   {
-                    busyText: `Approving SHA-256 trust for ${p.id}…`,
+                    busyText: translate(
+                      `Approving SHA-256 trust for ${p.id}…`,
+                      `Đang phê duyệt mã SHA-256 của ${p.id}…`,
+                    ),
                     routeErrorToModal: true,
                     after: res => {
                       if (!res.ok) return;
@@ -1054,7 +1190,10 @@ export function PluginsDialog(props: PluginsDialogProps) {
               }}
               onCancel={() => {
                 setNotice({
-                  text: `${plugin().id} kept paused (untrusted). Review SHA-256 trust anytime in Installed.`,
+                  text: translate(
+                    `${plugin().id} kept paused (untrusted). Review SHA-256 trust anytime in Installed.`,
+                    `${plugin().id} vẫn tạm dừng vì chưa được tin cậy. Bạn có thể xem lại mã SHA-256 trong thẻ Đã cài.`,
+                  ),
                   tone: 'warning',
                 });
                 popModal();
@@ -1113,7 +1252,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
                 runAction(
                   {type: 'rollback', id: p.id},
                   {
-                    busyText: `Rolling back ${p.id}…`,
+                    busyText: translate(`Rolling back ${p.id}…`, `Đang khôi phục ${p.id}…`),
                     after: res => {
                       if (!res.ok) return;
                       const updated = res.plugin ?? res.snapshot.plugins.find(item => item.id === p.id);
@@ -1137,7 +1276,11 @@ export function PluginsDialog(props: PluginsDialogProps) {
               plugin={plugin()}
               error={modalError()}
               busy={task.busy()}
-              busyText={cancelling() ? 'Cancelling…' : 'Uninstalling plugin…'}
+              busyText={
+                cancelling()
+                  ? translate('Cancelling…', 'Đang hủy…')
+                  : translate('Uninstalling plugin…', 'Đang gỡ plugin…')
+              }
               width={effectiveWidth()}
               embedded={props.embedded}
               onConfirm={() => {
@@ -1145,7 +1288,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
                 runAction(
                   {type: 'uninstall', id: p.id},
                   {
-                    busyText: `Uninstalling ${p.id}…`,
+                    busyText: translate(`Uninstalling ${p.id}…`, `Đang gỡ ${p.id}…`),
                     routeErrorToModal: true,
                     after: res => {
                       if (res.ok) resetModals();
@@ -1162,7 +1305,11 @@ export function PluginsDialog(props: PluginsDialogProps) {
           <AddMarketplacePromptDialog
             error={modalError()}
             busy={task.busy()}
-            busyText={cancelling() ? 'Cancelling…' : 'Adding marketplace…'}
+            busyText={
+              cancelling()
+                ? translate('Cancelling…', 'Đang hủy…')
+                : translate('Adding marketplace…', 'Đang thêm kho plugin…')
+            }
             width={effectiveWidth()}
             embedded={props.embedded}
             onChange={() => {
@@ -1171,13 +1318,18 @@ export function PluginsDialog(props: PluginsDialogProps) {
             onConfirm={raw => {
               const source = raw.trim();
               if (!source) {
-                setModalError('Enter a marketplace source (owner/repo, HTTPS Git URL, or local path).');
+                setModalError(
+                  translate(
+                    'Enter a marketplace source (owner/repo, HTTPS Git URL, or local path).',
+                    'Nhập nguồn kho plugin (owner/repo, URL Git HTTPS hoặc đường dẫn cục bộ).',
+                  ),
+                );
                 return;
               }
               runAction(
                 {type: 'marketplace_add', source},
                 {
-                  busyText: `Adding marketplace ${source}…`,
+                  busyText: translate(`Adding marketplace ${source}…`, `Đang thêm kho plugin ${source}…`),
                   routeErrorToModal: true,
                   after: res => {
                     if (!res.ok) return;
@@ -1215,7 +1367,11 @@ export function PluginsDialog(props: PluginsDialogProps) {
               installedIds={installedIds()}
               error={modalError()}
               busy={task.busy()}
-              busyText={cancelling() ? 'Cancelling…' : 'Removing marketplace…'}
+              busyText={
+                cancelling()
+                  ? translate('Cancelling…', 'Đang hủy…')
+                  : translate('Removing marketplace…', 'Đang bỏ đăng ký kho plugin…')
+              }
               width={effectiveWidth()}
               embedded={props.embedded}
               onConfirm={() => {
@@ -1223,7 +1379,7 @@ export function PluginsDialog(props: PluginsDialogProps) {
                 runAction(
                   {type: 'marketplace_remove', name},
                   {
-                    busyText: `Removing marketplace ${name}…`,
+                    busyText: translate(`Removing marketplace ${name}…`, `Đang bỏ đăng ký kho plugin ${name}…`),
                     routeErrorToModal: true,
                     after: res => {
                       if (res.ok) {
@@ -1251,10 +1407,10 @@ export function PluginsDialog(props: PluginsDialogProps) {
       when={snapshot().supported}
       fallback={
         <OpenDialogSelect
-          title="Plugins"
+          title={translate('Plugins', 'Plugin')}
           filterable={false}
           options={[]}
-          emptyText="Not implemented"
+          emptyText={translate('Not implemented', 'Chưa hỗ trợ')}
           width={effectiveWidth()}
           embedded={props.embedded}
           isActive={mainActive()}
@@ -1265,11 +1421,14 @@ export function PluginsDialog(props: PluginsDialogProps) {
       <Switch>
         <Match when={tab() === 'Installed'}>
           <OpenDialogSelect<string, VisiblePluginTab>
-            title="Plugins"
+            title={translate('Plugins', 'Plugin')}
             placeholder={
               plugins().length > 0
-                ? `Search ${plugins().length} installed ${plugins().length === 1 ? 'plugin' : 'plugins'}…`
-                : 'Search installed plugins…'
+                ? translate(
+                    `Search ${plugins().length} installed ${plugins().length === 1 ? 'plugin' : 'plugins'}…`,
+                    `Tìm trong ${plugins().length} plugin đã cài…`,
+                  )
+                : translate('Search installed plugins…', 'Tìm plugin đã cài…')
             }
             tabs={visibleTabs()}
             selectedTab={tab()}
@@ -1277,16 +1436,22 @@ export function PluginsDialog(props: PluginsDialogProps) {
             options={installedBuilt().options}
             query={installedQuery()}
             onQueryChange={setInstalledQuery}
-            emptyText="No plugins installed yet. Press Tab to browse catalog or Ctrl+A to install from spec."
-            noMatchText={`No installed plugins match "${safeText(installedQuery().trim())}". Press Esc to clear.`}
+            emptyText={translate(
+              'No plugins installed yet. Press Tab to browse catalog or Ctrl+A to install from spec.',
+              'Chưa có plugin nào. Nhấn Tab để duyệt danh mục hoặc Ctrl+A để cài từ nguồn.',
+            )}
+            noMatchText={translate(
+              `No installed plugins match "${safeText(installedQuery().trim())}". Press Esc to clear.`,
+              `Không có plugin đã cài nào khớp với “${safeText(installedQuery().trim())}”. Nhấn Esc để xóa bộ lọc.`,
+            )}
             notice={notice()}
             spaceMode="whenEmpty"
             spaceLabel={active => {
               if (!active) return undefined;
               const p = installedBuilt().byId.get(active.value);
               if (!p) return undefined;
-              if (pluginNeedsTrust(p)) return 'approve trust';
-              return p.enabled ? 'disable' : 'enable';
+              if (pluginNeedsTrust(p)) return translate('approve trust', 'phê duyệt tin cậy');
+              return p.enabled ? translate('disable', 'tắt') : translate('enable', 'bật');
             }}
             onSpace={opt => {
               const p = installedBuilt().byId.get(opt.value);
@@ -1297,10 +1462,14 @@ export function PluginsDialog(props: PluginsDialogProps) {
               }
               runAction(
                 {type: p.enabled ? 'disable' : 'enable', id: p.id},
-                {busyText: p.enabled ? `Disabling ${p.id}…` : `Enabling ${p.id}…`},
+                {
+                  busyText: p.enabled
+                    ? translate(`Disabling ${p.id}…`, `Đang tắt ${p.id}…`)
+                    : translate(`Enabling ${p.id}…`, `Đang bật ${p.id}…`),
+                },
               );
             }}
-            selectLabel="actions"
+            selectLabel={translate('actions', 'thao tác')}
             keybinds={installedKeybinds()}
             width={effectiveWidth()}
             embedded={props.embedded}
@@ -1315,13 +1484,19 @@ export function PluginsDialog(props: PluginsDialogProps) {
 
         <Match when={tab() === 'Browse'}>
           <OpenDialogSelect<string, VisiblePluginTab>
-            title="Plugins"
+            title={translate('Plugins', 'Plugin')}
             placeholder={
               browseMarketplace() !== 'All'
-                ? `Search ${safeText(browseMarketplace())} (${activeBrowseItems().length} plugins)…`
+                ? translate(
+                    `Search ${safeText(browseMarketplace())} (${activeBrowseItems().length} plugins)…`,
+                    `Tìm trong ${safeText(browseMarketplace())} (${activeBrowseItems().length} plugin)…`,
+                  )
                 : activeBrowseItems().length > 0
-                  ? `Search ${activeBrowseItems().length} plugins & apps…`
-                  : 'Search plugins & apps…'
+                  ? translate(
+                      `Search ${activeBrowseItems().length} plugins & apps…`,
+                      `Tìm trong ${activeBrowseItems().length} plugin và ứng dụng…`,
+                    )
+                  : translate('Search plugins & apps…', 'Tìm plugin và ứng dụng…')
             }
             tabs={visibleTabs()}
             selectedTab={tab()}
@@ -1330,18 +1505,35 @@ export function PluginsDialog(props: PluginsDialogProps) {
             query={browseQuery()}
             onQueryChange={setBrowseQuery}
             loading={browseLoading() && activeBrowseItems().length === 0}
-            loadingText="Loading curated & marketplace plugins…"
-            emptyText="No plugins found. Press Ctrl+G to search GitHub or Ctrl+A to install from spec."
-            noMatchText={`No matches for "${safeText(browseQuery().trim())}". Press Ctrl+G to search GitHub or Esc to clear.`}
+            loadingText={translate(
+              'Loading curated & marketplace plugins…',
+              'Đang tải plugin đề xuất và plugin từ các kho…',
+            )}
+            emptyText={translate(
+              'No plugins found. Press Ctrl+G to search GitHub or Ctrl+A to install from spec.',
+              'Không tìm thấy plugin. Nhấn Ctrl+G để tìm trên GitHub hoặc Ctrl+A để cài từ nguồn.',
+            )}
+            noMatchText={translate(
+              `No matches for "${safeText(browseQuery().trim())}". Press Ctrl+G to search GitHub or Esc to clear.`,
+              `Không có kết quả cho “${safeText(browseQuery().trim())}”. Nhấn Ctrl+G để tìm GitHub hoặc Esc để xóa bộ lọc.`,
+            )}
             notice={notice()}
             selectLabel={active => {
-              if (!active) return 'install';
-              if (active.value.startsWith('__starter:')) return 'select';
+              if (!active) return translate('install', 'cài');
+              if (active.value.startsWith('__starter:')) return translate('select', 'chọn');
               const item = browseBuilt().byValue.get(active.value);
-              if (!item) return 'select';
-              return isCatalogItemInstalled(item, installedIds()) ? 'actions' : 'install';
+              if (!item) return translate('select', 'chọn');
+              return isCatalogItemInstalled(item, installedIds())
+                ? translate('actions', 'thao tác')
+                : translate('install', 'cài');
             }}
-            closeLabel={browseQuery().length > 0 ? 'esc clear' : browseMarketplace() !== 'All' ? 'esc all' : 'esc'}
+            closeLabel={
+              browseQuery().length > 0
+                ? translate('esc clear', 'esc xóa bộ lọc')
+                : browseMarketplace() !== 'All'
+                  ? translate('esc all', 'esc bỏ lọc kho')
+                  : 'esc'
+            }
             keybinds={browseKeybinds()}
             width={effectiveWidth()}
             embedded={props.embedded}
@@ -1374,8 +1566,11 @@ export function PluginsDialog(props: PluginsDialogProps) {
 
         <Match when={tab() === 'Import'}>
           <OpenDialogSelect<string, VisiblePluginTab>
-            title="Plugins"
-            placeholder="Search plugins from Claude Code, Codex, Cursor…"
+            title={translate('Plugins', 'Plugin')}
+            placeholder={translate(
+              'Search plugins from Claude Code, Codex, Cursor…',
+              'Tìm plugin từ Claude Code, Codex, Cursor…',
+            )}
             tabs={visibleTabs()}
             selectedTab={tab()}
             onSelectTab={switchTab}
@@ -1383,16 +1578,30 @@ export function PluginsDialog(props: PluginsDialogProps) {
             query={importQuery()}
             onQueryChange={setImportQuery}
             loading={importScan.scanning() && importBuilt().options.length === 0}
-            loadingText="Scanning Claude Code, Codex, Cursor & Gemini CLI…"
-            emptyText="No plugins or marketplaces found in Claude Code, Codex, Cursor, or Gemini CLI. Press Ctrl+R to rescan."
-            noMatchText={`No import candidates match "${safeText(importQuery().trim())}". Press Esc to clear.`}
+            loadingText={translate(
+              'Scanning Claude Code, Codex, Cursor & Gemini CLI…',
+              'Đang quét Claude Code, Codex, Cursor và Gemini CLI…',
+            )}
+            emptyText={translate(
+              'No plugins or marketplaces found in Claude Code, Codex, Cursor, or Gemini CLI. Press Ctrl+R to rescan.',
+              'Không tìm thấy plugin hay kho plugin từ Claude Code, Codex, Cursor hoặc Gemini CLI. Nhấn Ctrl+R để quét lại.',
+            )}
+            noMatchText={translate(
+              `No import candidates match "${safeText(importQuery().trim())}". Press Esc to clear.`,
+              `Không có mục có thể nhập nào khớp với “${safeText(importQuery().trim())}”. Nhấn Esc để xóa bộ lọc.`,
+            )}
             notice={notice()}
             selectLabel={active => {
-              if (!active) return 'import';
+              if (!active) return translate('import', 'nhập');
               const entry = importBuilt().byKey.get(active.value);
-              if (!entry) return 'select';
-              if (entry.kind === 'candidate') return entry.candidate.alreadyInstalled ? 'actions' : 'import';
-              return entry.marketplace.alreadyRegistered ? 'browse' : 'register';
+              if (!entry) return translate('select', 'chọn');
+              if (entry.kind === 'candidate')
+                return entry.candidate.alreadyInstalled
+                  ? translate('actions', 'thao tác')
+                  : translate('import', 'nhập');
+              return entry.marketplace.alreadyRegistered
+                ? translate('browse', 'duyệt')
+                : translate('register', 'đăng ký');
             }}
             keybinds={importKeybinds()}
             width={effectiveWidth()}
@@ -1413,11 +1622,14 @@ export function PluginsDialog(props: PluginsDialogProps) {
 
         <Match when={tab() === 'Marketplaces'}>
           <OpenDialogSelect<string, VisiblePluginTab>
-            title="Plugins"
+            title={translate('Plugins', 'Plugin')}
             placeholder={
               marketplaces().length > 0
-                ? `Search ${marketplaces().length} registered ${marketplaces().length === 1 ? 'marketplace' : 'marketplaces'}…`
-                : 'Search marketplaces…'
+                ? translate(
+                    `Search ${marketplaces().length} registered ${marketplaces().length === 1 ? 'marketplace' : 'marketplaces'}…`,
+                    `Tìm trong ${marketplaces().length} kho plugin đã đăng ký…`,
+                  )
+                : translate('Search marketplaces…', 'Tìm kho plugin…')
             }
             tabs={visibleTabs()}
             selectedTab={tab()}
@@ -1425,13 +1637,19 @@ export function PluginsDialog(props: PluginsDialogProps) {
             options={marketplacesBuilt().options}
             query={marketplacesQuery()}
             onQueryChange={setMarketplacesQuery}
-            emptyText="No marketplaces configured. Press Ctrl+A to add one."
-            noMatchText={`No marketplaces match "${safeText(marketplacesQuery().trim())}". Press Esc to clear.`}
+            emptyText={translate(
+              'No marketplaces configured. Press Ctrl+A to add one.',
+              'Chưa có kho plugin nào. Nhấn Ctrl+A để thêm một kho.',
+            )}
+            noMatchText={translate(
+              `No marketplaces match "${safeText(marketplacesQuery().trim())}". Press Esc to clear.`,
+              `Không có kho plugin nào khớp với “${safeText(marketplacesQuery().trim())}”. Nhấn Esc để xóa bộ lọc.`,
+            )}
             notice={notice()}
             selectLabel={active => {
-              if (!active) return 'actions';
+              if (!active) return translate('actions', 'thao tác');
               const entry = marketplacesBuilt().byValue.get(active.value);
-              if (!entry || entry.kind === 'marketplace') return 'actions';
+              if (!entry || entry.kind === 'marketplace') return translate('actions', 'thao tác');
               return 'add';
             }}
             keybinds={marketplacesKeybinds()}

@@ -1,6 +1,6 @@
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session                                                                                                 ✕ Esc
-  [All Sessions (0)]  Active Chat (0)   + New Chat
+  [All Sessions (0)]  Active Chat (0)   Running (0)   + New Chat
   Tab/Shift+Tab switch · Click any tab
   Start a new chat with Ctrl+N or click + New Chat to begin a conversation in this workspace.
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮

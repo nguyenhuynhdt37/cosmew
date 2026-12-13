@@ -1,6 +1,6 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Accessing workspace:
- Step 4 of 4
+ Step 5 of 5
  /fixture
  Trust enables workspace tools.
  Tools can read, edit, and run files.

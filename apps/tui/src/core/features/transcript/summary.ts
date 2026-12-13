@@ -1,5 +1,6 @@
 import type {ToolCall, ToolResult} from '@cosmew/contracts';
 import {isFileChangeTool} from '@cosmew/contracts';
+import type {UiLanguage} from '@cosmew/sdk';
 import {diffStats, plural} from '../../ui/diff-logic';
 import {changeReceipt} from '../diff/logic';
 import {toolDisplay, toolState} from './logic';
@@ -33,6 +34,7 @@ export interface SegmentContext {
   calls: ReadonlyMap<string, ToolCall>;
   results: ReadonlyMap<string, ToolResult>;
   live: boolean;
+  language?: UiLanguage;
   /** Tools to show one by one even in the merged view (the focused/expanded ones) or every tool (detailed mode). */
   isolated: (callId: string) => boolean;
 }
@@ -63,6 +65,7 @@ function stats(result: ToolResult | undefined) {
 export function summaryText(
   items: readonly {call: ToolCall; result?: ToolResult; failed: boolean}[],
   running: boolean,
+  language: UiLanguage = 'en',
 ): string {
   const count: Record<ToolCategory, number> = {edit: 0, search: 0, read: 0, list: 0, shell: 0, other: 0};
   let added = 0,
@@ -76,6 +79,16 @@ export function summaryText(
       added += one.added;
       removed += one.removed;
     }
+  }
+  if (language === 'vi') {
+    const clauses = [
+      count.edit ? `thực hiện ${count.edit} chỉnh sửa +${added} -${removed}` : '',
+      count.search ? `tìm ${count.search} mẫu` : '',
+      count.read ? `đọc ${count.read} tệp` : '',
+      count.list ? `liệt kê ${count.list} thư mục` : '',
+      count.shell ? `chạy ${count.shell} lệnh shell` : '',
+    ].filter(Boolean);
+    return `${running ? 'Đang' : 'Đã'} ${clauses.join(', ')}${running ? '…' : ''}${failed ? ` · ${failed} thất bại` : ''}`;
   }
   const words = running
     ? {edit: 'Making', search: 'Searching for', read: 'Reading', list: 'Listing', shell: 'Running'}
@@ -118,7 +131,7 @@ export function segmentTools(callIds: readonly string[], context: SegmentContext
       return {call, result, failed: toolState(result, context.live).startsWith('error')};
     });
     const running = items.some(item => !item.result) && context.live;
-    segments.push({kind: 'summary', callIds: run, text: summaryText(items, running), running});
+    segments.push({kind: 'summary', callIds: run, text: summaryText(items, running, context.language), running});
     run = [];
   };
   for (const id of present) {

@@ -133,6 +133,10 @@ branch merge bases. The 110-column threshold is unchanged.
 
 `auto` phải chọn sáng/tối theo **nền terminal thật** (OSC 11, COLORFGBG), không theo macOS. Chỉ dùng token, không mã màu rời.
 
+Chữ chưa gán màu riêng dùng token `foreground` của theme đang hiển thị. Đoạn chữ lồng nhau kế thừa màu của dòng chứa nó nếu không có màu riêng.
+
+Chọn **English** hoặc **Tiếng Việt** trước khi chọn theme ở lần thiết lập đầu tiên. Trong một phiên đang mở, gõ `/language` hoặc chọn **Ngôn ngữ giao diện** trong `/config` để đổi ngay. Dùng `Enter` để áp dụng và `Esc` để đóng. Thiết lập được lưu trong file cài đặt cấp người dùng. [ADR 0197](../../adr/0197-tui-display-language.md)
+
 Tên lệnh trong gợi ý và `/help` có màu riêng. Dòng nhập Bash, nội dung thinking và đầu ra công cụ dùng chữ trung tính với nhãn có màu. Lệnh shell nhiều dòng được tô cú pháp Bash khi mở rộng.
 
 Trong `/theme`, di chuyển con trỏ để xem màu lệnh, thinking, trạng thái, Bash và diff trên nền của theme. Màn hình hẹp giữ mẫu gọn. Chọn **Code colors** để bật hoặc tắt tô cú pháp ngay trong preview. **Enter** khi đứng ở tên theme sẽ lưu theme. **Esc** hủy theme đang xem trước. Preview cũng báo khả năng màu của terminal.

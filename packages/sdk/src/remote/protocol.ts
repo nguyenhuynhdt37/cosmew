@@ -416,6 +416,8 @@ export interface RemoteStateSnapshot {
   isSending: boolean;
   activeSession: {id: string; selection: Selection; messages: Message[]} | null;
   sessions: SessionSummary[];
+  /** Every project's sessions (`scope`/`workspace` set); `sessions` is the resumable subset. */
+  allSessions: SessionSummary[];
   checkpoints: CheckpointView[];
   imageAttachments: ImageAttachmentView[];
   queuedMessages: readonly string[];

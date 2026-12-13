@@ -144,6 +144,19 @@ export class BackgroundTasks {
     return [...tasks.values()];
   }
 
+  /** Running shell tasks per owning session, from live runtimes only (durable snapshots never prove liveness). */
+  runningCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const source of new Set(this.sources.values())) {
+      for (const task of source.backgroundTasks?.() ?? []) {
+        const owner = this.owners.get(task.id);
+        if (!owner || this.sources.get(task.id) !== source || this.finished.has(task.id)) continue;
+        if (task.status === 'running' && task.kind === 'shell') counts.set(owner, (counts.get(owner) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
   async stop(id: string, sessionId: string, options?: BackgroundTaskStopOptions): Promise<boolean> {
     if (this.finished.has(id) || this.silentStops.has(id) || this.owners.get(id) !== sessionId) return false;
     const source = this.sources.get(id);

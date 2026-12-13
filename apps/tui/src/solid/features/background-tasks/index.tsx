@@ -6,11 +6,13 @@ import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {
   Box,
   BreadcrumbBar,
   ClickableFooterBar,
   InspectorActions,
+  ListDetailStudio,
   ListPicker,
   MasterDetailPane,
   Panel,
@@ -44,12 +46,23 @@ import {
 } from '../../ui/picker-dialog';
 import {TaskOutput, type TaskOutputControls} from './output';
 import {formatElapsed} from '../../../core/features/agents/logic';
-import {sessionTasks, taskStatusLabel, type VisibleTask} from '../../../core/features/background-tasks/tasks';
+import {
+  detectServerEndpoint,
+  formatTaskBreakdown,
+  sessionTasks,
+  sortTasksBySection,
+  taskBreakdown,
+  taskCategory,
+  taskIcon,
+  taskKindLabel,
+  taskStatusLabel,
+  type VisibleTask,
+} from '../../../core/features/background-tasks/tasks';
 import {AgentConversation, type AgentPresentation} from './conversation';
 
 const marks = {running: '●', done: '✔', failed: '✘', stopped: '■'} as const;
 
-export const TASK_STUDIO_TABS = ['all', 'running', 'completed'] as const;
+export const TASK_STUDIO_TABS = ['all', 'running', 'completed', 'agents', 'shell'] as const;
 export type TaskStudioTab = (typeof TASK_STUDIO_TABS)[number];
 
 function taskTone(item: VisibleTask): 'success' | 'warning' | 'error' | 'dim' {
@@ -59,24 +72,45 @@ function taskTone(item: VisibleTask): 'success' | 'warning' | 'error' | 'dim' {
   return 'warning';
 }
 
-function buildTaskMetaRows(item: VisibleTask, elapsed: string): StudioMetaRow[] {
+type Translate = ReturnType<typeof useTranslateText>;
+
+const statusLabels: Record<string, string> = {
+  running: 'đang chạy',
+  done: 'hoàn tất',
+  failed: 'thất bại',
+  stopped: 'đã dừng',
+  interrupted: 'bị gián đoạn',
+  'waiting for permission': 'đang chờ cấp quyền',
+};
+
+const taskStateText = (item: VisibleTask, tr: Translate) => {
+  const status = taskStatusLabel(item);
+  return tr(status, statusLabels[status] ?? status);
+};
+
+const taskKindText = (item: VisibleTask, tr: Translate) =>
+  tr(taskKindLabel(item), {agent: 'Tác nhân', shell: 'Lệnh shell', server: 'Máy chủ dev'}[taskCategory(item)]);
+
+function buildTaskMetaRows(item: VisibleTask, elapsed: string, tr: Translate): StudioMetaRow[] {
   const tone = taskTone(item);
-  const kindValue = `${item.kind}${item.foreground ? ' · foreground' : item.tty ? ' · pty' : ''}`;
+  const kindValue = `${taskKindText(item, tr)}${item.foreground ? tr(' · foreground', ' · chạy ở tiền cảnh') : item.tty ? ' · pty' : ''}`;
+  const endpoint = taskCategory(item) === 'server' ? detectServerEndpoint(item.outputTail) : undefined;
   return [
     {
-      label: 'Status',
-      value: `${item.waitingForPermission ? '◷' : marks[item.status]} ${taskStatusLabel(item)}`,
+      label: tr('Status', 'Trạng thái'),
+      value: `${item.waitingForPermission ? '◷' : marks[item.status]} ${taskStateText(item, tr)}`,
       tone: tone === 'dim' ? 'foregroundMuted' : tone,
     },
-    {label: 'Kind', value: kindValue},
-    {label: 'Duration', value: elapsed},
+    {label: tr('Kind', 'Loại'), value: kindValue},
+    {label: tr('Endpoint', 'Địa chỉ'), value: endpoint?.url ?? '', tone: 'info'},
+    {label: tr('Duration', 'Thời lượng'), value: elapsed},
     {
-      label: 'Exit code',
+      label: tr('Exit code', 'Mã thoát'),
       value: item.exitCode == null ? '' : String(item.exitCode),
       tone: item.exitCode === 0 ? 'success' : item.exitCode != null ? 'error' : undefined,
     },
-    {label: 'Task ID', value: item.id},
-    {label: item.kind === 'shell' ? 'Command' : 'Summary', value: item.description},
+    {label: tr('Task ID', 'Mã tác vụ'), value: item.id},
+    {label: item.kind === 'shell' ? tr('Command', 'Lệnh') : tr('Summary', 'Tóm tắt'), value: item.description},
   ];
 }
 
@@ -108,8 +142,9 @@ function TaskInspectorView(props: {
   onInvoke: (index: number) => void;
 }) {
   const theme = useTheme();
+  const tr = useTranslateText();
   const cardWidth = () => Math.max(16, props.width - 2);
-  const metaRows = createMemo(() => buildTaskMetaRows(props.item, props.elapsed));
+  const metaRows = createMemo(() => buildTaskMetaRows(props.item, props.elapsed, tr));
   const previewLines = createMemo(() =>
     formatTaskPreviewLines(props.item.outputTail, props.width, props.maxPreviewLines),
   );
@@ -122,21 +157,37 @@ function TaskInspectorView(props: {
         </Text>
       </Box>
       <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <StudioSection title="Task details" width={props.width} divider={props.showDivider} marginTop={1}>
+        <StudioSection
+          title={tr('Task details', 'Chi tiết tác vụ')}
+          width={props.width}
+          divider={props.showDivider}
+          marginTop={1}
+        >
           <StudioMetaGrid width={props.width} rows={metaRows()} />
         </StudioSection>
       </Box>
       <Show when={props.item.status === 'failed'}>
         <Box marginTop={1} flexShrink={0} minWidth={0}>
           <StudioProblemCard
-            title={props.item.exitCode != null ? `Task failed (Exit ${props.item.exitCode})` : 'Task failed'}
+            title={
+              props.item.exitCode != null
+                ? `Task failed (Exit ${props.item.exitCode})`
+                : tr('Task failed', 'Tác vụ thất bại')
+            }
             explanation={
               props.item.kind === 'agent'
-                ? 'Open the agent conversation to review the error and tool steps.'
-                : 'Open full output to inspect the error log.'
+                ? tr(
+                    'Open the agent conversation to review the error and tool steps.',
+                    'Mở cuộc trò chuyện của tác nhân để xem lỗi và các bước đã chạy.',
+                  )
+                : tr('Open full output to inspect the error log.', 'Mở toàn bộ đầu ra để xem nhật ký lỗi.')
             }
             quickFixKey="Enter"
-            quickFixLabel={props.item.kind === 'agent' ? 'Open conversation' : 'Open full output'}
+            quickFixLabel={
+              props.item.kind === 'agent'
+                ? tr('Open conversation', 'Mở cuộc trò chuyện')
+                : tr('Open full output', 'Xem toàn bộ đầu ra')
+            }
             onQuickFix={() => props.onOpen(props.item.id)}
             tone="error"
             width={cardWidth()}
@@ -146,10 +197,13 @@ function TaskInspectorView(props: {
       <Show when={props.item.waitingForPermission}>
         <Box marginTop={1} flexShrink={0} minWidth={0}>
           <StudioProblemCard
-            title="Waiting for permission approval"
-            explanation="This agent is paused until its pending permission request is resolved."
+            title={tr('Waiting for permission approval', 'Đang chờ cấp quyền')}
+            explanation={tr(
+              'This agent is paused until its pending permission request is resolved.',
+              'Tác nhân tạm dừng đến khi có quyết định cấp quyền.',
+            )}
             quickFixKey="Enter"
-            quickFixLabel="Inspect agent"
+            quickFixLabel={tr('Inspect agent', 'Xem tác nhân')}
             onQuickFix={() => props.onOpen(props.item.id)}
             tone="warning"
             width={cardWidth()}
@@ -157,10 +211,19 @@ function TaskInspectorView(props: {
         </Box>
       </Show>
       <Box flexDirection="column" flexShrink={0} minWidth={0}>
-        <StudioSection title="Output preview" width={props.width} divider={props.showDivider} marginTop={1}>
+        <StudioSection
+          title={tr('Output preview', 'Xem trước đầu ra')}
+          width={props.width}
+          divider={props.showDivider}
+          marginTop={1}
+        >
           <Show
             when={previewLines().length > 0}
-            fallback={<TextLine color={theme.color('foregroundMuted')}>No output captured yet.</TextLine>}
+            fallback={
+              <TextLine color={theme.color('foregroundMuted')}>
+                {tr('No output captured yet.', 'Chưa có đầu ra.')}
+              </TextLine>
+            }
           >
             <For each={previewLines()}>{line => <TextLine>{line}</TextLine>}</For>
           </Show>
@@ -196,6 +259,8 @@ export function BackgroundTasksDialog(props: TaskDialogProps) {
 }
 
 function SessionTasks(props: TaskDialogProps) {
+  const tr = useTranslateText();
+  const {language} = useUiLanguage();
   const client = useClient();
   const overlay = useOverlay();
   const theme = useTheme();
@@ -259,46 +324,92 @@ function SessionTasks(props: TaskDialogProps) {
   const failedCount = () => taskCounts().failed;
   const completedCount = () => taskCounts().done + taskCounts().failed + taskCounts().stopped;
 
-  const filteredTasks = createMemo(() => {
-    const active = tab();
-    if (active === 'running') return tasks().filter(item => item.status === 'running');
-    if (active === 'completed') return tasks().filter(item => item.status !== 'running');
-    return tasks();
+  const sectionCounts = createMemo(() => {
+    const agentList = tasks().filter(item => item.kind === 'agent');
+    const shellList = tasks().filter(item => item.kind !== 'agent');
+    return {
+      agents: agentList.length,
+      agentsRunning: agentList.filter(item => item.status === 'running').length,
+      shell: shellList.length,
+      shellRunning: shellList.filter(item => item.status === 'running').length,
+      breakdown: taskBreakdown(tasks().filter(item => item.status === 'running')),
+    };
   });
 
-  const studioTabs = createMemo<readonly StudioTabItem<TaskStudioTab>[]>(() => [
-    {
-      id: 'all',
-      label: 'All',
-      count: tasks().length,
-      attention: hasRunning() || failedCount() > 0,
-    },
-    {
-      id: 'running',
-      label: 'Running',
-      count: runningCount(),
-      attention: runningCount() > 0,
-    },
-    {
-      id: 'completed',
-      label: 'Completed',
-      compactLabel: 'Done',
-      count: completedCount(),
-    },
-  ]);
+  const filteredTasks = createMemo(() => {
+    const active = tab();
+    if (active === 'agents') return tasks().filter(item => item.kind === 'agent');
+    if (active === 'shell') return tasks().filter(item => item.kind !== 'agent');
+    if (active === 'running') return sortTasksBySection(tasks().filter(item => item.status === 'running'));
+    if (active === 'completed') return sortTasksBySection(tasks().filter(item => item.status !== 'running'));
+    return sortTasksBySection(tasks());
+  });
+  /** Section headings only help when one list mixes both kinds. */
+  const showSectionHeadings = createMemo(
+    () =>
+      ['all', 'running', 'completed'].includes(tab()) &&
+      filteredTasks().some(item => item.kind === 'agent') &&
+      filteredTasks().some(item => item.kind !== 'agent'),
+  );
+
+  /** The two kind tabs need width; narrow dialogs keep the three status tabs. */
+  const visibleTabIds = createMemo<readonly TaskStudioTab[]>(() =>
+    Math.max(20, size.width - 4) >= 60 ? TASK_STUDIO_TABS : TASK_STUDIO_TABS.slice(0, 3),
+  );
+  const studioTabs = createMemo<readonly StudioTabItem<TaskStudioTab>[]>(() =>
+    (
+      [
+        {
+          id: 'all',
+          label: tr('All', 'Tất cả'),
+          count: tasks().length,
+          attention: hasRunning() || failedCount() > 0,
+        },
+        {
+          id: 'running',
+          label: tr('Running', 'Đang chạy'),
+          count: runningCount(),
+          attention: runningCount() > 0,
+        },
+        {
+          id: 'completed',
+          label: tr('Completed', 'Hoàn tất'),
+          compactLabel: tr('Done', 'Xong'),
+          count: completedCount(),
+        },
+        {
+          id: 'agents',
+          label: tr('Agents', 'Tác nhân'),
+          count: sectionCounts().agents,
+          attention: sectionCounts().agentsRunning > 0,
+        },
+        {
+          id: 'shell',
+          label: size.width >= 100 ? tr('Shell & servers', 'Shell và máy chủ') : 'Shell',
+          compactLabel: 'Shell',
+          count: sectionCounts().shell,
+          attention: sectionCounts().shellRunning > 0,
+        },
+      ] as StudioTabItem<TaskStudioTab>[]
+    ).filter(tabItem => visibleTabIds().includes(tabItem.id)),
+  );
 
   const overviewTotal = createMemo(() => {
     const total = tasks().length;
-    return `${total} ${total === 1 ? 'task' : 'tasks'}`;
+    return `${total} ${tr(total === 1 ? 'task' : 'tasks', 'tác vụ')}`;
   });
 
   const overviewSegments = createMemo<readonly StudioOverviewSegment[]>(() => {
     const counts = taskCounts();
     const segments: StudioOverviewSegment[] = [];
-    if (counts.running > 0) segments.push({label: `${counts.running} running`, tone: 'warning'});
-    if (counts.done > 0) segments.push({label: `${counts.done} done`, tone: 'success'});
-    if (counts.failed > 0) segments.push({label: `${counts.failed} failed`, tone: 'error'});
-    if (counts.stopped > 0) segments.push({label: `${counts.stopped} stopped`, tone: 'foregroundMuted'});
+    if (counts.running > 0) segments.push({label: `${counts.running} ${tr('running', 'đang chạy')}`, tone: 'warning'});
+    if (counts.done > 0) segments.push({label: `${counts.done} ${tr('done', 'hoàn tất')}`, tone: 'success'});
+    if (counts.failed > 0) segments.push({label: `${counts.failed} ${tr('failed', 'thất bại')}`, tone: 'error'});
+    if (counts.stopped > 0)
+      segments.push({label: `${counts.stopped} ${tr('stopped', 'đã dừng')}`, tone: 'foregroundMuted'});
+    const split = formatTaskBreakdown(sectionCounts().breakdown, language());
+    if (counts.running > 0 && split && size.width >= 100)
+      segments.push({label: `${tr('now', 'hiện có')} ${split}`, tone: 'foregroundMuted'});
     return segments;
   });
 
@@ -328,7 +439,9 @@ function SessionTasks(props: TaskDialogProps) {
       const stopped = target.foreground
         ? await callClient(client, 'stopSubagent', target.id)
         : await client.stopBackgroundTask(target.id);
-      task.setMessage(stopped ? 'Stopping task…' : 'Task is no longer running.');
+      task.setMessage(
+        stopped ? tr('Stopping task…', 'Đang dừng tác vụ…') : tr('Task is no longer running.', 'Tác vụ đã ngừng chạy.'),
+      );
       refresh();
     });
   };
@@ -363,7 +476,7 @@ function SessionTasks(props: TaskDialogProps) {
           ? [
               {
                 id: 'show-all',
-                label: 'Show all tasks',
+                label: tr('Show all tasks', 'Xem tất cả tác vụ'),
                 tone: 'accent' as const,
                 hint: '1',
                 onTrigger: () => switchTab('all'),
@@ -372,7 +485,7 @@ function SessionTasks(props: TaskDialogProps) {
           : []),
         {
           id: 'refresh',
-          label: 'Refresh tasks',
+          label: tr('Refresh tasks', 'Làm mới tác vụ'),
           onTrigger: refresh,
         },
       ];
@@ -380,7 +493,10 @@ function SessionTasks(props: TaskDialogProps) {
     const actions: InspectorActionItem[] = [
       {
         id: 'open',
-        label: item.kind === 'agent' ? 'Open agent conversation' : 'Open full output',
+        label:
+          item.kind === 'agent'
+            ? tr('Open agent conversation', 'Mở cuộc trò chuyện của tác nhân')
+            : tr('Open full output', 'Xem toàn bộ đầu ra'),
         tone: 'accent',
         hint: 'Enter',
         onTrigger: () => setSelected(item.id),
@@ -389,7 +505,7 @@ function SessionTasks(props: TaskDialogProps) {
     if (item.status === 'running') {
       actions.push({
         id: 'stop',
-        label: 'Stop running task',
+        label: tr('Stop running task', 'Dừng tác vụ đang chạy'),
         tone: 'error',
         hint: stopKey(),
         onTrigger: () => closeTask(item),
@@ -397,7 +513,7 @@ function SessionTasks(props: TaskDialogProps) {
     }
     actions.push({
       id: 'refresh',
-      label: 'Refresh tasks',
+      label: tr('Refresh tasks', 'Làm mới tác vụ'),
       onTrigger: refresh,
     });
     return actions;
@@ -415,26 +531,7 @@ function SessionTasks(props: TaskDialogProps) {
     setCursor(0);
   };
 
-  const rotateTab = (delta: 1 | -1) => {
-    const idx = TASK_STUDIO_TABS.indexOf(tab());
-    switchTab(TASK_STUDIO_TABS[(idx + delta + TASK_STUDIO_TABS.length) % TASK_STUDIO_TABS.length]!);
-  };
-
-  createKeybindings(
-    {
-      Tabs: {
-        'tabs:next': stroke => {
-          if (stroke.key === 'right') return false;
-          rotateTab(1);
-        },
-        'tabs:previous': stroke => {
-          if (stroke.key === 'left') return false;
-          rotateTab(-1);
-        },
-      },
-    },
-    {isActive: () => !current() && !focus.detailFocused()},
-  );
+  const cycleTabKeys = () => !current() && !focus.detailFocused();
 
   createKeybindings(
     {},
@@ -454,6 +551,14 @@ function SessionTasks(props: TaskDialogProps) {
           switchTab('completed');
           return true;
         }
+        if (input === '4' && visibleTabIds().includes('agents')) {
+          switchTab('agents');
+          return true;
+        }
+        if (input === '5' && visibleTabIds().includes('shell')) {
+          switchTab('shell');
+          return true;
+        }
       },
     },
   );
@@ -462,12 +567,17 @@ function SessionTasks(props: TaskDialogProps) {
     const compactFooter = size.width < 52;
     if (focus.detailFocused()) {
       return [
-        {id: 'move', keys: '↑/↓', label: 'action'},
-        {id: 'apply', keys: 'Enter', label: 'apply', onTrigger: () => focus.invokeAction(focus.actionCursor())},
+        {id: 'move', keys: '↑/↓', label: tr('action', 'thao tác')},
+        {
+          id: 'apply',
+          keys: 'Enter',
+          label: tr('apply', 'áp dụng'),
+          onTrigger: () => focus.invokeAction(focus.actionCursor()),
+        },
         {
           id: 'back',
           keys: `←/${backKey()}`,
-          label: compactFooter ? 'back' : 'back to list',
+          label: compactFooter ? tr('back', 'quay lại') : tr('back to list', 'về danh sách'),
           onTrigger: () => focus.focusMaster(),
         },
       ];
@@ -477,35 +587,35 @@ function SessionTasks(props: TaskDialogProps) {
     if (!item) {
       const items: FooterActionItem[] = [];
       if (tasks().length > 0 && tab() !== 'all') {
-        items.push({id: 'all', keys: '1', label: 'show all', onTrigger: () => switchTab('all')});
+        items.push({id: 'all', keys: '1', label: tr('show all', 'xem tất cả'), onTrigger: () => switchTab('all')});
       }
       items.push(
-        {id: 'refresh', keys: 'Enter', label: 'refresh', onTrigger: refresh},
-        {id: 'close', keys: backKey(), label: 'close', onTrigger: closeDialog},
+        {id: 'refresh', keys: 'Enter', label: tr('refresh', 'làm mới'), onTrigger: refresh},
+        {id: 'close', keys: backKey(), label: tr('close', 'đóng'), onTrigger: closeDialog},
       );
       return items;
     }
     const items: FooterActionItem[] = [];
-    if (!compactFooter) items.push({id: 'move', keys: '↑/↓', label: 'move'});
+    if (!compactFooter) items.push({id: 'move', keys: '↑/↓', label: tr('move', 'di chuyển')});
     items.push({
       id: 'open',
       keys: 'Enter',
-      label: 'output',
+      label: tr('output', 'đầu ra'),
       onTrigger: () => setSelected(item.id),
     });
     if (item.status === 'running') {
       items.push({
         id: 'stop',
         keys: stopKey(),
-        label: 'stop',
+        label: tr('stop', 'dừng'),
         tone: 'error',
         onTrigger: () => closeTask(item),
       });
     }
     if (split) {
-      items.push({id: 'actions', keys: '→', label: 'actions', onTrigger: () => focus.focusDetail(0)});
+      items.push({id: 'actions', keys: '→', label: tr('actions', 'thao tác'), onTrigger: () => focus.focusDetail(0)});
     }
-    items.push({id: 'close', keys: backKey(), label: 'close', onTrigger: closeDialog});
+    items.push({id: 'close', keys: backKey(), label: tr('close', 'đóng'), onTrigger: closeDialog});
     return items;
   });
 
@@ -525,28 +635,48 @@ function SessionTasks(props: TaskDialogProps) {
 
   const listItems = createMemo(() => {
     const isSplit = canMainSplit();
-    if (!tasks().length) return [{id: '__refresh', label: 'No background tasks', description: ''}];
+    if (!tasks().length)
+      return [{id: '__refresh', label: tr('No background tasks', 'Chưa có tác vụ nền'), description: ''}];
     const list = filteredTasks();
     if (!list.length) {
       return [
         {
           id: '__empty',
-          label: tab() === 'running' ? 'No running tasks' : 'No completed tasks',
+          label:
+            tab() === 'running'
+              ? tr('No running tasks', 'Không có tác vụ đang chạy')
+              : tab() === 'agents'
+                ? tr('No agents', 'Chưa có tác nhân')
+                : tab() === 'shell'
+                  ? tr('No shell tasks or dev servers', 'Chưa có lệnh shell hoặc máy chủ dev')
+                  : tr('No completed tasks', 'Chưa có tác vụ hoàn tất'),
           description: '',
         },
       ];
     }
+    const headings = showSectionHeadings();
+    const iconPrefixFor = (item: VisibleTask) => (innerWidth() >= 56 ? `${taskIcon(item)} ` : '');
+    const counts = sectionCounts();
     return list.map(item => {
       const tone = taskTone(item);
       const elapsed = item.status === 'running' && item.startedAt ? formatElapsed(item.startedAt, null, now()) : '';
+      const iconPrefix = iconPrefixFor(item);
+      const category = taskCategory(item);
+      const endpoint = category === 'server' ? detectServerEndpoint(item.outputTail) : undefined;
+      const group = headings
+        ? item.kind === 'agent'
+          ? `${tr('Agents', 'Tác nhân')} · ${counts.agents}${counts.agentsRunning ? ` (${counts.agentsRunning} ${tr('running', 'đang chạy')})` : ''}`
+          : `${tr('Shell & dev servers', 'Shell và máy chủ dev')} · ${counts.shell}${counts.shellRunning ? ` (${counts.shellRunning} ${tr('running', 'đang chạy')})` : ''}`
+        : undefined;
       return {
         id: item.id,
-        label: `${item.waitingForPermission ? '◷' : marks[item.status]} ${taskStatusLabel(item)} · ${item.description}`,
+        label: `${iconPrefix}${item.waitingForPermission ? '◷' : marks[item.status]} ${taskStateText(item, tr)} · ${item.description}${endpoint ? ` · ${endpoint.url}` : ''}`,
         labelTone: tone,
         dim: tone === 'dim',
+        ...(group ? {group} : {}),
         description: isSplit
           ? undefined
-          : `${item.kind}${item.foreground ? ' · foreground' : ''}${elapsed ? ` · ${elapsed}` : ''} · ${item.id}`,
+          : `${taskKindText(item, tr)}${item.foreground ? tr(' · foreground', ' · chạy ở tiền cảnh') : ''}${elapsed ? ` · ${elapsed}` : ''} · ${item.id}`,
       };
     });
   });
@@ -558,7 +688,7 @@ function SessionTasks(props: TaskDialogProps) {
     const interiorBudget = Math.max(8, effectiveRows() - chromeRows);
     const problemRows = (item.status === 'failed' ? 4 : 0) + (item.waitingForPermission ? 4 : 0);
     const showDivider = interiorBudget - problemRows >= 20;
-    const metaCount = buildTaskMetaRows(item, elapsed).filter(row => row.value.trim().length > 0).length;
+    const metaCount = buildTaskMetaRows(item, elapsed, tr).filter(row => row.value.trim().length > 0).length;
     const sectionChrome = 2 + (showDivider ? 1 : 0);
     const reserved = 1 + (sectionChrome + metaCount) + sectionChrome + (inspectorActions().length + 2) + problemRows;
     return {
@@ -582,17 +712,29 @@ function SessionTasks(props: TaskDialogProps) {
 
   const renderNonSplitIntro = () => (
     <>
-      <StudioTabs tabs={studioTabs()} selected={tab()} onSelect={switchTab} width={innerWidth()} />
+      <StudioTabs
+        tabs={studioTabs()}
+        selected={tab()}
+        onSelect={switchTab}
+        width={innerWidth()}
+        cycleKeys={cycleTabKeys()}
+      />
       <Show
         when={tasks().length > 0}
         fallback={
           <>
-            <TextLine>Track commands and agents here.</TextLine>
+            <TextLine>{tr('Track commands and agents here.', 'Theo dõi lệnh và tác nhân tại đây.')}</TextLine>
             <Show
               when={!client.toolsEnabled() && client.status().activeModel}
-              fallback={<TextLine>Ctrl+B moves a running task here.</TextLine>}
+              fallback={
+                <TextLine>
+                  {tr('Ctrl+B moves a running task here.', 'Nhấn Ctrl+B để đưa tác vụ đang chạy xuống nền.')}
+                </TextLine>
+              }
             >
-              <TextLine color={theme.color('warning')}>Tools are disabled for the current model.</TextLine>
+              <TextLine color={theme.color('warning')}>
+                {tr('Tools are disabled for the current model.', 'Công cụ đang tắt cho mô hình hiện tại.')}
+              </TextLine>
             </Show>
           </>
         }
@@ -618,7 +760,7 @@ function SessionTasks(props: TaskDialogProps) {
                   dim?: boolean;
                   description?: string;
                 }>
-                  title="Background tasks & agents"
+                  title={tr('Background tasks & agents', 'Tác vụ nền và tác nhân')}
                   width={size.width}
                   visibleRows={listVisibleRows()}
                   message={task.message()}
@@ -634,7 +776,7 @@ function SessionTasks(props: TaskDialogProps) {
               }
             >
               <Panel
-                title="Background tasks & agents"
+                title={tr('Background tasks & agents', 'Tác vụ nền và tác nhân')}
                 width={size.width}
                 focused
                 onClose={closeDialog}
@@ -661,15 +803,18 @@ function SessionTasks(props: TaskDialogProps) {
             </Show>
           }
         >
-          <Panel
-            title="Background tasks & agents"
+          <ListDetailStudio
+            title={tr('Background tasks & agents', 'Tác vụ nền và tác nhân')}
             width={size.width}
+            chromeWidth={innerWidth()}
             focused
             onClose={closeDialog}
-            footer={<ClickableFooterBar items={mainFooterItems()} wrap />}
+            footer={mainFooterItems()}
+            message={task.message()}
+            messagePlacement="body"
+            tabs={{items: studioTabs(), selected: tab(), onSelect: switchTab, cycleKeys: cycleTabKeys()}}
+            overview={{total: overviewTotal(), segments: overviewSegments()}}
           >
-            <StudioTabs tabs={studioTabs()} selected={tab()} onSelect={switchTab} width={innerWidth()} />
-            <StudioOverview total={overviewTotal()} segments={overviewSegments()} width={innerWidth()} />
             <MasterDetailPane
               width={innerWidth()}
               rows={effectiveRows()}
@@ -703,8 +848,24 @@ function SessionTasks(props: TaskDialogProps) {
                     <Box flexDirection="column" width={detailWidth} minWidth={0}>
                       <TextLine color={theme.color('foregroundMuted')}>
                         {tab() === 'running'
-                          ? 'No running tasks right now. Press 1 to view all tasks.'
-                          : 'No completed tasks yet. Press 1 to view all tasks.'}
+                          ? tr(
+                              'No running tasks right now. Press 1 to view all tasks.',
+                              'Không có tác vụ đang chạy. Nhấn 1 để xem tất cả.',
+                            )
+                          : tab() === 'agents'
+                            ? tr(
+                                'No agents yet. Press 1 to view all tasks.',
+                                'Chưa có tác nhân. Nhấn 1 để xem tất cả tác vụ.',
+                              )
+                            : tab() === 'shell'
+                              ? tr(
+                                  'No shell tasks or dev servers yet. Press 1 to view all tasks.',
+                                  'Chưa có lệnh shell hoặc máy chủ dev. Nhấn 1 để xem tất cả.',
+                                )
+                              : tr(
+                                  'No completed tasks yet. Press 1 to view all tasks.',
+                                  'Chưa có tác vụ hoàn tất. Nhấn 1 để xem tất cả.',
+                                )}
                       </TextLine>
                       <InspectorActions
                         actions={inspectorActions()}
@@ -734,8 +895,7 @@ function SessionTasks(props: TaskDialogProps) {
                 );
               }}
             />
-            <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
-          </Panel>
+          </ListDetailStudio>
         </Show>
       }
     >
@@ -747,7 +907,7 @@ function SessionTasks(props: TaskDialogProps) {
                 task={agentTask()}
                 width={size.width}
                 onBack={back}
-                backLabel={props.initialTaskId ? 'Main chat' : 'Task list'}
+                backLabel={props.initialTaskId ? tr('Main chat', 'Cuộc trò chuyện chính') : 'Task list'}
                 onSwitch={switchAgent}
                 agentPosition={`${agents().findIndex(item => item.id === id) + 1}/${agents().length}`}
                 presentation={presentations.get(id)}
@@ -773,11 +933,11 @@ function SessionTasks(props: TaskDialogProps) {
           const elapsed = () =>
             item().status === 'running' && item().startedAt ? formatElapsed(item().startedAt, null, now()) : '';
           const scrollFooterItems = createMemo<FooterActionItem[]>(() => [
-            {id: 'scroll', keys: '↑/↓', label: 'scroll'},
+            {id: 'scroll', keys: '↑/↓', label: tr('scroll', 'cuộn')},
             {
               id: 'follow',
               keys: followKey(),
-              label: 'follow latest',
+              label: tr('follow latest', 'theo dõi đầu ra mới'),
               onTrigger: () => outputControls?.follow(),
             },
           ]);
@@ -786,7 +946,7 @@ function SessionTasks(props: TaskDialogProps) {
               {
                 id: 'back',
                 keys: `${backKey()}/Enter`,
-                label: 'back',
+                label: tr('back', 'quay lại'),
                 onTrigger: back,
               },
             ];
@@ -794,7 +954,7 @@ function SessionTasks(props: TaskDialogProps) {
               items.push({
                 id: 'stop',
                 keys: stopKey(),
-                label: 'stop',
+                label: tr('stop', 'dừng'),
                 tone: 'error',
                 onTrigger: () => closeTask(item()),
               });
@@ -833,7 +993,7 @@ function SessionTasks(props: TaskDialogProps) {
               }
             >
               <BreadcrumbBar
-                backLabel={props.initialTaskId ? 'Main chat' : 'Tasks'}
+                backLabel={props.initialTaskId ? tr('Main chat', 'Cuộc trò chuyện chính') : tr('Tasks', 'Tác vụ')}
                 current={item().description}
                 compact={size.width < 64}
                 onBack={back}
@@ -844,7 +1004,7 @@ function SessionTasks(props: TaskDialogProps) {
                       items={[
                         {
                           id: 'stop',
-                          label: '■ Stop',
+                          label: tr('■ Stop', '■ Dừng'),
                           tone: 'error',
                           onTrigger: () => closeTask(item()),
                         },

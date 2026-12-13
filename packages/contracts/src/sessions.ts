@@ -7,6 +7,27 @@ export interface StoredMessage extends Message {
   state: 'pending' | 'committed' | 'interrupted';
 }
 
+/**
+ * Durable `conversations.workspace` marker for project-independent chats (ADR 0196). Never a valid
+ * canonical path, so it cannot collide with a real workspace. NULL stays "unknown legacy owner".
+ */
+export const GLOBAL_WORKSPACE_ID = 'cosmew:global' as const;
+
+/** `project`: bound to `workspace`; `global`: chat-only, resumable from any project; `unknown`: legacy NULL owner. */
+export type SessionScope = 'project' | 'global' | 'unknown';
+
+/** Live execution state of a saved session. Optional: older hosts omit it. */
+export interface SessionActivity {
+  /** `running`: a turn is executing. `waiting`: the turn is blocked on a permission prompt. `idle`: nothing executing. */
+  state: 'running' | 'waiting' | 'idle';
+  /** ISO start of the executing turn, when known. */
+  startedAt?: string;
+  /** Background shell commands and dev servers still running for this session. */
+  shellTasks: number;
+  /** Background subagents still running for this session. */
+  agentTasks: number;
+}
+
 export interface SessionSummary {
   id: string;
   title: string;
@@ -15,6 +36,30 @@ export interface SessionSummary {
   messageCount: number;
   lastState: 'idle' | 'pending' | 'committed' | 'interrupted';
   preview: string;
+  /** Canonical workspace path; present only when `scope === 'project'`. */
+  workspace?: string;
+  /** Older hosts omit this; treat a missing scope as `project`. */
+  scope?: SessionScope;
+  /** Set by the host for project sessions: true when the session belongs to the client's own canonical workspace. */
+  local?: boolean;
+  activity?: SessionActivity;
+}
+
+export function sessionScopeFromWorkspace(raw: string | null | undefined): SessionScope {
+  if (raw === GLOBAL_WORKSPACE_ID) return 'global';
+  return raw ? 'project' : 'unknown';
+}
+
+/** Sessions this client may resume: its own project plus project-independent chats. */
+export function isSessionInScope(
+  session: Pick<SessionSummary, 'scope' | 'workspace' | 'local'>,
+  workspace: string,
+): boolean {
+  if (session.scope === 'global') return true;
+  if (session.scope === 'unknown') return false;
+  // `local` is computed against the host's canonical path; `workspace` may be an unresolved symlink path.
+  if (session.local !== undefined) return session.local;
+  return session.workspace === undefined || session.workspace === workspace;
 }
 
 export interface SessionRecord extends SessionSummary {

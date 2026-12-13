@@ -1,8 +1,9 @@
 /** @jsxImportSource @opentui/solid */
+import {englishHookText, hookEventDescription, type HookText, hookScopeLabel} from './copy';
+import {useTranslateText} from '../../contexts/ui-language';
 import {createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch} from 'solid-js';
 import {
   HOOK_EVENTS,
-  HOOK_EVENT_DESCRIPTIONS,
   HOOK_EVENTS_WITH_MATCHERS,
   HOOK_NO_MCP_EVENTS,
   HOOK_NO_MODEL_EVAL_EVENTS,
@@ -77,20 +78,27 @@ export interface AddHookChoiceViewProps {
 
 /** 2-option OpenCode Action Sheet opened by Ctrl+A: Quick Hook Builder or Paste JSON Snippet. */
 export function AddHookChoiceView(props: AddHookChoiceViewProps) {
+  const t = useTranslateText();
   const options: readonly OpenDialogSelectOption<AddHookChoice>[] = [
     {
       id: 'builder',
       value: 'builder',
-      title: 'Quick Hook Builder',
-      description: 'Configure event, matcher, command / HTTP / prompt / agent / MCP & scope step-by-step',
-      footer: 'Builder →',
+      title: t('Quick Hook Builder', 'Trình tạo hook nhanh'),
+      description: t(
+        'Configure event, matcher, command / HTTP / prompt / agent / MCP & scope step-by-step',
+        'Lần lượt đặt sự kiện, quy tắc khớp, loại bộ xử lý (lệnh, HTTP, lời nhắc, agent hoặc MCP) và phạm vi',
+      ),
+      footer: t('Builder →', 'Trình tạo →'),
       footerTone: 'accent',
     },
     {
       id: 'paste-json',
       value: 'paste-json',
-      title: 'Paste JSON Snippet',
-      description: 'Paste Claude Code or Cosmew hooks JSON and import immediately',
+      title: t('Paste JSON Snippet', 'Dán đoạn JSON'),
+      description: t(
+        'Paste Claude Code or Cosmew hooks JSON and import immediately',
+        'Dán JSON cấu hình hook từ Claude Code hoặc Cosmew để nhập',
+      ),
       footer: 'JSON →',
       footerTone: 'path',
     },
@@ -98,23 +106,35 @@ export function AddHookChoiceView(props: AddHookChoiceViewProps) {
 
   return (
     <OpenDialogSelect<AddHookChoice>
-      title="Add Hook"
-      subtitle="Choose how to create a lifecycle hook"
+      title={t('Add Hook', 'Thêm hook')}
+      subtitle={t('Choose how to create a lifecycle hook', 'Chọn cách tạo hook vòng đời')}
       filterable={false}
       options={options}
       detailLines={active =>
         active?.value === 'paste-json'
           ? [
-              'Supports full {"hooks": {"PreToolUse": [...]}} or event-map {"PreToolUse": [...]} JSON.',
-              'Parses and validates all hooks before writing to User or Local settings.',
+              t(
+                'Supports full {"hooks": {"PreToolUse": [...]}} or event-map {"PreToolUse": [...]} JSON.',
+                'Hỗ trợ JSON đầy đủ {"hooks": {"PreToolUse": [...]}} hoặc ánh xạ sự kiện {"PreToolUse": [...]}.',
+              ),
+              t(
+                'Parses and validates all hooks before writing to User or Local settings.',
+                'Phân tích và kiểm tra các hook trước khi lưu vào cài đặt người dùng hoặc cài đặt cục bộ.',
+              ),
             ]
           : [
-              'Guided 1-column builder for command, HTTP webhook, prompt, agent, and MCP tool hooks.',
-              'User scope activates immediately; Local/Project scope requires SHA-256 trust in /permissions.',
+              t(
+                'Guided 1-column builder for command, HTTP webhook, prompt, agent, and MCP tool hooks.',
+                'Trình tạo từng bước cho hook lệnh, webhook HTTP, lời nhắc, agent và công cụ MCP.',
+              ),
+              t(
+                'User scope activates immediately; Local/Project scope requires SHA-256 trust in /permissions.',
+                'Phạm vi người dùng có hiệu lực ngay. Phạm vi cục bộ hoặc dự án yêu cầu duyệt mã băm SHA-256 trong /permissions.',
+              ),
             ]
       }
-      selectLabel="open"
-      closeLabel="esc back"
+      selectLabel={t('open', 'mở')}
+      closeLabel={t('esc back', 'esc quay lại')}
       onSelect={opt => {
         if (!props.busy) props.onChoose(opt.value);
       }}
@@ -145,6 +165,7 @@ type PasteSaveChoice = 'user' | 'local' | 'edit';
 
 /** Multiline JSON snippet paste & parse flow built on OpenDialogPrompt + OpenDialogSelect. */
 export function PasteJsonHookView(props: PasteJsonHookViewProps) {
+  const t = useTranslateText();
   const [snippet, setSnippet] = createSignal(props.initialText ?? '');
   const [parsing, setParsing] = createSignal(false);
   const [errorText, setErrorText] = createSignal('');
@@ -161,7 +182,12 @@ export function PasteJsonHookView(props: PasteJsonHookViewProps) {
     const trimmed = rawText.trim();
     setSnippet(rawText);
     if (!trimmed) {
-      setErrorText('Paste a JSON hooks snippet first (e.g. {"hooks": {"PreToolUse": [...]}}).');
+      setErrorText(
+        t(
+          'Paste a JSON hooks snippet first (e.g. {"hooks": {"PreToolUse": [...]}}).',
+          'Trước tiên hãy dán đoạn JSON cấu hình hook, ví dụ {"hooks": {"PreToolUse": [...]}}.',
+        ),
+      );
       return;
     }
     setParsing(true);
@@ -175,7 +201,10 @@ export function PasteJsonHookView(props: PasteJsonHookViewProps) {
       if (res.candidates.length > 0) {
         setReviewing(true);
       } else {
-        setErrorText(res.problems[0] ?? 'No valid hook entries were found in that JSON snippet.');
+        setErrorText(
+          res.problems[0] ??
+            t('No valid hook entries were found in that JSON snippet.', 'Không tìm thấy hook hợp lệ trong đoạn JSON.'),
+        );
       }
     } finally {
       if (mounted) setParsing(false);
@@ -195,30 +224,42 @@ export function PasteJsonHookView(props: PasteJsonHookViewProps) {
       {
         id: 'save-user',
         value: 'user',
-        title: `Save ${count} ${noun} to User (~/.cosmew/settings.json)`,
-        category: 'Destination Scope',
-        description: 'Personal settings — active immediately',
-        footer: 'Active now',
+        title: t(
+          `Save ${count} ${noun} to User (~/.cosmew/settings.json)`,
+          `Lưu ${count} hook vào cài đặt người dùng (~/.cosmew/settings.json)`,
+        ),
+        category: t('Destination Scope', 'Phạm vi lưu'),
+        description: t('Personal settings — active immediately', 'Cài đặt cá nhân · Có hiệu lực ngay'),
+        footer: t('Active now', 'Có hiệu lực ngay'),
         footerTone: 'success',
         disabled: props.busy,
       },
       {
         id: 'save-local',
         value: 'local',
-        title: `Save ${count} ${noun} to Local (.cosmew/settings.local.json)`,
-        category: 'Destination Scope',
-        description: 'Repository local — requires SHA-256 trust in /permissions',
-        footer: 'SHA-256 trust',
+        title: t(
+          `Save ${count} ${noun} to Local (.cosmew/settings.local.json)`,
+          `Lưu ${count} hook vào cài đặt cục bộ (.cosmew/settings.local.json)`,
+        ),
+        category: t('Destination Scope', 'Phạm vi lưu'),
+        description: t(
+          'Repository local — requires SHA-256 trust in /permissions',
+          'Cài đặt cục bộ của kho mã · Cần duyệt mã băm SHA-256 trong /permissions',
+        ),
+        footer: t('SHA-256 trust', 'Cần duyệt mã băm SHA-256'),
         footerTone: 'warning',
         disabled: props.busy,
       },
       {
         id: 'edit-json',
         value: 'edit',
-        title: 'Edit JSON Snippet',
-        category: 'Options',
-        description: 'Return to multiline JSON prompt and modify snippet',
-        footer: 'Back',
+        title: t('Edit JSON Snippet', 'Sửa đoạn JSON'),
+        category: t('Options', 'Tùy chọn'),
+        description: t(
+          'Return to multiline JSON prompt and modify snippet',
+          'Quay lại ô nhập JSON nhiều dòng để chỉnh sửa',
+        ),
+        footer: t('Back', 'Quay lại'),
         footerTone: 'dim',
         disabled: props.busy,
       },
@@ -234,7 +275,12 @@ export function PasteJsonHookView(props: PasteJsonHookViewProps) {
       );
     }
     if (list.length > 2) {
-      lines.push(`… +${list.length - 2} more parsed ${list.length - 2 === 1 ? 'hook' : 'hooks'}`);
+      lines.push(
+        t(
+          `… +${list.length - 2} more parsed ${list.length - 2 === 1 ? 'hook' : 'hooks'}`,
+          `… +${list.length - 2} hook đã phân tích`,
+        ),
+      );
     } else if (problems().length > 0) {
       lines.push(`⚠ ${safeText(problems()[0]!)}`);
     }
@@ -262,21 +308,24 @@ export function PasteJsonHookView(props: PasteJsonHookViewProps) {
       when={reviewing()}
       fallback={
         <OpenDialogPrompt
-          title="Paste Hook JSON Snippet"
-          subtitle="Claude Code or Cosmew JSON"
-          description='Paste {"hooks": {"PreToolUse": [...]}} or {"PreToolUse": [...]}. Press Enter to parse, Shift+Enter for newline.'
+          title={t('Paste Hook JSON Snippet', 'Dán JSON cấu hình hook')}
+          subtitle={t('Claude Code or Cosmew JSON', 'JSON của Claude Code hoặc Cosmew')}
+          description={t(
+            'Paste {"hooks": {"PreToolUse": [...]}} or {"PreToolUse": [...]}. Press Enter to parse, Shift+Enter for newline.',
+            'Dán {"hooks": {"PreToolUse": [...]}} hoặc {"PreToolUse": [...]}. Nhấn Enter để phân tích hoặc Shift+Enter để xuống dòng.',
+          )}
           placeholder='{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo done"}]}]}}'
           initialValue={snippet()}
           multiline
           maxLength={65536}
-          submitLabel="Parse JSON"
+          submitLabel={t('Parse JSON', 'Phân tích JSON')}
           error={errorText() || undefined}
           busy={parsing() || props.busy}
-          busyText={parsing() ? 'Parsing JSON snippet…' : 'Saving…'}
+          busyText={parsing() ? t('Parsing JSON snippet…', 'Đang phân tích JSON…') : t('Saving…', 'Đang lưu…')}
           actions={[
             {
               id: 'clear',
-              title: 'clear',
+              title: t('clear', 'xóa'),
               keybind: 'ctrl+u',
               chord: 'ctrl+u',
               onTrigger: ({setValue}) => {
@@ -299,18 +348,27 @@ export function PasteJsonHookView(props: PasteJsonHookViewProps) {
       }
     >
       <OpenDialogSelect<PasteSaveChoice>
-        title={`Parsed ${candidates().length} ${candidates().length === 1 ? 'hook' : 'hooks'} from JSON`}
-        subtitle="Choose scope to save"
+        title={t(
+          `Parsed ${candidates().length} ${candidates().length === 1 ? 'hook' : 'hooks'} from JSON`,
+          `Đã phân tích ${candidates().length} hook từ JSON`,
+        )}
+        subtitle={t('Choose scope to save', 'Chọn phạm vi lưu')}
         filterable={false}
         options={reviewOptions()}
         detailLines={() => reviewDetailLines()}
         notice={
           problems().length > 0
-            ? {text: `${problems().length} warning(s): ${safeText(problems()[0]!)}`, tone: 'warning'}
+            ? {
+                text: t(
+                  `${problems().length} warning(s): ${safeText(problems()[0]!)}`,
+                  `${problems().length} cảnh báo: ${safeText(problems()[0]!)}`,
+                ),
+                tone: 'warning',
+              }
             : undefined
         }
-        selectLabel="save"
-        closeLabel="esc edit"
+        selectLabel={t('save', 'lưu')}
+        closeLabel={t('esc edit', 'esc sửa')}
         onSelect={handleReviewSelect}
         width={props.width}
         embedded={props.embedded}
@@ -357,26 +415,35 @@ type BuilderSubView =
       multiline?: boolean;
     };
 
-function matcherSuggestion(event: HookEventName): string {
+function matcherSuggestion(event: HookEventName, t: HookText = englishHookText): string {
   switch (event) {
     case 'PreToolUse':
     case 'PostToolUse':
     case 'PostToolUseFailure':
     case 'PermissionRequest':
-      return 'e.g. Bash or Edit|Write|apply_patch (empty = all)';
+      return t(
+        'e.g. Bash or Edit|Write|apply_patch (empty = all)',
+        'Ví dụ Bash hoặc Edit|Write|apply_patch (để trống để khớp tất cả)',
+      );
     case 'Notification':
-      return 'e.g. permission_prompt|turn_completed (empty = all)';
+      return t(
+        'e.g. permission_prompt|turn_completed (empty = all)',
+        'Ví dụ permission_prompt|turn_completed (để trống để khớp tất cả)',
+      );
     case 'SessionStart':
-      return 'e.g. startup|resume (empty = all)';
+      return t('e.g. startup|resume (empty = all)', 'Ví dụ startup|resume (để trống để khớp tất cả)');
     case 'SessionEnd':
-      return 'e.g. exit|close (empty = all)';
+      return t('e.g. exit|close (empty = all)', 'Ví dụ exit|close (để trống để khớp tất cả)');
     case 'PreCompact':
     case 'PostCompact':
-      return 'e.g. manual|auto (empty = all)';
+      return t('e.g. manual|auto (empty = all)', 'Ví dụ manual|auto (để trống để khớp tất cả)');
     case 'ConfigChange':
-      return 'e.g. user_settings|project_settings (empty = all)';
+      return t(
+        'e.g. user_settings|project_settings (empty = all)',
+        'Ví dụ user_settings|project_settings (để trống để khớp tất cả)',
+      );
     default:
-      return 'Regex/pattern (empty = all)';
+      return t('Regex/pattern (empty = all)', 'Biểu thức chính quy (để trống để khớp tất cả)');
   }
 }
 
@@ -400,29 +467,49 @@ function formatHeadersForEdit(headers?: Record<string, string>): string {
     .join('; ');
 }
 
-function parseHeadersText(raw: string): {ok: true; headers?: Record<string, string>} | {ok: false; error: string} {
+function parseHeadersText(
+  raw: string,
+  t: HookText = englishHookText,
+): {ok: true; headers?: Record<string, string>} | {ok: false; error: string} {
   const trimmed = raw.trim();
   if (!trimmed) return {ok: true, headers: undefined};
   const parts = trimmed
     .split(/[;\n]/)
     .map(p => p.trim())
     .filter(Boolean);
-  if (parts.length > 24) return {ok: false, error: 'Too many HTTP headers (maximum 24).'};
+  if (parts.length > 24)
+    return {ok: false, error: t('Too many HTTP headers (maximum 24).', 'Quá nhiều header HTTP (tối đa 24).')};
   const out: Record<string, string> = {};
   for (const part of parts) {
     const sep = part.indexOf(':');
-    if (sep <= 0) return {ok: false, error: `Invalid header "${part}". Use "Header-Name: value" separated by ";".`};
+    if (sep <= 0)
+      return {
+        ok: false,
+        error: t(
+          `Invalid header "${part}". Use "Header-Name: value" separated by ";".`,
+          `Header "${part}" không hợp lệ. Dùng "Header-Name: value", phân cách bằng ";".`,
+        ),
+      };
     const key = part.slice(0, sep).trim();
     const val = part.slice(sep + 1).trim();
     if (!HEADER_NAME_RE.test(key) || FORBIDDEN_KEYS.has(key) || FORBIDDEN_HEADERS.has(key.toLowerCase())) {
-      return {ok: false, error: `Invalid or forbidden HTTP header name "${key}".`};
+      return {
+        ok: false,
+        error: t(
+          `Invalid or forbidden HTTP header name "${key}".`,
+          `Tên header HTTP "${key}" không hợp lệ hoặc bị cấm.`,
+        ),
+      };
     }
     out[key] = val;
   }
   return {ok: true, headers: Object.keys(out).length ? out : undefined};
 }
 
-function parseEnvVarsText(raw: string): {ok: true; vars?: string[]} | {ok: false; error: string} {
+function parseEnvVarsText(
+  raw: string,
+  t: HookText = englishHookText,
+): {ok: true; vars?: string[]} | {ok: false; error: string} {
   const trimmed = raw.trim();
   if (!trimmed) return {ok: true, vars: undefined};
   const items = trimmed
@@ -430,10 +517,20 @@ function parseEnvVarsText(raw: string): {ok: true; vars?: string[]} | {ok: false
     .map(item => item.trim())
     .filter(Boolean);
   const unique = [...new Set(items)];
-  if (unique.length > 32) return {ok: false, error: 'Too many allowedEnvVars (maximum 32).'};
+  if (unique.length > 32)
+    return {
+      ok: false,
+      error: t('Too many allowedEnvVars (maximum 32).', 'Quá nhiều mục trong allowedEnvVars (tối đa 32).'),
+    };
   for (const name of unique) {
     if (!ENV_VAR_RE.test(name)) {
-      return {ok: false, error: `Invalid env var name "${name}" (must match [A-Za-z_][A-Za-z0-9_]*).`};
+      return {
+        ok: false,
+        error: t(
+          `Invalid env var name "${name}" (must match [A-Za-z_][A-Za-z0-9_]*).`,
+          `Tên biến môi trường "${name}" không hợp lệ (phải khớp [A-Za-z_][A-Za-z0-9_]*).`,
+        ),
+      };
     }
   }
   return {ok: true, vars: unique.length ? unique : undefined};
@@ -538,6 +635,7 @@ export interface HookFormViewProps {
 
 /** 1-column OpenCode Quick Hook Builder built entirely on OpenDialogSelect + OpenDialogPrompt. */
 export function HookFormView(props: HookFormViewProps) {
+  const t = useTranslateText();
   const initial = deriveInitialValues(props.mode, props.editingHook, props.preset);
 
   const [scope, setScope] = createSignal<HookSettingsScope>(initial.scope);
@@ -599,10 +697,10 @@ export function HookFormView(props: HookFormViewProps) {
     const trimmedMatcher = supportsMatcher() ? matcher().trim() || undefined : undefined;
 
     if (type === 'mcp_tool' && HOOK_NO_MCP_EVENTS.has(ev)) {
-      errors.push(`mcp_tool hooks are not supported on ${ev}.`);
+      errors.push(t(`mcp_tool hooks are not supported on ${ev}.`, `${ev} không hỗ trợ hook mcp_tool.`));
     }
     if ((type === 'prompt' || type === 'agent') && HOOK_NO_MODEL_EVAL_EVENTS.has(ev)) {
-      errors.push(`${type} hooks are not supported on ${ev}.`);
+      errors.push(t(`${type} hooks are not supported on ${ev}.`, `${ev} không hỗ trợ hook ${type}.`));
     }
 
     let parsedTimeout: number | undefined;
@@ -611,7 +709,12 @@ export function HookFormView(props: HookFormViewProps) {
       const n = Number(rawTimeout);
       const max = maxTimeoutFor(ev, type);
       if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > max) {
-        errors.push(`Timeout must be an integer between 1 and ${max} seconds for ${ev}/${type}.`);
+        errors.push(
+          t(
+            `Timeout must be an integer between 1 and ${max} seconds for ${ev}/${type}.`,
+            `Thời hạn của ${ev}/${type} phải là số nguyên từ 1 đến ${max} giây.`,
+          ),
+        );
       } else {
         parsedTimeout = n;
       }
@@ -621,15 +724,25 @@ export function HookFormView(props: HookFormViewProps) {
     const effectiveOnFailure: HookFailurePolicy =
       onFailure() === 'block' && canBlockEvent() && !effectiveAsync ? 'block' : 'continue';
     if (onFailure() === 'block' && !canBlockEvent()) {
-      errors.push(`${ev} is observe-only and cannot use onFailure: "block".`);
+      errors.push(
+        t(
+          `${ev} is observe-only and cannot use onFailure: "block".`,
+          `${ev} chỉ quan sát nên không thể dùng onFailure: "block".`,
+        ),
+      );
     }
     if (onFailure() === 'block' && effectiveAsync) {
-      errors.push('async: true cannot be combined with onFailure: "block".');
+      errors.push(
+        t(
+          'async: true cannot be combined with onFailure: "block".',
+          'Không thể kết hợp async: true với onFailure: "block".',
+        ),
+      );
     }
 
     const trimmedStatus = statusMessage().trim();
     if (trimmedStatus.length > 160) {
-      errors.push('Status message must be 160 characters or fewer.');
+      errors.push(t('Status message must be 160 characters or fewer.', 'Thông báo trạng thái dài tối đa 160 ký tự.'));
     }
 
     const shared = {
@@ -643,7 +756,7 @@ export function HookFormView(props: HookFormViewProps) {
 
     if (type === 'command') {
       const cmd = command().trim();
-      if (!cmd) errors.push('Command is required.');
+      if (!cmd) errors.push(t('Command is required.', 'Bắt buộc nhập lệnh.'));
       else {
         definition = {
           type: 'command',
@@ -655,15 +768,20 @@ export function HookFormView(props: HookFormViewProps) {
     } else if (type === 'http') {
       const rawUrl = httpUrl().trim();
       if (!rawUrl) {
-        errors.push('HTTP URL is required (https://... or http://localhost...).');
+        errors.push(
+          t(
+            'HTTP URL is required (https://... or http://localhost...).',
+            'Bắt buộc nhập URL HTTP (https://... hoặc http://localhost...).',
+          ),
+        );
       } else {
         const checked = validateHookHttpUrl(rawUrl);
         if (!checked.ok) {
-          errors.push(`Invalid HTTP URL: ${checked.reason}.`);
+          errors.push(t(`Invalid HTTP URL: ${checked.reason}.`, `URL HTTP không hợp lệ: ${checked.reason}.`));
         } else {
-          const headersRes = parseHeadersText(httpHeaders());
+          const headersRes = parseHeadersText(httpHeaders(), t);
           if (!headersRes.ok) errors.push(headersRes.error);
-          const envRes = parseEnvVarsText(httpEnvVars());
+          const envRes = parseEnvVarsText(httpEnvVars(), t);
           if (!envRes.ok) errors.push(envRes.error);
           if (headersRes.ok && envRes.ok) {
             definition = {
@@ -679,7 +797,13 @@ export function HookFormView(props: HookFormViewProps) {
       }
     } else if (type === 'prompt' || type === 'agent') {
       const pr = prompt().trim();
-      if (!pr) errors.push(`${type === 'agent' ? 'Agent prompt' : 'Prompt'} template is required.`);
+      if (!pr)
+        errors.push(
+          t(
+            `${type === 'agent' ? 'Agent prompt' : 'Prompt'} template is required.`,
+            `Bắt buộc nhập mẫu ${type === 'agent' ? 'lời nhắc cho agent' : 'lời nhắc'}.`,
+          ),
+        );
       else {
         const m = model().trim();
         definition = {
@@ -693,10 +817,10 @@ export function HookFormView(props: HookFormViewProps) {
       const srv = mcpServer().trim();
       const tool = mcpTool().trim();
       if (!srv || !MCP_SERVER_RE.test(srv) || FORBIDDEN_KEYS.has(srv)) {
-        errors.push('MCP Server must match [A-Za-z0-9_-]{1,32}.');
+        errors.push(t('MCP Server must match [A-Za-z0-9_-]{1,32}.', 'Tên máy chủ MCP phải khớp [A-Za-z0-9_-]{1,32}.'));
       }
       if (!tool || !MCP_TOOL_RE.test(tool) || FORBIDDEN_KEYS.has(tool)) {
-        errors.push('MCP Tool must match [A-Za-z0-9_-]{1,64}.');
+        errors.push(t('MCP Tool must match [A-Za-z0-9_-]{1,64}.', 'Tên công cụ MCP phải khớp [A-Za-z0-9_-]{1,64}.'));
       }
       let parsedInput: Record<string, unknown> | undefined;
       const rawJson = mcpInput().trim();
@@ -704,12 +828,17 @@ export function HookFormView(props: HookFormViewProps) {
         try {
           const val: unknown = JSON.parse(rawJson);
           if (!val || typeof val !== 'object' || Array.isArray(val)) {
-            errors.push('MCP JSON input must be a JSON object (e.g. {"path": "."}).');
+            errors.push(
+              t(
+                'MCP JSON input must be a JSON object (e.g. {"path": "."}).',
+                'Đầu vào MCP phải là đối tượng JSON, ví dụ {"path": "."}.',
+              ),
+            );
           } else {
             parsedInput = val as Record<string, unknown>;
           }
         } catch {
-          errors.push('MCP JSON input is not valid JSON.');
+          errors.push(t('MCP JSON input is not valid JSON.', 'Đầu vào MCP không phải JSON hợp lệ.'));
         }
       }
       if (errors.length === 0) {
@@ -733,7 +862,7 @@ export function HookFormView(props: HookFormViewProps) {
     if (props.busy) return;
     const built = buildValidatedDraft();
     if (!built.ok) {
-      setSubmitError(built.errors[0] ?? 'Please complete all required fields.');
+      setSubmitError(built.errors[0] ?? t('Please complete all required fields.', 'Hãy điền tất cả trường bắt buộc.'));
       return;
     }
     setSubmitError('');
@@ -751,7 +880,10 @@ export function HookFormView(props: HookFormViewProps) {
     if (props.busy) return;
     const built = buildValidatedDraft();
     if (!built.ok) {
-      setSubmitError(built.errors[0] ?? 'Fix validation errors before running a test.');
+      setSubmitError(
+        built.errors[0] ??
+          t('Fix validation errors before running a test.', 'Hãy sửa lỗi cấu hình trước khi chạy thử.'),
+      );
       return;
     }
     setSubmitError('');
@@ -904,65 +1036,101 @@ export function HookFormView(props: HookFormViewProps) {
       Record<FieldId, {label: string; placeholder: string; description: string; multiline?: boolean}>
     > = {
       matcher: {
-        label: 'Matcher',
-        placeholder: matcherSuggestion(event()),
-        description: `Regex/tool matcher for ${event()}. Leave empty to match all targets.`,
+        label: t('Matcher', 'Quy tắc khớp'),
+        placeholder: matcherSuggestion(event(), t),
+        description: t(
+          `Regex/tool matcher for ${event()}. Leave empty to match all targets.`,
+          `Biểu thức chính quy hoặc tên công cụ cho ${event()}. Để trống để khớp mọi đối tượng.`,
+        ),
       },
       command: {
-        label: 'Command',
-        placeholder: 'e.g. npx prettier --write "$FILE"',
-        description: 'Shell command executed when the hook triggers.',
+        label: t('Command', 'Lệnh'),
+        placeholder: t('e.g. npx prettier --write "$FILE"', 'Ví dụ npx prettier --write "$FILE"'),
+        description: t(
+          'Shell command executed when the hook triggers.',
+          'Lệnh shell được thực thi khi hook kích hoạt.',
+        ),
       },
       httpUrl: {
-        label: 'HTTP Webhook URL',
+        label: t('HTTP Webhook URL', 'URL webhook HTTP'),
         placeholder: 'https://hooks.example.com/events',
-        description: 'HTTPS endpoint for public hosts, or http://localhost for local loopback.',
+        description: t(
+          'HTTPS endpoint for public hosts, or http://localhost for local loopback.',
+          'Dùng điểm cuối HTTPS cho máy chủ công khai hoặc http://localhost cho kết nối cục bộ.',
+        ),
       },
       httpHeaders: {
-        label: 'HTTP Headers',
+        label: t('HTTP Headers', 'Header HTTP'),
         placeholder: 'Authorization: Bearer $WEBHOOK_TOKEN',
-        description: 'Optional headers in "Key: Value" format separated by ";".',
+        description: t(
+          'Optional headers in "Key: Value" format separated by ";".',
+          'Header tùy chọn theo dạng "Key: Value", phân cách bằng ";".',
+        ),
       },
       httpEnvVars: {
-        label: 'Allowed Env Vars',
+        label: t('Allowed Env Vars', 'Biến môi trường được phép'),
         placeholder: 'WEBHOOK_TOKEN, SLACK_SECRET',
-        description: 'Optional comma-separated env var names allowed for header interpolation.',
+        description: t(
+          'Optional comma-separated env var names allowed for header interpolation.',
+          'Tên biến môi trường được phép chèn vào header, phân cách bằng dấu phẩy.',
+        ),
       },
       prompt: {
-        label: handlerType() === 'agent' ? 'Agent Prompt' : 'Prompt',
-        placeholder: 'Evaluate whether this action follows repository policy…',
-        description: 'Prompt text evaluated when this hook fires.',
+        label: handlerType() === 'agent' ? t('Agent Prompt', 'Lời nhắc cho agent') : t('Prompt', 'Lời nhắc'),
+        placeholder: t(
+          'Evaluate whether this action follows repository policy…',
+          'Đánh giá thao tác này có tuân theo quy tắc của kho mã hay không…',
+        ),
+        description: t(
+          'Prompt text evaluated when this hook fires.',
+          'Nội dung lời nhắc được đánh giá khi hook kích hoạt.',
+        ),
         multiline: true,
       },
       model: {
-        label: 'Model Override',
-        placeholder: 'Leave empty to use session default model',
-        description: 'Optional model identifier override for this prompt/agent hook.',
+        label: t('Model Override', 'Mô hình riêng'),
+        placeholder: t('Leave empty to use session default model', 'Để trống để dùng mô hình mặc định của phiên'),
+        description: t(
+          'Optional model identifier override for this prompt/agent hook.',
+          'Mã mô hình tùy chọn dành riêng cho hook lời nhắc hoặc agent này.',
+        ),
       },
       mcpServer: {
-        label: 'MCP Server',
-        placeholder: 'e.g. github',
-        description: 'Configured MCP server name matching [A-Za-z0-9_-]{1,32}.',
+        label: t('MCP Server', 'Máy chủ MCP'),
+        placeholder: t('e.g. github', 'Ví dụ github'),
+        description: t(
+          'Configured MCP server name matching [A-Za-z0-9_-]{1,32}.',
+          'Tên máy chủ MCP đã cấu hình và khớp [A-Za-z0-9_-]{1,32}.',
+        ),
       },
       mcpTool: {
-        label: 'MCP Tool',
-        placeholder: 'e.g. create_comment',
-        description: 'MCP tool name matching [A-Za-z0-9_-]{1,64}.',
+        label: t('MCP Tool', 'Công cụ MCP'),
+        placeholder: t('e.g. create_comment', 'Ví dụ create_comment'),
+        description: t('MCP tool name matching [A-Za-z0-9_-]{1,64}.', 'Tên công cụ MCP khớp [A-Za-z0-9_-]{1,64}.'),
       },
       mcpInput: {
-        label: 'MCP JSON Input',
+        label: t('MCP JSON Input', 'Đầu vào MCP dạng JSON'),
         placeholder: '{"strict": true}',
-        description: 'Optional JSON object passed as input to the MCP tool.',
+        description: t(
+          'Optional JSON object passed as input to the MCP tool.',
+          'Đối tượng JSON tùy chọn làm đầu vào của công cụ MCP.',
+        ),
       },
       statusMessage: {
-        label: 'Status Message',
-        placeholder: 'Short progress label shown when hook runs',
-        description: 'Optional message (max 160 chars) shown while the hook executes.',
+        label: t('Status Message', 'Thông báo trạng thái'),
+        placeholder: t('Short progress label shown when hook runs', 'Nhãn tiến độ ngắn hiện khi hook chạy'),
+        description: t(
+          'Optional message (max 160 chars) shown while the hook executes.',
+          'Thông báo tùy chọn hiện khi hook chạy, tối đa 160 ký tự.',
+        ),
       },
       timeout: {
-        label: 'Timeout (seconds)',
+        label: t('Timeout (seconds)', 'Thời hạn (giây)'),
         placeholder: `1..${maxTimeoutFor(event(), handlerType())}`,
-        description: `Default ${defaultTimeoutFor(event(), handlerType())}s, maximum ${maxTimeoutFor(event(), handlerType())}s for ${event()}/${handlerType()}.`,
+        description: t(
+          `Default ${defaultTimeoutFor(event(), handlerType())}s, maximum ${maxTimeoutFor(event(), handlerType())}s for ${event()}/${handlerType()}.`,
+          `Mặc định ${defaultTimeoutFor(event(), handlerType())} giây, tối đa ${maxTimeoutFor(event(), handlerType())} giây cho ${event()}/${handlerType()}.`,
+        ),
       },
     };
     const spec = prompts[id];
@@ -979,23 +1147,34 @@ export function HookFormView(props: HookFormViewProps) {
       {
         id: 'scope',
         value: 'scope',
-        title: 'Scope',
-        category: 'Trigger',
+        title: t('Scope', 'Phạm vi'),
+        category: t('Trigger', 'Kích hoạt'),
         description:
           sc === 'user'
-            ? '~/.cosmew/settings.json — active immediately'
+            ? t('~/.cosmew/settings.json — active immediately', '~/.cosmew/settings.json · Có hiệu lực ngay')
             : sc === 'local'
-              ? '.cosmew/settings.local.json — SHA-256 trust required'
-              : '.cosmew/settings.json — shared, SHA-256 trust required',
-        footer: sc === 'user' ? 'User ✓' : sc === 'local' ? 'Local ⚠' : 'Project ⚠',
+              ? t(
+                  '.cosmew/settings.local.json — SHA-256 trust required',
+                  '.cosmew/settings.local.json · Cần duyệt mã băm SHA-256',
+                )
+              : t(
+                  '.cosmew/settings.json — shared, SHA-256 trust required',
+                  '.cosmew/settings.json · Dùng chung, cần duyệt mã băm SHA-256',
+                ),
+        footer:
+          sc === 'user'
+            ? t('User ✓', 'Người dùng ✓')
+            : sc === 'local'
+              ? t('Local ⚠', 'Cục bộ ⚠')
+              : t('Project ⚠', 'Dự án ⚠'),
         footerTone: sc === 'user' ? 'success' : 'warning',
       },
       {
         id: 'event',
         value: 'event',
-        title: 'Event',
-        category: 'Trigger',
-        description: HOOK_EVENT_DESCRIPTIONS[ev],
+        title: t('Event', 'Sự kiện'),
+        category: t('Trigger', 'Kích hoạt'),
+        description: hookEventDescription(ev, t),
         footer: ev,
         footerTone: 'accent',
       },
@@ -1005,10 +1184,10 @@ export function HookFormView(props: HookFormViewProps) {
       rows.push({
         id: 'matcher',
         value: 'matcher',
-        title: 'Matcher',
-        category: 'Trigger',
-        description: matcher() ? safeText(matcher()) : matcherSuggestion(ev),
-        footer: matcher() ? safeText(matcher()) : 'All',
+        title: t('Matcher', 'Quy tắc khớp'),
+        category: t('Trigger', 'Kích hoạt'),
+        description: matcher() ? safeText(matcher()) : matcherSuggestion(ev, t),
+        footer: matcher() ? safeText(matcher()) : t('All', 'Tất cả'),
         footerTone: matcher() ? 'path' : 'dim',
       });
     }
@@ -1016,8 +1195,8 @@ export function HookFormView(props: HookFormViewProps) {
     rows.push({
       id: 'handlerType',
       value: 'handlerType',
-      title: 'Handler Type',
-      category: 'Handler',
+      title: t('Handler Type', 'Loại bộ xử lý'),
+      category: t('Handler', 'Bộ xử lý'),
       description: 'command · http · prompt · agent · mcp_tool',
       footer: type,
       footerTone: 'accent',
@@ -1028,10 +1207,10 @@ export function HookFormView(props: HookFormViewProps) {
       rows.push({
         id: 'command',
         value: 'command',
-        title: 'Command',
-        category: 'Handler',
-        description: cmd ? safeText(cmd) : 'Press Enter to enter shell command',
-        footer: cmd ? 'Set ✓' : 'Required',
+        title: t('Command', 'Lệnh'),
+        category: t('Handler', 'Bộ xử lý'),
+        description: cmd ? safeText(cmd) : t('Press Enter to enter shell command', 'Nhấn Enter để nhập lệnh shell'),
+        footer: cmd ? t('Set ✓', 'Đã đặt ✓') : t('Required', 'Bắt buộc'),
         footerTone: cmd ? 'success' : 'warning',
       });
     } else if (type === 'http') {
@@ -1041,27 +1220,31 @@ export function HookFormView(props: HookFormViewProps) {
           id: 'httpUrl',
           value: 'httpUrl',
           title: 'URL',
-          category: 'Handler',
+          category: t('Handler', 'Bộ xử lý'),
           description: u ? safeText(u) : 'https://... or http://localhost:...',
-          footer: u ? 'Set ✓' : 'Required',
+          footer: u ? t('Set ✓', 'Đã đặt ✓') : t('Required', 'Bắt buộc'),
           footerTone: u ? 'success' : 'warning',
         },
         {
           id: 'httpHeaders',
           value: 'httpHeaders',
-          title: 'Headers',
-          category: 'Handler',
-          description: httpHeaders().trim() ? safeText(httpHeaders()) : 'Optional (Key: Value; ...)',
-          footer: httpHeaders().trim() ? 'Set' : 'Optional',
+          title: t('Headers', 'Header'),
+          category: t('Handler', 'Bộ xử lý'),
+          description: httpHeaders().trim()
+            ? safeText(httpHeaders())
+            : t('Optional (Key: Value; ...)', 'Tùy chọn (Key: Value; ...)'),
+          footer: httpHeaders().trim() ? t('Set', 'Đã đặt') : t('Optional', 'Tùy chọn'),
           footerTone: 'dim',
         },
         {
           id: 'httpEnvVars',
           value: 'httpEnvVars',
-          title: 'Allowed env vars',
-          category: 'Handler',
-          description: httpEnvVars().trim() ? safeText(httpEnvVars()) : 'Optional comma-separated env names',
-          footer: httpEnvVars().trim() ? 'Set' : 'Optional',
+          title: t('Allowed env vars', 'Biến môi trường được phép'),
+          category: t('Handler', 'Bộ xử lý'),
+          description: httpEnvVars().trim()
+            ? safeText(httpEnvVars())
+            : t('Optional comma-separated env names', 'Tên biến môi trường tùy chọn, phân cách bằng dấu phẩy'),
+          footer: httpEnvVars().trim() ? t('Set', 'Đã đặt') : t('Optional', 'Tùy chọn'),
           footerTone: 'dim',
         },
       );
@@ -1071,19 +1254,19 @@ export function HookFormView(props: HookFormViewProps) {
         {
           id: 'prompt',
           value: 'prompt',
-          title: type === 'agent' ? 'Agent prompt' : 'Prompt',
-          category: 'Handler',
-          description: pr ? safeText(pr) : 'Press Enter to write prompt template',
-          footer: pr ? 'Set ✓' : 'Required',
+          title: type === 'agent' ? t('Agent prompt', 'Lời nhắc cho agent') : t('Prompt', 'Lời nhắc'),
+          category: t('Handler', 'Bộ xử lý'),
+          description: pr ? safeText(pr) : t('Press Enter to write prompt template', 'Nhấn Enter để nhập mẫu lời nhắc'),
+          footer: pr ? t('Set ✓', 'Đã đặt ✓') : t('Required', 'Bắt buộc'),
           footerTone: pr ? 'success' : 'warning',
         },
         {
           id: 'model',
           value: 'model',
-          title: 'Model',
-          category: 'Handler',
-          description: model().trim() ? safeText(model()) : 'Default session model',
-          footer: model().trim() ? safeText(model().trim()) : 'Default',
+          title: t('Model', 'Mô hình'),
+          category: t('Handler', 'Bộ xử lý'),
+          description: model().trim() ? safeText(model()) : t('Default session model', 'Mô hình mặc định của phiên'),
+          footer: model().trim() ? safeText(model().trim()) : t('Default', 'Mặc định'),
           footerTone: 'dim',
         },
       );
@@ -1094,28 +1277,28 @@ export function HookFormView(props: HookFormViewProps) {
         {
           id: 'mcpServer',
           value: 'mcpServer',
-          title: 'MCP Server',
-          category: 'Handler',
-          description: srv || 'Required server name',
-          footer: srv || 'Required',
+          title: t('MCP Server', 'Máy chủ MCP'),
+          category: t('Handler', 'Bộ xử lý'),
+          description: srv || t('Required server name', 'Bắt buộc có tên máy chủ'),
+          footer: srv || t('Required', 'Bắt buộc'),
           footerTone: srv ? 'success' : 'warning',
         },
         {
           id: 'mcpTool',
           value: 'mcpTool',
-          title: 'MCP Tool',
-          category: 'Handler',
-          description: tool || 'Required tool name',
-          footer: tool || 'Required',
+          title: t('MCP Tool', 'Công cụ MCP'),
+          category: t('Handler', 'Bộ xử lý'),
+          description: tool || t('Required tool name', 'Bắt buộc có tên công cụ'),
+          footer: tool || t('Required', 'Bắt buộc'),
           footerTone: tool ? 'success' : 'warning',
         },
         {
           id: 'mcpInput',
           value: 'mcpInput',
-          title: 'JSON Input',
-          category: 'Handler',
-          description: mcpInput().trim() ? safeText(mcpInput()) : 'Optional JSON object',
-          footer: mcpInput().trim() ? 'Set' : 'Optional',
+          title: t('JSON Input', 'Đầu vào JSON'),
+          category: t('Handler', 'Bộ xử lý'),
+          description: mcpInput().trim() ? safeText(mcpInput()) : t('Optional JSON object', 'Đối tượng JSON tùy chọn'),
+          footer: mcpInput().trim() ? t('Set', 'Đã đặt') : t('Optional', 'Tùy chọn'),
           footerTone: 'dim',
         },
       );
@@ -1125,19 +1308,24 @@ export function HookFormView(props: HookFormViewProps) {
       {
         id: 'timeout',
         value: 'timeout',
-        title: 'Timeout (sec)',
-        category: 'Options',
-        description: `1..${maxTimeoutFor(ev, type)}s (default ${defaultTimeoutFor(ev, type)}s)`,
+        title: t('Timeout (sec)', 'Thời hạn (giây)'),
+        category: t('Options', 'Tùy chọn'),
+        description: t(
+          `1..${maxTimeoutFor(ev, type)}s (default ${defaultTimeoutFor(ev, type)}s)`,
+          `1..${maxTimeoutFor(ev, type)} giây (mặc định ${defaultTimeoutFor(ev, type)} giây)`,
+        ),
         footer: timeoutSec().trim() ? `${timeoutSec().trim()}s` : `${defaultTimeoutFor(ev, type)}s`,
         footerTone: 'dim',
       },
       {
         id: 'statusMessage',
         value: 'statusMessage',
-        title: 'Status message',
-        category: 'Options',
-        description: statusMessage().trim() ? safeText(statusMessage()) : 'Optional progress message',
-        footer: statusMessage().trim() ? 'Set' : 'Optional',
+        title: t('Status message', 'Thông báo trạng thái'),
+        category: t('Options', 'Tùy chọn'),
+        description: statusMessage().trim()
+          ? safeText(statusMessage())
+          : t('Optional progress message', 'Thông báo tiến độ tùy chọn'),
+        footer: statusMessage().trim() ? t('Set', 'Đã đặt') : t('Optional', 'Tùy chọn'),
         footerTone: 'dim',
       },
     );
@@ -1146,25 +1334,30 @@ export function HookFormView(props: HookFormViewProps) {
       rows.push({
         id: 'async',
         value: 'async',
-        title: 'Async (background)',
-        category: 'Options',
-        description: isAsync() ? 'Runs non-blocking in background' : 'Runs synchronously before continuing',
-        footer: isAsync() ? 'Yes' : 'No',
+        title: t('Async (background)', 'Bất đồng bộ (chạy nền)'),
+        category: t('Options', 'Tùy chọn'),
+        description: isAsync()
+          ? t('Runs non-blocking in background', 'Chạy nền mà không chặn công việc')
+          : t('Runs synchronously before continuing', 'Chờ hook chạy xong rồi mới tiếp tục'),
+        footer: isAsync() ? t('Yes', 'Có') : t('No', 'Chưa'),
         footerTone: isAsync() ? 'accent' : 'dim',
       });
     }
 
     const effectiveFailure = !canBlockEvent()
-      ? 'continue (observe-only)'
+      ? t('continue (observe-only)', 'continue (chỉ quan sát)')
       : supportsAsync() && isAsync()
-        ? 'continue (async)'
+        ? t('continue (async)', 'continue (bất đồng bộ)')
         : onFailure();
     rows.push({
       id: 'onFailure',
       value: 'onFailure',
-      title: 'On failure',
-      category: 'Options',
-      description: 'Behavior when hook returns an error or times out',
+      title: t('On failure', 'Khi có lỗi'),
+      category: t('Options', 'Tùy chọn'),
+      description: t(
+        'Behavior when hook returns an error or times out',
+        'Cách xử lý khi hook báo lỗi hoặc hết thời hạn',
+      ),
       footer: effectiveFailure,
       footerTone: effectiveFailure === 'block' ? 'warning' : 'dim',
     });
@@ -1173,10 +1366,12 @@ export function HookFormView(props: HookFormViewProps) {
       rows.push({
         id: 'enabled',
         value: 'enabled',
-        title: 'Enabled',
-        category: 'Options',
-        description: enabled() ? 'Hook runs when triggered' : 'Hook stays saved but disabled',
-        footer: enabled() ? 'Enabled ✓' : 'Disabled ○',
+        title: t('Enabled', 'Bật'),
+        category: t('Options', 'Tùy chọn'),
+        description: enabled()
+          ? t('Hook runs when triggered', 'Hook chạy khi được kích hoạt')
+          : t('Hook stays saved but disabled', 'Hook được lưu ở trạng thái tắt'),
+        footer: enabled() ? t('Enabled ✓', 'Đã bật ✓') : t('Disabled ○', 'Đã tắt ○'),
         footerTone: enabled() ? 'success' : 'dim',
       });
     }
@@ -1185,18 +1380,24 @@ export function HookFormView(props: HookFormViewProps) {
       {
         id: 'action-save',
         value: 'action-save',
-        title: props.mode === 'edit' ? 'Save changes' : `Save hook to ${sc}`,
-        category: 'Actions',
-        description: 'Validate and write hook definition to settings',
+        title:
+          props.mode === 'edit'
+            ? t('Save changes', 'Lưu thay đổi')
+            : t(`Save hook to ${sc}`, `Lưu hook vào cài đặt ${hookScopeLabel(sc, t)}`),
+        category: t('Actions', 'Thao tác'),
+        description: t('Validate and write hook definition to settings', 'Kiểm tra rồi lưu cấu hình hook'),
         footer: 'Ctrl+S',
         footerTone: 'success',
       },
       {
         id: 'action-test',
         value: 'action-test',
-        title: 'Dry-run / Test hook',
-        category: 'Actions',
-        description: 'Run safe dry-run matcher & validation check before saving',
+        title: t('Dry-run / Test hook', 'Mô phỏng / chạy thử hook'),
+        category: t('Actions', 'Thao tác'),
+        description: t(
+          'Run safe dry-run matcher & validation check before saving',
+          'Mô phỏng để thử quy tắc khớp và kiểm tra cấu hình trước khi lưu',
+        ),
         footer: 'Ctrl+T',
         footerTone: 'path',
       },
@@ -1209,15 +1410,21 @@ export function HookFormView(props: HookFormViewProps) {
     const built = buildValidatedDraft();
     const scopeHint =
       scope() === 'user'
-        ? 'User scope: activates immediately on save.'
-        : 'Repo scope: requires SHA-256 trust approval in /permissions.';
+        ? t('User scope: activates immediately on save.', 'Phạm vi người dùng có hiệu lực ngay khi lưu.')
+        : t(
+            'Repo scope: requires SHA-256 trust approval in /permissions.',
+            'Phạm vi kho mã yêu cầu duyệt mã băm SHA-256 trong /permissions.',
+          );
     if (!built.ok) {
-      return [`Validation: ${safeText(built.errors[0] ?? 'Incomplete hook definition.')}`, scopeHint];
+      return [
+        `${t('Validation', 'Kiểm tra')}: ${safeText(built.errors[0] ?? t('Incomplete hook definition.', 'Cấu hình hook chưa đầy đủ.'))}`,
+        scopeHint,
+      ];
     }
     const compactJson = JSON.stringify({
       hooks: {[event()]: [{...(built.matcher ? {matcher: built.matcher} : {}), hooks: [built.definition]}]},
     });
-    return [`Preview: ${safeText(compactJson)}`, scopeHint];
+    return [`${t('Preview', 'Xem trước')}: ${safeText(compactJson)}`, scopeHint];
   });
 
   const effectiveNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
@@ -1230,7 +1437,7 @@ export function HookFormView(props: HookFormViewProps) {
       {
         id: 'save',
         chord: 'ctrl+s',
-        title: 'save',
+        title: t('save', 'lưu'),
         tone: 'success',
         disabled: props.busy,
         onTrigger: () => handleSave(),
@@ -1238,7 +1445,7 @@ export function HookFormView(props: HookFormViewProps) {
       {
         id: 'test',
         chord: 'ctrl+t',
-        title: 'test',
+        title: t('test', 'chạy thử'),
         tone: 'path',
         disabled: props.busy,
         onTrigger: () => handleTest(),
@@ -1248,7 +1455,7 @@ export function HookFormView(props: HookFormViewProps) {
       list.push({
         id: 'paste-json',
         chord: 'ctrl+j',
-        title: 'paste json',
+        title: t('paste json', 'dán JSON'),
         disabled: props.busy,
         onTrigger: () => props.onOpenPasteJson?.(),
       });
@@ -1263,19 +1470,19 @@ export function HookFormView(props: HookFormViewProps) {
     <Switch>
       <Match when={subView().kind === 'event-picker'}>
         <OpenDialogSelect<HookEventName>
-          title="Select Hook Event"
-          placeholder="Search 20 lifecycle hook events…"
+          title={t('Select Hook Event', 'Chọn sự kiện cho hook')}
+          placeholder={t('Search 20 lifecycle hook events…', 'Tìm trong 20 sự kiện vòng đời của hook…')}
           current={event()}
           options={HOOK_EVENTS.map(ev => ({
             id: ev,
             value: ev,
             title: ev,
-            description: HOOK_EVENT_DESCRIPTIONS[ev],
-            footer: MATCHER_EVENT_SET.has(ev) ? 'Matcher' : 'Global',
+            description: hookEventDescription(ev, t),
+            footer: MATCHER_EVENT_SET.has(ev) ? t('Matcher', 'Quy tắc khớp') : t('Global', 'Toàn cục'),
             footerTone: (MATCHER_EVENT_SET.has(ev) ? 'path' : 'dim') as UiThemeToken,
           }))}
-          selectLabel="choose"
-          closeLabel="esc back"
+          selectLabel={t('choose', 'chọn')}
+          closeLabel={t('esc back', 'esc quay lại')}
           onSelect={opt => {
             setEvent(opt.value);
             if (HOOK_UNBLOCKABLE_EVENTS.has(opt.value)) setOnFailure('continue');
@@ -1290,37 +1497,43 @@ export function HookFormView(props: HookFormViewProps) {
 
       <Match when={subView().kind === 'scope-picker'}>
         <OpenDialogSelect<HookSettingsScope>
-          title="Select Hook Scope"
+          title={t('Select Hook Scope', 'Chọn phạm vi cho hook')}
           filterable={false}
           current={scope()}
           options={[
             {
               id: 'user',
               value: 'user',
-              title: 'User (~/.cosmew/settings.json)',
-              description: 'Personal settings — active immediately',
-              footer: 'Active now',
+              title: t('User (~/.cosmew/settings.json)', 'Người dùng (~/.cosmew/settings.json)'),
+              description: t('Personal settings — active immediately', 'Cài đặt cá nhân · Có hiệu lực ngay'),
+              footer: t('Active now', 'Có hiệu lực ngay'),
               footerTone: 'success',
             },
             {
               id: 'local',
               value: 'local',
-              title: 'Local (.cosmew/settings.local.json)',
-              description: 'Repository local — requires SHA-256 trust in /permissions',
-              footer: 'SHA-256 trust',
+              title: t('Local (.cosmew/settings.local.json)', 'Cục bộ (.cosmew/settings.local.json)'),
+              description: t(
+                'Repository local — requires SHA-256 trust in /permissions',
+                'Cài đặt cục bộ của kho mã · Cần duyệt mã băm SHA-256 trong /permissions',
+              ),
+              footer: t('SHA-256 trust', 'Cần duyệt mã băm SHA-256'),
               footerTone: 'warning',
             },
             {
               id: 'project',
               value: 'project',
-              title: 'Project (.cosmew/settings.json)',
-              description: 'Shared repository settings — requires SHA-256 trust in /permissions',
-              footer: 'SHA-256 trust',
+              title: t('Project (.cosmew/settings.json)', 'Dự án (.cosmew/settings.json)'),
+              description: t(
+                'Shared repository settings — requires SHA-256 trust in /permissions',
+                'Cài đặt chung của kho mã · Cần duyệt mã băm SHA-256 trong /permissions',
+              ),
+              footer: t('SHA-256 trust', 'Cần duyệt mã băm SHA-256'),
               footerTone: 'warning',
             },
           ]}
-          selectLabel="choose"
-          closeLabel="esc back"
+          selectLabel={t('choose', 'chọn')}
+          closeLabel={t('esc back', 'esc quay lại')}
           onSelect={opt => {
             setScope(opt.value);
             setSubView({kind: 'main'});
@@ -1334,53 +1547,56 @@ export function HookFormView(props: HookFormViewProps) {
 
       <Match when={subView().kind === 'type-picker'}>
         <OpenDialogSelect<HookHandlerType>
-          title="Select Handler Type"
+          title={t('Select Handler Type', 'Chọn loại bộ xử lý')}
           filterable={false}
           current={handlerType()}
           options={[
             {
               id: 'command',
               value: 'command',
-              title: 'command',
-              description: 'Run a shell command',
-              footer: 'Shell',
+              title: t('command', 'Lệnh shell'),
+              description: t('Run a shell command', 'Chạy lệnh shell'),
+              footer: t('Shell', 'Shell'),
               footerTone: 'accent',
             },
             {
               id: 'http',
               value: 'http',
-              title: 'http',
-              description: 'POST event payload to HTTPS / localhost webhook',
+              title: t('http', 'Webhook HTTP'),
+              description: t(
+                'POST event payload to HTTPS / localhost webhook',
+                'Gửi dữ liệu sự kiện bằng POST đến webhook HTTPS hoặc localhost',
+              ),
               footer: 'Webhook',
               footerTone: 'path',
             },
             {
               id: 'prompt',
               value: 'prompt',
-              title: 'prompt',
-              description: 'Evaluate a single-turn LLM prompt check',
-              footer: 'Model',
+              title: t('prompt', 'Lời nhắc'),
+              description: t('Evaluate a single-turn LLM prompt check', 'Dùng một lượt mô hình để đánh giá lời nhắc'),
+              footer: t('Model', 'Mô hình'),
               footerTone: 'path',
             },
             {
               id: 'agent',
               value: 'agent',
-              title: 'agent',
-              description: 'Run an agentic prompt evaluation',
-              footer: 'Agent',
+              title: t('agent', 'Tác nhân'),
+              description: t('Run an agentic prompt evaluation', 'Dùng agent để đánh giá lời nhắc'),
+              footer: t('Agent', 'Tác nhân'),
               footerTone: 'path',
             },
             {
               id: 'mcp_tool',
               value: 'mcp_tool',
-              title: 'mcp_tool',
-              description: 'Invoke a configured MCP server tool',
+              title: t('mcp_tool', 'Công cụ MCP'),
+              description: t('Invoke a configured MCP server tool', 'Gọi công cụ của máy chủ MCP đã cấu hình'),
               footer: 'MCP',
               footerTone: 'path',
             },
           ]}
-          selectLabel="choose"
-          closeLabel="esc back"
+          selectLabel={t('choose', 'chọn')}
+          closeLabel={t('esc back', 'esc quay lại')}
           onSelect={opt => {
             setHandlerType(opt.value);
             if (opt.value !== 'command' && opt.value !== 'http') setIsAsync(false);
@@ -1404,7 +1620,7 @@ export function HookFormView(props: HookFormViewProps) {
               placeholder={view.placeholder}
               initialValue={fieldValue(view.fieldId)}
               multiline={view.multiline}
-              submitLabel="Apply"
+              submitLabel={t('Apply', 'Áp dụng')}
               width={props.width}
               embedded={props.embedded}
               isActive={props.isActive}
@@ -1417,28 +1633,34 @@ export function HookFormView(props: HookFormViewProps) {
 
       <Match when={subView().kind === 'main'}>
         <OpenDialogSelect<FieldId>
-          title={props.mode === 'edit' ? `Edit Hook · ${event()}` : `Add Hook · ${event()}`}
+          title={
+            props.mode === 'edit'
+              ? t(`Edit Hook · ${event()}`, `Sửa hook · ${event()}`)
+              : t(`Add Hook · ${event()}`, `Thêm hook · ${event()}`)
+          }
           subtitle={
-            props.preset?.sourceLabel && props.mode === 'add' ? `From ${safeText(props.preset.sourceLabel)}` : undefined
+            props.preset?.sourceLabel && props.mode === 'add'
+              ? t(`From ${safeText(props.preset.sourceLabel)}`, `Nguồn: ${safeText(props.preset.sourceLabel)}`)
+              : undefined
           }
           filterable={false}
           options={options()}
           notice={effectiveNotice()}
           detailLines={() => detailLines()}
           spaceMode="always"
-          spaceLabel={active => (isToggleOrEnum(active?.value) ? 'cycle' : undefined)}
+          spaceLabel={active => (isToggleOrEnum(active?.value) ? t('cycle', 'đổi') : undefined)}
           onSpace={opt => {
             if (!props.busy && isToggleOrEnum(opt.value)) cycleField(opt.value);
           }}
           selectLabel={active => {
             const id = active?.value;
             if (!id) return undefined;
-            if (id === 'action-save') return 'save';
+            if (id === 'action-save') return t('save', 'lưu');
             if (id === 'action-test') return 'test';
-            if (id === 'async' || id === 'onFailure' || id === 'enabled') return 'toggle';
-            return 'edit';
+            if (id === 'async' || id === 'onFailure' || id === 'enabled') return t('toggle', 'bật/tắt');
+            return t('edit', 'sửa');
           }}
-          closeLabel="esc back"
+          closeLabel={t('esc back', 'esc quay lại')}
           onSelect={opt => activateField(opt.value)}
           keybinds={keybinds()}
           width={props.width}

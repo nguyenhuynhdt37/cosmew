@@ -207,6 +207,31 @@ test('Fast Mode shares the Model row with effort and preserves the hero dimensio
   }
 });
 
+test('Vietnamese welcome keeps commands visible in compact and full layouts', async () => {
+  const {client} = dialogFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  for (const [width, rows] of [
+    [40, 15],
+    [100, 24],
+  ] as const) {
+    const view = await renderSolid(
+      () => <WelcomeHero status={{...status, activeAccount: null}} width={width} availableRows={rows} />,
+      {client, width, rows},
+    );
+    try {
+      const frame = view.frame();
+      expect(frame).toContain(width < 58 ? 'Chưa kết nối' : 'Chưa kết nối tài khoản');
+      expect(frame).toContain('/login');
+      if (width >= 82) expect(frame).toContain('BẮT ĐẦU NHANH');
+      const lines = frame.trimEnd().split('\n');
+      expect(lines.length).toBeLessThanOrEqual(rows);
+      expect(lines.every(line => Bun.stringWidth(line) <= width)).toBe(true);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
 test('both hero cards direct the user to sign in or select a model', async () => {
   for (const [width, rows] of [
     [100, 20],

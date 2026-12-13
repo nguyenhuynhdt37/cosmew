@@ -2,6 +2,7 @@ import {createMemo, createResource} from 'solid-js';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
 import type {CosmewClient} from '../../contexts/client';
 import {safeText} from '../../ui';
+import {useTranslateText} from '../../contexts/ui-language';
 import {completionContext, getCompletions, useAutocomplete, type Completion} from '../autocomplete';
 import {createPasteState, replaceRange, type PasteState} from '../paste';
 import {moveTo} from '../../../core/features/composer/logic';
@@ -26,6 +27,7 @@ export interface ComposerCompletionOptions {
 
 export function useComposerCompletions(options: ComposerCompletionOptions) {
   const {client} = options;
+  const tr = useTranslateText();
   const menu = useAutocomplete();
 
   const context = createMemo(() => completionContext(options.draft().value, options.draft().cursor));
@@ -85,10 +87,18 @@ export function useComposerCompletions(options: ComposerCompletionOptions) {
       return {
         items: getCompletions(ctx, completionSkills(), files, completionMcpPrompts()),
         error:
-          ctx.prefix === '@' && !options.workspaceAccess() ? 'Approve this folder to suggest workspace files.' : '',
+          ctx.prefix === '@' && !options.workspaceAccess()
+            ? tr('Approve this folder to suggest workspace files.', 'Cho phép truy cập thư mục để nhận gợi ý tệp.')
+            : '',
       };
     } catch {
-      return {items: [] as Completion[], error: 'Workspace suggestions unavailable from this SDK backend.'};
+      return {
+        items: [] as Completion[],
+        error: tr(
+          'Workspace suggestions unavailable from this SDK backend.',
+          'Backend SDK này không cung cấp gợi ý tệp trong thư mục làm việc.',
+        ),
+      };
     }
   });
   const items = () => completionData().items;
@@ -109,7 +119,7 @@ export function useComposerCompletions(options: ComposerCompletionOptions) {
       options.messageCount() === 0 &&
       (!options.vimEnabled() || options.vimMode() === 'INSERT') &&
       !client.imageAttachments().length
-      ? (options.startupSuggestionProp() ?? 'Explain this codebase') || undefined
+      ? (options.startupSuggestionProp() ?? tr('Explain this codebase', 'Giải thích mã nguồn này')) || undefined
       : undefined;
   });
   const acceptStartupSuggestion = () => {
@@ -154,7 +164,10 @@ export function useComposerCompletions(options: ComposerCompletionOptions) {
       return (
         data.error ||
         (completionActive() && ctx?.prefix === '/' && !ctx.midPrompt && !ctx.previousSkills && !data.items.length
-          ? `No commands match "/${safeText(ctx.query).slice(0, 80)}"`
+          ? tr(
+              `No commands match "/${safeText(ctx.query).slice(0, 80)}"`,
+              `Không có lệnh khớp với "/${safeText(ctx.query).slice(0, 80)}"`,
+            )
           : '')
       );
     },

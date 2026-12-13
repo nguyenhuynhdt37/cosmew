@@ -5,6 +5,7 @@ import type {CosmewClient} from '@cosmew/sdk';
 import {createMemo, createSignal, For, Show, type JSX} from 'solid-js';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useUiText} from '../../contexts/ui-language';
 import {
   Box,
   BreadcrumbBar,
@@ -53,49 +54,49 @@ export interface CustomWizardContext {
   pendingModelId?: string;
 }
 
-export function customStepTitle(st: ConnectProviderState): string | undefined {
-  switch (st.step) {
-    case 'custom-name':
-      return st.custom.editingId ? 'Edit custom provider · Name' : 'Custom provider · Display name';
-    case 'custom-id':
-      return st.custom.editingId ? 'Edit custom provider · ID' : 'Custom provider · Provider ID';
-    case 'custom-url':
-      return st.custom.editingId ? 'Edit custom provider · Base URL' : 'Custom provider · Base URL';
-    case 'custom-protocol':
-      return st.custom.editingId ? 'Edit custom provider · Protocol' : 'Custom provider · Wire protocol';
-    case 'custom-auth':
-      return st.custom.editingId ? 'Edit custom provider · Auth' : 'Custom provider · Authentication';
-    case 'custom-api-key':
-      return st.custom.editingId ? 'Edit custom provider · API key' : 'Custom provider · API key';
-    case 'custom-env':
-      return st.custom.editingId ? 'Edit custom provider · Env var' : 'Custom provider · Environment variable';
-    case 'custom-models-mode':
-      return 'Custom provider · Models';
-    case 'custom-models-pick':
-      return 'Custom provider · Select models';
-    case 'custom-models-manual':
-      return 'Custom provider · Manual model IDs';
-    case 'confirm-remove-provider':
-      return 'Remove custom provider';
-    default:
-      return undefined;
+const CUSTOM_STEP_LABELS: Partial<Record<ConnectStep, {en: string; vi: string; edit?: string}>> = {
+  'custom-name': {en: 'Display name', vi: 'Tên hiển thị', edit: 'Name'},
+  'custom-id': {en: 'Provider ID', vi: 'ID', edit: 'ID'},
+  'custom-url': {en: 'Base URL', vi: 'URL gốc', edit: 'Base URL'},
+  'custom-protocol': {en: 'Wire protocol', vi: 'Giao thức', edit: 'Protocol'},
+  'custom-auth': {en: 'Authentication', vi: 'Xác thực', edit: 'Auth'},
+  'custom-api-key': {en: 'API key', vi: 'Khóa API', edit: 'API key'},
+  'custom-env': {en: 'Environment variable', vi: 'Biến môi trường', edit: 'Env var'},
+  'custom-models-mode': {en: 'Models', vi: 'Mô hình'},
+  'custom-models-pick': {en: 'Select models', vi: 'Chọn mô hình'},
+  'custom-models-manual': {en: 'Manual model IDs', vi: 'Nhập ID mô hình'},
+};
+
+export function customStepTitle(st: ConnectProviderState, vi = false): string | undefined {
+  if (st.step === 'confirm-remove-provider') return vi ? 'Xóa nhà cung cấp tùy chỉnh' : 'Remove custom provider';
+  const label = CUSTOM_STEP_LABELS[st.step];
+  if (!label) return undefined;
+  if (st.custom.editingId && label.edit) {
+    return vi ? `Sửa nhà cung cấp tùy chỉnh · ${label.vi}` : `Edit custom provider · ${label.edit}`;
   }
+  return vi ? `Nhà cung cấp tùy chỉnh · ${label.vi}` : `Custom provider · ${label.en}`;
 }
 
-export function customEntryLabel(st: ConnectProviderState): string | undefined {
+export function customEntryLabel(st: ConnectProviderState, vi = false): string | undefined {
   switch (st.step) {
     case 'custom-name':
-      return 'Display name';
+      return vi ? 'Tên hiển thị' : 'Display name';
     case 'custom-id':
-      return 'Provider ID (slug)';
+      return vi ? 'ID nhà cung cấp' : 'Provider ID (slug)';
     case 'custom-url':
-      return 'Base URL';
+      return vi ? 'URL gốc' : 'Base URL';
     case 'custom-api-key':
-      return st.custom.editingId ? 'API key (leave blank to keep existing)' : 'API key (OS keyring)';
+      return st.custom.editingId
+        ? vi
+          ? 'Khóa API (để trống để giữ khóa hiện tại)'
+          : 'API key (leave blank to keep existing)'
+        : vi
+          ? 'Khóa API (kho khóa hệ điều hành)'
+          : 'API key (OS keyring)';
     case 'custom-env':
-      return 'Environment variable';
+      return vi ? 'Biến môi trường' : 'Environment variable';
     case 'custom-models-manual':
-      return 'Model IDs (comma-separated)';
+      return vi ? 'ID mô hình (cách nhau bằng dấu phẩy)' : 'Model IDs (comma-separated)';
     default:
       return undefined;
   }
@@ -669,26 +670,48 @@ export function CustomModelsPickView(props: {
   const terminal = useTerminalSize();
   const dialogRows = useDialogRows();
   const size = useDialogSize(props.dialogProps);
+  const copy = useUiText(
+    {
+      useAll: (count: number) => `Use all ${count} fetched models`,
+      save: 'Save full list and select the first model',
+      quick: 'Quick save',
+      fetched: 'Fetched models',
+      manual: 'Enter model IDs manually',
+      other: 'Other',
+      search: 'Search fetched models',
+      back: 'Back',
+    },
+    {
+      useAll: (count: number) => `Dùng cả ${count} mô hình đã tải`,
+      save: 'Lưu danh sách và chọn mô hình đầu tiên',
+      quick: 'Lưu nhanh',
+      fetched: 'Mô hình đã tải',
+      manual: 'Nhập ID mô hình thủ công',
+      other: 'Khác',
+      search: 'Tìm trong các mô hình đã tải',
+      back: 'Quay lại',
+    },
+  );
   const [highlightedId, setHighlightedId] = createSignal<string>();
 
   const items = createMemo<PickerItem[]>(() => [
     {
       id: '__all',
-      label: `Use all ${props.models.length} fetched models`,
-      description: 'Save full list and select the first model',
-      group: 'Quick save',
+      label: copy().useAll(props.models.length),
+      description: copy().save,
+      group: copy().quick,
     },
     ...props.models.map(model => ({
       id: model.id,
       label: model.id,
       description: modelLimitsLabel(model) || model.name,
       keywords: `${model.id} ${model.name}`,
-      group: 'Fetched models',
+      group: copy().fetched,
     })),
     {
       id: '__manual',
-      label: 'Enter model IDs manually',
-      group: 'Other',
+      label: copy().manual,
+      group: copy().other,
     },
   ]);
 
@@ -714,7 +737,7 @@ export function CustomModelsPickView(props: {
           footer={props.footer}
           filterable
           showSearch
-          placeholder="Search fetched models"
+          placeholder={copy().search}
           hint={props.hint}
           message={props.message}
           onCancel={props.onCancel}
@@ -723,7 +746,7 @@ export function CustomModelsPickView(props: {
         >
           <Show when={!props.onboardingStep}>
             <BreadcrumbBar
-              backLabel="Back"
+              backLabel={copy().back}
               current={props.title}
               onBack={props.onCancel}
               isActive={!props.busy}
@@ -741,7 +764,7 @@ export function CustomModelsPickView(props: {
         message={props.message}
       >
         <BreadcrumbBar
-          backLabel="Back"
+          backLabel={copy().back}
           current={props.title}
           onBack={props.onCancel}
           isActive={!props.busy}

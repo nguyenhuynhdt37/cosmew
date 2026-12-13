@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
+import {englishMcpText, type McpTranslate} from '../../../core/features/mcp-manager/copy';
 import {createMemo} from 'solid-js';
 import {OpenDialogTabs, type OpenDialogTabItem} from '../../ui';
 
@@ -8,26 +10,29 @@ export type McpStudioTab = (typeof MCP_STUDIO_TABS)[number];
 export const MCP_OPEN_TABS = ['Installed', 'Browse', 'Import'] as const;
 export type McpOpenTab = (typeof MCP_OPEN_TABS)[number];
 
-export function buildMcpOpenTabs(counts: {
-  serverCount: number;
-  importCount: number;
-  browseCount?: number;
-}): readonly OpenDialogTabItem<McpOpenTab>[] {
+export function buildMcpOpenTabs(
+  counts: {
+    serverCount: number;
+    importCount: number;
+    browseCount?: number;
+  },
+  tr: McpTranslate = englishMcpText,
+): readonly OpenDialogTabItem<McpOpenTab>[] {
   return [
     {
       id: 'Installed',
-      label: 'Installed',
-      compactLabel: 'Mine',
+      label: tr('Installed', 'Đã cài'),
+      compactLabel: tr('Mine', 'Đã cài'),
       count: counts.serverCount,
     },
     {
       id: 'Browse',
-      label: 'Browse',
+      label: tr('Browse', 'Khám phá'),
       count: counts.browseCount && counts.browseCount > 0 ? counts.browseCount : undefined,
     },
     {
       id: 'Import',
-      label: 'Import',
+      label: tr('Import', 'Nhập'),
       count: counts.importCount > 0 ? counts.importCount : undefined,
     },
   ];
@@ -45,12 +50,16 @@ export interface McpStudioTabsProps {
 
 /** Single-line minimal OpenCode tab strip for MCP manager views. */
 export function McpStudioTabs(props: McpStudioTabsProps) {
+  const tr = useTranslateText();
   const tabs = createMemo(() =>
-    buildMcpOpenTabs({
-      serverCount: props.serverCount,
-      importCount: props.importCount,
-      browseCount: props.browseCount,
-    }),
+    buildMcpOpenTabs(
+      {
+        serverCount: props.serverCount,
+        importCount: props.importCount,
+        browseCount: props.browseCount,
+      },
+      tr,
+    ),
   );
 
   return (

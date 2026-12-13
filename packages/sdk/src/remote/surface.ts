@@ -304,6 +304,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
 
   // --- Sessions, turns, steering, queue, compaction & telemetry ---
   listSessions: snap('Reads session summaries from snapshot'),
+  listAllSessions: snap('Reads session summaries of every project from snapshot'),
   getSession: unsupportedRead('getSession', 'Reads full durable session record from SQLite on backend'),
   createSession: unsupported('createSession', 'Creates and activates a new session in SQLite on backend'),
   resumeSession: unsupported('resumeSession', 'Loads and resumes a durable session on backend'),

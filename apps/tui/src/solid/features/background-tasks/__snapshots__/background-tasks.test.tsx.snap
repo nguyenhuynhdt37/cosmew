@@ -5,7 +5,7 @@ exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 
   Background tasks & agents
   [All(1)] Running(1) Done(0)
   1 task · 1 running
-  ❯ ● running · Compile  shell · 5s ·…
+  ❯ ● running · Compile  Shell · 5s ·…
 
   ↑/↓ move · Enter output · esc close
   x stop running task"
@@ -14,10 +14,10 @@ exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 
 exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents
-  [All (1) !]  Running (1) !   Completed (0)
-  Tab/Shift+Tab switch · 1–3 jump · Click any tab
+  [All (1) !]  Running (1) !   Completed (0)   Agents (0)   Shell (1) !
+  Tab/Shift+Tab switch · 1–5 jump · Click any tab
   1 task · 1 running
-  ❯ ● running · Compile  shell · 5s · build
+  ❯ $ ● running · Compile  Shell · 5s · build
 
   ↑/↓ move · Enter output · esc close
   x stop running task"
@@ -26,16 +26,16 @@ exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 
 exports[`BackgroundTasksDialog Ink/Solid frame equivalence matches Ink frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents
-  [All (1) !]  Running (1) !   Completed (0)
-  Tab/Shift+Tab switch · 1–3 jump · Click any tab
-  1 task · 1 running
-  ❯ ● running · Compile                                  ┌───────────────────────────────────────────────────────────┐
+  [All (1) !]  Running (1) !   Completed (0)   Agents (0)   Shell & servers (1) !
+  Tab/Shift+Tab switch · 1–5 jump · Click any tab
+  1 task · 1 running · now 1 shell
+  ❯ $ ● running · Compile                                ┌───────────────────────────────────────────────────────────┐
                                                          │  Compile                                                  │
                                                          │                                                           │
                                                          │  Task details                                             │
                                                          │  ─────────────────────────────────────────────────────────│
                                                          │  Status    ● running                                      │
-                                                         │  Kind      shell                                          │
+                                                         │  Kind      Shell                                          │
                                                          │  Duration  5s                                             │
                                                          │  Task ID   build                                          │
                                                          │  Command   Compile                                        │

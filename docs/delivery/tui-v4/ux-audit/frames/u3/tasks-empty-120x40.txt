@@ -1,7 +1,7 @@
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background tasks & agents                                                                                      ✕ Esc
-  [All (0)]  Running (0)   Completed (0)
-  Tab/Shift+Tab switch · 1–3 jump · Click any tab
+  [All (0)]  Running (0)   Completed (0)   Agents (0)   Shell & servers (0)
+  Tab/Shift+Tab switch · 1–5 jump · Click any tab
   Track commands and agents here.
   Ctrl+B moves a running task here.
   ❯ No background tasks

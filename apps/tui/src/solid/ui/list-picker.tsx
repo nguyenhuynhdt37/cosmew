@@ -6,6 +6,7 @@ import type {Keystroke} from '../../core/hooks/keymap/keystroke';
 import {useInputEnabled} from '../contexts/input-scope';
 import {useKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
+import {useUiText} from '../contexts/ui-language';
 import {Box, Text} from './primitives';
 import {useUiTheme} from './ui-theme';
 import {Pointer} from './pointer';
@@ -26,7 +27,6 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
     {
       visibleRows: 8,
       isActive: true,
-      placeholder: 'Search…',
       filterable: true,
       initialQuery: '',
       initialCursor: 0,
@@ -37,6 +37,32 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   );
   const enabled = useInputEnabled(() => props.isActive);
   const theme = useTheme();
+  const copy = useUiText(
+    {
+      search: 'Search…',
+      filter: 'Press / to filter…',
+      empty: 'No matches',
+      more: 'more',
+      unavailable: 'unavailable',
+      compactHint: '↑/↓ move · Enter select',
+      hint: '↑/↓ to navigate · Enter to select',
+      closeCompact: 'close',
+      close: 'to close',
+      clear: 'clear',
+    },
+    {
+      search: 'Tìm…',
+      filter: 'Nhấn / để lọc…',
+      empty: 'Không có kết quả',
+      more: 'mục nữa',
+      unavailable: 'không khả dụng',
+      compactHint: '↑/↓ di chuyển · Enter chọn',
+      hint: '↑/↓ để di chuyển · Enter để chọn',
+      closeCompact: 'đóng',
+      close: 'để đóng',
+      clear: 'xóa bộ lọc',
+    },
+  );
   const ui = useUiTheme();
   const dialogRows = useDialogRows();
   const terminal = useTerminalSize();
@@ -230,17 +256,21 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
   );
   const searchFocused = () => !props.settingsKeys || searching() || Boolean(query());
   const searchPlaceholder = () =>
-    props.settingsKeys && !searching() && !query() ? 'Press / to filter…' : props.placeholder;
+    props.settingsKeys && !searching() && !query() ? copy().filter : (props.placeholder ?? copy().search);
   const activateSearch = () => {
     if (enabled() && props.filterable && !searching()) setSearching(true);
   };
   const hintLabel = () => {
-    const base =
-      props.hint ||
-      (compact() ? '↑/↓ move · Enter select · Esc close' : '↑/↓ to navigate · Enter to select · Esc to close');
-    if (!props.filterable || !query()) return base;
-    const replaced = base.replace(/\bEsc(?:\s+to)?\s+(?:save and close|close|cancel|back)\b/gi, 'Esc clear');
-    return replaced !== base ? replaced : base.includes('Esc') ? base : `${base} · Esc clear`;
+    const filtering = props.filterable && Boolean(query());
+    const clear = `Esc ${copy().clear}`;
+    const base = props.hint;
+    if (!base) {
+      const close = `Esc ${compact() ? copy().closeCompact : copy().close}`;
+      return `${compact() ? copy().compactHint : copy().hint} · ${filtering ? clear : close}`;
+    }
+    if (!filtering) return base;
+    const replaced = base.replace(/\bEsc(?:\s+to)?\s+(?:save and close|close|cancel|back)\b/gi, clear);
+    return replaced !== base ? replaced : base.includes('Esc') ? base : `${base} · ${clear}`;
   };
   const keepDetails = createMemo(() => !compact() || !!props.keepDescriptions);
   return (
@@ -283,10 +313,10 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
       <Show when={!filtered().length}>
         <Text
           color={theme.color('foregroundMuted')}
-        >{`  ${props.items.length ? 'No matches' : (props.empty ?? 'No matches')}`}</Text>
+        >{`  ${props.items.length ? copy().empty : (props.empty ?? copy().empty)}`}</Text>
       </Show>
       <Show when={top() > 0 && !compact()}>
-        <Text color={theme.color('foregroundMuted')}>{`    ↑ ${top()} more`}</Text>
+        <Text color={theme.color('foregroundMuted')}>{`    ↑ ${top()} ${copy().more}`}</Text>
       </Show>
       <Index each={visible()}>
         {(item, offset) => {
@@ -305,7 +335,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
               keepDetails() && (item().description || props.keepDescriptions)
                 ? truncateText(label(), labelWidth())
                 : label();
-            return item().disabled ? `${text} (unavailable)` : text;
+            return item().disabled ? `${text} (${copy().unavailable})` : text;
           });
           const labelColor = createMemo(() =>
             selected() ? ui.color('selected') : item().labelTone ? ui.color(item().labelTone!) : undefined,
@@ -317,7 +347,16 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
           return (
             <Box flexDirection="column" minWidth={0}>
               <Show when={groupHeader()}>
-                <Text bold dimColor={item().dim} color={theme.color('foregroundMuted')}>{`  ${groupHeader()}`}</Text>
+                <Show when={props.sectionGroups && offset > 0 && !compact()}>
+                  <Text> </Text>
+                </Show>
+                <Text
+                  bold
+                  dimColor={item().dim}
+                  color={theme.color(props.sectionGroups && !item().dim ? 'accent' : 'foregroundMuted')}
+                >
+                  {props.sectionGroups ? `▾ ${groupHeader()}` : `  ${groupHeader()}`}
+                </Text>
               </Show>
               <Box
                 minWidth={0}
@@ -326,6 +365,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
                 }}
               >
                 <Text wrap="truncate-end">
+                  <Show when={props.sectionGroups && item().group}>{'  '}</Show>
                   <Pointer selected={selected()} />
                   <Show when={markerSlot()}>
                     <Show when={item().current} fallback={'  '}>
@@ -355,7 +395,7 @@ export function ListPicker<T extends PickerItem>(input: ListPickerProps<T>) {
       </Index>
       <Show when={(top() > 0 && compact()) || below() > 0}>
         <Text color={theme.color('foregroundMuted')}>
-          {`    ${[top() > 0 && compact() ? `↑ ${top()} more` : '', below() > 0 ? `↓ ${below()} more` : ''].filter(Boolean).join(' · ')}`}
+          {`    ${[top() > 0 && compact() ? `↑ ${top()} ${copy().more}` : '', below() > 0 ? `↓ ${below()} ${copy().more}` : ''].filter(Boolean).join(' · ')}`}
         </Text>
       </Show>
       <Show when={props.hint !== false}>

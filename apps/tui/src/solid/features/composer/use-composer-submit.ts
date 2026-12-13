@@ -1,5 +1,6 @@
 import {CosmewError} from '@cosmew/contracts';
 import {isSlashCommandInput, type CosmewClient as SdkClient} from '@cosmew/sdk';
+import {useTranslateText} from '../../contexts/ui-language';
 import {callClient} from '../../hooks/client-call';
 import type {CosmewClient} from '../../contexts/client';
 import {expandPastes, type PasteState} from '../paste';
@@ -32,6 +33,7 @@ export interface ComposerSubmitOptions {
 }
 
 export function useComposerSubmit(options: ComposerSubmitOptions) {
+  const tr = useTranslateText();
   const {client} = options;
   let shellAbort: AbortController | null = null;
   let accepting = false;
@@ -57,18 +59,30 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
       (override !== undefined ||
         (rawDraft.trimStart().startsWith('!') && !snapshot.pastes.some(paste => paste.start === 0)));
     if (options.isAttaching()) {
-      options.report('Image paste is still being prepared; draft kept.');
+      options.report(
+        tr('Image paste is still being prepared; draft kept.', 'Đang chuẩn bị ảnh đã dán. Bản nháp vẫn được giữ.'),
+      );
       return;
     }
     if (!content && !client.imageAttachments().length) return;
     const slashCommand = isSlashCommandInput(content);
     if (client.imageAttachments().length && (options.busy() || bashCommand || slashCommand || quickMemory)) {
-      options.report('Images need an idle chat message; draft kept.');
+      options.report(
+        tr(
+          'Images need an idle chat message; draft kept.',
+          'Hãy chờ lượt hiện tại kết thúc để gửi ảnh trong tin nhắn chat. Bản nháp vẫn được giữ.',
+        ),
+      );
       return;
     }
     if (slashCommand && !client.isSkillCommand(content)) {
       if (!options.onCommand) {
-        options.report('Slash command routing is not connected; draft kept.');
+        options.report(
+          tr(
+            'Slash command routing is not connected; draft kept.',
+            'Chưa thể xử lý lệnh dấu /. Bản nháp vẫn được giữ.',
+          ),
+        );
         return;
       }
       if (accepting) return;
@@ -77,7 +91,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
       try {
         if ((await options.onCommand(content)) !== false) accepted(snapshot, content);
       } catch {
-        options.report('Command failed; draft kept.');
+        options.report(tr('Command failed; draft kept.', 'Lệnh không thành công. Bản nháp vẫn được giữ.'));
       } finally {
         accepting = false;
       }
@@ -85,7 +99,12 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
     }
     if (options.busy()) {
       if (bashCommand || quickMemory) {
-        options.report('Shell and memory input cannot steer; draft kept. Wait or press Esc.');
+        options.report(
+          tr(
+            'Shell and memory input cannot steer; draft kept. Wait or press Esc.',
+            'Không thể đổi hướng lượt đang chạy bằng lệnh shell hay ghi chú bộ nhớ. Hãy chờ hoặc nhấn Esc. Bản nháp vẫn được giữ.',
+          ),
+        );
         return;
       }
       try {
@@ -93,16 +112,25 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
         accepting = true;
         const outcome = await callClient(client, 'submitWhileBusy', content);
         if (outcome.disposition === 'rejected') {
-          options.report(`Input not accepted (${outcome.reason}); draft kept.`);
+          options.report(
+            tr(
+              `Input not accepted (${outcome.reason}); draft kept.`,
+              `Yêu cầu chưa được nhận (${outcome.reason}). Bản nháp vẫn được giữ.`,
+            ),
+          );
           return;
         }
         accepted(snapshot, content);
         options.rerender();
         options.report(
-          outcome.disposition === 'steered' ? 'Steering accepted.' : `Queued for next turn (${outcome.position}).`,
+          outcome.disposition === 'steered'
+            ? tr('Steering accepted.', 'Đã gửi yêu cầu đổi hướng.')
+            : tr(`Queued for next turn (${outcome.position}).`, `Đã xếp vào lượt sau (vị trí ${outcome.position}).`),
         );
       } catch {
-        options.report('Steering was not accepted; draft kept.');
+        options.report(
+          tr('Steering was not accepted; draft kept.', 'Yêu cầu đổi hướng chưa được nhận. Bản nháp vẫn được giữ.'),
+        );
       } finally {
         accepting = false;
       }
@@ -114,11 +142,16 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
       if (bashCommand) {
         const command = content.slice(1).trim();
         if (!command) {
-          options.report('Shell mode: type a command after !.');
+          options.report(tr('Shell mode: type a command after !.', 'Chế độ shell: nhập lệnh sau dấu !.'));
           return;
         }
         if (!options.workspaceAccess() || !client.toolsEnabled()) {
-          options.report('Shell mode needs folder consent and workspace tools; draft kept.');
+          options.report(
+            tr(
+              'Shell mode needs folder consent and workspace tools; draft kept.',
+              'Chế độ shell cần quyền truy cập thư mục và công cụ dự án. Bản nháp vẫn được giữ.',
+            ),
+          );
           return;
         }
         const abort = new AbortController();
@@ -136,16 +169,21 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
         options.setNotice(
           result.status === 'ok' && options.onShellResult
             ? ''
-            : `Shell ${result.status}${result.code ? ` [${result.code}]` : ''}${result.sessionId ? ` · running session ${result.sessionId}` : ''}.`,
+            : `Shell ${result.status}${result.code ? ` [${result.code}]` : ''}${result.sessionId ? tr(` · running session ${result.sessionId}`, ` · phiên đang chạy ${result.sessionId}`) : ''}.`,
         );
       } else if (quickMemory) {
         const memory = content.slice(1).trim();
         if (!memory) {
-          options.report('Memory mode: type a note after #.');
+          options.report(tr('Memory mode: type a note after #.', 'Chế độ bộ nhớ: nhập ghi chú sau dấu #.'));
           return;
         }
         if (!options.onRemember) {
-          options.report('Quick memory: Not implemented by the public SDK (write API missing); draft kept.');
+          options.report(
+            tr(
+              'Quick memory: Not implemented by the public SDK (write API missing); draft kept.',
+              'SDK công khai chưa hỗ trợ ghi chú nhanh vào bộ nhớ. Bản nháp vẫn được giữ.',
+            ),
+          );
           return;
         }
         if ((await options.onRemember(memory)) !== false) accepted(snapshot, content);
@@ -153,7 +191,9 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
     } catch (error) {
       const code = error instanceof CosmewError ? error.code : 'ERROR';
       if (bashCommand) options.onShellError?.(code);
-      options.report(`Input failed [${code}]; draft kept.`);
+      options.report(
+        tr(`Input failed [${code}]; draft kept.`, `Không xử lý được nội dung nhập [${code}]. Bản nháp vẫn được giữ.`),
+      );
     } finally {
       accepting = false;
       shellAbort = null;
@@ -181,7 +221,12 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
       return;
     }
     if (!options.onSendQueuedNow) {
-      options.report('Not implemented: sending queued messages now needs a host bridge.');
+      options.report(
+        tr(
+          'Not implemented: sending queued messages now needs a host bridge.',
+          'Máy chủ chưa hỗ trợ gửi ngay các tin nhắn đang chờ.',
+        ),
+      );
       return;
     }
     if (hasDraft) {

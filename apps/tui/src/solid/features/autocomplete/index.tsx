@@ -14,6 +14,8 @@ import {
 } from '../../ui';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
 import {menuWindow, type Completion} from '../../../core/features/autocomplete/logic';
+import {vietnameseCommandDescriptions} from '../../../core/features/help/copy';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 export {
   completionContext,
   getCompletions,
@@ -78,6 +80,8 @@ function splitMatchSpans(text: string, query: string, preferBasename: boolean): 
 /** The selected result stays visible in a fixed-height list of single-row matches. */
 export function Autocomplete(props: AutocompleteProps) {
   const ui = useUiTheme();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const terminal = useTerminalSize();
   const oneLine = (value: string) => safeText(value).replace(/\s+/g, ' ').trim();
   const room = () => Math.max(1, props.width ?? terminal().columns ?? 80);
@@ -97,20 +101,20 @@ export function Autocomplete(props: AutocompleteProps) {
   const title = createMemo(() => {
     const kinds = new Set(props.items.map(item => item.kind));
     const label = kinds.has('file')
-      ? 'Files'
+      ? tr('Files', 'Tệp')
       : kinds.has('emoji')
         ? 'Emoji'
         : kinds.has('skill')
           ? kinds.size === 1
-            ? 'Skills'
-            : 'Commands & skills'
-          : 'Commands';
-    return `${label} · ${props.items.length} ${props.items.length === 1 ? 'match' : 'matches'}`;
+            ? tr('Skills', 'Kỹ năng')
+            : tr('Commands & skills', 'Lệnh và kỹ năng')
+          : tr('Commands', 'Lệnh');
+    return `${label} · ${props.items.length} ${tr(props.items.length === 1 ? 'match' : 'matches', 'kết quả')}`;
   });
   const counter = createMemo(() => {
     const total = props.items.length;
     const {start, end} = range();
-    return total > end - start ? `${start + 1}–${end} of ${total}` : '';
+    return total > end - start ? `${start + 1}–${end}${tr(' of ', '/')}${total}` : '';
   });
 
   return (
@@ -145,6 +149,10 @@ export function Autocomplete(props: AutocompleteProps) {
                 ? truncatePath(safeText(item.label).replace(/^@/, '').replace(/\n/g, ' '), contentWidth())
                 : truncateText(oneLine(item.label), nameWidth());
             const labelSpans = () => splitMatchSpans(displayLabel(), props.query ?? '', item.kind === 'file');
+            const description = () =>
+              language() === 'vi' && item.kind === 'command'
+                ? (vietnameseCommandDescriptions[item.label] ?? item.description)
+                : item.description;
             return (
               <Box
                 minWidth={0}
@@ -207,7 +215,7 @@ export function Autocomplete(props: AutocompleteProps) {
                       color={ui.color(active() ? 'selected' : 'dim')}
                       wrap="truncate-end"
                     >
-                      {truncateText(oneLine(item.description), descriptionWidth())}
+                      {truncateText(oneLine(description()), descriptionWidth())}
                     </TextLine>
                   </Box>
                 </Show>

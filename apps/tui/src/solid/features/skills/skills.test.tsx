@@ -35,6 +35,26 @@ async function clickFrameText(view: Awaited<ReturnType<typeof renderSolid>>, nee
   await view.flush();
 }
 
+test('Vietnamese skills list and visibility selector keep skill names and descriptions readable', async () => {
+  const {client} = makeFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  const view = await renderSolid(() => <SkillsDialog width={110} onChange={() => {}} />, {
+    client,
+    width: 110,
+    rows: 40,
+  });
+  try {
+    expect(view.frame()).toContain('Tìm kỹ năng…');
+    expect(view.frame()).toContain('Audit state');
+    expect(view.frame()).toContain('Đã bật ✓');
+    await view.press('\r');
+    expect(view.frame()).toContain('Hiển thị · /audit');
+    expect(view.frame()).toContain('Chỉ người dùng gọi');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('skills render 1-column OpenCode studio: group by source, Space cycles visibility, Enter opens visibility stack, live search filters without /', async () => {
   const fixture = makeFixture();
   const changes: unknown[] = [];

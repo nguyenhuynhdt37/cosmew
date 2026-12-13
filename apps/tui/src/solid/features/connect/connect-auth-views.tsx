@@ -8,6 +8,7 @@ import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
+import {useUiLanguage, useUiText} from '../../contexts/ui-language';
 import {
   Box,
   BreadcrumbBar,
@@ -75,47 +76,85 @@ export const STEP_HINTS: Partial<Record<ConnectStep, string>> = {
   confirm: '↑/↓ move · Enter confirm · Esc back',
 };
 
-export function connectStepTitle(st: ConnectProviderState, onOnboardingDone?: () => void): string {
-  const custom = customStepTitle(st);
+export const VI_STEP_HINTS: typeof STEP_HINTS = {
+  provider: 'Gõ để tìm · ↑/↓ di chuyển · Enter chọn · Ctrl+A tài khoản · Esc đóng',
+  method: '↑/↓ di chuyển · Enter chọn · Esc quay lại',
+  secret: 'Dán khóa (Cmd+V / Ctrl+V) · Enter lưu vào kho khóa · Esc quay lại',
+  env: 'Nhập tên biến (ví dụ OPENAI_API_KEY) · Enter lưu · Esc quay lại',
+  oauth: 'Đăng nhập trong trình duyệt · Ctrl+Y sao chép URL · Enter gửi · Esc hủy',
+  done: '↑/↓ di chuyển · Enter chọn · Esc đóng',
+  'custom-name': 'Tên hiển thị (ví dụ My Gateway) · Enter tiếp tục · Esc quay lại',
+  'custom-id': 'Mã định danh cho [model_providers.<id>] · Enter tiếp tục · Esc quay lại',
+  'custom-url': 'URL HTTPS (HTTP chỉ dùng cho localhost) · Enter tiếp tục · Esc quay lại',
+  'custom-protocol': '↑/↓ di chuyển · Enter tiếp tục · Esc quay lại',
+  'custom-auth': '↑/↓ di chuyển · Enter tiếp tục · Esc quay lại',
+  'custom-api-key': 'Dán khóa (Cmd+V / Ctrl+V) · Enter tiếp tục · Esc quay lại',
+  'custom-env': 'Tên biến môi trường · Enter tiếp tục · Esc quay lại',
+  'custom-models-mode': '↑/↓ di chuyển · Enter chọn · Esc quay lại',
+  'custom-models-pick': 'Gõ để tìm · ↑/↓ di chuyển · Enter lưu · Esc quay lại',
+  'custom-models-manual': 'ID mô hình cách nhau bằng dấu phẩy · Enter lưu · Esc quay lại',
+  'confirm-remove-provider': '↑/↓ di chuyển · Enter xác nhận · Esc quay lại',
+  accounts: 'Gõ để tìm · ↑/↓ di chuyển · Enter quản lý · Ctrl+A nhà cung cấp · Esc quay lại',
+  actions: '↑/↓ di chuyển · Enter chọn · Esc quay lại',
+  rename: 'Nhập bí danh mới · Enter lưu · Esc quay lại',
+  confirm: '↑/↓ di chuyển · Enter xác nhận · Esc quay lại',
+};
+
+export function connectStepTitle(st: ConnectProviderState, onOnboardingDone?: () => void, vi = false): string {
+  const custom = customStepTitle(st, vi);
   if (custom) return custom;
   switch (st.step) {
     case 'provider':
-      return onOnboardingDone ? 'Connect an account' : 'Connect a provider';
+      return onOnboardingDone
+        ? vi
+          ? 'Kết nối tài khoản'
+          : 'Connect an account'
+        : vi
+          ? 'Kết nối nhà cung cấp'
+          : 'Connect a provider';
     case 'method':
-      return st.providerLabel ? `Connect · ${st.providerLabel}` : 'Choose authentication method';
+      return st.providerLabel
+        ? `${vi ? 'Kết nối' : 'Connect'} · ${st.providerLabel}`
+        : vi
+          ? 'Chọn cách xác thực'
+          : 'Choose authentication method';
     case 'secret':
-      return st.providerLabel ? `${st.providerLabel} · API key` : 'API key';
+      return [st.providerLabel, vi ? 'Khóa API' : 'API key'].filter(Boolean).join(' · ');
     case 'env':
-      return st.providerLabel ? `${st.providerLabel} · Environment variable` : 'Environment variable';
+      return [st.providerLabel, vi ? 'Biến môi trường' : 'Environment variable'].filter(Boolean).join(' · ');
     case 'oauth':
-      return st.providerLabel ? `${st.providerLabel} · OAuth sign-in` : 'OAuth sign-in';
+      return [st.providerLabel, vi ? 'Đăng nhập OAuth' : 'OAuth sign-in'].filter(Boolean).join(' · ');
     case 'done':
-      return st.providerLabel ? `Connected · ${st.providerLabel}` : 'Connected';
+      return [vi ? 'Đã kết nối' : 'Connected', st.providerLabel].filter(Boolean).join(' · ');
     case 'accounts':
-      return 'Connected accounts';
+      return vi ? 'Tài khoản đã kết nối' : 'Connected accounts';
     case 'actions':
-      return st.providerLabel ? `Account · ${st.providerLabel}` : 'Manage account';
+      return st.providerLabel
+        ? `${vi ? 'Tài khoản' : 'Account'} · ${st.providerLabel}`
+        : vi
+          ? 'Quản lý tài khoản'
+          : 'Manage account';
     case 'rename':
-      return 'Rename account';
+      return vi ? 'Đổi tên tài khoản' : 'Rename account';
     case 'confirm':
-      return st.pendingAction === 'remove' ? 'Remove account' : 'Sign out';
+      return st.pendingAction === 'remove' ? (vi ? 'Xóa tài khoản' : 'Remove account') : vi ? 'Đăng xuất' : 'Sign out';
     default:
-      return `Connect · ${st.step}`;
+      return `${vi ? 'Kết nối' : 'Connect'} · ${st.step}`;
   }
 }
 
-export function connectEntryLabel(st: ConnectProviderState): string {
-  const custom = customEntryLabel(st);
+export function connectEntryLabel(st: ConnectProviderState, vi = false): string {
+  const custom = customEntryLabel(st, vi);
   if (custom) return custom;
   switch (st.step) {
     case 'secret':
-      return 'API key (OS keyring)';
+      return vi ? 'Khóa API (kho khóa hệ điều hành)' : 'API key (OS keyring)';
     case 'env':
-      return 'Environment variable';
+      return vi ? 'Biến môi trường' : 'Environment variable';
     case 'oauth':
-      return 'Authorization code';
+      return vi ? 'Mã xác thực' : 'Authorization code';
     case 'rename':
-      return 'Account alias';
+      return vi ? 'Bí danh tài khoản' : 'Account alias';
     default:
       return st.step;
   }
@@ -367,6 +406,26 @@ export function ConnectStepInfo(props: {
   integration: Integration | undefined;
 }): JSX.Element {
   const theme = useTheme();
+  const copy = useUiText(
+    {
+      keyDestination: (url: string) => `Your key is sent only to ${url}`,
+      env: 'or use',
+      or: ' or ',
+      code: 'Code',
+      remove: (id: string | undefined) =>
+        `Deletes [model_providers.${id}] from ~/.cosmew/config.toml and removes its local credentials.`,
+      credentials: 'Local credentials will be deleted; you will need to sign in again.',
+    },
+    {
+      keyDestination: (url: string) => `Khóa chỉ được gửi đến ${url}`,
+      env: 'hoặc dùng',
+      or: ' hoặc ',
+      code: 'Mã',
+      remove: (id: string | undefined) =>
+        `Xóa [model_providers.${id}] khỏi ~/.cosmew/config.toml và xóa thông tin xác thực trên máy.`,
+      credentials: 'Thông tin xác thực trên máy sẽ bị xóa. Bạn sẽ cần đăng nhập lại.',
+    },
+  );
   const st = () => props.state;
   const catalog = () => props.integration?.modelsDev;
   const challenge = () => st().authChallenge;
@@ -375,11 +434,11 @@ export function ConnectStepInfo(props: {
     <>
       {catalog() && props.integration ? (
         <>
-          <TextLine>{`Your key is sent only to ${props.integration.provider.baseURL}`}</TextLine>
+          <TextLine>{copy().keyDestination(props.integration.provider.baseURL)}</TextLine>
           {catalog()!.env.length ? (
-            <TextLine>{`or use ${catalog()!
+            <TextLine>{`${copy().env} ${catalog()!
               .env.map(name => `$${name}`)
-              .join(' or ')}`}</TextLine>
+              .join(copy().or)}`}</TextLine>
           ) : null}
         </>
       ) : null}
@@ -389,15 +448,11 @@ export function ConnectStepInfo(props: {
       {challenge() ? (
         <>
           <TextLine>{challenge()!.authorizationURL}</TextLine>
-          {challenge()!.userCode ? <TextLine>{`Code: ${challenge()!.userCode}`}</TextLine> : null}
+          {challenge()!.userCode ? <TextLine>{`${copy().code}: ${challenge()!.userCode}`}</TextLine> : null}
         </>
       ) : null}
-      {st().step === 'confirm-remove-provider' ? (
-        <TextLine>{`Deletes [model_providers.${st().providerId}] from ~/.cosmew/config.toml and removes its local credentials.`}</TextLine>
-      ) : null}
-      {st().step === 'confirm' ? (
-        <TextLine>Local credentials will be deleted; you will need to sign in again.</TextLine>
-      ) : null}
+      {st().step === 'confirm-remove-provider' ? <TextLine>{copy().remove(st().providerId)}</TextLine> : null}
+      {st().step === 'confirm' ? <TextLine>{copy().credentials}</TextLine> : null}
     </>
   );
 }
@@ -461,9 +516,32 @@ export function ConnectDialogView(props: {
   const dialogRows = useDialogRows();
   const fullScreen = useDialogFullScreen();
   const size = useDialogSize(props.dialogProps);
+  const {language} = useUiLanguage();
+  const isVi = () => language() === 'vi';
+  const copy = useUiText(
+    {
+      onboardingBack: 'to select · Esc back',
+      onboardingClose: 'to select · Esc to close',
+      connecting: 'Connecting',
+      cancel: 'cancel',
+      copyUrl: 'copy URL · Esc cancel',
+      providers: 'Search providers',
+      accounts: 'Search accounts',
+    },
+    {
+      onboardingBack: 'chọn · Esc quay lại',
+      onboardingClose: 'chọn · Esc đóng',
+      connecting: 'Đang kết nối',
+      cancel: 'hủy',
+      copyUrl: 'sao chép URL · Esc hủy',
+      providers: 'Tìm nhà cung cấp',
+      accounts: 'Tìm tài khoản',
+    },
+  );
   const [highlightedId, setHighlightedId] = createSignal<string>();
   const st = props.state;
-  const stepTitle = connectStepTitle(st, props.onOnboardingDone);
+  const selectionKey = connectStepTitle(st, props.onOnboardingDone);
+  const stepTitle = () => connectStepTitle(st, props.onOnboardingDone, isVi());
   const isCustomStep = st.step.startsWith('custom-');
   const isRootListStep = st.step === 'provider' || st.step === 'accounts';
   const showTopTabs = Boolean(!props.onboardingStep && isRootListStep && props.onSwitchView);
@@ -475,8 +553,7 @@ export function ConnectDialogView(props: {
   const brokenAccountCount = createMemo(
     () => props.brokenAccountCount ?? allAccounts().filter(a => isBrokenAccountStatus(a.status)).length,
   );
-  const onboardingBack =
-    Boolean(props.dialogProps.onCancel) || Boolean(props.onboardingStep?.includes('Step ')) || st.step !== 'provider';
+  const onboardingBack = Boolean(props.dialogProps.onCancel) || Boolean(props.onboardingStep) || st.step !== 'provider';
   const onboardingPicker = {
     get step() {
       return props.onboardingStep;
@@ -486,7 +563,7 @@ export function ConnectDialogView(props: {
     },
     get footer() {
       return props.onboardingStep ? (
-        <KeyHint keys="Enter" label={onboardingBack ? 'to select · Esc back' : 'to select · Esc to close'} essential />
+        <KeyHint keys="Enter" label={onboardingBack ? copy().onboardingBack : copy().onboardingClose} essential />
       ) : undefined;
     },
   };
@@ -550,7 +627,7 @@ export function ConnectDialogView(props: {
     isSubStep ? (
       <BreadcrumbBar
         backLabel="Back"
-        current={stepTitle}
+        current={stepTitle()}
         onBack={props.onCancel}
         isActive={!props.busy}
         compact={size.width < 52}
@@ -900,7 +977,7 @@ export function ConnectDialogView(props: {
   if (st.step === 'custom-models-pick') {
     return (
       <CustomModelsPickView
-        title={stepTitle}
+        title={stepTitle()}
         dialogProps={props.dialogProps}
         state={st}
         hasCustomApiKey={props.hasCustomApiKey}
@@ -923,7 +1000,7 @@ export function ConnectDialogView(props: {
     const pills = copyUrlPills();
     return (
       <Dialog
-        title="Connecting"
+        title={copy().connecting}
         {...props.dialogProps}
         step={props.onboardingStep}
         onClose={props.onboardingStep ? undefined : props.onCancel}
@@ -933,8 +1010,8 @@ export function ConnectDialogView(props: {
         <Show when={!props.onboardingStep && pills.length > 0}>
           <PillBar items={pills} isActive compact={size.width < 52} />
         </Show>
-        <Show when={st.authChallenge?.authorizationURL} fallback={<KeyHint keys="Esc" label="cancel" />}>
-          <KeyHint keys="c / Ctrl+Y" label="copy URL · Esc cancel" />
+        <Show when={st.authChallenge?.authorizationURL} fallback={<KeyHint keys="Esc" label={copy().cancel} />}>
+          <KeyHint keys="c / Ctrl+Y" label={copy().copyUrl} />
         </Show>
       </Dialog>
     );
@@ -997,7 +1074,7 @@ export function ConnectDialogView(props: {
             : undefined;
 
     if (showTopTabs || canSplitList()) {
-      const savedRootSelection = router.selections.get(stepTitle);
+      const savedRootSelection = router.selections.get(selectionKey);
       const rootInitialCursor = Math.max(
         0,
         props.choices.findIndex(item => item.id === savedRootSelection),
@@ -1171,7 +1248,7 @@ export function ConnectDialogView(props: {
 
       return (
         <Dialog
-          title={stepTitle}
+          title={stepTitle()}
           width={size.width}
           visibleRows={size.visibleRows}
           onClose={props.onCancel}
@@ -1205,13 +1282,13 @@ export function ConnectDialogView(props: {
                   filterable={searchable}
                   showSearch={st.step === 'provider'}
                   keepDescriptions={showCatalogCounts}
-                  placeholder={st.step === 'provider' ? 'Search providers' : 'Search accounts'}
+                  placeholder={st.step === 'provider' ? copy().providers : copy().accounts}
                   empty={st.step === 'accounts' ? 'No connected accounts yet.' : undefined}
                   visibleRows={listVisibleRows()}
                   initialCursor={rootInitialCursor}
                   hint={false}
                   onHighlight={item => {
-                    router.selections.set(stepTitle, item.id);
+                    router.selections.set(selectionKey, item.id);
                     setHighlightedId(item.id);
                   }}
                   onCancel={props.onCancel}
@@ -1236,12 +1313,12 @@ export function ConnectDialogView(props: {
       const initialCursor = Math.max(
         0,
         props.choices.findIndex(
-          item => item.id === (initialListItem ?? (remember ? router.selections.get(stepTitle) : undefined)),
+          item => item.id === (initialListItem ?? (remember ? router.selections.get(selectionKey) : undefined)),
         ),
       );
       return (
         <Dialog
-          title={stepTitle}
+          title={stepTitle()}
           width={size.width}
           visibleRows={size.visibleRows}
           onClose={props.onCancel}
@@ -1276,7 +1353,7 @@ export function ConnectDialogView(props: {
                   initialCursor={initialCursor}
                   hint={false}
                   onHighlight={item => {
-                    if (remember) router.selections.set(stepTitle, item.id);
+                    if (remember) router.selections.set(selectionKey, item.id);
                     setHighlightedId(item.id);
                   }}
                   onCancel={props.onCancel}
@@ -1294,7 +1371,7 @@ export function ConnectDialogView(props: {
 
     return (
       <PickerDialog
-        title={stepTitle}
+        title={stepTitle()}
         {...props.dialogProps}
         {...onboardingPicker}
         visibleRows={
@@ -1305,7 +1382,7 @@ export function ConnectDialogView(props: {
         filterable={searchable}
         showSearch={st.step === 'provider'}
         keepDescriptions={showCatalogCounts}
-        placeholder={st.step === 'provider' ? 'Search providers' : 'Search accounts'}
+        placeholder={st.step === 'provider' ? copy().providers : copy().accounts}
         hint={props.hintFor(st.step)}
         message={props.message}
         items={props.choices}
@@ -1329,7 +1406,7 @@ export function ConnectDialogView(props: {
 
   const renderEntry = (entryWidth?: number) => (
     <TextEntry
-      label={connectEntryLabel(st)}
+      label={connectEntryLabel(st, isVi())}
       width={entryWidth}
       initialValue={initialValue}
       clearOnSubmit={false}
@@ -1345,7 +1422,7 @@ export function ConnectDialogView(props: {
       }
       maxLength={isSecretStep ? 8192 : 2048}
       allowEmpty={st.step === 'custom-api-key' && Boolean(st.custom.editingId)}
-      hint={STEP_HINTS[st.step]}
+      hint={(isVi() ? VI_STEP_HINTS : STEP_HINTS)[st.step]}
       readClipboard={props.readClipboard}
       onCancel={props.onCancel}
       onSubmit={props.onSubmit}
@@ -1355,7 +1432,7 @@ export function ConnectDialogView(props: {
   if (canSplitSubStep()) {
     return (
       <Dialog
-        title={stepTitle}
+        title={stepTitle()}
         {...props.dialogProps}
         step={props.onboardingStep}
         onClose={props.onCancel}
@@ -1393,7 +1470,7 @@ export function ConnectDialogView(props: {
   }
 
   return (
-    <Dialog title={stepTitle} {...props.dialogProps} step={props.onboardingStep} message={props.message}>
+    <Dialog title={stepTitle()} {...props.dialogProps} step={props.onboardingStep} message={props.message}>
       {renderBreadcrumb()}
       {info()}
       <Show when={!props.onboardingStep && pills.length > 0}>

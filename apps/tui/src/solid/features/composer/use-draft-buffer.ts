@@ -1,3 +1,4 @@
+import {useTranslateText} from '../../contexts/ui-language';
 import {createEffect, createSignal, on, onCleanup} from 'solid-js';
 import {VIM_COMMANDS} from '../../../core/hooks/keymap/defaults';
 import {isPrintable, type Keystroke} from '../../../core/hooks/keymap/keystroke';
@@ -57,6 +58,7 @@ export function vimPendingLabel(state: VimState): string {
 }
 
 export function useDraftBuffer(options: DraftBufferOptions) {
+  const tr = useTranslateText();
   const {client} = options;
   const [vimEnabled, setVimEnabled] = createSignal(client.editorMode() === 'vim');
   onCleanup(client.subscribeEditorMode(() => setVimEnabled(client.editorMode() === 'vim')));
@@ -181,16 +183,26 @@ export function useDraftBuffer(options: DraftBufferOptions) {
     const current = draftRef;
     if (current.value) {
       if (stash) {
-        options.report('A prompt is already stashed; restore it from an empty input first.');
+        options.report(
+          tr(
+            'A prompt is already stashed; restore it from an empty input first.',
+            'Đã có lời nhắc cất tạm. Hãy khôi phục nó từ ô nhập trống trước.',
+          ),
+        );
         return;
       }
       stash = current;
       change(createPasteState(), false);
-      options.report('Prompt stashed. Press Ctrl+S on empty input to restore.');
+      options.report(
+        tr(
+          'Prompt stashed. Press Ctrl+S on empty input to restore.',
+          'Đã cất tạm lời nhắc. Nhấn Ctrl+S khi ô nhập trống để khôi phục.',
+        ),
+      );
     } else if (stash) {
       change(stash, false);
       stash = null;
-      options.report('Prompt restored.');
+      options.report(tr('Prompt restored.', 'Đã khôi phục lời nhắc.'));
     }
   };
 

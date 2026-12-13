@@ -3,10 +3,12 @@ import {createEffect, createMemo, createSignal, on, onCleanup} from 'solid-js';
 import {parseSlashCommand} from '@cosmew/sdk';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {useClientEvents, useClientState, type CosmewClient} from '../../contexts/client';
+import {useUiLanguage, useTranslateText} from '../../contexts/ui-language';
 import {safeText} from '../../ui';
 import {createPasteState, expandPastes, replaceRange} from '../paste';
 import {footerShortcutColumns} from '../../../core/features/help/logic';
 import {edit} from '../../../core/features/composer/logic';
+import {taskBreakdown} from '../../../core/features/background-tasks/tasks';
 import {vimSelection} from '../../../core/features/composer/vim';
 import {useDraftBuffer} from './use-draft-buffer';
 import {useHistorySearch} from './use-history-search';
@@ -21,6 +23,8 @@ export type {ComposerOptions, SubmitAcceptance};
 
 export function useComposer(options: ComposerOptions) {
   const {client, revision: reactiveRevision, status} = useClientState();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const [keymapRevision, setKeymapRevision] = createSignal(0);
   onCleanup(keymapStore.subscribe(() => setKeymapRevision(n => n + 1)));
 
@@ -341,10 +345,16 @@ export function useComposer(options: ComposerOptions) {
         setNotice('');
         draftBuffer.setDeletedHint(true);
       } else if (options.onRewind) options.onRewind();
-      else report('Not implemented: conversation rewind is not connected.');
+      else
+        report(
+          tr(
+            'Not implemented: conversation rewind is not connected.',
+            'Chưa hỗ trợ quay lại trong cuộc trò chuyện này.',
+          ),
+        );
     } else {
       escapeAt = now;
-      flash('Esc again to clear', 1500);
+      flash(tr('Esc again to clear', 'Nhấn Esc lần nữa để xóa'), 1500);
     }
     return true;
   };
@@ -355,6 +365,7 @@ export function useComposer(options: ComposerOptions) {
       !!status().activeModel?.reasoningEfforts?.length,
       options.transcriptItems,
       draftBuffer.vimEnabled(),
+      language(),
     );
   });
   return {
@@ -405,7 +416,7 @@ export function useComposer(options: ComposerOptions) {
       }
       exitAt = now;
       draftBuffer.setDeletedHint(false);
-      flash('Ctrl+C again to exit', 1500);
+      flash(tr('Ctrl+C again to exit', 'Nhấn Ctrl+C lần nữa để thoát'), 1500);
       setExitKey('Ctrl+C');
       return false;
     },
@@ -428,7 +439,7 @@ export function useComposer(options: ComposerOptions) {
       }
       exitDAt = now;
       draftBuffer.setDeletedHint(false);
-      flash('Ctrl+D again to exit', 1500);
+      flash(tr('Ctrl+D again to exit', 'Nhấn Ctrl+D lần nữa để thoát'), 1500);
       setExitKey('Ctrl+D');
       return false;
     },
@@ -449,6 +460,10 @@ export function useComposer(options: ComposerOptions) {
     },
     get agents() {
       return controls.runningTasks().filter(task => task.kind === 'agent').length;
+    },
+    /** Running agents / plain shell commands / dev servers, for the header pill. */
+    get taskBreakdown() {
+      return taskBreakdown(controls.runningTasks());
     },
     get backgroundShells() {
       return controls.activeTasks().filter(task => task.kind === 'shell').length + (options.backgroundShells ?? 0);

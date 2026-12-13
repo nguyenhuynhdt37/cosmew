@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import {createMemo, createSignal, Match, Switch} from 'solid-js';
 import type {McpManagedServer, McpManagementAction, McpManagerSnapshot} from '@cosmew/sdk';
 import {fieldLabel, isSecretKey, isSecretValue, shellReference} from '../../../core/features/mcp-manager/setup';
@@ -24,11 +25,15 @@ export function EnvEditor(props: {
   onSnapshot: (snapshot: McpManagerSnapshot) => void;
   onBack: () => void;
 }) {
+  const tr = useTranslateText();
   const client = useClient();
   const task = useSetupTask();
   const headers = () => props.server.transport === 'http';
   const values = () => (headers() ? props.server.headers : props.server.env) ?? [];
-  const title = () => (headers() ? 'API keys & headers' : 'API keys & settings');
+  const title = () =>
+    headers()
+      ? tr('API keys & headers', 'Khóa API và tiêu đề HTTP')
+      : tr('API keys & settings', 'Khóa API và thiết lập');
   const canSecure = () => values().some(item => item.kind === 'plain' && item.value === undefined);
   const [stage, setStage] = createSignal<Stage>(props.initialKey ? 'value' : 'list');
   const [key, setKey] = createSignal(props.initialKey ?? '');
@@ -95,9 +100,16 @@ export function EnvEditor(props: {
           const latest = await client.mcpManager().catch(() => undefined);
           if (owner.aborted) return;
           if (latest) props.onSnapshot(latest);
-          setMessage('Save cancelled. Check the current values before retrying.');
+          setMessage(
+            tr(
+              'Save cancelled. Check the current values before retrying.',
+              'Đã hủy lưu. Kiểm tra giá trị hiện tại trước khi thử lại.',
+            ),
+          );
         } else {
-          setMessage(setupError(error, 'Could not save this change. Try again.'));
+          setMessage(
+            setupError(error, tr('Could not save this change. Try again.', 'Không lưu được thay đổi. Hãy thử lại.')),
+          );
         }
       }
     });
@@ -105,21 +117,21 @@ export function EnvEditor(props: {
 
   const listOptions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
     ...values().map(item => {
-      const label = fieldLabel(item);
+      const label = fieldLabel(item, tr);
       return {
         id: `entry:${item.key}`,
         value: item.key,
         title: item.key,
         description: label,
-        category: headers() ? 'Headers' : 'Variables',
+        category: headers() ? tr('Headers', 'Tiêu đề HTTP') : tr('Variables', 'Biến môi trường'),
         footer:
           item.kind === 'missing'
-            ? 'Required !'
+            ? tr('Required !', 'Bắt buộc !')
             : item.kind === 'keyring'
-              ? 'Keychain'
+              ? tr('Keychain', 'Kho khóa')
               : item.kind === 'host-env'
-                ? 'Shell'
-                : 'Plain',
+                ? tr('Shell', 'Shell')
+                : tr('Plain', 'Văn bản thường'),
         footerTone:
           item.kind === 'missing'
             ? ('warning' as const)
@@ -138,9 +150,11 @@ export function EnvEditor(props: {
     {
       id: 'add',
       value: '__add__',
-      title: headers() ? 'Add header…' : 'Add variable…',
-      description: headers() ? 'Add a new HTTP header or API key' : 'Add a new environment variable or secret',
-      category: 'Actions',
+      title: headers() ? tr('Add header…', 'Thêm tiêu đề…') : tr('Add variable…', 'Thêm biến…'),
+      description: headers()
+        ? tr('Add a new HTTP header or API key', 'Thêm tiêu đề HTTP hoặc khóa API')
+        : tr('Add a new environment variable or secret', 'Thêm biến môi trường hoặc giá trị bí mật'),
+      category: tr('Actions', 'Thao tác'),
       footer: 'Ctrl+A',
       footerTone: 'accent',
       onSelect: startAdd,
@@ -150,10 +164,13 @@ export function EnvEditor(props: {
           {
             id: 'secure',
             value: '__secure__',
-            title: 'Move secrets to keychain',
-            description: 'Migrate plaintext secrets into the OS keychain',
-            category: 'Actions',
-            footer: 'Keychain',
+            title: tr('Move secrets to keychain', 'Chuyển bí mật vào kho khóa'),
+            description: tr(
+              'Migrate plaintext secrets into the OS keychain',
+              'Chuyển giá trị bí mật dạng văn bản vào kho khóa hệ thống',
+            ),
+            category: tr('Actions', 'Thao tác'),
+            footer: tr('Keychain', 'Kho khóa'),
             footerTone: 'warning' as const,
             onSelect: () => ask('secure'),
           },
@@ -164,9 +181,11 @@ export function EnvEditor(props: {
   const entryActions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
     {
       value: 'edit',
-      title: 'Edit value…',
-      description: shouldMaskValue() ? 'Enter a new masked secret or ${ENV_VAR}' : 'Enter a new value or ${ENV_VAR}',
-      footer: 'Edit',
+      title: tr('Edit value…', 'Sửa giá trị…'),
+      description: shouldMaskValue()
+        ? tr('Enter a new masked secret or ${ENV_VAR}', 'Nhập giá trị bí mật mới hoặc ${ENV_VAR}')
+        : tr('Enter a new value or ${ENV_VAR}', 'Nhập giá trị mới hoặc ${ENV_VAR}'),
+      footer: tr('Edit', 'Sửa'),
       footerTone: 'accent',
       onSelect: () => {
         const item = visibleValue();
@@ -177,9 +196,9 @@ export function EnvEditor(props: {
     },
     {
       value: 'remove',
-      title: 'Remove…',
-      description: 'Delete this entry from server configuration',
-      footer: 'Danger',
+      title: tr('Remove…', 'Xóa…'),
+      description: tr('Delete this entry from server configuration', 'Xóa mục này khỏi cấu hình máy chủ'),
+      footer: tr('Danger', 'Nguy hiểm'),
       footerTone: 'error',
       onSelect: () => ask('remove'),
     },
@@ -192,13 +211,21 @@ export function EnvEditor(props: {
     if (!valid || name === '__proto__') {
       setMessage(
         headers()
-          ? 'Use up to 64 letters, digits, hyphens or underscores.'
-          : 'Use up to 65 letters, digits or underscores. Start with a letter or underscore.',
+          ? tr(
+              'Use up to 64 letters, digits, hyphens or underscores.',
+              'Dùng tối đa 64 chữ cái, chữ số, dấu gạch ngang hoặc gạch dưới.',
+            )
+          : tr(
+              'Use up to 65 letters, digits or underscores. Start with a letter or underscore.',
+              'Dùng tối đa 65 chữ cái, chữ số hoặc dấu gạch dưới. Bắt đầu bằng chữ cái hoặc dấu gạch dưới.',
+            ),
       );
       return;
     }
     if (values().some(item => (headers() ? item.key.toLowerCase() === name.toLowerCase() : item.key === name))) {
-      setMessage('This name already exists. Edit it from the list.');
+      setMessage(
+        tr('This name already exists. Edit it from the list.', 'Tên này đã tồn tại. Hãy sửa mục đó trong danh sách.'),
+      );
       return;
     }
     setKey(name);
@@ -209,7 +236,9 @@ export function EnvEditor(props: {
   const finishValue = (raw: string) => {
     setValue(raw);
     if (!raw.trim() && (isSensitiveEnvName(key()) || visibleValue()?.kind === 'keyring')) {
-      setMessage(`${key()} needs a value. Use Remove to clear it.`);
+      setMessage(
+        tr(`${key()} needs a value. Use Remove to clear it.`, `${key()} cần có giá trị. Chọn Xóa để bỏ mục này.`),
+      );
       return;
     }
     run(update(raw));
@@ -248,9 +277,15 @@ export function EnvEditor(props: {
       ? isSensitiveEnvName(key()) ||
         visibleValue()?.kind === 'keyring' ||
         (visibleValue()?.kind === 'plain' && visibleValue()?.value === undefined)
-        ? 'Saved in your system keychain. Use ${VAR} to read from your shell instead.'
-        : 'The value is hidden while you type.'
-      : 'Visible configuration value. Use ${VAR} to read from your shell.';
+        ? tr(
+            'Saved in your system keychain. Use ${VAR} to read from your shell instead.',
+            'Giá trị được lưu trong kho khóa hệ thống. Dùng ${VAR} để đọc từ shell.',
+          )
+        : tr('The value is hidden while you type.', 'Giá trị được che khi nhập.')
+      : tr(
+          'Visible configuration value. Use ${VAR} to read from your shell.',
+          'Giá trị được lưu dưới dạng văn bản. Dùng ${VAR} để đọc từ shell.',
+        );
 
   return (
     <Switch>
@@ -260,13 +295,19 @@ export function EnvEditor(props: {
           embedded={props.embedded}
           title={title()}
           subtitle={props.server.name}
-          placeholder={headers() ? 'Filter headers…' : 'Filter variables…'}
-          closeLabel="esc back"
+          placeholder={
+            headers() ? tr('Filter headers…', 'Lọc tiêu đề HTTP…') : tr('Filter variables…', 'Lọc biến môi trường…')
+          }
+          closeLabel={tr('esc back', 'esc quay lại')}
           options={listOptions()}
           notice={message() ? {text: message(), tone: 'error'} : undefined}
           detailLines={active => {
             if (!values().length) {
-              return [headers() ? 'No API keys or headers configured yet.' : 'No API keys or settings configured yet.'];
+              return [
+                headers()
+                  ? tr('No API keys or headers configured yet.', 'Chưa cấu hình khóa API hoặc tiêu đề HTTP nào.')
+                  : tr('No API keys or settings configured yet.', 'Chưa cấu hình khóa API hoặc biến môi trường nào.'),
+              ];
             }
             if (!active?.detail) return [];
             return typeof active.detail === 'string' ? [active.detail] : active.detail;
@@ -275,7 +316,7 @@ export function EnvEditor(props: {
             {
               id: 'add',
               chord: 'ctrl+a',
-              title: headers() ? 'add header' : 'add variable',
+              title: headers() ? tr('add header', 'thêm tiêu đề') : tr('add variable', 'thêm biến'),
               onTrigger: startAdd,
             },
           ]}
@@ -290,9 +331,9 @@ export function EnvEditor(props: {
           filterable={false}
           title={key()}
           subtitle={props.server.name}
-          closeLabel="esc back"
+          closeLabel={tr('esc back', 'esc quay lại')}
           options={entryActions()}
-          detailLines={() => [visibleValue() ? fieldLabel(visibleValue()!) : 'missing']}
+          detailLines={() => [visibleValue() ? fieldLabel(visibleValue()!, tr) : 'missing']}
           onClose={backToList}
         />
       </Match>
@@ -300,11 +341,15 @@ export function EnvEditor(props: {
         <OpenDialogPrompt
           width={props.width}
           embedded={props.embedded}
-          title={headers() ? 'Name of header' : 'Name of variable'}
+          title={headers() ? tr('Name of header', 'Tên tiêu đề HTTP') : tr('Name of variable', 'Tên biến môi trường')}
           subtitle={props.server.name}
-          placeholder={headers() ? 'Authorization or X-API-Key' : 'API_KEY or PORT'}
+          placeholder={
+            headers()
+              ? tr('Authorization or X-API-Key', 'Authorization hoặc X-API-Key')
+              : tr('API_KEY or PORT', 'API_KEY hoặc PORT')
+          }
           initialValue={key()}
-          submitLabel="Next"
+          submitLabel={tr('Next', 'Tiếp theo')}
           error={message() || undefined}
           readClipboard={props.readClipboard}
           onChange={next => {
@@ -319,16 +364,20 @@ export function EnvEditor(props: {
         <OpenDialogPrompt
           width={props.width}
           embedded={props.embedded}
-          title={`Value for ${key()}`}
+          title={tr(`Value for ${key()}`, `Giá trị cho ${key()}`)}
           subtitle={props.server.name}
           description={valueDescription()}
-          placeholder={shouldMaskValue() ? 'Paste secret or ${VAR}…' : 'Enter value or ${VAR}…'}
+          placeholder={
+            shouldMaskValue()
+              ? tr('Paste secret or ${VAR}…', 'Dán giá trị bí mật hoặc ${VAR}…')
+              : tr('Enter value or ${VAR}…', 'Nhập giá trị hoặc ${VAR}…')
+          }
           initialValue={value()}
           masked={shouldMaskValue()}
-          submitLabel="Save"
+          submitLabel={tr('Save', 'Lưu')}
           error={message() || undefined}
           busy={task.busy()}
-          busyText={task.cancelling() ? 'Cancelling…' : 'Saving…'}
+          busyText={task.cancelling() ? tr('Cancelling…', 'Đang hủy…') : tr('Saving…', 'Đang lưu…')}
           readClipboard={props.readClipboard}
           onChange={next => {
             setValue(next);
@@ -342,20 +391,32 @@ export function EnvEditor(props: {
         <OpenDialogConfirm
           width={props.width}
           embedded={props.embedded}
-          title={confirmation() === 'secure' ? 'Move secrets to keychain?' : `Remove ${key()}?`}
+          title={
+            confirmation() === 'secure'
+              ? tr('Move secrets to keychain?', 'Chuyển bí mật vào kho khóa?')
+              : tr(`Remove ${key()}?`, `Xóa ${key()}?`)
+          }
           subtitle={props.server.name}
           message={
             confirmation() === 'secure'
-              ? 'Your system keychain stores the secret values. mcp.json keeps only references.'
-              : 'The server will start or connect without this value.'
+              ? tr(
+                  'Your system keychain stores the secret values. mcp.json keeps only references.',
+                  'Giá trị bí mật sẽ nằm trong kho khóa hệ thống. mcp.json chỉ giữ tham chiếu.',
+                )
+              : tr(
+                  'The server will start or connect without this value.',
+                  'Máy chủ sẽ khởi động hoặc kết nối khi thiếu giá trị này.',
+                )
           }
           details={message() ? [message()] : undefined}
-          confirmLabel={confirmation() === 'secure' ? 'Move to keychain' : 'Remove'}
-          cancelLabel="Go back"
+          confirmLabel={
+            confirmation() === 'secure' ? tr('Move to keychain', 'Chuyển vào kho khóa') : tr('Remove', 'Gỡ')
+          }
+          cancelLabel={tr('Go back', 'Quay lại')}
           confirmTone={confirmation() === 'secure' ? 'accent' : 'error'}
           defaultFocus="cancel"
           busy={task.busy()}
-          busyText={task.cancelling() ? 'Cancelling…' : 'Saving…'}
+          busyText={task.cancelling() ? tr('Cancelling…', 'Đang hủy…') : tr('Saving…', 'Đang lưu…')}
           onConfirm={() =>
             run(confirmation() === 'secure' ? {type: 'secure-env', name: props.server.name} : update(null))
           }
@@ -366,7 +427,7 @@ export function EnvEditor(props: {
         <DiscardForm
           width={props.width}
           embedded={props.embedded}
-          title="Discard these changes?"
+          title={tr('Discard these changes?', 'Bỏ các thay đổi này?')}
           keep={() => {
             setMessage('');
             setStage(discardFrom());

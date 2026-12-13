@@ -7,7 +7,7 @@ Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ ch�
 
 ## Tự động hoá không giao diện (`cosmew exec`)
 
-Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.114"`, xem qua `cosmew --version --json`):
+Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.115"`, xem qua `cosmew --version --json`):
 
 ```sh
 cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \

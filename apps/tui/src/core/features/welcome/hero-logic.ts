@@ -34,9 +34,15 @@ export function heroLayout(width: number, availableRows: number): 'full' | 'comp
   return 'minimal';
 }
 
-export function formatRelativeAge(updatedAtIso: string, nowMs = Date.now()): string {
+export function formatRelativeAge(updatedAtIso: string, nowMs = Date.now(), language: 'en' | 'vi' = 'en'): string {
   const minutes = Math.floor((nowMs - Date.parse(updatedAtIso)) / 60_000);
   if (!Number.isFinite(minutes)) return '';
+  if (language === 'vi') {
+    if (minutes < 1) return 'vừa xong';
+    if (minutes < 60) return `${minutes}p trước`;
+    if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}g trước`;
+    return `${Math.floor(minutes / (24 * 60))} ngày trước`;
+  }
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes}m ago`;
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
@@ -67,12 +73,17 @@ export function selectRecentSessions<T extends HeroSessionSummary>(
     .map(({session}) => session);
 }
 
-export function formatExtensionsSummary(skillCount: number, mcpConnected: number, mcpTotal: number): string {
-  const skills = skillCount > 0 ? `${skillCount} ${skillCount === 1 ? 'skill' : 'skills'}` : '';
-  if (!mcpTotal) return skills || 'none configured';
-  if (!skills)
-    return mcpConnected === mcpTotal ? `${mcpConnected} MCP connected` : `${mcpConnected}/${mcpTotal} MCP connected`;
+export function formatExtensionsSummary(
+  skillCount: number,
+  mcpConnected: number,
+  mcpTotal: number,
+  language: 'en' | 'vi' = 'en',
+): string {
+  const skillLabel = language === 'vi' ? 'kỹ năng' : skillCount === 1 ? 'skill' : 'skills';
+  const skills = skillCount > 0 ? `${skillCount} ${skillLabel}` : '';
+  if (!mcpTotal) return skills || (language === 'vi' ? 'chưa thiết lập' : 'none configured');
   const mcp = mcpConnected === mcpTotal ? mcpTotal : `${mcpConnected}/${mcpTotal}`;
+  if (!skills) return `${mcp} MCP ${language === 'vi' ? 'đã kết nối' : 'connected'}`;
   return `${skills} · ${mcp} MCP`;
 }
 
@@ -83,12 +94,20 @@ const permissionModes = {
   bypassPermissions: {label: 'Bypass', role: 'bypass'},
 } as const satisfies Record<PermissionMode, {label: string; role: UiThemeToken}>;
 
-export function permissionModeBadge(mode: PermissionMode, sandboxEnabled: boolean) {
+const vietnamesePermissionModes = {
+  default: 'Hỏi quyền',
+  acceptEdits: 'Tự duyệt sửa tệp',
+  plan: 'Lập kế hoạch',
+  bypassPermissions: 'Bỏ qua hỏi quyền',
+} as const satisfies Record<PermissionMode, string>;
+
+export function permissionModeBadge(mode: PermissionMode, sandboxEnabled: boolean, language: 'en' | 'vi' = 'en') {
   return {
     ...permissionModes[mode],
+    label: language === 'vi' ? vietnamesePermissionModes[mode] : permissionModes[mode].label,
     sandbox: sandboxEnabled
-      ? ({label: 'sandbox on', role: 'success'} as const)
-      : ({label: 'sandbox off', role: 'dim'} as const),
+      ? ({label: language === 'vi' ? 'sandbox bật' : 'sandbox on', role: 'success'} as const)
+      : ({label: language === 'vi' ? 'sandbox tắt' : 'sandbox off', role: 'dim'} as const),
   };
 }
 

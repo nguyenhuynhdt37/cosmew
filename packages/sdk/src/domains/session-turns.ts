@@ -1,4 +1,5 @@
 import {
+  isSessionInScope,
   CosmewError,
   EMPTY_TOKEN_OPTIMIZATION_AUDIT,
   auditTokenOptimization,
@@ -297,7 +298,13 @@ export class SessionTurnsController {
     }
   }
 
+  /** This project's sessions plus project-independent General chats; the sessions this client can resume. */
   listSessions(): SessionSummary[] {
+    return this.listAllSessions().filter(session => isSessionInScope(session, this.host.ports.workspace));
+  }
+
+  /** Every saved session with its `scope`/`workspace`, for grouped history. Foreign-project rows are not resumable. */
+  listAllSessions(): SessionSummary[] {
     return this.host.ports.listSessions();
   }
 

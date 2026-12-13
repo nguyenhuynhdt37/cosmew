@@ -68,6 +68,7 @@ export const SETTINGS_SECTIONS = [
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export type ConfigurationAction =
   | 'models'
+  | 'ui-language'
   | 'accounts'
   | 'effort'
   | 'sandbox'
@@ -286,6 +287,7 @@ export function configurationRows(
   appearance: AppearanceConfig,
   effectiveMode: 'dark' | 'light',
   overrides?: ConfigurationOverrides,
+  language: 'en' | 'vi' = 'en',
 ): ConfigurationRow[] {
   const status = client.status();
   if (section === 'Appearance')
@@ -402,10 +404,11 @@ export function configurationRows(
       },
       {
         label: 'Language',
-        value: 'English interface',
-        scope: 'readonly',
-        description: 'Active TUI interface language',
-        disabled: 'Interface language selection is not implemented.',
+        value: language === 'vi' ? 'Tiếng Việt' : 'English',
+        action: 'ui-language',
+        source: 'user',
+        scope: 'global',
+        description: 'Choose the language used in the terminal interface',
       },
       {
         label: 'Learn from mistakes',

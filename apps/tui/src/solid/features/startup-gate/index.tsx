@@ -6,6 +6,7 @@ import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useUiText} from '../../contexts/ui-language';
 import {
   Box,
   ClickableFooterBar,
@@ -27,6 +28,20 @@ export interface StartupGateOptions {
 export function useStartupGate(options: StartupGateOptions) {
   const client = useClient();
   const onboarding = useOnboarding();
+  const copy = useUiText(
+    {
+      step: (step: number, total: number) => `Step ${step} of ${total}`,
+      disable: 'Could not disable workspace tools.',
+      enable: 'Could not enable workspace tools. Restart Cosmew to retry.',
+      trust: 'Could not save workspace trust. Press Enter to retry.',
+    },
+    {
+      step: (step: number, total: number) => `Bước ${step}/${total}`,
+      disable: 'Không tắt được công cụ trong thư mục làm việc.',
+      enable: 'Không bật được công cụ trong thư mục làm việc. Hãy khởi động lại Cosmew để thử lại.',
+      trust: 'Không lưu được quyết định về thư mục. Nhấn Enter để thử lại.',
+    },
+  );
   const [trusted, setTrusted] = createSignal(client.workspaceTrusted());
   const needsTrust = !trusted();
   const settingUp = !!onboarding.step;
@@ -37,14 +52,13 @@ export function useStartupGate(options: StartupGateOptions) {
   let readySent = false;
   let trusting = false;
   let mounted = true;
-  const [error, setError] = createSignal('');
+  const [error, setError] = createSignal<'disable' | 'enable' | 'trust'>();
   const emitReady = () => {
     if (!mounted || exiting() || readySent) return;
     readySent = true;
     options.onReady();
   };
-  if (!trusted() || onboarding.step)
-    void callClient(client, 'setToolsEnabled', false).catch(() => setError('Could not disable workspace tools.'));
+  if (!trusted() || onboarding.step) void callClient(client, 'setToolsEnabled', false).catch(() => setError('disable'));
   onCleanup(() => {
     opened = false;
     readySent = false;
@@ -60,7 +74,7 @@ export function useStartupGate(options: StartupGateOptions) {
         emitReady();
       })
       .catch(() => {
-        if (mounted) setError('Could not enable workspace tools. Restart Cosmew to retry.');
+        if (mounted) setError('enable');
       });
   });
   const exit = () => {
@@ -86,7 +100,7 @@ export function useStartupGate(options: StartupGateOptions) {
       })
       .catch(() => {
         trusting = false;
-        if (mounted) setError('Could not save workspace trust. Press Enter to retry.');
+        if (mounted) setError('trust');
       });
   };
   const confirm = (target = index()) => {
@@ -99,8 +113,9 @@ export function useStartupGate(options: StartupGateOptions) {
   };
   const back = () => {
     if (onboarding.step) return onboarding.back();
-    if (settingUp && showTrust()) return onboarding.back(true);
-    return false;
+    if (!settingUp || !showTrust() || !onboarding.back(true)) return false;
+    setIndex(0);
+    return true;
   };
   useKeymap(
     {
@@ -135,10 +150,11 @@ export function useStartupGate(options: StartupGateOptions) {
     onboarding,
     get progress() {
       const step = onboarding.step;
-      return `Step ${step ? onboarding.steps.indexOf(step) + 1 : steps} of ${steps}`;
+      return copy().step(step ? onboarding.steps.indexOf(step) + 1 : steps, steps);
     },
     get error() {
-      return error() || onboarding.error;
+      const failure = error();
+      return failure ? copy()[failure] : onboarding.error;
     },
     get showTrust() {
       return showTrust();
@@ -169,19 +185,45 @@ export function StartupGate(props: StartupGateProps) {
   const rows = () => dialogRows() ?? terminal().rows;
   const spacious = () => rows() >= 18;
   const enabled = useInputEnabled(() => props.state.showTrust);
+  const copy = useUiText(
+    {
+      choose: 'choose',
+      confirm: 'confirm',
+      back: 'back',
+      exit: 'exit',
+      title: 'Accessing workspace:',
+      enablesTools: 'Trust enables workspace tools.',
+      actions: 'Tools can read, edit, and run files.',
+      grants: 'Trust grants no tool permissions.',
+      remembers: 'Cosmew remembers workspace consent.',
+      choices: ['No, exit', 'Yes, I trust this folder'],
+    },
+    {
+      choose: 'chọn',
+      confirm: 'xác nhận',
+      back: 'quay lại',
+      exit: 'thoát',
+      title: 'Truy cập thư mục làm việc',
+      enablesTools: 'Tin cậy thư mục sẽ bật các công cụ làm việc.',
+      actions: 'Công cụ có thể đọc, sửa và chạy tệp.',
+      grants: 'Quyết định này không cấp quyền dùng công cụ.',
+      remembers: 'Cosmew sẽ ghi nhớ lựa chọn cho thư mục này.',
+      choices: ['Không, thoát', 'Có, tôi tin cậy thư mục này'],
+    },
+  );
   const footerItems = createMemo<FooterActionItem[]>(() => [
-    {id: 'choose', keys: '↑/↓', label: 'choose'},
-    {id: 'confirm', keys: 'Enter', label: 'confirm', onTrigger: () => props.state.confirm()},
+    {id: 'choose', keys: '↑/↓', label: copy().choose},
+    {id: 'confirm', keys: 'Enter', label: copy().confirm, onTrigger: () => props.state.confirm()},
     props.state.canGoBack
       ? {
           id: 'back',
           keys: 'Esc',
-          label: 'back',
+          label: copy().back,
           onTrigger: () => {
             props.state.back();
           },
         }
-      : {id: 'exit', keys: 'Esc', label: 'exit', onTrigger: () => props.state.exit()},
+      : {id: 'exit', keys: 'Esc', label: copy().exit, onTrigger: () => props.state.exit()},
   ]);
   return (
     <>
@@ -194,6 +236,7 @@ export function StartupGate(props: StartupGateProps) {
           <Onboarding
             step={props.state.onboarding.step!}
             progress={props.state.progress}
+            languageNotice={props.state.onboarding.languageNotice}
             finish={props.state.onboarding.finish}
             back={props.state.canGoBack ? props.state.back : undefined}
             onExit={props.state.exit}
@@ -205,19 +248,19 @@ export function StartupGate(props: StartupGateProps) {
           <DialogFrame
             width={width()}
             accent={color('warning')}
-            header={{title: 'Accessing workspace:', subtitle: props.state.progress}}
+            header={{title: copy().title, subtitle: props.state.progress}}
             subject={<TextLine bold>{truncatePath(safeText(props.state.workspace), width() - 2)}</TextLine>}
             body={
               <DialogBody>
-                <TextLine>Trust enables workspace tools.</TextLine>
-                <TextLine>Tools can read, edit, and run files.</TextLine>
-                <TextLine>Trust grants no tool permissions.</TextLine>
-                <TextLine color={color('foregroundMuted')}>Cosmew remembers workspace consent.</TextLine>
+                <TextLine>{copy().enablesTools}</TextLine>
+                <TextLine>{copy().actions}</TextLine>
+                <TextLine>{copy().grants}</TextLine>
+                <TextLine color={color('foregroundMuted')}>{copy().remembers}</TextLine>
               </DialogBody>
             }
             options={
               <Box flexDirection="column" marginTop={spacious() ? 1 : 0}>
-                {['No, exit', 'Yes, I trust this folder'].map((label, i) => (
+                {copy().choices.map((label, i) => (
                   <Box
                     onMouseDown={event => {
                       if (event.button !== 0 || event.modifiers?.shift || event.modifiers?.alt || event.modifiers?.ctrl)

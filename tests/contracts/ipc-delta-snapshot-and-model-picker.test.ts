@@ -71,6 +71,17 @@ function remoteFixture(ports: Partial<FutrynBackendPorts> = {}) {
   return {client, connect, publications: () => publications};
 }
 
+test('the optional display language reaches remote clients through the existing preferences snapshot', async () => {
+  const {client, connect} = remoteFixture();
+  const {remote} = await connect();
+  expect(remote.userPreferences().uiLanguage).toBeUndefined();
+
+  await remote.call('updateUserPreferences', {uiLanguage: 'vi'});
+  expect(client.userPreferences().uiLanguage).toBe('vi');
+  expect(remote.userPreferences().uiLanguage).toBe('vi');
+  expect((await connect()).remote.userPreferences().uiLanguage).toBe('vi');
+});
+
 test('a heavy session is sent in full once and small changes preserve the transcript', async () => {
   const messages: Message[] = Array.from({length: 150}, (_, index) => ({
     role: 'user',

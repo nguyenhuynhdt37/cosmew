@@ -3,24 +3,24 @@ import {callClient} from '../../hooks/client-call';
 import {For, createEffect, createMemo, createSignal, onCleanup, onMount, Show, type Accessor} from 'solid-js';
 import type {MouseEvent} from '@opentui/core';
 import type {ModelInfo, Provider, Selection} from '@cosmew/contracts';
+import type {UiLanguage} from '@cosmew/sdk';
 import {useClient} from '../../contexts/client';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {
   Box,
-  ClickableFooterBar,
   InspectorActions,
+  ListDetailStudio,
   ListPicker,
   MasterDetailPane,
   StudioEmptyState,
   StudioMetaGrid,
-  StudioOverview,
   StudioProblemCard,
   StudioSection,
-  StudioTabs,
   Text,
   TextLine,
   canSplitMasterDetail,
@@ -50,9 +50,11 @@ import {ConnectDialog} from '../connect';
 import {
   buildModelPickerItems,
   effortNotice,
+  formatModelLimit as formatTokenLimit,
   hasBudgetHint,
   levelsFor,
   modelLimitsLabel,
+  modelPriceLabel,
   stepEffort as cycleEffort,
   type ModelPickerEntry,
 } from '../../../core/features/models/logic';
@@ -71,29 +73,14 @@ function isPrimaryClick(event: MouseEvent): boolean {
   );
 }
 
-function formatTokenLimit(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    if (tokens === 1_048_576 || tokens === 1_000_000) return '1M';
-    if (tokens === 2_097_152 || tokens === 2_000_000) return '2M';
-    const millions = tokens / 1_000_000;
-    return `${Number.isInteger(millions) ? String(millions) : millions.toFixed(1).replace(/\.0$/, '')}M`;
-  }
-  if (tokens >= 1_000) {
-    if (tokens >= 4096 && tokens % 1024 === 0 && tokens % 1000 !== 0) return `${tokens / 1024}k`;
-    if (tokens % 1000 === 0) return `${tokens / 1000}k`;
-    return `${Math.round(tokens / 1000)}k`;
-  }
-  return String(tokens);
-}
-
-function formatModelPricing(pricing: ModelInfo['pricing']): {value: string; tone?: StudioOverviewTone} | undefined {
+function formatModelPricing(
+  pricing: ModelInfo['pricing'],
+  language: UiLanguage,
+): {value: string; tone?: StudioOverviewTone} | undefined {
   if (!pricing) return undefined;
   const {inputPerMillion, outputPerMillion, cacheReadPerMillion, cacheWritePerMillion} = pricing;
-  if ([inputPerMillion, outputPerMillion, cacheReadPerMillion, cacheWritePerMillion].every(rate => !rate)) {
-    return {value: 'Free', tone: 'success'};
-  }
-  const dollars = (rate: number) => (rate > 0 && rate < 0.01 ? String(rate) : String(Number(rate.toFixed(2))));
-  return {value: `$${dollars(inputPerMillion)}/$${dollars(outputPerMillion)} per 1M`};
+  const free = [inputPerMillion, outputPerMillion, cacheReadPerMillion, cacheWritePerMillion].every(rate => !rate);
+  return {value: modelPriceLabel(pricing, language)!, tone: free ? 'success' : undefined};
 }
 
 function useEffortMetadata(
@@ -133,9 +120,11 @@ function useEffortMetadata(
   return loading;
 }
 
-const budgetHint = (model?: ModelInfo | null, provider?: Provider | null) =>
+const budgetHint = (t: ReturnType<typeof useTranslateText>, model?: ModelInfo | null, provider?: Provider | null) =>
   hasBudgetHint(model, provider) ? (
-    <TextLine wrap="truncate-end">Budget-based thinking: level sets the token budget</TextLine>
+    <TextLine wrap="truncate-end">
+      {t('Budget-based thinking: level sets the token budget', 'Mức suy luận quyết định ngân sách token')}
+    </TextLine>
   ) : null;
 
 interface PendingAccountSwitch {
@@ -159,6 +148,8 @@ export function ModelsDialog(input: ModelsDialogProps) {
   const {accountId, onChanged} = input;
   const client = useClient();
   const router = useOverlay();
+  const t = useTranslateText();
+  const {language} = useUiLanguage();
   const terminal = useTerminalSize();
   const theme = useTheme();
   const ui = useUiTheme();
@@ -216,6 +207,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
       activeSelection: status().selection,
       activeAccountId: accountId ?? status().activeAccount?.id,
       showAll: showAll() || !!searchQuery(),
+      language: language(),
     });
   });
 
@@ -237,9 +229,9 @@ export function ModelsDialog(input: ModelsDialogProps) {
   const activeModelId = createMemo(() => status().activeModel?.id ?? status().selection?.modelId ?? '');
 
   const studioTabs = createMemo<readonly StudioTabItem<ModelsStudioTab>[]>(() => [
-    {id: 'all', label: 'All Models', compactLabel: 'All', count: allModelCount()},
-    {id: 'recent', label: 'Recent', count: recentItems().length},
-    {id: 'add', label: '+ Add Model', compactLabel: '+ Add'},
+    {id: 'all', label: t('All Models', 'Tất cả mô hình'), compactLabel: t('All', 'Tất cả'), count: allModelCount()},
+    {id: 'recent', label: t('Recent', 'Gần đây'), count: recentItems().length},
+    {id: 'add', label: t('+ Add Model', '+ Thêm mô hình'), compactLabel: t('+ Add', '+ Thêm')},
   ]);
 
   const overviewSegments = createMemo<readonly StudioOverviewSegment[]>(() => {
@@ -309,16 +301,21 @@ export function ModelsDialog(input: ModelsDialogProps) {
   const stepEffort = (step: 1 | -1) => {
     const entry = highlightedEntry();
     if (!entry || entry.kind === 'connect') {
-      setNote('Press Enter to connect a custom or built-in provider.');
+      setNote(t('Press Enter to connect a custom or built-in provider.', 'Nhấn Enter để kết nối nhà cung cấp.'));
       return;
     }
     if (entry.kind === 'disconnected' || !entry.accountId || !entry.model) {
-      setNote('Connect this provider first to configure reasoning effort.');
+      setNote(
+        t(
+          'Connect this provider first to configure reasoning effort.',
+          'Hãy kết nối nhà cung cấp này trước khi đặt mức suy luận.',
+        ),
+      );
       return;
     }
     const efforts = levelsFor(entry.model);
     if (!efforts.length) {
-      setNote(effortNotice(entry.model, highlightedProvider()));
+      setNote(effortNotice(entry.model, highlightedProvider(), language()));
       return;
     }
     const key = effortKey(entry.accountId, entry.model.id);
@@ -335,7 +332,9 @@ export function ModelsDialog(input: ModelsDialogProps) {
   ) =>
     void task.run(async signal => {
       if (input.isStreaming) {
-        task.setMessage('Cancel the active response before changing model.');
+        task.setMessage(
+          t('Cancel the active response before changing model.', 'Hãy dừng lượt đang chạy trước khi đổi mô hình.'),
+        );
         return;
       }
       const sessionOnly = Boolean(options?.sessionOnly);
@@ -344,7 +343,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
       const switchingAccount = Boolean(currentAccountId && targetAccountId !== currentAccountId);
       const hasHistory = (activeSession?.messages.length ?? 0) > 0;
       if (switchingAccount && sessionOnly) {
-        task.setMessage('Press Enter to switch to another account.');
+        task.setMessage(t('Press Enter to switch to another account.', 'Nhấn Enter để chuyển sang tài khoản khác.'));
         return;
       }
 
@@ -363,7 +362,12 @@ export function ModelsDialog(input: ModelsDialogProps) {
       }
 
       if (!client.cachedModels(targetAccountId).some(m => m.id === targetModelId)) {
-        task.setMessage('This model was not found in the account catalog. Refresh or add its model ID manually.');
+        task.setMessage(
+          t(
+            'This model was not found in the account catalog. Refresh or add its model ID manually.',
+            'Không tìm thấy mô hình trong danh mục tài khoản. Hãy làm mới danh mục hoặc nhập mã mô hình.',
+          ),
+        );
         return;
       }
 
@@ -391,7 +395,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
     const target = input.afterLogin;
     if (!target) return;
     if (target.modelId) applySelection(target.accountId, target.modelId);
-    else task.setMessage('Provider connected. Select a model.');
+    else task.setMessage(t('Provider connected. Select a model.', 'Đã kết nối nhà cung cấp. Hãy chọn một mô hình.'));
   });
 
   const openAfterLogin = (selection?: Partial<Selection> & {accountId: string}) =>
@@ -400,7 +404,9 @@ export function ModelsDialog(input: ModelsDialogProps) {
   const handleSelectEntry = (entry: ModelPickerEntry) => {
     if (task.busy()) return;
     if (input.isStreaming) {
-      task.setMessage('Cancel the active response before changing model.');
+      task.setMessage(
+        t('Cancel the active response before changing model.', 'Hãy dừng lượt đang chạy trước khi đổi mô hình.'),
+      );
       return;
     }
     if (entry.kind === 'connect') {
@@ -476,7 +482,11 @@ export function ModelsDialog(input: ModelsDialogProps) {
   });
 
   const dialogMessage = () =>
-    task.busy() ? 'Discovering models…' : loading() ? 'Loading effort levels…' : task.message();
+    task.busy()
+      ? t('Discovering models…', 'Đang tải danh sách mô hình…')
+      : loading()
+        ? t('Loading effort levels…', 'Đang tải các mức suy luận…')
+        : task.message();
 
   const listVisibleRows = () => {
     const screenBudget = availableRows();
@@ -528,14 +538,14 @@ export function ModelsDialog(input: ModelsDialogProps) {
         return [
           {
             id: 'browse-all',
-            label: 'Switch to All Models',
+            label: t('Switch to All Models', 'Chuyển đến tất cả mô hình'),
             tone: 'accent',
             hint: 'Tab',
             onTrigger: () => selectStudioTab('all'),
           },
           {
             id: 'manual',
-            label: 'Add custom model ID…',
+            label: t('Add custom model ID…', 'Thêm mã mô hình…'),
             hint: 'Ctrl+A',
             onTrigger: () => {
               setManual(true);
@@ -549,7 +559,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
       return [
         {
           id: 'connect',
-          label: 'Connect or add custom provider',
+          label: t('Connect or add custom provider', 'Kết nối hoặc thêm nhà cung cấp'),
           tone: 'accent',
           hint: 'Enter',
           onTrigger: () => handleSelectEntry(entry),
@@ -572,14 +582,16 @@ export function ModelsDialog(input: ModelsDialogProps) {
     if (entry.modelId) {
       list.push({
         id: 'use-default',
-        label: isCurrentEntry(entry) ? 'Keep active (apply effort)' : `Use ${entry.modelId}`,
+        label: isCurrentEntry(entry)
+          ? t('Keep active (apply effort)', 'Giữ mô hình này và áp dụng mức suy luận')
+          : `Use ${entry.modelId}`,
         tone: 'accent',
         hint: 'Enter',
         onTrigger: () => handleSelectEntry(entry),
       });
       list.push({
         id: 'use-session',
-        label: 'Use for this session only',
+        label: t('Use for this session only', 'Chỉ dùng trong phiên này'),
         hint: 'Ctrl+S',
         onTrigger: () =>
           applySelection(entry.accountId!, entry.modelId!, effortPick()[effortKey(entry.accountId!, entry.modelId!)], {
@@ -598,14 +610,14 @@ export function ModelsDialog(input: ModelsDialogProps) {
       }
     }
     list.push({
-      id: 'refresh',
-      label: 'Refresh models for account',
+      id: t('refresh', 'làm mới'),
+      label: t('Refresh models for account', 'Làm mới mô hình của tài khoản'),
       hint: 'Ctrl+R',
       onTrigger: () => refreshModels(entry.accountId),
     });
     list.push({
       id: 'manual',
-      label: 'Add custom model ID…',
+      label: t('Add custom model ID…', 'Thêm mã mô hình…'),
       hint: 'Ctrl+A',
       onTrigger: () => {
         setManual(true);
@@ -640,17 +652,17 @@ export function ModelsDialog(input: ModelsDialogProps) {
     const isSplit = canShowMainSplit();
     if (isSplit && focus.detailFocused()) {
       return [
-        {id: 'nav', keys: '↑/↓', label: 'action'},
+        {id: 'nav', keys: '↑/↓', label: t('action', 'thao tác')},
         {
           id: 'run',
           keys: 'Enter',
-          label: 'run',
+          label: t('run', 'chạy'),
           onTrigger: () => focus.invokeAction(focus.actionCursor()),
         },
         {
           id: 'back',
           keys: 'Alt+←/Esc',
-          label: 'back',
+          label: t('back', 'quay lại'),
           onTrigger: () => focus.focusMaster(),
         },
       ];
@@ -668,41 +680,56 @@ export function ModelsDialog(input: ModelsDialogProps) {
 
     if (size.width < 52) {
       return [
-        {id: 'select', keys: 'Enter', label: isEmptyRecent() ? 'all' : 'select', onTrigger: selectAction},
-        {id: 'effort', keys: '←/→', label: 'effort'},
-        {id: 'close', keys: 'Esc', label: '', onTrigger: () => router.close()},
+        {
+          id: t('select', 'chọn'),
+          keys: 'Enter',
+          label: isEmptyRecent() ? 'all' : t('select', 'chọn'),
+          onTrigger: selectAction,
+        },
+        {id: t('effort', 'suy luận'), keys: '←/→', label: t('effort', 'suy luận')},
+        {id: t('close', 'đóng'), keys: 'Esc', label: '', onTrigger: () => router.close()},
       ];
     }
     if (size.width < 68) {
       return [
-        {id: 'select', keys: 'Enter', label: isEmptyRecent() ? 'all' : 'select', onTrigger: selectAction},
-        {id: 'effort', keys: '←/→', label: 'effort'},
+        {
+          id: t('select', 'chọn'),
+          keys: 'Enter',
+          label: isEmptyRecent() ? 'all' : t('select', 'chọn'),
+          onTrigger: selectAction,
+        },
+        {id: t('effort', 'suy luận'), keys: '←/→', label: t('effort', 'suy luận')},
         {
           id: 'add',
           keys: 'Ctrl+A',
-          label: 'add',
+          label: t('add', 'thêm'),
           onTrigger: () => {
             setManual(true);
           },
         },
-        {id: 'close', keys: 'Esc', label: 'close', onTrigger: () => router.close()},
+        {id: t('close', 'đóng'), keys: 'Esc', label: t('close', 'đóng'), onTrigger: () => router.close()},
       ];
     }
     const list: FooterActionItem[] = [
-      {id: 'select', keys: 'Enter', label: isEmptyRecent() ? 'all models' : 'select', onTrigger: selectAction},
-      {id: 'effort', keys: '←/→', label: 'effort'},
+      {
+        id: t('select', 'chọn'),
+        keys: 'Enter',
+        label: isEmptyRecent() ? t('all models', 'tất cả mô hình') : t('select', 'chọn'),
+        onTrigger: selectAction,
+      },
+      {id: t('effort', 'suy luận'), keys: '←/→', label: t('effort', 'suy luận')},
       {
         id: 'effort-picker',
         keys: 'Ctrl+E',
-        label: 'effort',
+        label: t('effort', 'suy luận'),
         disabled: !canPickEffort,
         onTrigger: openEffortPicker,
       },
-      {id: 'refresh', keys: 'Ctrl+R', label: 'refresh', onTrigger: refreshAction},
+      {id: t('refresh', 'làm mới'), keys: 'Ctrl+R', label: t('refresh', 'làm mới'), onTrigger: refreshAction},
       {
         id: 'add',
         keys: 'Ctrl+A',
-        label: 'add',
+        label: t('add', 'thêm'),
         onTrigger: () => {
           setManual(true);
         },
@@ -710,13 +737,13 @@ export function ModelsDialog(input: ModelsDialogProps) {
     ];
     if (isSplit && inspectorActions().length > 0) {
       list.push({
-        id: 'actions',
+        id: t('actions', 'thao tác'),
         keys: 'Alt+→',
-        label: 'actions',
+        label: t('actions', 'thao tác'),
         onTrigger: () => focus.focusDetail(0),
       });
     }
-    list.push({id: 'close', keys: 'Esc', label: 'close', onTrigger: () => router.close()});
+    list.push({id: t('close', 'đóng'), keys: 'Esc', label: t('close', 'đóng'), onTrigger: () => router.close()});
     return list;
   });
 
@@ -790,7 +817,9 @@ export function ModelsDialog(input: ModelsDialogProps) {
   const refreshModels = (targetAccountId?: string) =>
     void task.run(async signal => {
       if (!targetAccountId) {
-        task.setMessage('Connect a provider first to discover models.');
+        task.setMessage(
+          t('Connect a provider first to discover models.', 'Hãy kết nối nhà cung cấp để tải danh sách mô hình.'),
+        );
         return;
       }
       await client.discoverModels({accountId: targetAccountId, signal});
@@ -827,27 +856,33 @@ export function ModelsDialog(input: ModelsDialogProps) {
     if (switching) {
       return (
         <PickerDialog
-          title={`Switch to ${switching.providerName} · ${switching.modelId}`}
+          title={`${t('Switch to', 'Chuyển sang')} ${switching.providerName} · ${switching.modelId}`}
           {...props}
           filterable={false}
           initialItem="cancel"
           message={task.message()}
-          hint="↑/↓ move · Enter confirm · Esc back"
+          hint={t('↑/↓ move · Enter confirm · Esc back', '↑/↓ di chuyển · Enter xác nhận · Esc quay lại')}
           onCancel={() => setPendingSwitch(null)}
           items={[
             {
               id: 'fresh',
-              label: 'Start fresh conversation',
-              description: 'Starts new context; previous chat is kept in /resume',
+              label: t('Start fresh conversation', 'Bắt đầu hội thoại mới'),
+              description: t(
+                'Starts new context; previous chat is kept in /resume',
+                'Bắt đầu ngữ cảnh mới. Vẫn có thể mở phiên cũ bằng /resume.',
+              ),
             },
             {
               id: 'continue',
-              label: 'Continue current conversation',
-              description: 'Transfers committed chat history to this account',
+              label: t('Continue current conversation', 'Tiếp tục hội thoại hiện tại'),
+              description: t(
+                'Transfers committed chat history to this account',
+                'Chuyển lịch sử hội thoại đã lưu sang tài khoản này',
+              ),
             },
             {
               id: 'cancel',
-              label: 'Cancel',
+              label: t('Cancel', 'Hủy'),
             },
           ]}
           onSelect={item => {
@@ -868,21 +903,31 @@ export function ModelsDialog(input: ModelsDialogProps) {
     if (manual()) {
       const targetAccountId = highlightedEntry()?.accountId ?? accountId ?? status().activeAccount?.id;
       return (
-        <Dialog title="Manual model ID" {...props} onClose={() => setManual(false)} message={task.message()}>
+        <Dialog
+          title={t('Manual model ID', 'Nhập mã mô hình')}
+          {...props}
+          onClose={() => setManual(false)}
+          message={task.message()}
+        >
           <TextEntry
-            label="Model ID"
+            label={t('Model ID', 'Mã mô hình')}
             maxLength={200}
             stripWhitespace
-            hint="Enter save model · Esc back"
+            hint={t('Enter save model · Esc back', 'Enter lưu mô hình · Esc quay lại')}
             onCancel={() => setManual(false)}
             onSubmit={value =>
               void task.run(async () => {
                 if (input.isStreaming) {
-                  task.setMessage('Cancel the active response first.');
+                  task.setMessage(t('Cancel the active response first.', 'Hãy dừng lượt đang chạy trước.'));
                   return;
                 }
                 if (!targetAccountId) {
-                  task.setMessage('Connect a provider first before adding a manual model ID.');
+                  task.setMessage(
+                    t(
+                      'Connect a provider first before adding a manual model ID.',
+                      'Hãy kết nối nhà cung cấp trước khi nhập mã mô hình.',
+                    ),
+                  );
                   return;
                 }
                 const added = await callClient(client, 'addManualModel', value.trim(), targetAccountId);
@@ -899,19 +944,24 @@ export function ModelsDialog(input: ModelsDialogProps) {
     if (target) {
       return (
         <PickerDialog
-          title={`Effort · ${target.model.id}`}
+          title={`${t('Effort', 'Mức suy luận')} · ${target.model.id}`}
           {...props}
           filterable={false}
           message={
             task.message() ||
-            (loading() ? 'Loading effort levels…' : effortNotice(target.model, effortTargetProvider()))
+            (loading()
+              ? t('Loading effort levels…', 'Đang tải các mức suy luận…')
+              : effortNotice(target.model, effortTargetProvider(), language()))
           }
-          hint="↑/↓ move · Enter select · Ctrl+S session only · Esc back"
+          hint={t(
+            '↑/↓ move · Enter select · Ctrl+S session only · Esc back',
+            '↑/↓ di chuyển · Enter chọn · Ctrl+S chỉ phiên này · Esc quay lại',
+          )}
           onCancel={() => setEffortTarget(null)}
           items={[
             {
               id: 'default',
-              label: 'Auto · provider default',
+              label: t('Auto · provider default', 'Tự động · theo nhà cung cấp'),
             },
             ...levelsFor(target.model).map(id => ({
               id,
@@ -919,7 +969,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
             })),
             {
               id: 'back',
-              label: 'Back to models',
+              label: t('Back to models', 'Về danh sách mô hình'),
             },
           ]}
           onHighlight={item => setChosenEffort(item.id)}
@@ -927,7 +977,7 @@ export function ModelsDialog(input: ModelsDialogProps) {
             item.id === 'back' ? setEffortTarget(null) : applySelection(target.accountId, target.model.id, item.id)
           }
         >
-          {budgetHint(target.model, effortTargetProvider())}
+          {budgetHint(t, target.model, effortTargetProvider())}
         </PickerDialog>
       );
     }
@@ -955,8 +1005,14 @@ export function ModelsDialog(input: ModelsDialogProps) {
           <Box flexDirection="column" width={detailWidth} minWidth={0}>
             <TextLine color={theme.color('foregroundMuted')}>
               {isEmptyRecent()
-                ? 'No recently used models yet. Switch to All Models to choose one.'
-                : 'Select a model or provider to inspect limits and reasoning effort.'}
+                ? t(
+                    'No recently used models yet. Switch to All Models to choose one.',
+                    'Chưa có mô hình dùng gần đây. Mở Tất cả mô hình để chọn.',
+                  )
+                : t(
+                    'Select a model or provider to inspect limits and reasoning effort.',
+                    'Chọn mô hình hoặc nhà cung cấp để xem giới hạn và mức suy luận.',
+                  )}
             </TextLine>
             <InspectorActions
               actions={inspectorActions()}
@@ -972,12 +1028,15 @@ export function ModelsDialog(input: ModelsDialogProps) {
         return (
           <Box flexDirection="column" width={detailWidth} minWidth={0}>
             <Text bold color={ui.color('rule')} wrap="truncate-end">
-              Connect custom or other provider
+              {t('Connect custom or other provider', 'Kết nối nhà cung cấp khác')}
             </Text>
             <Box marginTop={1} flexDirection="column" minWidth={0}>
               <For
                 each={wrapText(
-                  'Sign in to a built-in AI provider or configure a custom OpenAI-compatible or Anthropic gateway endpoint.',
+                  t(
+                    'Sign in to a built-in AI provider or configure a custom OpenAI-compatible or Anthropic gateway endpoint.',
+                    'Đăng nhập vào nhà cung cấp tích hợp hoặc cấu hình điểm cuối tương thích với OpenAI hay Anthropic.',
+                  ),
                   Math.max(16, detailWidth - 2),
                 )}
               >
@@ -997,24 +1056,24 @@ export function ModelsDialog(input: ModelsDialogProps) {
       if (entry.kind === 'disconnected') {
         const provider = highlightedProvider();
         const disconnectedMetaRows: StudioMetaRow[] = [
-          {label: 'Status', value: 'Not connected', tone: 'warning'},
-          {label: 'Provider', value: entry.providerName},
-          ...(provider?.protocol ? [{label: 'Protocol', value: provider.protocol}] : []),
-          ...(provider?.baseURL ? [{label: 'Endpoint', value: provider.baseURL}] : []),
+          {label: t('Status', 'Trạng thái'), value: t('Not connected', 'Chưa kết nối'), tone: 'warning'},
+          {label: t('Provider', 'Nhà cung cấp'), value: entry.providerName},
+          ...(provider?.protocol ? [{label: t('Protocol', 'Giao thức'), value: provider.protocol}] : []),
+          ...(provider?.baseURL ? [{label: t('Endpoint', 'Điểm cuối API'), value: provider.baseURL}] : []),
         ];
         return (
           <Box flexDirection="column" width={detailWidth} minWidth={0}>
             <Text bold color={ui.color('rule')} wrap="truncate-end">
               {safeText(entry.modelId ? `${entry.modelId} · ${entry.providerName}` : entry.providerName)}
             </Text>
-            <StudioSection title="Model details" width={detailWidth} divider marginTop={1}>
+            <StudioSection title={t('Model details', 'Chi tiết mô hình')} width={detailWidth} divider marginTop={1}>
               <StudioMetaGrid width={detailWidth} rows={disconnectedMetaRows} />
             </StudioSection>
             <Box marginTop={1} flexDirection="column" minWidth={0}>
               <StudioProblemCard
-                title="Provider not connected"
+                title={t('Provider not connected', 'Nhà cung cấp chưa kết nối')}
                 explanation={`Sign in to ${entry.providerName} to load live models and start coding with this provider. Credentials are stored safely in your OS keyring.`}
-                quickFixLabel="press Enter (Sign in)"
+                quickFixLabel={t('press Enter (Sign in)', 'nhấn Enter để đăng nhập')}
                 onQuickFix={() => handleSelectEntry(entry)}
                 isActive={!task.busy()}
                 width={Math.max(16, detailWidth - 2)}
@@ -1034,49 +1093,49 @@ export function ModelsDialog(input: ModelsDialogProps) {
       const provider = highlightedProvider();
       const effs = levelsFor(m);
       const effOptions = ['default', ...effs];
-      const pricing = m ? formatModelPricing(m.pricing) : undefined;
+      const pricing = m ? formatModelPricing(m.pricing, language()) : undefined;
       const metaRows: StudioMetaRow[] = [
         {
-          label: 'Status',
-          value: isCurrentEntry(entry) ? '✔ Active model' : 'Connected',
+          label: t('Status', 'Trạng thái'),
+          value: isCurrentEntry(entry) ? t('✔ Active model', '✔ Đang dùng') : t('Connected', 'Đã kết nối'),
           tone: isCurrentEntry(entry) ? 'success' : 'foregroundMuted',
         },
         {
-          label: 'Provider',
+          label: t('Provider', 'Nhà cung cấp'),
           value: `${entry.providerName}${entry.accountAlias ? ` (${entry.accountAlias})` : ''}`,
         },
       ];
       if (m) {
         metaRows.push({
-          label: 'Capabilities',
-          value: modelLimitsLabel(m, true) || 'Standard text',
+          label: t('Capabilities', 'Khả năng'),
+          value: modelLimitsLabel(m, true, language()) || 'Standard text',
         });
         if (m.contextLimit !== null) {
           metaRows.push({
-            label: 'Context',
+            label: t('Context', 'Ngữ cảnh'),
             value: `${formatTokenLimit(m.contextLimit)} tokens`,
             tone: 'info',
           });
         }
         if (m.outputLimit !== null) {
           metaRows.push({
-            label: 'Max output',
+            label: t('Max output', 'Đầu ra tối đa'),
             value: `${formatTokenLimit(m.outputLimit)} tokens`,
           });
         }
       }
       if (provider?.protocol) {
-        metaRows.push({label: 'Protocol', value: provider.protocol});
+        metaRows.push({label: t('Protocol', 'Giao thức'), value: provider.protocol});
       }
       if (pricing) {
-        metaRows.push({label: 'Pricing', value: pricing.value, tone: pricing.tone});
+        metaRows.push({label: t('Pricing', 'Giá'), value: pricing.value, tone: pricing.tone});
       }
       return (
         <Box flexDirection="column" width={detailWidth} minWidth={0}>
           <Text bold color={ui.color('rule')} wrap="truncate-end">
             {safeText(entry.modelId ?? entry.label)}
           </Text>
-          <StudioSection title="Model details" width={detailWidth} divider marginTop={1}>
+          <StudioSection title={t('Model details', 'Chi tiết mô hình')} width={detailWidth} divider marginTop={1}>
             <StudioMetaGrid width={detailWidth} rows={metaRows} />
           </StudioSection>
           <Show when={m}>
@@ -1085,18 +1144,27 @@ export function ModelsDialog(input: ModelsDialogProps) {
                 <Show when={modelInfo().capabilities.tools === 'unsupported'}>
                   <Box marginTop={1} flexDirection="column" minWidth={0}>
                     <StudioProblemCard
-                      title="Tools disabled (Chat only)"
-                      explanation="This model does not support tool calling; coding tools will be unavailable."
+                      title={t('Tools disabled (Chat only)', 'Công cụ bị tắt (chỉ chat)')}
+                      explanation={t(
+                        'This model does not support tool calling; coding tools will be unavailable.',
+                        'Mô hình này không hỗ trợ gọi công cụ. Các công cụ lập trình sẽ không khả dụng.',
+                      )}
                       tone="warning"
                       width={Math.max(16, detailWidth - 2)}
                     />
                   </Box>
                 </Show>
-                <StudioSection title="Reasoning effort (←/→ or click)" width={detailWidth} marginTop={1}>
+                <StudioSection
+                  title={t('Reasoning effort (←/→ or click)', 'Mức suy luận (←/→ hoặc nhấp)')}
+                  width={detailWidth}
+                  marginTop={1}
+                >
                   <Show
                     when={effs.length > 0}
                     fallback={
-                      <For each={wrapText(effortNotice(modelInfo(), provider), Math.max(16, detailWidth - 2))}>
+                      <For
+                        each={wrapText(effortNotice(modelInfo(), provider, language()), Math.max(16, detailWidth - 2))}
+                      >
                         {line => <TextLine color={theme.color('foregroundMuted')}>{line}</TextLine>}
                       </For>
                     }
@@ -1134,7 +1202,10 @@ export function ModelsDialog(input: ModelsDialogProps) {
                   </Show>
                   <Show when={hasBudgetHint(modelInfo(), provider)}>
                     <TextLine color={theme.color('foregroundMuted')}>
-                      Budget-based thinking: level sets the token budget
+                      {t(
+                        'Budget-based thinking: level sets the token budget',
+                        'Mức suy luận quyết định ngân sách token',
+                      )}
                     </TextLine>
                   </Show>
                 </StudioSection>
@@ -1153,133 +1224,132 @@ export function ModelsDialog(input: ModelsDialogProps) {
     };
 
     return (
-      <Dialog
-        title="Select model"
+      <ListDetailStudio
+        title={t('Select model', 'Chọn mô hình')}
         width={size.width}
-        visibleRows={size.visibleRows}
+        focused
         onClose={() => router.close()}
         message={dialogMessage()}
-        footer={<ClickableFooterBar wrap items={mainFooterItems()} isActive={!task.busy()} />}
+        messagePlacement="body"
+        footer={mainFooterItems()}
+        footerActive={!task.busy()}
+        tabs={{
+          items: studioTabs(),
+          selected: tab(),
+          onSelect: selectStudioTab,
+          hint: t('Tab/Shift+Tab switch · Click any tab', 'Tab/Shift+Tab đổi thẻ · Nhấp để chọn thẻ'),
+          isActive: !task.busy(),
+        }}
+        overview={{total: `Active: ${activeModelId() || 'none'}`, segments: overviewSegments()}}
       >
-        <Box
-          flexDirection="column"
-          width="100%"
-          minWidth={0}
-          flexGrow={fullScreen() ? 1 : undefined}
-          minHeight={fullScreen() ? 0 : undefined}
-        >
-          <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-            <StudioTabs
-              tabs={studioTabs()}
-              selected={tab()}
-              onSelect={selectStudioTab}
-              width={size.width}
-              hint="Tab/Shift+Tab switch · Click any tab"
-              isActive={!task.busy()}
-            />
-            <StudioOverview
-              total={`Active: ${activeModelId() || 'none'}`}
-              segments={overviewSegments()}
-              width={size.width}
-            />
-          </Box>
-          <MasterDetailPane
-            width={Math.max(20, size.width - 4)}
-            rows={availableRows() ?? terminal().rows}
-            minSplitWidth={88}
-            masterRatio={0.48}
-            masterMin={46}
-            arrowFocus={false}
-            focus={focus}
-            actions={inspectorActions()}
-            master={(masterWidth, isSplit) => (
-              <>
-                <Show when={hidden() > 0 && !searchQuery() && tab() === 'all'}>
-                  <TextLine>{`${hidden()} non-coding models · Alt+A ${showAll() ? 'hide' : 'show all'}`}</TextLine>
-                </Show>
-                <Show when={!isSplit && hasBudgetHint(highlightedModel(), highlightedProvider())}>
-                  <TextLine wrap="truncate-end">Budget-based thinking: level sets the token budget</TextLine>
-                </Show>
-                <Show
-                  when={!isEmptyRecent()}
-                  fallback={
-                    <Box flexDirection="column" minWidth={0}>
-                      <StudioEmptyState
-                        intro="No recently used models yet. Switch to All Models to choose one."
-                        width={isSplit ? masterWidth : size.width}
-                      />
-                      <Box
-                        marginTop={1}
-                        minWidth={0}
-                        onMouseDown={event => {
-                          if (!isPrimaryClick(event)) return;
-                          event.stopPropagation();
-                          if (mainInputEnabled()) selectStudioTab('all');
-                        }}
-                      >
-                        <Text bold color={ui.color('selected')} wrap="truncate-end">
-                          {'❯ Switch to All Models'}
-                        </Text>
-                        <Text color={theme.color('foregroundMuted')}>{' (Enter / Tab)'}</Text>
-                      </Box>
+        <MasterDetailPane
+          width={Math.max(20, size.width - 4)}
+          rows={availableRows() ?? terminal().rows}
+          minSplitWidth={88}
+          masterRatio={0.48}
+          masterMin={46}
+          arrowFocus={false}
+          focus={focus}
+          actions={inspectorActions()}
+          master={(masterWidth, isSplit) => (
+            <>
+              <Show when={hidden() > 0 && !searchQuery() && tab() === 'all'}>
+                <TextLine>{`${hidden()} non-coding models · Alt+A ${showAll() ? 'hide' : 'show all'}`}</TextLine>
+              </Show>
+              <Show when={!isSplit && hasBudgetHint(highlightedModel(), highlightedProvider())}>
+                <TextLine wrap="truncate-end">
+                  {t('Budget-based thinking: level sets the token budget', 'Mức suy luận quyết định ngân sách token')}
+                </TextLine>
+              </Show>
+              <Show
+                when={!isEmptyRecent()}
+                fallback={
+                  <Box flexDirection="column" minWidth={0}>
+                    <StudioEmptyState
+                      intro={t(
+                        'No recently used models yet. Switch to All Models to choose one.',
+                        'Chưa có mô hình dùng gần đây. Mở Tất cả mô hình để chọn.',
+                      )}
+                      width={isSplit ? masterWidth : size.width}
+                    />
+                    <Box
+                      marginTop={1}
+                      minWidth={0}
+                      onMouseDown={event => {
+                        if (!isPrimaryClick(event)) return;
+                        event.stopPropagation();
+                        if (mainInputEnabled()) selectStudioTab('all');
+                      }}
+                    >
+                      <Text bold color={ui.color('selected')} wrap="truncate-end">
+                        {t('❯ Switch to All Models', '❯ Xem tất cả mô hình')}
+                      </Text>
+                      <Text color={theme.color('foregroundMuted')}>{' (Enter / Tab)'}</Text>
                     </Box>
+                  </Box>
+                }
+              >
+                <Show
+                  when={activeEntry()?.kind === 'connect'}
+                  fallback={
+                    <Show
+                      when={activeEntry()?.kind === 'disconnected'}
+                      fallback={
+                        <Show
+                          when={highlightedModel() && levelsFor(highlightedModel()).length}
+                          fallback={
+                            <Show when={!isSplit && highlightedModel()}>
+                              <TextLine>
+                                {note() || effortNotice(highlightedModel(), highlightedProvider(), language())}
+                              </TextLine>
+                            </Show>
+                          }
+                        >
+                          <TextLine>
+                            {`←/→ effort: ${activeEffort()}${!isSplit && size.width >= 50 ? ` (${levelsFor(highlightedModel()).join(' · ')})` : ''}${note() ? ' · ' + note() : ''}`}
+                          </TextLine>
+                        </Show>
+                      }
+                    >
+                      <Show when={!isSplit}>
+                        <TextLine>{`${activeEntry()!.providerName} is not connected · press Enter to sign in`}</TextLine>
+                      </Show>
+                    </Show>
                   }
                 >
-                  <Show
-                    when={activeEntry()?.kind === 'connect'}
-                    fallback={
-                      <Show
-                        when={activeEntry()?.kind === 'disconnected'}
-                        fallback={
-                          <Show
-                            when={highlightedModel() && levelsFor(highlightedModel()).length}
-                            fallback={
-                              <Show when={!isSplit && highlightedModel()}>
-                                <TextLine>{note() || effortNotice(highlightedModel(), highlightedProvider())}</TextLine>
-                              </Show>
-                            }
-                          >
-                            <TextLine>
-                              {`←/→ effort: ${activeEffort()}${!isSplit && size.width >= 50 ? ` (${levelsFor(highlightedModel()).join(' · ')})` : ''}${note() ? ' · ' + note() : ''}`}
-                            </TextLine>
-                          </Show>
-                        }
-                      >
-                        <Show when={!isSplit}>
-                          <TextLine>{`${activeEntry()!.providerName} is not connected · press Enter to sign in`}</TextLine>
-                        </Show>
-                      </Show>
-                    }
-                  >
-                    <Show when={!isSplit}>
-                      <TextLine>Open provider connection setup or add a custom endpoint</TextLine>
-                    </Show>
+                  <Show when={!isSplit}>
+                    <TextLine>
+                      {t(
+                        'Open provider connection setup or add a custom endpoint',
+                        'Thiết lập kết nối nhà cung cấp hoặc thêm điểm cuối API tùy chỉnh',
+                      )}
+                    </TextLine>
                   </Show>
-                  <ListPicker
-                    items={listItems()}
-                    isActive={!focus.detailFocused()}
-                    filterable
-                    showSearch
-                    initialQuery={restoredQuery()}
-                    initialCursor={initialCursor}
-                    placeholder="Search models or providers"
-                    onQueryChange={setSearchQuery}
-                    visibleRows={listVisibleRows()}
-                    hint={false}
-                    onHighlight={item => {
-                      router.selections.set(MODEL_HIGHLIGHT_STATE_KEY, item.id);
-                      setHighlightId(item.id);
-                      setNote('');
-                    }}
-                    onSelect={handleSelectEntry}
-                  />
                 </Show>
-              </>
-            )}
-            detail={renderInspector}
-          />
-        </Box>
-      </Dialog>
+                <ListPicker
+                  items={listItems()}
+                  isActive={!focus.detailFocused()}
+                  filterable
+                  showSearch
+                  initialQuery={restoredQuery()}
+                  initialCursor={initialCursor}
+                  placeholder={t('Search models or providers', 'Tìm mô hình hoặc nhà cung cấp')}
+                  onQueryChange={setSearchQuery}
+                  visibleRows={listVisibleRows()}
+                  hint={false}
+                  onHighlight={item => {
+                    router.selections.set(MODEL_HIGHLIGHT_STATE_KEY, item.id);
+                    setHighlightId(item.id);
+                    setNote('');
+                  }}
+                  onSelect={handleSelectEntry}
+                />
+              </Show>
+            </>
+          )}
+          detail={renderInspector}
+        />
+      </ListDetailStudio>
     );
   };
 
@@ -1305,6 +1375,8 @@ export function EffortDialog(input: ModelsDialogProps) {
   const props = input;
   const {onChanged} = input;
   const client = useClient();
+  const t = useTranslateText();
+  const {language} = useUiLanguage();
   const {revision} = useDialogRefresh();
   const status = createMemo(() => {
     revision();
@@ -1323,7 +1395,7 @@ export function EffortDialog(input: ModelsDialogProps) {
   const apply = (id: string, sessionOnly = false) =>
     void task.run(async () => {
       if (input.isStreaming) {
-        task.setMessage('Cancel the active response first.');
+        task.setMessage(t('Cancel the active response first.', 'Hãy dừng lượt đang chạy trước.'));
         return;
       }
       await callClient(client, 'setReasoningEffort', id, sessionOnly ? {scope: 'session'} : undefined);
@@ -1350,16 +1422,21 @@ export function EffortDialog(input: ModelsDialogProps) {
   );
   return (
     <PickerDialog
-      title="Reasoning effort"
+      title={t('Reasoning effort', 'Mức suy luận')}
       {...props}
       message={
         task.message() ||
-        (loading() ? 'Loading effort levels…' : effortNotice(status().activeModel, status().activeProvider))
+        (loading()
+          ? t('Loading effort levels…', 'Đang tải các mức suy luận…')
+          : effortNotice(status().activeModel, status().activeProvider, language()))
       }
       hint={
         efforts().length
-          ? '←/→ to adjust · Enter to save · s session only · Esc to cancel'
-          : 'Enter to reset · s session only · Esc to cancel'
+          ? t(
+              '←/→ to adjust · Enter to save · s session only · Esc to cancel',
+              '←/→ điều chỉnh · Enter lưu · s chỉ phiên này · Esc hủy',
+            )
+          : t('Enter to reset · s session only · Esc to cancel', 'Enter đặt lại · s chỉ phiên này · Esc hủy')
       }
       filterable={false}
       cursor={slider()}
@@ -1367,7 +1444,7 @@ export function EffortDialog(input: ModelsDialogProps) {
       items={[
         {
           id: 'default',
-          label: 'Auto · provider default',
+          label: t('Auto · provider default', 'Tự động · theo nhà cung cấp'),
           current: !status().reasoningEffort || status().reasoningEffort === 'default',
         },
         ...efforts().map(id => ({
@@ -1379,7 +1456,7 @@ export function EffortDialog(input: ModelsDialogProps) {
       onSelect={item =>
         void task.run(async () => {
           if (input.isStreaming) {
-            task.setMessage('Cancel the active response first.');
+            task.setMessage(t('Cancel the active response first.', 'Hãy dừng lượt đang chạy trước.'));
             return;
           }
           await callClient(client, 'setReasoningEffort', item.id);
@@ -1388,7 +1465,7 @@ export function EffortDialog(input: ModelsDialogProps) {
         })
       }
     >
-      {budgetHint(status().activeModel, status().activeProvider)}
+      {budgetHint(t, status().activeModel, status().activeProvider)}
     </PickerDialog>
   );
 }

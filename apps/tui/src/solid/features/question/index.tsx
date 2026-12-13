@@ -8,6 +8,7 @@ import {useClient as useFutrynClient, useClientState} from '../../contexts/clien
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText} from '../../contexts/ui-language';
 import {
   ClickableFooterBar,
   DialogBody,
@@ -32,6 +33,7 @@ export interface QuestionDialogProps extends DialogProps {
 }
 export function QuestionDialog(props: QuestionDialogProps) {
   const client = useFutrynClient();
+  const tr = useTranslateText();
   const state = useClientState();
   const pending = createMemo(() => {
     state.revision();
@@ -43,8 +45,8 @@ export function QuestionDialog(props: QuestionDialogProps) {
       when={request()?.questionId}
       keyed
       fallback={
-        <Dialog title="Question" {...props}>
-          <TextLine>No question waiting.</TextLine>
+        <Dialog title={tr('Question', 'Câu hỏi')} {...props}>
+          <TextLine>{tr('No question waiting.', 'Không có câu hỏi nào đang chờ.')}</TextLine>
         </Dialog>
       }
     >
@@ -54,7 +56,6 @@ export function QuestionDialog(props: QuestionDialogProps) {
     </Show>
   );
 }
-const SUBMIT = 'Submit';
 export function QuestionRequestDialog({
   request,
   pendingCount,
@@ -68,6 +69,7 @@ export function QuestionRequestDialog({
   readClipboard?: () => Promise<string | undefined>;
 }) {
   const client = useFutrynClient();
+  const tr = useTranslateText();
   const clientState = useClientState();
   const router = useOverlay();
   const owner = router.active?.content;
@@ -135,7 +137,7 @@ export function QuestionRequestDialog({
       setState(s => ({...s, tab: missingTab}));
       setReview(false);
       setTypingOther((cursors()[missingTab] ?? 0) === request.questions[missingTab]?.options.length);
-      task.setMessage('Answer every question, or Esc to dismiss.');
+      task.setMessage(tr('Answer every question, or Esc to dismiss.', 'Trả lời mọi câu hỏi hoặc nhấn Esc để bỏ qua.'));
       return;
     }
     void task.run(async () => {
@@ -159,7 +161,12 @@ export function QuestionRequestDialog({
     if (!several) {
       const result = collect(request, {...state(), answers});
       if (!result.ok) {
-        task.setMessage('Select an option or type an answer, or Esc to dismiss.');
+        task.setMessage(
+          tr(
+            'Select an option or type an answer, or Esc to dismiss.',
+            'Chọn một phương án, nhập câu trả lời hoặc nhấn Esc để bỏ qua.',
+          ),
+        );
         return;
       }
       void task.run(async () => {
@@ -168,7 +175,12 @@ export function QuestionRequestDialog({
       });
     } else {
       if (!answersFor(question(), next).length) {
-        task.setMessage('Select an option or type an answer, or Esc to dismiss.');
+        task.setMessage(
+          tr(
+            'Select an option or type an answer, or Esc to dismiss.',
+            'Chọn một phương án, nhập câu trả lời hoặc nhấn Esc để bỏ qua.',
+          ),
+        );
         return;
       }
       task.setMessage('');
@@ -191,8 +203,14 @@ export function QuestionRequestDialog({
       if (!answer().other.trim()) {
         task.setMessage(
           question().multiple && answer().chosen.length
-            ? 'Type a custom answer or select Next to continue.'
-            : 'Type an answer or select an option, or Esc to dismiss.',
+            ? tr(
+                'Type a custom answer or select Next to continue.',
+                'Nhập câu trả lời khác hoặc chọn Tiếp để tiếp tục.',
+              )
+            : tr(
+                'Type an answer or select an option, or Esc to dismiss.',
+                'Nhập câu trả lời, chọn phương án hoặc nhấn Esc để bỏ qua.',
+              ),
         );
         return;
       }
@@ -339,7 +357,7 @@ export function QuestionRequestDialog({
   const muted = color('foregroundMuted');
   const chips = createMemo(() => [
     ...request.questions.map((q, i) => `${answersFor(q, state().answers[i]!).length ? '☒' : '☐'} ${q.header}`),
-    ...(several ? [SUBMIT] : []),
+    ...(several ? [tr('Submit', 'Gửi')] : []),
   ]);
   const selectedChip = () => (review() ? chips()[chips().length - 1]! : chips()[state().tab]!);
   const optionItems = createMemo<OptionItem[]>(() => [
@@ -354,11 +372,11 @@ export function QuestionRequestDialog({
         ? typing()
           ? sliceCursorWindow(answer().other, otherCursor(), Math.max(4, width() - 6 - (question().multiple ? 4 : 0)))
           : answer().other
-        : 'Type something.',
+        : tr('Type something.', 'Nhập câu trả lời.'),
       muted: !answer().other,
       prefix: question().multiple && answer().other ? '[✔] ' : undefined,
     },
-    ...(question().multiple ? [{id: 'done', label: 'Next', numbered: false}] : []),
+    ...(question().multiple ? [{id: 'done', label: tr('Next', 'Tiếp'), numbered: false}] : []),
   ]);
   const width = () => size.width - 2;
   const questionRows = createMemo(() => wrapText(safeText(question().question), width()).map(line => line.trimEnd()));
@@ -369,7 +387,7 @@ export function QuestionRequestDialog({
       chips().map((chip, i) => [
         chip,
         i === request.questions.length
-          ? 'Send'
+          ? tr('Send', 'Gửi')
           : `${answersFor(request.questions[i]!, state().answers[i]!).length ? '✓' : ''}${i + 1}`,
       ]),
     );
@@ -390,57 +408,62 @@ export function QuestionRequestDialog({
     if (typing()) {
       if (compact()) {
         return [
-          {id: 'confirm', keys: 'Enter', label: 'confirm', onTrigger: triggerSubmit},
-          {id: 'stop', keys: 'Esc', label: 'stop', onTrigger: triggerClose},
+          {id: 'confirm', keys: 'Enter', label: tr('confirm', 'xác nhận'), onTrigger: triggerSubmit},
+          {id: 'stop', keys: 'Esc', label: tr('stop', 'dừng'), onTrigger: triggerClose},
         ];
       }
       return [
-        {id: 'confirm', keys: 'Enter', label: 'confirm', onTrigger: triggerSubmit},
-        ...(several ? [{id: 'tab', keys: 'Tab', label: 'questions', onTrigger: triggerNextTab}] : []),
-        {id: 'stop', keys: 'Esc', label: 'stop editing', onTrigger: triggerClose},
+        {id: 'confirm', keys: 'Enter', label: tr('confirm', 'xác nhận'), onTrigger: triggerSubmit},
+        ...(several ? [{id: 'tab', keys: 'Tab', label: tr('questions', 'câu hỏi'), onTrigger: triggerNextTab}] : []),
+        {id: 'stop', keys: 'Esc', label: tr('stop editing', 'dừng nhập'), onTrigger: triggerClose},
       ];
     }
     if (review()) {
       return [
-        {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+        {id: 'select', keys: 'Enter', label: tr('select', 'chọn'), onTrigger: triggerSubmit},
         compact()
           ? {id: 'tab', keys: '←/→', label: '', onTrigger: several ? triggerNextTab : undefined}
-          : {id: 'tab', keys: 'Tab/←/→', label: 'questions', onTrigger: several ? triggerNextTab : undefined},
-        {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+          : {
+              id: 'tab',
+              keys: 'Tab/←/→',
+              label: tr('questions', 'câu hỏi'),
+              onTrigger: several ? triggerNextTab : undefined,
+            },
+        {id: 'cancel', keys: 'Esc', label: tr('cancel', 'hủy'), onTrigger: triggerClose},
       ];
     }
     if (question().multiple) {
       if (compact()) {
         return [
-          {id: 'toggle', keys: 'Space', label: 'toggle', onTrigger: triggerToggle},
+          {id: 'toggle', keys: 'Space', label: tr('toggle', 'bật/tắt'), onTrigger: triggerToggle},
           several
             ? {id: 'tab', keys: '←/→', label: '', onTrigger: triggerNextTab}
             : {id: 'select', keys: 'Enter', label: '', onTrigger: triggerSubmit},
-          {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+          {id: 'cancel', keys: 'Esc', label: tr('cancel', 'hủy'), onTrigger: triggerClose},
         ];
       }
       return [
-        {id: 'toggle', keys: 'Space', label: 'toggle', onTrigger: triggerToggle},
-        {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+        {id: 'toggle', keys: 'Space', label: tr('toggle', 'bật/tắt'), onTrigger: triggerToggle},
+        {id: 'select', keys: 'Enter', label: tr('select', 'chọn'), onTrigger: triggerSubmit},
         several
-          ? {id: 'tab', keys: 'Tab/←/→', label: 'questions', onTrigger: triggerNextTab}
-          : {id: 'move', keys: '↑/↓', label: 'move'},
-        {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+          ? {id: 'tab', keys: 'Tab/←/→', label: tr('questions', 'câu hỏi'), onTrigger: triggerNextTab}
+          : {id: 'move', keys: '↑/↓', label: tr('move', 'di chuyển')},
+        {id: 'cancel', keys: 'Esc', label: tr('cancel', 'hủy'), onTrigger: triggerClose},
       ];
     }
     if (compact()) {
       return [
-        {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+        {id: 'select', keys: 'Enter', label: tr('select', 'chọn'), onTrigger: triggerSubmit},
         several ? {id: 'tab', keys: '←/→', label: '', onTrigger: triggerNextTab} : {id: 'move', keys: '↑/↓', label: ''},
-        {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+        {id: 'cancel', keys: 'Esc', label: tr('cancel', 'hủy'), onTrigger: triggerClose},
       ];
     }
     return [
-      {id: 'select', keys: 'Enter', label: 'select', onTrigger: triggerSubmit},
+      {id: 'select', keys: 'Enter', label: tr('select', 'chọn'), onTrigger: triggerSubmit},
       several
-        ? {id: 'tab', keys: 'Tab/←/→', label: 'questions', onTrigger: triggerNextTab}
-        : {id: 'move', keys: '↑/↓', label: 'move'},
-      {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: triggerClose},
+        ? {id: 'tab', keys: 'Tab/←/→', label: tr('questions', 'câu hỏi'), onTrigger: triggerNextTab}
+        : {id: 'move', keys: '↑/↓', label: tr('move', 'di chuyển')},
+      {id: 'cancel', keys: 'Esc', label: tr('cancel', 'hủy'), onTrigger: triggerClose},
     ];
   });
   return (
@@ -448,9 +471,9 @@ export function QuestionRequestDialog({
       width={size.width}
       header={{
         title: review()
-          ? 'Review your answers'
-          : `Question ${position()} · ${truncateText(question().header, compact() ? (several ? 9 : 20) : 24)}`,
-        subtitle: queueCount() > 1 ? `(1 of ${queueCount()} pending)` : undefined,
+          ? tr('Review your answers', 'Xem lại câu trả lời')
+          : `${tr('Question', 'Câu hỏi')} ${position()} · ${truncateText(question().header, compact() ? (several ? 9 : 20) : 24)}`,
+        subtitle: queueCount() > 1 ? tr(`(1 of ${queueCount()} pending)`, `(1/${queueCount()} đang chờ)`) : undefined,
       }}
       headerExtra={several && compact() ? tabBar(true) : undefined}
       ruleGlyph={dense() ? false : undefined}
@@ -465,16 +488,20 @@ export function QuestionRequestDialog({
         <DialogBody maxRows={size.visibleRows + 2} active={!task.busy()}>
           {review() ? (
             request.questions.map((q, i) => (
-              <TextLine>{`· ${q.question} → ${answersFor(q, state().answers[i]!).join(', ') || '(unanswered)'}`}</TextLine>
+              <TextLine>{`· ${q.question} → ${answersFor(q, state().answers[i]!).join(', ') || tr('(unanswered)', '(chưa trả lời)')}`}</TextLine>
             ))
           ) : (
             <>
               {questionRows().length > 1 ? <TextLine bold>{questionRows().slice(1).join('\n')}</TextLine> : null}
-              {question().multiple ? <TextLine color={muted}>Select all that apply.</TextLine> : null}
+              {question().multiple ? (
+                <TextLine color={muted}>{tr('Select all that apply.', 'Chọn tất cả phương án phù hợp.')}</TextLine>
+              ) : null}
               {question().options.map(option => (
                 <TextLine color={muted}>{`${option.label} · ${option.description}`}</TextLine>
               ))}
-              {answer().other.length > width() - 5 ? <TextLine>{`Other: ${answer().other}`}</TextLine> : null}
+              {answer().other.length > width() - 5 ? (
+                <TextLine>{`${tr('Other', 'Khác')}: ${answer().other}`}</TextLine>
+              ) : null}
               {dense() && task.message() ? <TextLine color={color('warning')}>{task.message()}</TextLine> : null}
             </>
           )}
@@ -485,8 +512,8 @@ export function QuestionRequestDialog({
           {review() ? (
             <OptionList
               items={[
-                {id: 'submit', label: 'Submit answers'},
-                {id: 'cancel', label: 'Cancel'},
+                {id: 'submit', label: tr('Submit answers', 'Gửi câu trả lời')},
+                {id: 'cancel', label: tr('Cancel', 'Hủy')},
               ]}
               cursor={reviewCursor()}
               onCursorChange={setReviewCursor}
@@ -505,7 +532,7 @@ export function QuestionRequestDialog({
                 width={width()}
               />
               <OptionList
-                items={[{id: 'chat', label: 'Chat about this'}]}
+                items={[{id: 'chat', label: tr('Chat about this', 'Trao đổi thêm')}]}
                 cursor={cursor() - chatRow()}
                 onCursorChange={() => moveCursorTo(chatRow())}
                 onWheel={direction => moveCursorTo(Math.max(0, Math.min(chatRow(), cursor() + direction)))}

@@ -4,6 +4,7 @@ import {createSignal} from 'solid-js';
 import {Text, LiveDialog, stringCells} from '../../ui';
 import {renderSolid} from '../../testing/render-solid';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
+import {ThemeEngine} from '../../../theme/theme';
 import {PermissionsDialog, PermissionRulesDialog, usePermissions} from '.';
 const DOWN = '\x1b[B',
   UP = '\x1b[A',
@@ -458,6 +459,69 @@ test('repository settings trust defaults to skip and Enter never approves it imp
     expect(fixture.client.listPendingPermissions()).toHaveLength(1);
     await view.press(ENTER);
     expect(fixture.client.listPermissions()[0]?.status).toBe('denied');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test.each(['light', 'dark'] as const)('Vietnamese settings trust keeps skip focused at 40×15 in %s', async mode => {
+  const fixture = dialogFixture();
+  fixture.client.updateUserPreferences({uiLanguage: 'vi'});
+  fixture.client.enqueuePermissionRequest({
+    capability: 'settings.trust',
+    action: 'Trust repository project settings',
+    target: '.cosmew/settings.json',
+    reason: 'allow rule: Bash(npm test:*)',
+    decisions: ['session', 'always'],
+  });
+  const themeEngine = new ThemeEngine({env: {FORCE_COLOR: '3'}});
+  await themeEngine.setTheme(mode);
+  const view = await renderSolid(() => <PermissionsDialog />, {
+    client: fixture.client,
+    themeEngine,
+    width: 40,
+    rows: 15,
+  });
+  try {
+    const frame = view.frame();
+    expect(frame).toContain('Tin cậy cấu hình');
+    expect(frame).toContain('.cosmew/settings.json');
+    expect(frame).toContain('1. Tin cậy trong phiên này');
+    expect(frame).toContain('2. Luôn tin cậy nội dung này');
+    expect(frame).toContain('❯ 3. Không, bỏ qua tệp cấu hình này');
+    expect(frame.split('\n').every(line => stringCells(line) <= 40)).toBe(true);
+    await view.press(ENTER);
+    expect(fixture.client.listPermissions()[0]?.status).toBe('denied');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Vietnamese sandbox escape describes full permissions and keeps the same offered decisions', async () => {
+  const {client} = dialogFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  client.enqueuePermissionRequest({
+    capability: 'process.execute',
+    action: 'Run WITHOUT SANDBOX in /fixture',
+    target: 'printf hello',
+    reason: 'WITHOUT THE SANDBOX: user diagnostics',
+    decisions: ['once', 'session', 'always'],
+    commandSandbox: 'escape',
+    alwaysRule: 'Bash(printf *)',
+    review: {cwd: '/fixture', justification: 'user diagnostics'},
+  });
+  const view = await renderSolid(() => <PermissionsDialog />, {client, width: 40, rows: 15});
+  try {
+    const frame = view.frame();
+    expect(frame).toContain('KHÔNG CÓ SANDBOX');
+    expect(frame).toContain('printf hello');
+    expect(frame).toContain('Lý do: user diagnostics');
+    expect(frame).toContain('1. Cho phép lần này');
+    expect(frame).toContain('2. Cho phép cả phiên (không sandbox)');
+    expect(frame).toContain('❯ 3. Từ chối');
+    expect(frame).not.toContain('4.');
+    await view.press(ENTER);
+    expect(client.listPermissions()[0]?.status).toBe('denied');
   } finally {
     await view.unmount();
   }

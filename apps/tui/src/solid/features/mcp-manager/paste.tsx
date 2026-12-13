@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import {createMemo, createSignal, For, onCleanup, onMount, Show} from 'solid-js';
 import {usePaste} from '@opentui/solid';
 import type {McpImportCandidate} from '@cosmew/sdk';
@@ -42,6 +43,7 @@ export function PasteSetup(
     onOpenReview?: (candidates: McpImportCandidate[], problems: string[]) => void;
   },
 ) {
+  const tr = useTranslateText();
   const client = useClient();
   const theme = useTheme();
   const ui = useUiTheme();
@@ -81,7 +83,12 @@ export function PasteSetup(
 
   const parseSnippet = (snippetText: string) => {
     if (!snippetText.trim()) {
-      setProblems(['Paste a link, npx/uvx command, or JSON snippet from the tool’s README first.']);
+      setProblems([
+        tr(
+          'Paste a link, npx/uvx command, or JSON snippet from the tool’s README first.',
+          'Hãy dán liên kết, lệnh npx/uvx hoặc đoạn JSON từ README của công cụ.',
+        ),
+      ]);
       return;
     }
     setProblems([]);
@@ -98,12 +105,27 @@ export function PasteSetup(
             setReview(true);
           }
         } else if (!result.problems?.length) {
-          setProblems(['No MCP tools were found in that text. Check the link, command, or JSON and try again.']);
+          setProblems([
+            tr(
+              'No MCP tools were found in that text. Check the link, command, or JSON and try again.',
+              'Không tìm thấy công cụ MCP trong nội dung này. Kiểm tra liên kết, lệnh hoặc JSON rồi thử lại.',
+            ),
+          ]);
         }
       } catch (error) {
-        if (!signal.aborted) setProblems([setupError(error, 'Could not read that setup text. Try pasting it again.')]);
+        if (!signal.aborted)
+          setProblems([
+            setupError(
+              error,
+              tr(
+                'Could not read that setup text. Try pasting it again.',
+                'Không đọc được nội dung thiết lập. Hãy dán lại.',
+              ),
+            ),
+          ]);
       } finally {
-        if (signal.aborted && !owner.aborted) setProblems(['Preview cancelled. Your draft is still here.']);
+        if (signal.aborted && !owner.aborted)
+          setProblems([tr('Preview cancelled. Your draft is still here.', 'Đã hủy xem trước. Bản nháp vẫn được giữ.')]);
       }
     });
   };
@@ -129,7 +151,9 @@ export function PasteSetup(
       .then(clip => {
         if (!mounted) return;
         if (!clip?.trim()) {
-          setProblems(['Clipboard is empty or has no readable text.']);
+          setProblems([
+            tr('Clipboard is empty or has no readable text.', 'Bộ nhớ tạm trống hoặc không có văn bản đọc được.'),
+          ]);
           return;
         }
         const normalized = clip.replace(/\r\n?/g, '\n');
@@ -141,7 +165,13 @@ export function PasteSetup(
         }
       })
       .catch(() => {
-        if (mounted) setProblems(['Could not read the clipboard. Paste with Ctrl+V / Cmd+V instead.']);
+        if (mounted)
+          setProblems([
+            tr(
+              'Could not read the clipboard. Paste with Ctrl+V / Cmd+V instead.',
+              'Không đọc được bộ nhớ tạm. Hãy dán bằng Ctrl+V hoặc Cmd+V.',
+            ),
+          ]);
       })
       .finally(() => {
         readingClipboard = false;
@@ -260,7 +290,7 @@ export function PasteSetup(
   const detailNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
     if (task.busy()) {
       return {
-        text: task.cancelling() ? 'Cancelling…' : 'Reading setup…',
+        text: task.cancelling() ? tr('Cancelling…', 'Đang hủy…') : tr('Reading setup…', 'Đang đọc cấu hình…'),
         tone: 'info',
         busy: true,
       };
@@ -281,10 +311,18 @@ export function PasteSetup(
     }
     if (text()) {
       out.push(
-        `${lines().length} ${lines().length === 1 ? 'line' : 'lines'} entered${hasMaskedValues() ? ' · secrets masked' : ''} · Enter to preview · Ctrl+U clear`,
+        tr(
+          `${lines().length} ${lines().length === 1 ? 'line' : 'lines'} entered${hasMaskedValues() ? ' · secrets masked' : ''} · Enter to preview · Ctrl+U clear`,
+          `Đã nhập ${lines().length} dòng${hasMaskedValues() ? ' · đã che thông tin bí mật' : ''} · Enter xem trước · Ctrl+U xóa`,
+        ),
       );
     } else {
-      out.push('Supports https:// URLs, npx/uvx commands, and Claude/Cursor/OpenCode mcpServers JSON.');
+      out.push(
+        tr(
+          'Supports https:// URLs, npx/uvx commands, and Claude/Cursor/OpenCode mcpServers JSON.',
+          'Hỗ trợ URL https://, lệnh npx/uvx và JSON mcpServers từ Claude, Cursor hoặc OpenCode.',
+        ),
+      );
     }
     return out;
   });
@@ -292,7 +330,7 @@ export function PasteSetup(
   const secondaryFooter = createMemo<OpenDialogFooterAction[]>(() => [
     {
       id: 'clipboard',
-      title: 'clipboard',
+      title: tr('clipboard', 'bộ nhớ tạm'),
       keybind: 'ctrl+y',
       disabled: task.busy(),
       onTrigger: () => pasteFromClipboard(true),
@@ -301,14 +339,14 @@ export function PasteSetup(
       ? [
           {
             id: 'manual-http',
-            title: 'http url',
+            title: tr('http url', 'URL HTTP'),
             keybind: 'ctrl+o',
             disabled: task.busy(),
             onTrigger: () => props.onOpenManual!('http'),
           },
           {
             id: 'manual-stdio',
-            title: 'local cmd',
+            title: tr('local cmd', 'lệnh cục bộ'),
             keybind: 'ctrl+l',
             disabled: task.busy(),
             onTrigger: () => props.onOpenManual!('stdio'),
@@ -319,12 +357,18 @@ export function PasteSetup(
 
   const primaryFooter = createMemo<OpenDialogFooterAction[]>(() =>
     task.busy()
-      ? [{id: 'busy', title: task.cancelling() ? 'Cancelling…' : 'Reading setup…', disabled: true}]
+      ? [
+          {
+            id: 'busy',
+            title: task.cancelling() ? tr('Cancelling…', 'Đang hủy…') : tr('Reading setup…', 'Đang đọc cấu hình…'),
+            disabled: true,
+          },
+        ]
       : [
-          {id: 'cancel', title: 'back', keybind: 'esc', onTrigger: handleBack},
+          {id: 'cancel', title: tr('back', 'quay lại'), keybind: 'esc', onTrigger: handleBack},
           {
             id: 'preview',
-            title: 'preview',
+            title: tr('preview', 'xem trước'),
             keybind: 'enter',
             tone: 'accent',
             onTrigger: () => parseSnippet(text()),
@@ -368,7 +412,7 @@ export function PasteSetup(
           <DiscardForm
             width={props.width}
             embedded={props.embedded}
-            title="Discard pasted setup?"
+            title={tr('Discard pasted setup?', 'Bỏ cấu hình đã dán?')}
             keep={() => setDiscard(false)}
             discard={() => {
               setDiscard(false);
@@ -383,9 +427,9 @@ export function PasteSetup(
           embedded={props.embedded}
           header={
             <OpenDialogHeader
-              title="Paste MCP setup"
-              subtitle="URL, command, or JSON"
-              closeLabel="esc back"
+              title={tr('Paste MCP setup', 'Dán cấu hình MCP')}
+              subtitle={tr('URL, command, or JSON', 'URL, lệnh hoặc JSON')}
+              closeLabel={tr('esc back', 'esc quay lại')}
               width={props.width}
               isActive={!task.busy()}
               onClose={handleBack}
@@ -415,7 +459,10 @@ export function PasteSetup(
           >
             <For
               each={wrapText(
-                'Paste any MCP link, npx/uvx command, or mcpServers JSON snippet from a README:',
+                tr(
+                  'Paste any MCP link, npx/uvx command, or mcpServers JSON snippet from a README:',
+                  'Dán liên kết MCP, lệnh npx/uvx hoặc đoạn JSON mcpServers từ README:',
+                ),
                 contentWidth(),
               )}
             >
@@ -437,13 +484,16 @@ export function PasteSetup(
                 fallback={
                   <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
                     <Text color={ui.color('accent')}>{'▏'}</Text>
-                    {'Paste URL, command, or JSON here…'}
+                    {tr('Paste URL, command, or JSON here…', 'Dán URL, lệnh hoặc JSON vào đây…')}
                   </Text>
                 }
               >
                 <Show when={previewLines().hiddenAbove > 0}>
                   <Text color={theme.color('foregroundSubtle')}>
-                    {`… ${previewLines().hiddenAbove} earlier ${previewLines().hiddenAbove === 1 ? 'line' : 'lines'}`}
+                    {tr(
+                      `… ${previewLines().hiddenAbove} earlier ${previewLines().hiddenAbove === 1 ? 'line' : 'lines'}`,
+                      `… còn ${previewLines().hiddenAbove} dòng phía trên`,
+                    )}
                   </Text>
                 </Show>
                 <For each={previewLines().items}>

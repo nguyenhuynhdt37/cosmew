@@ -7,12 +7,11 @@ import {
   BreadcrumbBar,
   ClickableFooterBar,
   InspectorActions,
+  ListDetailStudio,
   MasterDetailPane,
   StudioMetaGrid,
-  StudioOverview,
   StudioProblemCard,
   StudioSection,
-  StudioTabs,
   Text,
   canSplitMasterDetail,
   useMasterDetailFocus,
@@ -36,6 +35,7 @@ import {
 import {useClient as useFutrynClient, useClientState} from '../../contexts/client';
 import {createKeybindings as useKeybindings} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
+import {useUiLanguage, useTranslateText} from '../../contexts/ui-language';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useOverlay} from '../../contexts/overlay';
 import {
@@ -43,7 +43,6 @@ import {
   DialogFrame,
   DiffView,
   ListPicker,
-  Panel,
   TextLine,
   safeText,
   truncatePath,
@@ -55,6 +54,7 @@ import {
 } from '../../ui';
 import {applyCursorEditKey, insertAtCursor, sliceCursorWindow, useInlinePaste} from '../question/text-cursor';
 import {Dialog, PickerDialog, TextEntry, useDialogSize, useDialogTask, usePicker, type DialogProps} from '../picker';
+import {acceptEditsCopy, vietnamesePermissionChoice, vietnamesePermissionTitle} from './copy';
 import {
   createsFile,
   isEscalation,
@@ -142,6 +142,8 @@ export function PermissionRequestDialog({
   ...props
 }: PermissionsDialogProps & {request: PermissionPromptRequest; dismissOnUnmount?: boolean}) {
   const client = useFutrynClient();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const clientState = useClientState();
   const router = useOverlay();
   const owner = router.active?.content;
@@ -287,17 +289,17 @@ export function PermissionRequestDialog({
     return client.listToolGrants().length;
   });
   const amendFooterItems = createMemo<FooterActionItem[]>(() => [
-    {id: 'submit', keys: 'Enter', label: 'submit', onTrigger: () => resolve('deny', amendText())},
-    {id: 'back', keys: 'Esc', label: 'back', onTrigger: pauseAmend},
+    {id: 'submit', keys: 'Enter', label: tr('submit', 'gửi'), onTrigger: () => resolve('deny', amendText())},
+    {id: 'back', keys: 'Esc', label: tr('back', 'quay lại'), onTrigger: pauseAmend},
   ]);
   const mainFooterItems = createMemo<FooterActionItem[]>(() => [
-    {id: 'cancel', keys: 'Esc', label: 'to cancel', onTrigger: () => resolve('deny')},
+    {id: 'cancel', keys: 'Esc', label: tr('to cancel', 'hủy'), onTrigger: () => resolve('deny')},
     ...(canAmend
       ? [
           {
             id: 'amend',
             keys: 'Tab',
-            label: 'to amend',
+            label: tr('to amend', 'gửi góp ý'),
             onTrigger: () => {
               if (!task.busy()) setAmending(true);
             },
@@ -305,9 +307,9 @@ export function PermissionRequestDialog({
         ]
       : []),
   ]);
-  const grantFooterItems: FooterActionItem[] = [
-    {id: 'revoke', keys: 'Ctrl+X', label: 'revoke grants', onTrigger: revokeGrants},
-  ];
+  const grantFooterItems = createMemo<FooterActionItem[]>(() => [
+    {id: 'revoke', keys: 'Ctrl+X', label: tr('revoke grants', 'thu hồi quyền'), onTrigger: revokeGrants},
+  ]);
   useKeybindings(
     {},
     {
@@ -354,38 +356,42 @@ export function PermissionRequestDialog({
     /^Run from (.+)/.exec(request.reason)?.[1] ??
     client.workspace();
   const reason = safeText(request.reason);
-  const justification = escalation
-    ? safeText(
-        request.review?.justification ??
-          reason.split(" Model's reason: ")[1] ??
-          (request.commandSandbox === 'excluded'
-            ? 'sandbox.excludedCommands'
-            : reason.startsWith('WITHOUT THE SANDBOX:')
-              ? 'The model gave no reason.'
-              : reason),
-      )
-    : undefined;
+  const justification = () =>
+    escalation
+      ? safeText(
+          request.review?.justification ??
+            reason.split(" Model's reason: ")[1] ??
+            (request.commandSandbox === 'excluded'
+              ? 'sandbox.excludedCommands'
+              : reason.startsWith('WITHOUT THE SANDBOX:')
+                ? tr('The model gave no reason.', 'Mô hình chưa nêu lý do.')
+                : reason),
+        )
+      : undefined;
   const sandbox = () =>
     escalation
-      ? 'NO SANDBOX · Full user permissions'
+      ? tr('NO SANDBOX · Full user permissions', 'KHÔNG CÓ SANDBOX · Toàn quyền của người dùng')
       : request.commandSandbox === 'disabled'
-        ? 'Sandbox off · /sandbox to enable'
+        ? tr('Sandbox off · /sandbox to enable', 'Sandbox tắt · /sandbox để bật')
         : request.commandSandbox === 'sandboxed'
-          ? 'Sandbox on'
+          ? tr('Sandbox on', 'Sandbox bật')
           : undefined;
   const identity = kind === 'mcp.call' ? /^mcp__(.+?)__(.+)$/.exec(target) : null;
   const targetRows = createMemo(() => wrapText(target, width()).map(line => line.trimEnd()));
   const inlineCommand = () =>
     command && !veryShort() && targetRows().length > 1 && targetRows().length <= (compact() ? 2 : 5);
   const pathLabel = () => truncatePath(target.replace(/\n/g, ' '), width());
-  const cwdLabel = () => truncatePath(safeText(cwd).replace(/\n/g, ' '), width() - 5);
-  const justificationRows = createMemo(() =>
-    justification === undefined || (veryShort() && justification === 'NO SANDBOX')
+  const cwdPrefix = () => tr('Cwd: ', 'Thư mục: ');
+  const cwdLabel = () => truncatePath(safeText(cwd).replace(/\n/g, ' '), width() - cwdPrefix().length);
+  const justificationRows = createMemo(() => {
+    const value = justification();
+    return value === undefined || (veryShort() && value === 'NO SANDBOX')
       ? []
-      : wrapText(`Reason: ${justification}`, width()).map(line => line.trimEnd()),
-  );
+      : wrapText(`${tr('Reason', 'Lý do')}: ${value}`, width()).map(line => line.trimEnd());
+  });
   const argumentsRaw = () => (request.review?.arguments === undefined ? undefined : safeText(request.review.arguments));
-  const argumentLabel = trust ? 'Grants' : kind === 'network.search' ? 'Query' : 'Arguments';
+  const argumentLabel = () =>
+    trust ? tr('Grants', 'Quyền') : kind === 'network.search' ? tr('Query', 'Truy vấn') : tr('Arguments', 'Tham số');
   const argumentPreview = () => {
     const raw = argumentsRaw();
     if (raw === undefined) return undefined;
@@ -395,14 +401,14 @@ export function PermissionRequestDialog({
   const firstArgument = () => {
     const preview = argumentPreview();
     if (preview === undefined) return undefined;
-    return truncateText(`${argumentLabel}: ${preview}`, width());
+    return truncateText(`${argumentLabel()}: ${preview}`, width());
   };
   const extraArguments = () => {
     const raw = argumentsRaw();
     const preview = argumentPreview();
     const shown = firstArgument();
     if (raw === undefined || preview === undefined || shown === undefined) return undefined;
-    const fullPreview = `${argumentLabel}: ${preview}`;
+    const fullPreview = `${argumentLabel()}: ${preview}`;
     const previewFullyShown = shown === fullPreview;
     const lines = raw.split('\n');
     if (raw.startsWith('{\n')) {
@@ -414,30 +420,42 @@ export function PermissionRequestDialog({
         .trim();
       return text || undefined;
     }
-    if (!previewFullyShown) return `${argumentLabel}: ${raw}`;
+    if (!previewFullyShown) return `${argumentLabel()}: ${raw}`;
     if (lines.length <= 1) return undefined;
     return lines.slice(1).join('\n');
   };
-  const alwaysRule = items.find(item => item.id === 'always')?.description;
-  const compactRule = () =>
-    !terse() || !alwaysRule
-      ? undefined
-      : request.alwaysRule?.startsWith('domain:')
-        ? truncateText(`Allow domain: ${request.alwaysRule.slice(7)}`, width(), 'middle')
-        : truncateText(safeText(alwaysRule), width(), 'middle');
+  const alwaysRule = () => {
+    const description = items.find(item => item.id === 'always')?.description;
+    if (!description || language() === 'en') return description;
+    if (trust) return 'Hỏi lại khi tệp thay đổi';
+    return request.alwaysRule?.startsWith('domain:') ? description : `Cho phép: ${request.alwaysRule}`;
+  };
+  const compactRule = () => {
+    const description = alwaysRule();
+    if (!terse() || !description) return undefined;
+    const preview = request.alwaysRule?.startsWith('domain:')
+      ? `${tr('Allow domain', 'Cho phép tên miền')}: ${request.alwaysRule.slice(7)}`
+      : description;
+    return truncateText(safeText(preview), width(), 'middle');
+  };
   const extraTarget = () =>
     path ? (pathLabel() === target ? '' : target) : identity || inlineCommand() ? '' : targetRows().slice(1).join('\n');
   const optionItems = createMemo<OptionItem[]>(() =>
     items.map(item => ({
       id: item.id,
-      label: permissionChoiceLabel(item, request, terse()),
+      label:
+        language() === 'vi'
+          ? vietnamesePermissionChoice(item, request, terse())
+          : permissionChoiceLabel(item, request, terse()),
       content:
         item.id === 'acceptEdits' && !terse()
           ? () => (
               <>
-                {'Yes, and switch to '}
-                <Text bold>accept edits (auto-approve file edits and common file commands)</Text>
-                {' for this session '}
+                {tr('Yes, and switch to ', acceptEditsCopy.prefix)}
+                <Text bold>
+                  {tr('accept edits (auto-approve file edits and common file commands)', acceptEditsCopy.mode)}
+                </Text>
+                {tr(' for this session ', acceptEditsCopy.session)}
                 <Text bold>(shift+tab)</Text>
               </>
             )
@@ -447,9 +465,12 @@ export function PermissionRequestDialog({
   const frameAccent = escalation ? color('error') : outside || highRisk ? color('warning') : ui.color('rule');
   const headerStatus = () =>
     outside
-      ? {role: (escalation ? 'error' : 'warning') as 'error' | 'warning', label: 'Outside working directories'}
+      ? {
+          role: (escalation ? 'error' : 'warning') as 'error' | 'warning',
+          label: tr('Outside working directories', 'Ngoài thư mục làm việc'),
+        }
       : highRisk && !escalation
-        ? {role: 'warning' as const, label: 'High risk'}
+        ? {role: 'warning' as const, label: tr('High risk', 'Rủi ro cao')}
         : undefined;
   return (
     <DialogFrame
@@ -457,8 +478,8 @@ export function PermissionRequestDialog({
       accent={frameAccent}
       ruleGlyph={veryShort() ? false : undefined}
       header={{
-        title,
-        subtitle: queueCount() > 1 ? `(1 of ${queueCount()} pending)` : undefined,
+        title: language() === 'vi' ? vietnamesePermissionTitle(title) : title,
+        subtitle: queueCount() > 1 ? tr(`(1 of ${queueCount()} pending)`, `(1/${queueCount()} đang chờ)`) : undefined,
         status: headerStatus(),
       }}
       subject={
@@ -470,8 +491,8 @@ export function PermissionRequestDialog({
           ) : null}
           {identity ? (
             <>
-              <TextLine wrap="truncate-middle">{`Server: ${identity[1]}`}</TextLine>
-              <TextLine wrap="truncate-middle">{`Tool: ${identity[2]}`}</TextLine>
+              <TextLine wrap="truncate-middle">{`${tr('Server', 'Máy chủ')}: ${identity[1]}`}</TextLine>
+              <TextLine wrap="truncate-middle">{`${tr('Tool', 'Công cụ')}: ${identity[2]}`}</TextLine>
             </>
           ) : inlineCommand() ? (
             <TextLine bold color={ui.color('command')}>
@@ -479,13 +500,17 @@ export function PermissionRequestDialog({
             </TextLine>
           ) : (
             <TextLine bold color={command ? ui.color('command') : path ? ui.color('path') : undefined}>
-              {path ? pathLabel() : targetRows()[0] || '(empty)'}
+              {path ? pathLabel() : targetRows()[0] || tr('(empty)', '(trống)')}
             </TextLine>
           )}
-          {command ? <TextLine color={ui.color('path')}>{`Cwd: ${cwdLabel()}`}</TextLine> : null}
+          {command ? <TextLine color={ui.color('path')}>{`${cwdPrefix()}${cwdLabel()}`}</TextLine> : null}
           {justificationRows().length ? <TextLine bold>{justificationRows()[0]!}</TextLine> : null}
           {firstArgument() ? <TextLine>{firstArgument()!}</TextLine> : null}
-          {trust ? <TextLine bold>Trust only this settings content.</TextLine> : null}
+          {trust ? (
+            <TextLine bold>
+              {tr('Trust only this settings content.', 'Chỉ tin cậy đúng nội dung cấu hình này.')}
+            </TextLine>
+          ) : null}
           {compactRule() ? <TextLine color={muted}>{compactRule()!}</TextLine> : null}
         </>
       }
@@ -495,18 +520,20 @@ export function PermissionRequestDialog({
             <DiffView diff={request.diffPreview} width={width()} variant={createsFile(request) ? 'new' : 'update'} />
           ) : null}
           {extraTarget() ? <TextLine>{extraTarget()}</TextLine> : null}
-          {command && cwdLabel() !== cwd ? <TextLine>{`Cwd: ${safeText(cwd)}`}</TextLine> : null}
+          {command && cwdLabel() !== cwd ? <TextLine>{`${cwdPrefix()}${safeText(cwd)}`}</TextLine> : null}
           {justificationRows().length > 1 ? <TextLine>{justificationRows().slice(1).join('\n')}</TextLine> : null}
           {extraArguments() ? <TextLine>{extraArguments()!}</TextLine> : null}
           {identity ? <TextLine color={muted}>{target}</TextLine> : null}
           {request.subagent ? (
             <TextLine
               color={muted}
-            >{`Subagent: ${request.subagent.agentType} · ${request.subagent.description}`}</TextLine>
+            >{`${tr('Subagent', 'Tác nhân phụ')}: ${request.subagent.agentType} · ${request.subagent.description}`}</TextLine>
           ) : null}
           {trust && reason && !argumentsRaw() ? <TextLine color={muted}>{reason}</TextLine> : null}
-          {alwaysRule && compactRule() !== alwaysRule ? <TextLine color={muted}>{alwaysRule}</TextLine> : null}
-          {!trust && reason && justification !== reason && reason !== argumentsRaw() ? (
+          <Show when={compactRule() !== alwaysRule() && alwaysRule()}>
+            {rule => <TextLine color={muted}>{rule()}</TextLine>}
+          </Show>
+          {!trust && reason && justification() !== reason && reason !== argumentsRaw() ? (
             <TextLine color={muted}>{reason}</TextLine>
           ) : null}
         </DialogBody>
@@ -514,7 +541,9 @@ export function PermissionRequestDialog({
       options={
         amending() ? (
           <>
-            <TextLine color={muted}>Tell Cosmew what to do differently (optional)</TextLine>
+            <TextLine color={muted}>
+              {tr('Tell Cosmew what to do differently (optional)', 'Góp ý để Cosmew đổi cách làm (không bắt buộc)')}
+            </TextLine>
             <TextLine wrap="truncate-end">
               {`❯ ${sliceCursorWindow(amendText(), amendCursor(), Math.max(4, width() - 2))}`}
             </TextLine>
@@ -540,7 +569,7 @@ export function PermissionRequestDialog({
           ) : null}
           {!amending() ? <ClickableFooterBar isActive={!task.busy()} wrap items={mainFooterItems()} /> : null}
           {grantCount() && !amending() && !compact() ? (
-            <ClickableFooterBar isActive={!task.busy()} items={grantFooterItems} />
+            <ClickableFooterBar isActive={!task.busy()} items={grantFooterItems()} />
           ) : null}
         </>
       }
@@ -557,6 +586,34 @@ const TAB_NOTE: Record<RuleTab, string> = {
   Blocked: 'Requests denied, expired, or dismissed in this session.',
   Workspace: 'Directories Cosmew can read and write (use /add-dir to add more).',
 };
+const VI_TAB_NOTE: Record<RuleTab, string> = {
+  Rules: 'Quản lý quy tắc cho phép, hỏi hoặc từ chối ở các mức cấu hình.',
+  'Mode & Trust': 'Chế độ quyền của phiên và cấu hình kho mã chưa được tin cậy.',
+  Blocked: 'Yêu cầu bị từ chối, hết hạn hoặc đã đóng trong phiên này.',
+  Workspace: 'Các thư mục Cosmew có thể đọc và ghi. Dùng /add-dir để thêm thư mục.',
+};
+const VI_MODE_LABEL: Record<PermissionMode, string> = {
+  default: 'hỏi quyền',
+  acceptEdits: 'tự duyệt sửa tệp',
+  plan: 'lập kế hoạch',
+  bypassPermissions: 'bỏ qua hỏi quyền',
+};
+const VI_MODE_HINTS: Record<PermissionMode, string> = {
+  default: 'Hỏi trước khi sửa tệp hoặc chạy lệnh cần phê duyệt. Các lệnh đã biết là an toàn có thể chạy tự động.',
+  acceptEdits: 'Tự duyệt việc sửa tệp trong thư mục làm việc. Các lệnh vẫn theo chế độ hỏi quyền.',
+  plan: 'Chỉ đọc. Có thể chạy các lệnh đã biết là an toàn. Cosmew từ chối sửa tệp, lệnh khác và truy cập mạng.',
+  bypassPermissions: 'Bỏ qua các yêu cầu phê duyệt thông thường. Lệnh chạy tại thư mục bên ngoài vẫn cần phê duyệt.',
+};
+const VI_EFFECT: Record<PermissionRuleEffect, string> = {
+  allow: 'Cho phép',
+  ask: 'Hỏi',
+  deny: 'Từ chối',
+};
+const VI_SCOPE: Record<PermissionSettingsScope, string> = {
+  local: 'cục bộ',
+  project: 'dự án',
+  user: 'người dùng',
+};
 const EFFECT_BADGE: Record<PermissionRuleEffect, string> = {
   allow: 'Allow',
   ask: 'Ask',
@@ -566,6 +623,17 @@ const FILTER_CYCLE: readonly RuleFilter[] = ['all', 'allow', 'ask', 'deny'];
 
 export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   const client = useFutrynClient();
+  const tr = useTranslateText();
+  const modeLabel = (mode: PermissionMode) => tr(PERMISSION_MODE_LABELS[mode], VI_MODE_LABEL[mode]);
+  const modeHint = (mode: PermissionMode) => tr(PERMISSION_MODE_HINTS[mode], VI_MODE_HINTS[mode]);
+  const scopeLabel = (scope: PermissionSettingsScope) => tr(scope, VI_SCOPE[scope]);
+  const effectLabel = (effect: PermissionRuleEffect) => tr(EFFECT_BADGE[effect], VI_EFFECT[effect]);
+  const outcomeLabel = (status: string) => {
+    if (status === 'denied') return tr(status, 'bị từ chối');
+    if (status === 'expired') return tr(status, 'đã hết hạn');
+    if (status === 'dismissed') return tr(status, 'đã đóng');
+    return status;
+  };
   const state = useClientState();
   const router = useOverlay();
   const task = useDialogTask();
@@ -665,7 +733,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         return [
           {
             id: 'new-allow',
-            label: 'Add Allow rule (run without asking)',
+            label: tr('Add Allow rule (run without asking)', 'Thêm quy tắc Cho phép (chạy không hỏi)'),
             tone: 'success',
             onTrigger: () => {
               setAddingEffect('allow');
@@ -674,7 +742,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           },
           {
             id: 'new-ask',
-            label: 'Add Ask rule (always prompt)',
+            label: tr('Add Ask rule (always prompt)', 'Thêm quy tắc Hỏi (luôn hỏi trước)'),
             tone: 'warning',
             onTrigger: () => {
               setAddingEffect('ask');
@@ -683,7 +751,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           },
           {
             id: 'new-deny',
-            label: 'Add Deny rule (always block)',
+            label: tr('Add Deny rule (always block)', 'Thêm quy tắc Từ chối (luôn chặn)'),
             tone: 'error',
             onTrigger: () => {
               setAddingEffect('deny');
@@ -692,7 +760,10 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           },
           {
             id: 'cycle-filter',
-            label: `Filter rule type (${ruleFilter()})`,
+            label: tr(
+              `Filter rule type (${ruleFilter()})`,
+              `Lọc loại quy tắc (${ruleFilter() === 'all' ? 'tất cả' : effectLabel(ruleFilter() as PermissionRuleEffect)})`,
+            ),
             hint: 'c',
             onTrigger: cycleRuleFilter,
           },
@@ -703,7 +774,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         return [
           {
             id: 'remove',
-            label: `Remove ${ruleEffect} rule…`,
+            label: tr(`Remove ${ruleEffect} rule…`, `Xóa quy tắc ${effectLabel(ruleEffect)}…`),
             tone: 'error',
             hint: 'Enter',
             onTrigger: () => {
@@ -722,8 +793,8 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
             id: 'apply-mode',
             label:
               permissionMode() === mode
-                ? `${PERMISSION_MODE_LABELS[mode]} (active)`
-                : `Switch to ${PERMISSION_MODE_LABELS[mode]}`,
+                ? tr(`${modeLabel(mode)} (active)`, `${modeLabel(mode)} (đang dùng)`)
+                : tr(`Switch to ${modeLabel(mode)}`, `Chuyển sang ${modeLabel(mode)}`),
             tone: 'accent',
             hint: 'Enter',
             onTrigger: () => {
@@ -740,7 +811,9 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         return [
           {
             id: 'trust',
-            label: persist ? 'Always trust this file content' : 'Trust for this session',
+            label: persist
+              ? tr('Always trust this file content', 'Luôn tin cậy nội dung tệp này')
+              : tr('Trust for this session', 'Tin cậy trong phiên này'),
             tone: 'warning',
             hint: 'Enter',
             onTrigger: () => {
@@ -815,19 +888,19 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
     const snap = snapshot();
     const untrustedCount = snap.pendingTrust.length;
     return [
-      {id: 'Rules', label: 'Rules', count: totalRuleCount()},
+      {id: 'Rules', label: tr('Rules', 'Quy tắc'), count: totalRuleCount()},
       {
         id: 'Mode & Trust',
-        label: 'Mode & Trust',
-        compactLabel: 'Mode',
+        label: tr('Mode & Trust', 'Chế độ và tin cậy'),
+        compactLabel: tr('Mode', 'Chế độ'),
         count: untrustedCount > 0 ? untrustedCount : undefined,
         attention: untrustedCount > 0 || permissionMode() === 'bypassPermissions',
       },
-      {id: 'Blocked', label: 'Blocked', count: blocked().length},
+      {id: 'Blocked', label: tr('Blocked', 'Bị chặn'), count: blocked().length},
       {
         id: 'Workspace',
-        label: 'Workspace',
-        compactLabel: 'Dirs',
+        label: tr('Workspace', 'Thư mục'),
+        compactLabel: tr('Dirs', 'Thư mục'),
         count: 1 + snap.additionalDirectories.length,
       },
     ];
@@ -836,14 +909,17 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   const overviewSegments = createMemo<readonly StudioOverviewSegment[]>(() => {
     const snap = snapshot();
     const segments: StudioOverviewSegment[] = [
-      {label: `${totalRuleCount()} rules`, tone: 'info'},
+      {label: tr(`${totalRuleCount()} rules`, `${totalRuleCount()} quy tắc`), tone: 'info'},
       {
-        label: `Sandbox ${snap.sandbox.enabled ? 'on' : 'OFF'}`,
+        label: `Sandbox ${snap.sandbox.enabled ? tr('on', 'bật') : tr('OFF', 'TẮT')}`,
         tone: snap.sandbox.enabled ? 'success' : 'warning',
       },
     ];
     if (snap.pendingTrust.length > 0) {
-      segments.push({label: `${snap.pendingTrust.length} untrusted`, tone: 'warning'});
+      segments.push({
+        label: tr(`${snap.pendingTrust.length} untrusted`, `${snap.pendingTrust.length} chưa tin cậy`),
+        tone: 'warning',
+      });
     }
     return segments;
   });
@@ -851,8 +927,11 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   const untrustedExplanation = createMemo(() => {
     const pending = snapshot().pendingTrust;
     if (!pending.length) return '';
-    const scopes = pending.map(item => item.scope).join(', ');
-    return `${pending.length} repository settings ${pending.length === 1 ? 'file' : 'files'} (${scopes}) ignored until you approve its exact SHA-256 content.`;
+    const scopes = pending.map(item => scopeLabel(item.scope)).join(', ');
+    return tr(
+      `${pending.length} repository settings ${pending.length === 1 ? 'file' : 'files'} (${scopes}) ignored until you approve its exact SHA-256 content.`,
+      `Cosmew bỏ qua ${pending.length} tệp cấu hình kho mã (${scopes}) cho đến khi bạn duyệt đúng nội dung theo mã SHA-256.`,
+    );
   });
 
   const filterBar = createMemo(() => {
@@ -860,8 +939,8 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
     const counts = ruleCounts();
     const fmtFilter = (value: RuleFilter, label: string) => (activeFilter === value ? `[${label}]` : label);
     return narrow()
-      ? `${fmtFilter('all', 'All')} ${fmtFilter('allow', `Allow(${counts.allow})`)} ${fmtFilter('ask', `Ask(${counts.ask})`)} ${fmtFilter('deny', `Deny(${counts.deny})`)}`
-      : `Filter: ${fmtFilter('all', 'All')} · ${fmtFilter('allow', `Allow (${counts.allow})`)} · ${fmtFilter('ask', `Ask (${counts.ask})`)} · ${fmtFilter('deny', `Deny (${counts.deny})`)}  (c cycle)`;
+      ? `${fmtFilter('all', tr('All', 'Tất cả'))} ${fmtFilter('allow', `${effectLabel('allow')}(${counts.allow})`)} ${fmtFilter('ask', `${effectLabel('ask')}(${counts.ask})`)} ${fmtFilter('deny', `${effectLabel('deny')}(${counts.deny})`)}`
+      : `${tr('Filter', 'Bộ lọc')}: ${fmtFilter('all', tr('All', 'Tất cả'))} · ${fmtFilter('allow', `${effectLabel('allow')} (${counts.allow})`)} · ${fmtFilter('ask', `${effectLabel('ask')} (${counts.ask})`)} · ${fmtFilter('deny', `${effectLabel('deny')} (${counts.deny})`)}  ${tr('(c cycle)', '(c để đổi)')}`;
   });
 
   const buildItems = createMemo(() => {
@@ -878,21 +957,27 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       return [
         ...modes.map(mode => ({
           id: `mode:${mode}`,
-          label: PERMISSION_MODE_LABELS[mode],
+          label: modeLabel(mode),
           current: permissionMode() === mode,
-          description: isSplit ? undefined : PERMISSION_MODE_HINTS[mode],
+          description: isSplit ? undefined : modeHint(mode),
           keywords: PERMISSION_MODE_HINTS[mode],
         })),
         ...snap.pendingTrust.flatMap(pending => [
           {
             id: `trust-session:${pending.path}`,
-            label: `Trust ${pending.scope} settings for this session`,
+            label: tr(
+              `Trust ${pending.scope} settings for this session`,
+              `Tin cậy cấu hình ${scopeLabel(pending.scope)} trong phiên này`,
+            ),
             description: isSplit ? undefined : pending.grants.join('; ').slice(0, 200),
             keywords: pending.grants.join('; ').slice(0, 200),
           },
           {
             id: `trust-always:${pending.path}`,
-            label: `Always trust this content of ${pending.scope} settings`,
+            label: tr(
+              `Always trust this content of ${pending.scope} settings`,
+              `Luôn tin cậy nội dung cấu hình ${scopeLabel(pending.scope)} này`,
+            ),
             description: isSplit ? undefined : pending.path,
             keywords: pending.path,
           },
@@ -903,16 +988,16 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       return blocked().map(request => ({
         id: request.approvalId,
         label: `${request.action} ${request.target}`.slice(0, 80),
-        description: request.status,
+        description: outcomeLabel(request.status),
       }));
     }
     if (activeTab === 'Workspace') {
       return [
-        {id: 'ws:root', label: statusInfo().workspace, description: 'Working directory'},
+        {id: 'ws:root', label: statusInfo().workspace, description: tr('Working directory', 'Thư mục làm việc')},
         ...snap.additionalDirectories.map(dir => ({
           id: `ws:${dir}`,
           label: dir,
-          description: 'Additional directory',
+          description: tr('Additional directory', 'Thư mục bổ sung'),
         })),
       ];
     }
@@ -920,13 +1005,13 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
     const visibleEffects: readonly PermissionRuleEffect[] =
       activeFilter === 'all' ? (['allow', 'ask', 'deny'] as const) : [activeFilter];
     return [
-      {id: 'add', label: 'Add a new rule…'},
+      {id: 'add', label: tr('Add a new rule…', 'Thêm quy tắc mới…')},
       ...visibleEffects.flatMap(ruleEffect =>
         snap.files.flatMap(file =>
           file.rules[ruleEffect].map(rule => ({
             id: `${ruleEffect}\0${file.scope}\0${rule}`,
-            label: `[${EFFECT_BADGE[ruleEffect]}] ${rule}`,
-            description: `${file.scope}${file.trusted ? '' : ', untrusted'}`,
+            label: `[${effectLabel(ruleEffect)}] ${rule}`,
+            description: `${scopeLabel(file.scope)}${file.trusted ? '' : tr(', untrusted', ', chưa tin cậy')}`,
           })),
         ),
       ),
@@ -937,11 +1022,11 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
     const busy = task.busy();
     if (canMainSplit() && focus.detailFocused()) {
       return [
-        {id: 'action', keys: '↑/↓', label: 'action'},
+        {id: 'action', keys: '↑/↓', label: tr('action', 'thao tác')},
         {
           id: 'apply',
           keys: 'Enter',
-          label: 'apply',
+          label: tr('apply', 'áp dụng'),
           disabled: busy || mainInspectorActions().length === 0,
           onTrigger: () => {
             focus.invokeAction(focus.actionCursor());
@@ -950,7 +1035,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         {
           id: 'back',
           keys: 'Alt+←/Esc',
-          label: 'back to list',
+          label: tr('back to list', 'về danh sách'),
           onTrigger: () => {
             focus.focusMaster();
           },
@@ -963,7 +1048,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       {
         id: 'tab',
         keys: 'Tab',
-        label: 'switch',
+        label: tr('switch', 'đổi tab'),
         onTrigger: () => {
           turnTab(1);
         },
@@ -971,7 +1056,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       {
         id: 'close',
         keys: 'Esc',
-        label: 'close',
+        label: tr('close', 'đóng'),
         onTrigger: () => {
           router.close();
         },
@@ -983,7 +1068,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         {
           id: 'enter',
           keys: 'Enter',
-          label: id === 'add' ? 'add rule' : 'remove rule',
+          label: id === 'add' ? tr('add rule', 'thêm quy tắc') : tr('remove rule', 'xóa quy tắc'),
           disabled: busy,
           onTrigger: () => {
             selectItemById(id);
@@ -992,13 +1077,13 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         {
           id: 'filter',
           keys: 'c',
-          label: compact ? 'type' : 'filter type',
+          label: compact ? tr('type', 'loại') : tr('filter type', 'lọc theo loại'),
           onTrigger: cycleRuleFilter,
         },
         {
           id: 'new',
           keys: 'n',
-          label: 'new',
+          label: tr('new', 'thêm'),
           disabled: busy,
           onTrigger: startAddFlow,
         },
@@ -1011,7 +1096,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         {
           id: 'enter',
           keys: 'Enter',
-          label: compact ? 'select' : 'select mode/trust',
+          label: compact ? tr('select', 'chọn') : tr('select mode/trust', 'chọn chế độ / tin cậy'),
           disabled: busy,
           onTrigger: () => {
             selectItemById(id);
@@ -1020,7 +1105,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         ...navItems,
       ];
     }
-    return [{id: 'move', keys: '↑/↓', label: 'move'}, ...navItems];
+    return [{id: 'move', keys: '↑/↓', label: tr('move', 'di chuyển')}, ...navItems];
   });
 
   const pickerRows = () => {
@@ -1060,9 +1145,9 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       <Show when={snap.pendingTrust.length > 0}>
         <Box marginTop={sectionGap} flexDirection="column" minWidth={0}>
           <StudioProblemCard
-            title="Untrusted repository settings"
+            title={tr('Untrusted repository settings', 'Cấu hình kho mã chưa được tin cậy')}
             explanation={untrustedExplanation()}
-            quickFixLabel="open Mode & Trust"
+            quickFixLabel={tr('open Mode & Trust', 'mở Chế độ và tin cậy')}
             onQuickFix={() => {
               selectTab('Mode & Trust');
             }}
@@ -1076,23 +1161,34 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       const parts = id.split('\0');
       if (id === 'add' || parts.length < 3) {
         const overviewRows: StudioMetaRow[] = [
-          {label: 'Precedence', value: 'Deny > Ask > Allow > Mode'},
           {
-            label: 'Allow / Ask / Deny',
-            value: `${counts.allow} allow · ${counts.ask} ask · ${counts.deny} deny`,
+            label: tr('Precedence', 'Thứ tự ưu tiên'),
+            value: tr('Deny > Ask > Allow > Mode', 'Từ chối > Hỏi > Cho phép > Chế độ'),
+          },
+          {
+            label: tr('Allow / Ask / Deny', 'Cho phép / Hỏi / Từ chối'),
+            value: tr(
+              `${counts.allow} allow · ${counts.ask} ask · ${counts.deny} deny`,
+              `${counts.allow} cho phép · ${counts.ask} hỏi · ${counts.deny} từ chối`,
+            ),
             tone: 'info',
           },
-          {label: 'Layers', value: 'local > project > user'},
+          {label: tr('Layers', 'Mức cấu hình'), value: tr('local > project > user', 'cục bộ > dự án > người dùng')},
         ];
         return (
           <Box flexDirection="column" width={detailWidth} minWidth={0}>
             <Text bold color={color('accent')} wrap="truncate-end">
-              Create a permission rule
+              {tr('Create a permission rule', 'Tạo quy tắc quyền')}
             </Text>
-            <StudioSection title="Rule overview" width={detailWidth} divider marginTop={sectionGap}>
+            <StudioSection
+              title={tr('Rule overview', 'Tổng quan quy tắc')}
+              width={detailWidth}
+              divider
+              marginTop={sectionGap}
+            >
               <StudioMetaGrid width={detailWidth} rows={overviewRows} />
             </StudioSection>
-            <StudioSection title="Pattern syntax" width={detailWidth} marginTop={sectionGap}>
+            <StudioSection title={tr('Pattern syntax', 'Cú pháp mẫu')} width={detailWidth} marginTop={sectionGap}>
               <Show
                 when={spacious}
                 fallback={
@@ -1103,12 +1199,25 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
                   </>
                 }
               >
-                <TextLine>Bash(npm test:*) — prefix match shell commands</TextLine>
-                <TextLine>Read(./src/**) — read files matching glob</TextLine>
-                <TextLine>Edit(./src/**) — edit/write files matching glob</TextLine>
-                <TextLine>WebFetch(domain:x) — specific web domain</TextLine>
-                <TextLine>WebSearch — web search queries</TextLine>
-                <TextLine>mcp__server__tool — MCP tool or whole server</TextLine>
+                <TextLine>
+                  {tr('Bash(npm test:*) — prefix match shell commands', 'Bash(npm test:*) — khớp tiền tố lệnh shell')}
+                </TextLine>
+                <TextLine>
+                  {tr('Read(./src/**) — read files matching glob', 'Read(./src/**) — đọc tệp khớp mẫu glob')}
+                </TextLine>
+                <TextLine>
+                  {tr('Edit(./src/**) — edit/write files matching glob', 'Edit(./src/**) — sửa/ghi tệp khớp mẫu glob')}
+                </TextLine>
+                <TextLine>
+                  {tr('WebFetch(domain:x) — specific web domain', 'WebFetch(domain:x) — tên miền cụ thể')}
+                </TextLine>
+                <TextLine>{tr('WebSearch — web search queries', 'WebSearch — truy vấn tìm kiếm trên web')}</TextLine>
+                <TextLine>
+                  {tr(
+                    'mcp__server__tool — MCP tool or whole server',
+                    'mcp__server__tool — công cụ MCP hoặc cả máy chủ',
+                  )}
+                </TextLine>
               </Show>
             </StudioSection>
             {renderUntrustedCard()}
@@ -1127,32 +1236,48 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       const effectTone: StudioOverviewTone =
         ruleEffect === 'deny' ? 'error' : ruleEffect === 'ask' ? 'warning' : 'success';
       const detailRows: StudioMetaRow[] = [
-        {label: 'Effect', value: safeText(EFFECT_BADGE[ruleEffect] ?? ruleEffect ?? ''), tone: effectTone},
-        {label: 'Pattern', value: safeText(rulePattern || id || '')},
-        {label: 'Layer', value: safeText(ruleScope ?? '')},
         {
-          label: 'Trust',
-          value: file ? (file.trusted ? 'Trusted settings layer' : 'Untrusted repository layer (ignored)') : 'Unknown',
+          label: tr('Effect', 'Hiệu lực'),
+          value: safeText(effectLabel(ruleEffect) ?? ruleEffect ?? ''),
+          tone: effectTone,
+        },
+        {label: tr('Pattern', 'Mẫu'), value: safeText(rulePattern || id || '')},
+        {label: tr('Layer', 'Mức cấu hình'), value: safeText(ruleScope ? scopeLabel(ruleScope) : '')},
+        {
+          label: tr('Trust', 'Tin cậy'),
+          value: file
+            ? file.trusted
+              ? tr('Trusted settings layer', 'Cấu hình được tin cậy')
+              : tr('Untrusted repository layer (ignored)', 'Cấu hình trong kho mã chưa được tin cậy (bị bỏ qua)')
+            : tr('Unknown', 'Chưa rõ'),
           tone: file ? (file.trusted ? 'success' : 'warning') : 'foregroundMuted',
         },
         ...(file?.path
-          ? [{label: 'File', value: truncatePath(safeText(file.path), Math.max(12, detailWidth - 12))}]
+          ? [{label: tr('File', 'Tệp'), value: truncatePath(safeText(file.path), Math.max(12, detailWidth - 12))}]
           : []),
       ];
       return (
         <Box flexDirection="column" width={detailWidth} minWidth={0}>
           <Text bold color={color(effectTone)} wrap="truncate-end">
-            {`[${EFFECT_BADGE[ruleEffect] ?? ruleEffect}] Rule`}
+            {tr(`[${effectLabel(ruleEffect) ?? ruleEffect}] Rule`, `Quy tắc ${effectLabel(ruleEffect) ?? ruleEffect}`)}
           </Text>
-          <StudioSection title="Rule details" width={detailWidth} divider marginTop={sectionGap}>
+          <StudioSection
+            title={tr('Rule details', 'Chi tiết quy tắc')}
+            width={detailWidth}
+            divider
+            marginTop={sectionGap}
+          >
             <StudioMetaGrid width={detailWidth} rows={detailRows} />
           </StudioSection>
           <Show when={file && !file.trusted && snap.pendingTrust.length === 0}>
             <Box marginTop={sectionGap} flexDirection="column" minWidth={0}>
               <StudioProblemCard
-                title={`Untrusted ${ruleScope} settings`}
-                explanation="Repository settings layer is ignored until you explicitly approve its exact SHA-256 content."
-                quickFixLabel="open Mode & Trust"
+                title={tr(`Untrusted ${ruleScope} settings`, `Cấu hình ${scopeLabel(ruleScope)} chưa được tin cậy`)}
+                explanation={tr(
+                  'Repository settings layer is ignored until you explicitly approve its exact SHA-256 content.',
+                  'Cosmew bỏ qua cấu hình kho mã cho đến khi bạn duyệt đúng nội dung theo mã SHA-256.',
+                )}
+                quickFixLabel={tr('open Mode & Trust', 'mở Chế độ và tin cậy')}
                 onQuickFix={() => {
                   selectTab('Mode & Trust');
                 }}
@@ -1175,24 +1300,31 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
     if (activeTab === 'Mode & Trust') {
       const modeProtectionRows: StudioMetaRow[] = [
         {
-          label: 'Active mode',
-          value: PERMISSION_MODE_LABELS[permissionMode()],
+          label: tr('Active mode', 'Chế độ hiện tại'),
+          value: modeLabel(permissionMode()),
           tone: permissionMode() === 'bypassPermissions' ? 'error' : 'accent',
         },
         {
           label: 'Sandbox',
-          value: snap.sandbox.enabled ? 'Enabled' : 'Disabled',
+          value: snap.sandbox.enabled ? tr('Enabled', 'Bật') : tr('Disabled', 'Tắt'),
           tone: snap.sandbox.enabled ? 'success' : 'warning',
         },
         {
-          label: 'Auto-allow Bash',
-          value: snap.sandbox.autoAllowBashIfSandboxed ? 'Enabled' : 'Disabled',
+          label: tr('Auto-allow Bash', 'Tự cho phép Bash'),
+          value: snap.sandbox.autoAllowBashIfSandboxed ? tr('Enabled', 'Bật') : tr('Disabled', 'Tắt'),
           tone: snap.sandbox.autoAllowBashIfSandboxed ? 'success' : 'foregroundMuted',
         },
-        {label: 'Allowed domains', value: String(snap.sandbox.allowedDomains.length), tone: 'info'},
         {
-          label: 'Session grants',
-          value: `${sessionGrantCount()} active (Ctrl+X revoke)`,
+          label: tr('Allowed domains', 'Tên miền được phép'),
+          value: String(snap.sandbox.allowedDomains.length),
+          tone: 'info',
+        },
+        {
+          label: tr('Session grants', 'Quyền trong phiên'),
+          value: tr(
+            `${sessionGrantCount()} active (Ctrl+X revoke)`,
+            `${sessionGrantCount()} đang dùng (Ctrl+X để thu hồi)`,
+          ),
           tone: sessionGrantCount() > 0 ? 'info' : 'foregroundMuted',
         },
       ];
@@ -1201,26 +1333,39 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         return (
           <Box flexDirection="column" width={detailWidth} minWidth={0}>
             <Text bold color={color('accent')} wrap="truncate-end">
-              {PERMISSION_MODE_LABELS[mode]}
+              {modeLabel(mode)}
             </Text>
-            <StudioSection title="Mode & protection" width={detailWidth} divider marginTop={sectionGap}>
+            <StudioSection
+              title={tr('Mode & protection', 'Chế độ và bảo vệ')}
+              width={detailWidth}
+              divider
+              marginTop={sectionGap}
+            >
               <StudioMetaGrid width={detailWidth} rows={modeProtectionRows} />
             </StudioSection>
-            <StudioSection title="Selected mode" width={detailWidth} marginTop={sectionGap}>
-              <For each={wrapText(PERMISSION_MODE_HINTS[mode], cardWidth)}>{line => <TextLine>{line}</TextLine>}</For>
+            <StudioSection title={tr('Selected mode', 'Chế độ đã chọn')} width={detailWidth} marginTop={sectionGap}>
+              <For each={wrapText(modeHint(mode), cardWidth)}>{line => <TextLine>{line}</TextLine>}</For>
             </StudioSection>
             <Show when={snap.pendingTrust.length > 0}>
-              <StudioSection title="Pending repository trust" width={detailWidth} marginTop={sectionGap} tone="warning">
+              <StudioSection
+                title={tr('Pending repository trust', 'Cấu hình đang chờ phê duyệt')}
+                width={detailWidth}
+                marginTop={sectionGap}
+                tone="warning"
+              >
                 <For each={snap.pendingTrust.slice(0, effectiveRows() >= 30 ? 4 : 2)}>
                   {p => (
                     <>
-                      <TextLine color={muted()}>{`${p.scope}: ${safeText(p.path)}`}</TextLine>
+                      <TextLine color={muted()}>{`${scopeLabel(p.scope)}: ${safeText(p.path)}`}</TextLine>
                       <For each={p.grants.slice(0, maxModePendingGrants)}>
                         {g => <TextLine>{`  • ${safeText(g)}`}</TextLine>}
                       </For>
                       <Show when={p.grants.length > maxModePendingGrants}>
                         <TextLine color={muted()}>
-                          {`  … +${p.grants.length - maxModePendingGrants} more grants`}
+                          {tr(
+                            `  … +${p.grants.length - maxModePendingGrants} more grants`,
+                            `  … còn ${p.grants.length - maxModePendingGrants} quyền`,
+                          )}
                         </TextLine>
                       </Show>
                     </>
@@ -1243,22 +1388,43 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         return (
           <Box flexDirection="column" width={detailWidth} minWidth={0}>
             <StudioProblemCard
-              title={`Untrusted ${pendingItem.scope} settings (SHA-256)`}
-              explanation="Settings inside this repository are ignored until you explicitly approve this exact SHA-256 content."
+              title={tr(
+                `Untrusted ${pendingItem.scope} settings (SHA-256)`,
+                `Cấu hình ${scopeLabel(pendingItem.scope)} chưa được tin cậy (SHA-256)`,
+              )}
+              explanation={tr(
+                'Settings inside this repository are ignored until you explicitly approve this exact SHA-256 content.',
+                'Cosmew bỏ qua cấu hình trong kho mã này cho đến khi bạn duyệt đúng nội dung theo mã SHA-256.',
+              )}
               width={cardWidth}
             />
             <TextLine color={muted()}>{safeText(pendingItem.path)}</TextLine>
-            <StudioSection title="Mode & protection" width={detailWidth} divider marginTop={sectionGap}>
+            <StudioSection
+              title={tr('Mode & protection', 'Chế độ và bảo vệ')}
+              width={detailWidth}
+              divider
+              marginTop={sectionGap}
+            >
               <StudioMetaGrid width={detailWidth} rows={modeProtectionRows} />
             </StudioSection>
-            <StudioSection title="Pending repository trust" width={detailWidth} marginTop={sectionGap} tone="warning">
-              <TextLine color={color('warning')}>What this file would grant if trusted:</TextLine>
+            <StudioSection
+              title={tr('Pending repository trust', 'Cấu hình đang chờ phê duyệt')}
+              width={detailWidth}
+              marginTop={sectionGap}
+              tone="warning"
+            >
+              <TextLine color={color('warning')}>
+                {tr('What this file would grant if trusted:', 'Quyền tệp sẽ cấp nếu được tin cậy:')}
+              </TextLine>
               <For each={pendingItem.grants.slice(0, maxPendingGrants)}>
                 {grant => <TextLine>{`  • ${safeText(grant)}`}</TextLine>}
               </For>
               <Show when={pendingItem.grants.length > maxPendingGrants}>
                 <TextLine color={muted()}>
-                  {`  … +${pendingItem.grants.length - maxPendingGrants} more grants`}
+                  {tr(
+                    `  … +${pendingItem.grants.length - maxPendingGrants} more grants`,
+                    `  … còn ${pendingItem.grants.length - maxPendingGrants} quyền`,
+                  )}
                 </TextLine>
               </Show>
             </StudioSection>
@@ -1277,12 +1443,22 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       const req = blocked().find(b => b.approvalId === id);
       return (
         <Box flexDirection="column" width={detailWidth} minWidth={0}>
-          <StudioSection title="Blocked request details" width={detailWidth} divider tone="accent">
+          <StudioSection
+            title={tr('Blocked request details', 'Chi tiết yêu cầu bị chặn')}
+            width={detailWidth}
+            divider
+            tone="accent"
+          >
             <Show
               when={req}
               fallback={
                 <Box marginTop={1} minWidth={0}>
-                  <TextLine color={muted()}>No denied, dismissed, or expired tool requests in this session.</TextLine>
+                  <TextLine color={muted()}>
+                    {tr(
+                      'No denied, dismissed, or expired tool requests in this session.',
+                      'Phiên này chưa có yêu cầu công cụ bị từ chối, đóng hoặc hết hạn.',
+                    )}
+                  </TextLine>
                 </Box>
               }
             >
@@ -1291,14 +1467,14 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
                   width={detailWidth}
                   marginTop={1}
                   rows={[
-                    {label: 'Action', value: safeText(r().action)},
-                    {label: 'Target', value: safeText(r().target)},
+                    {label: tr('Action', 'Thao tác'), value: safeText(r().action)},
+                    {label: tr('Target', 'Đích'), value: safeText(r().target)},
                     {
-                      label: 'Outcome',
-                      value: safeText(r().status),
+                      label: tr('Outcome', 'Kết quả'),
+                      value: safeText(outcomeLabel(r().status)),
                       tone: r().status === 'denied' ? 'error' : 'warning',
                     },
-                    ...(r().reason ? [{label: 'Reason', value: safeText(r().reason)}] : []),
+                    ...(r().reason ? [{label: tr('Reason', 'Lý do'), value: safeText(r().reason)}] : []),
                   ]}
                 />
               )}
@@ -1308,24 +1484,39 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       );
     }
     const dirValue = id.replace(/^ws:/, '') === 'root' || !id ? statusInfo().workspace : id.replace(/^ws:/, '');
-    const dirScope = id === 'ws:root' || !id ? 'Working directory (project root)' : 'Additional trusted directory';
+    const dirScope =
+      id === 'ws:root' || !id
+        ? tr('Working directory (project root)', 'Thư mục làm việc (gốc dự án)')
+        : tr('Additional trusted directory', 'Thư mục bổ sung đã tin cậy');
     return (
       <Box flexDirection="column" width={detailWidth} minWidth={0}>
-        <StudioSection title="Working directories & hard guards" width={detailWidth} divider tone="accent">
+        <StudioSection
+          title={tr('Working directories & hard guards', 'Thư mục làm việc và bảo vệ bắt buộc')}
+          width={detailWidth}
+          divider
+          tone="accent"
+        >
           <StudioMetaGrid
             width={detailWidth}
             marginTop={1}
             rows={[
-              {label: 'Directory', value: safeText(dirValue)},
-              {label: 'Scope', value: dirScope, tone: 'info'},
-              {label: 'Hard guards', value: '.git, .cosmew, ~/.ssh, ~/.aws, keychain', tone: 'warning'},
+              {label: tr('Directory', 'Thư mục'), value: safeText(dirValue)},
+              {label: tr('Scope', 'Phạm vi'), value: dirScope, tone: 'info'},
+              {
+                label: tr('Hard guards', 'Bảo vệ bắt buộc'),
+                value: '.git, .cosmew, ~/.ssh, ~/.aws, keychain',
+                tone: 'warning',
+              },
             ]}
           />
         </StudioSection>
-        <StudioSection title="Access boundary" width={detailWidth} marginTop={1}>
+        <StudioSection title={tr('Access boundary', 'Phạm vi truy cập')} width={detailWidth} marginTop={1}>
           <For
             each={wrapText(
-              'Read/Edit/Write/LSP tools allow files in these directories. Paths outside ask permission per operation.',
+              tr(
+                'Read/Edit/Write/LSP tools allow files in these directories. Paths outside ask permission per operation.',
+                'Các công cụ Read/Edit/Write/LSP dùng được trong các thư mục này. Cosmew hỏi quyền cho từng thao tác với đường dẫn bên ngoài.',
+              ),
               cardWidth,
             )}
           >
@@ -1333,7 +1524,10 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           </For>
           <For
             each={wrapText(
-              '.git, .cosmew, ~/.ssh, ~/.aws, keychain, and secret credential paths always remain protected.',
+              tr(
+                '.git, .cosmew, ~/.ssh, ~/.aws, keychain, and secret credential paths always remain protected.',
+                '.git, .cosmew, ~/.ssh, ~/.aws, keychain và đường dẫn chứa thông tin xác thực luôn được bảo vệ.',
+              ),
               cardWidth,
             )}
           >
@@ -1347,61 +1541,61 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   return (
     <Switch
       fallback={
-        <Panel
+        <ListDetailStudio
           width={size.width}
-          title="Permissions"
+          chromeWidth={innerWidth()}
+          title={tr('Permissions', 'Quyền')}
           onClose={() => router.close()}
-          footer={
+          message={task.message()}
+          footer={footerItems()}
+          footerActive={!adding() && !remove() && !task.busy()}
+          tabs={{
+            items: studioTabs(),
+            selected: tab(),
+            onSelect: selectTab,
+            isActive: !adding() && !remove() && !focus.detailFocused(),
+            showHint: !narrow() && !compactRows(),
+            hint: tr('Tab/Shift+Tab/←/→ switch · Click any tab', 'Tab/Shift+Tab/←/→ để đổi tab · Có thể bấm vào tab'),
+          }}
+          overview={{total: `${tr('Mode', 'Chế độ')}: ${modeLabel(permissionMode())}`, segments: overviewSegments()}}
+          intro={
             <>
-              <Show when={task.message()}>{message => <TextLine color={color('warning')}>{message()}</TextLine>}</Show>
-              <ClickableFooterBar wrap isActive={!adding() && !remove() && !task.busy()} items={footerItems()} />
-            </>
-          }
-        >
-          <Box
-            flexDirection="column"
-            width="100%"
-            minWidth={0}
-            flexGrow={fullScreen() ? 1 : undefined}
-            minHeight={fullScreen() ? 0 : undefined}
-          >
-            <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-              <StudioTabs
-                tabs={studioTabs()}
-                selected={tab()}
-                onSelect={selectTab}
-                width={innerWidth()}
-                isActive={!adding() && !remove() && !focus.detailFocused()}
-                showHint={!narrow() && !compactRows()}
-                hint="Tab/Shift+Tab/←/→ switch · Click any tab"
-              />
-              <StudioOverview
-                total={`Mode: ${PERMISSION_MODE_LABELS[permissionMode()]}`}
-                segments={overviewSegments()}
-                width={innerWidth()}
-              />
-              <Show when={tab() === 'Rules'} fallback={<TextLine>{TAB_NOTE[tab()]}</TextLine>}>
+              <Show when={tab() === 'Rules'} fallback={<TextLine>{tr(TAB_NOTE[tab()], VI_TAB_NOTE[tab()])}</TextLine>}>
                 <TextLine color={muted()}>{filterBar()}</TextLine>
               </Show>
               <Show when={permissionMode() === 'bypassPermissions'}>
-                <TextLine color={color('error')}>{BYPASS_PERMISSIONS_WARNING}</TextLine>
+                <TextLine color={color('error')}>
+                  {tr(
+                    BYPASS_PERMISSIONS_WARNING,
+                    'CẢNH BÁO: Chế độ bỏ qua hỏi quyền tự duyệt thao tác sửa tệp, câu lệnh và truy cập mạng thông thường qua sandbox. Lệnh chạy tại thư mục bên ngoài vẫn cần phê duyệt. Sandbox (nếu bật), quy tắc từ chối và nhật ký kiểm toán vẫn có hiệu lực. Chỉ dùng trong môi trường có thể bỏ đi.',
+                  )}
+                </TextLine>
               </Show>
               <Show when={tab() === 'Mode & Trust'}>
                 <Show
                   when={!narrow()}
                   fallback={
-                    <TextLine
-                      color={muted()}
-                    >{`Sandbox ${snapshot().sandbox.enabled ? 'on' : 'OFF'} · session grants ${sessionGrantCount()}`}</TextLine>
+                    <TextLine color={muted()}>
+                      {tr(
+                        `Sandbox ${snapshot().sandbox.enabled ? 'on' : 'OFF'} · session grants ${sessionGrantCount()}`,
+                        `Sandbox ${snapshot().sandbox.enabled ? 'bật' : 'TẮT'} · ${sessionGrantCount()} quyền trong phiên`,
+                      )}
+                    </TextLine>
                   }
                 >
                   <>
-                    <TextLine
-                      color={muted()}
-                    >{`Sandbox: ${snapshot().sandbox.enabled ? 'on' : 'OFF'} · Auto-allow sandboxed Bash: ${snapshot().sandbox.autoAllowBashIfSandboxed ? 'on' : 'off'} · Allowed domains: ${snapshot().sandbox.allowedDomains.length}`}</TextLine>
-                    <TextLine
-                      color={muted()}
-                    >{`Active grants: session grants ${sessionGrantCount()} · Ctrl+X revoke`}</TextLine>
+                    <TextLine color={muted()}>
+                      {tr(
+                        `Sandbox: ${snapshot().sandbox.enabled ? 'on' : 'OFF'} · Auto-allow sandboxed Bash: ${snapshot().sandbox.autoAllowBashIfSandboxed ? 'on' : 'off'} · Allowed domains: ${snapshot().sandbox.allowedDomains.length}`,
+                        `Sandbox: ${snapshot().sandbox.enabled ? 'bật' : 'TẮT'} · Tự cho phép Bash trong sandbox: ${snapshot().sandbox.autoAllowBashIfSandboxed ? 'bật' : 'tắt'} · Số tên miền được phép: ${snapshot().sandbox.allowedDomains.length}`,
+                      )}
+                    </TextLine>
+                    <TextLine color={muted()}>
+                      {tr(
+                        `Active grants: session grants ${sessionGrantCount()} · Ctrl+X revoke`,
+                        `${sessionGrantCount()} quyền đang dùng trong phiên · Ctrl+X để thu hồi`,
+                      )}
+                    </TextLine>
                   </>
                 </Show>
               </Show>
@@ -1409,66 +1603,79 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
               <Show when={!narrow() && !compactRows()}>
                 <Box height={1} />
               </Show>
-            </Box>
-            <MasterDetailPane
-              width={innerWidth()}
-              rows={effectiveRows()}
-              minSplitWidth={92}
-              masterRatio={0.52}
-              masterMin={48}
-              arrowFocus={false}
-              focus={focus}
-              actions={mainInspectorActions()}
-              master={(_masterWidth, isSplit) => (
-                <Show when={tab()} keyed>
-                  {activeTab => (
-                    <ListPicker
-                      items={buildItems()}
-                      isActive={!adding() && !remove() && (!isSplit || !focus.detailFocused())}
-                      empty={
-                        activeTab === 'Blocked'
-                          ? 'No blocked requests in this session.'
-                          : activeTab === 'Rules'
-                            ? 'No rules'
-                            : undefined
+            </>
+          }
+        >
+          <MasterDetailPane
+            width={innerWidth()}
+            rows={effectiveRows()}
+            minSplitWidth={92}
+            masterRatio={0.52}
+            masterMin={48}
+            arrowFocus={false}
+            focus={focus}
+            actions={mainInspectorActions()}
+            master={(_masterWidth, isSplit) => (
+              <Show when={tab()} keyed>
+                {activeTab => (
+                  <ListPicker
+                    items={buildItems()}
+                    isActive={!adding() && !remove() && (!isSplit || !focus.detailFocused())}
+                    empty={
+                      activeTab === 'Blocked'
+                        ? tr('No blocked requests in this session.', 'Phiên này chưa có yêu cầu bị chặn.')
+                        : activeTab === 'Rules'
+                          ? tr('No rules', 'Chưa có quy tắc')
+                          : undefined
+                    }
+                    onHighlight={item => setHighlight(item.id)}
+                    visibleRows={pickerRows()}
+                    placeholder={tr('Search…', 'Tìm kiếm…')}
+                    filterable={activeTab !== 'Workspace' && activeTab !== 'Mode & Trust'}
+                    hint={false}
+                    onTextKey={(key, query) => {
+                      if (activeTab === 'Rules' && !query && key.toLowerCase() === 'c') {
+                        cycleRuleFilter();
+                        return true;
                       }
-                      onHighlight={item => setHighlight(item.id)}
-                      visibleRows={pickerRows()}
-                      placeholder="Search…"
-                      filterable={activeTab !== 'Workspace' && activeTab !== 'Mode & Trust'}
-                      hint={false}
-                      onTextKey={(key, query) => {
-                        if (activeTab === 'Rules' && !query && key.toLowerCase() === 'c') {
-                          cycleRuleFilter();
-                          return true;
-                        }
-                        if (activeTab === 'Rules' && !query && key.toLowerCase() === 'n') {
-                          startAddFlow();
-                          return true;
-                        }
-                        return false;
-                      }}
-                      onSelect={item => selectItemById(item.id)}
-                    />
-                  )}
-                </Show>
-              )}
-              detail={renderInspector}
-            />
-          </Box>
-        </Panel>
+                      if (activeTab === 'Rules' && !query && key.toLowerCase() === 'n') {
+                        startAddFlow();
+                        return true;
+                      }
+                      return false;
+                    }}
+                    onSelect={item => selectItemById(item.id)}
+                  />
+                )}
+              </Show>
+            )}
+            detail={renderInspector}
+          />
+        </ListDetailStudio>
       }
     >
       <Match when={adding() === 'effect'}>
         <PickerDialog
-          title="Add rule: choose rule type"
+          title={tr('Add rule: choose rule type', 'Thêm quy tắc: chọn loại')}
           {...size}
           message={task.message()}
           filterable={false}
           items={[
-            {id: 'allow', label: 'Allow', description: 'Run matching tools without asking'},
-            {id: 'ask', label: 'Ask', description: 'Always prompt before running'},
-            {id: 'deny', label: 'Deny', description: 'Always block matching tools'},
+            {
+              id: 'allow',
+              label: effectLabel('allow'),
+              description: tr('Run matching tools without asking', 'Chạy công cụ khớp quy tắc và bỏ qua bước hỏi'),
+            },
+            {
+              id: 'ask',
+              label: effectLabel('ask'),
+              description: tr('Always prompt before running', 'Luôn hỏi trước khi chạy'),
+            },
+            {
+              id: 'deny',
+              label: effectLabel('deny'),
+              description: tr('Always block matching tools', 'Luôn chặn công cụ khớp quy tắc'),
+            },
           ]}
           onSelect={item => {
             setAddingEffect(item.id as PermissionRuleEffect);
@@ -1476,8 +1683,8 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
           }}
         >
           <BreadcrumbBar
-            backLabel="Permissions"
-            current="Add rule"
+            backLabel={tr('Permissions', 'Quyền')}
+            current={tr('Add rule', 'Thêm quy tắc')}
             onBack={() => setAdding(false)}
             compact={narrow()}
             isActive={!task.busy()}
@@ -1486,25 +1693,34 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       </Match>
       <Match when={adding() === 'scope'}>
         <PickerDialog
-          title={`Add ${addingEffect()} rule: which settings file?`}
+          title={tr(
+            `Add ${addingEffect()} rule: which settings file?`,
+            `Thêm quy tắc ${effectLabel(addingEffect())}: chọn tệp cấu hình`,
+          )}
           {...size}
           message={task.message()}
           filterable={false}
           items={(['local', 'project', 'user'] as const).map(scope => ({
             id: scope,
-            label: scope,
+            label: scopeLabel(scope),
             description:
               scope === 'local'
-                ? '.cosmew/settings.local.json (this project, not shared)'
+                ? tr(
+                    '.cosmew/settings.local.json (this project, not shared)',
+                    '.cosmew/settings.local.json (riêng cho bạn trong dự án này)',
+                  )
                 : scope === 'project'
-                  ? '.cosmew/settings.json (this project, shared with the repository)'
-                  : '~/.cosmew/settings.json (all projects)',
+                  ? tr(
+                      '.cosmew/settings.json (this project, shared with the repository)',
+                      '.cosmew/settings.json (dùng chung trong kho mã này)',
+                    )
+                  : tr('~/.cosmew/settings.json (all projects)', '~/.cosmew/settings.json (tất cả dự án)'),
           }))}
           onSelect={item => setAdding(item.id as PermissionSettingsScope)}
         >
           <BreadcrumbBar
-            backLabel="Permissions"
-            current={`Add ${addingEffect()} rule`}
+            backLabel={tr('Permissions', 'Quyền')}
+            current={tr(`Add ${addingEffect()} rule`, `Thêm quy tắc ${effectLabel(addingEffect())}`)}
             onBack={() => setAdding(false)}
             compact={narrow()}
             isActive={!task.busy()}
@@ -1512,19 +1728,32 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
         </PickerDialog>
       </Match>
       <Match when={adding() && adding() !== 'scope' && adding() !== 'effect'}>
-        <Dialog title={`Add ${addingEffect()} rule (${adding()})`} {...size} message={task.message()}>
+        <Dialog
+          title={tr(
+            `Add ${addingEffect()} rule (${adding()})`,
+            `Thêm quy tắc ${effectLabel(addingEffect())} (${scopeLabel(adding() as PermissionSettingsScope)})`,
+          )}
+          {...size}
+          message={task.message()}
+        >
           <BreadcrumbBar
-            backLabel="Permissions"
-            current={`Add ${addingEffect()} rule (${adding()})`}
+            backLabel={tr('Permissions', 'Quyền')}
+            current={tr(
+              `Add ${addingEffect()} rule (${adding()})`,
+              `Thêm quy tắc ${effectLabel(addingEffect())} (${scopeLabel(adding() as PermissionSettingsScope)})`,
+            )}
             onBack={() => setAdding(false)}
             compact={narrow()}
             isActive={!task.busy()}
           />
           <TextEntry
             multiline
-            label="Rule pattern"
+            label={tr('Rule pattern', 'Mẫu quy tắc')}
             placeholder="Bash(npm test:*)"
-            examples="Examples: Bash(cmd:*) · Read(glob) · Edit(glob) · WebFetch(domain:x) · Tool(name)"
+            examples={tr(
+              'Examples: Bash(cmd:*) · Read(glob) · Edit(glob) · WebFetch(domain:x) · Tool(name)',
+              'Ví dụ: Bash(cmd:*) · Read(glob) · Edit(glob) · WebFetch(domain:x) · Tool(name)',
+            )}
             onCancel={() => setAdding(false)}
             onSubmit={rule =>
               void task.run(async () => {
@@ -1544,12 +1773,18 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
       <Match when={remove()}>
         {pendingRemove => (
           <PickerDialog
-            title={`Remove ${pendingRemove().effect} rule`}
+            title={tr(`Remove ${pendingRemove().effect} rule`, `Xóa quy tắc ${effectLabel(pendingRemove().effect)}`)}
             {...size}
             filterable={false}
             items={[
-              {id: 'cancel', label: 'Keep rule'},
-              {id: 'remove', label: `Remove ${pendingRemove().rule} (${pendingRemove().scope})`},
+              {id: 'cancel', label: tr('Keep rule', 'Giữ quy tắc')},
+              {
+                id: 'remove',
+                label: tr(
+                  `Remove ${pendingRemove().rule} (${pendingRemove().scope})`,
+                  `Xóa ${pendingRemove().rule} (${scopeLabel(pendingRemove().scope)})`,
+                ),
+              },
             ]}
             onSelect={item =>
               void task.run(async () => {
@@ -1567,8 +1802,11 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
             message={task.message()}
           >
             <BreadcrumbBar
-              backLabel="Permissions"
-              current={`Remove ${pendingRemove().effect} rule`}
+              backLabel={tr('Permissions', 'Quyền')}
+              current={tr(
+                `Remove ${pendingRemove().effect} rule`,
+                `Xóa quy tắc ${effectLabel(pendingRemove().effect)}`,
+              )}
               onBack={() => setRemove(null)}
               compact={narrow()}
               isActive={!task.busy()}

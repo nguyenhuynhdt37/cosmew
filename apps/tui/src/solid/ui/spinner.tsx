@@ -3,6 +3,7 @@ import {createEffect, createMemo, createRenderEffect, createSignal, onCleanup} f
 import {parseColor, StyledText, type TextChunk} from '@opentui/core';
 import {Box, Text} from './primitives';
 import {useTheme} from '../contexts/theme';
+import {useTranslateText} from '../contexts/ui-language';
 import {safeText, stringCells} from './text-line';
 import {useTerminalSize} from '../contexts/terminal-size';
 import {useUiTheme} from './ui-theme';
@@ -18,6 +19,7 @@ export type {SpinnerProps} from '../../core/ui/spinner-types';
 import type {SpinnerProps} from '../../core/ui/spinner-types';
 export function Spinner(props: SpinnerProps) {
   const theme = useTheme();
+  const tr = useTranslateText();
   const ui = useUiTheme();
   const terminal = useTerminalSize();
   const start = props.startedAt ?? Date.now();
@@ -37,22 +39,24 @@ export function Spinner(props: SpinnerProps) {
   const showDetail = createMemo(() => elapsedSeconds() >= SPINNER_DETAIL_AFTER_SECONDS);
 
   const label = createMemo(
-    () => `${safeText(props.verb ?? turnVerb(props.seed ?? props.startedAt ?? start).present)}…`,
+    () => `${safeText(props.verb ?? tr(turnVerb(props.seed ?? props.startedAt ?? start).present, 'Đang làm việc'))}…`,
   );
   const width = () => Math.max(1, Math.floor(props.width ?? terminal().columns));
   const tokens = createMemo(() => spinnerTokens(props.tokens));
   const rawTip = createMemo(() => {
     if (!props.tip) return '';
     const cleaned = safeText(props.tip).replace(/\s+/g, ' ').trim();
-    return cleaned ? ` · Tip: ${cleaned}` : '';
+    return cleaned ? ` · ${tr('Tip', 'Mẹo')}: ${cleaned}` : '';
   });
   const headText = createMemo(() => (waiting() ? `⏸ ${waiting()}` : `✻ ${label()}`));
   const baseDetail = createMemo(() => (showDetail() ? ` (${formatElapsed(elapsedSeconds() * 1000)}${tokens()})` : ''));
   const baseActivityCells = createMemo(() => stringCells(`${headText()}${baseDetail()}`));
   const effortText = createMemo(() => (props.effort ? safeText(props.effort).replace(/\s+/g, ' ').trim() : ''));
   const hasEffort = createMemo(() => !waiting() && showDetail() && Boolean(props.thinking && effortText()));
-  const shortEffort = createMemo(() => (hasEffort() ? `${effortText()} effort` : ''));
-  const fullEffort = createMemo(() => (hasEffort() ? `thinking with ${effortText()} effort` : ''));
+  const shortEffort = createMemo(() => (hasEffort() ? tr(`${effortText()} effort`, `mức ${effortText()}`) : ''));
+  const fullEffort = createMemo(() =>
+    hasEffort() ? tr(`thinking with ${effortText()} effort`, `suy luận ở mức ${effortText()}`) : '',
+  );
   const shortActivityCells = createMemo(() =>
     hasEffort() ? baseActivityCells() + 3 + stringCells(shortEffort()) : baseActivityCells(),
   );

@@ -311,22 +311,27 @@ for (const [width, rows] of sizes) {
     try {
       await withShell(
         async ui => {
+          const language = await capture(ui, 'onboarding-language', 'Language / Ngôn ngữ');
+          expect(language).toContain('Step 1 of 5');
+          expect(language).toContain('Tiếng Việt');
+          await ui.press(ENTER);
           const theme = await capture(ui, 'onboarding-theme', 'Choose a theme');
-          expect(theme).toContain('Step 1 of 4');
-          expect(theme).toContain('Enter select · s skip (Auto)');
+          expect(theme).toContain('Step 2 of 5');
+          expect(theme).toContain('Enter select · s skip');
+          expect(theme).toContain('Esc back');
           expect(theme).toContain('run /theme');
           await ui.press(ENTER);
           const auth = await capture(ui, 'onboarding-auth', 'Skip for now');
-          for (const text of ['Step 2 of 4', 'Search providers', 'Skip for now', 'Enter to select'])
+          for (const text of ['Step 3 of 5', 'Search providers', 'Skip for now', 'Enter to select'])
             expect(auth).toContain(text);
           await ui.press(ENTER);
           const security = await capture(ui, 'onboarding-security', 'Security notes');
-          for (const text of ['Step 3 of 4', 'Cosmew can make mistakes.', 'Enter to continue'])
+          for (const text of ['Step 4 of 5', 'Cosmew can make mistakes.', 'Enter to continue'])
             expect(security).toContain(text);
           await ui.press(ENTER);
           const gate = await capture(ui, 'startup-gate', 'Accessing workspace:');
           for (const text of [
-            'Step 4 of 4',
+            'Step 5 of 5',
             '/fixture',
             'read, edit, and run files',
             'Trust grants no tool permissions.',

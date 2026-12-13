@@ -7,6 +7,7 @@ import {
   type Selection,
 } from '@cosmew/contracts';
 import type {PickerItem} from '../../ui/list-picker-types';
+import type {UiLanguage} from '@cosmew/sdk';
 import {POPULAR_PROVIDER_PRIORITY} from '../connect/logic';
 
 export const levelsFor = (model?: ModelInfo | null) => model?.reasoningEfforts ?? [];
@@ -20,7 +21,7 @@ export function stepEffort(levels: readonly string[], current: string | null | u
   return cycle[(index + step + cycle.length) % cycle.length]!;
 }
 
-function formatModelLimit(tokens: number): string {
+export function formatModelLimit(tokens: number): string {
   if (tokens >= 1_000_000) {
     if (tokens === 1_048_576 || tokens === 1_000_000) return '1M';
     if (tokens === 2_097_152 || tokens === 2_000_000) return '2M';
@@ -35,20 +36,28 @@ function formatModelLimit(tokens: number): string {
   return String(tokens);
 }
 
-export function modelLimitsLabel(model: ModelInfo, showUnknown = false): string {
+export function modelLimitsLabel(model: ModelInfo, showUnknown = false, language: UiLanguage = 'en'): string {
+  const vi = language === 'vi';
   const parts: string[] = [];
-  if (model.contextLimit) parts.push(`${formatModelLimit(model.contextLimit)} ctx`);
-  else if (showUnknown) parts.push('context unknown');
-  if (model.outputLimit) parts.push(`${formatModelLimit(model.outputLimit)} out`);
+  if (model.contextLimit) parts.push(`${formatModelLimit(model.contextLimit)} ${vi ? 'ngữ cảnh' : 'ctx'}`);
+  else if (showUnknown) parts.push(vi ? 'chưa rõ ngữ cảnh' : 'context unknown');
+  if (model.outputLimit) parts.push(`${formatModelLimit(model.outputLimit)} ${vi ? 'đầu ra' : 'out'}`);
   const caps = (['tools', 'vision', 'reasoning'] as const).filter(cap => model.capabilities[cap] === 'supported');
-  if (caps.length) parts.push(caps.join('/'));
+  const names = {tools: 'công cụ', vision: 'hình ảnh', reasoning: 'suy luận'};
+  if (caps.length) parts.push((vi ? caps.map(cap => names[cap]) : caps).join('/'));
   return parts.join(' · ');
 }
 
-export const effortNotice = (model?: ModelInfo | null, provider?: Provider | null): string => {
-  return model?.reasoningEfforts?.length
-    ? ''
-    : `No effort levels known for ${model?.id ?? 'this model'}. Using the provider default. Declare them in ~/.cosmew/config.toml ([model_providers.${provider?.id ?? '<id>'}.reasoning...]).`;
+export const effortNotice = (
+  model?: ModelInfo | null,
+  provider?: Provider | null,
+  language: UiLanguage = 'en',
+): string => {
+  if (model?.reasoningEfforts?.length) return '';
+  const config = `~/.cosmew/config.toml ([model_providers.${provider?.id ?? '<id>'}.reasoning...])`;
+  return language === 'vi'
+    ? `Chưa rõ mức suy luận của ${model?.id ?? 'mô hình này'}. Đang dùng mặc định của nhà cung cấp. Khai báo mức suy luận trong ${config}.`
+    : `No effort levels known for ${model?.id ?? 'this model'}. Using the provider default. Declare them in ${config}.`;
 };
 
 export const hasBudgetHint = (model?: ModelInfo | null, provider?: Provider | null) =>
@@ -122,6 +131,7 @@ export interface BuildModelPickerOptions {
   activeSelection: Selection | null;
   activeAccountId?: string | null;
   showAll: boolean;
+  language?: UiLanguage;
 }
 
 export interface BuiltModelPickerList {
@@ -145,21 +155,21 @@ function syntheticModel(id: string): ModelInfo {
   };
 }
 
-function modelPriceLabel(pricing: ModelInfo['pricing']): string | undefined {
+export function modelPriceLabel(pricing: ModelInfo['pricing'], language: UiLanguage = 'en'): string | undefined {
   if (!pricing) return undefined;
   const {inputPerMillion, outputPerMillion, cacheReadPerMillion, cacheWritePerMillion} = pricing;
   if ([inputPerMillion, outputPerMillion, cacheReadPerMillion, cacheWritePerMillion].every(rate => !rate))
-    return 'Free';
+    return language === 'vi' ? 'Miễn phí' : 'Free';
   const dollars = (rate: number) => (rate > 0 && rate < 0.01 ? String(rate) : String(Number(rate.toFixed(2))));
-  return `$${dollars(inputPerMillion)}/$${dollars(outputPerMillion)} per 1M`;
+  return `$${dollars(inputPerMillion)}/$${dollars(outputPerMillion)} ${language === 'vi' ? 'mỗi 1M' : 'per 1M'}`;
 }
 
-function modelDescription(model: ModelInfo, prefix?: string): string {
-  const limits = modelLimitsLabel(model);
+function modelDescription(model: ModelInfo, language: UiLanguage, prefix?: string): string {
+  const limits = modelLimitsLabel(model, false, language);
   const efforts = levelsFor(model).join(' · ');
   return (
-    [prefix, modelPriceLabel(model.pricing), limits, efforts || undefined].filter(Boolean).join(' · ') ||
-    'provider default'
+    [prefix, modelPriceLabel(model.pricing, language), limits, efforts || undefined].filter(Boolean).join(' · ') ||
+    (language === 'vi' ? 'mặc định của nhà cung cấp' : 'provider default')
   );
 }
 
@@ -170,8 +180,18 @@ function modelDescription(model: ModelInfo, prefix?: string): string {
  * 3. Not-connected providers (dimmed, selecting opens `/login` for that provider)
  */
 export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltModelPickerList {
-  const {accounts, providers, integrations, cachedModels, recentModels, activeSelection, activeAccountId, showAll} =
-    options;
+  const {
+    accounts,
+    providers,
+    integrations,
+    cachedModels,
+    recentModels,
+    activeSelection,
+    activeAccountId,
+    showAll,
+    language = 'en',
+  } = options;
+  const t = (en: string, vi: string) => (language === 'vi' ? vi : en);
 
   const providerById = new Map<string, Provider>();
   for (const integration of integrations) providerById.set(integration.provider.id, integration.provider);
@@ -239,9 +259,9 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
       modelId: model.id,
       model,
       label: model.id,
-      group: 'Recent',
+      group: t('Recent', 'Gần đây'),
       current: activeSelection?.accountId === account.id && activeSelection?.modelId === model.id,
-      description: modelDescription(model, ownerLabel),
+      description: modelDescription(model, language, ownerLabel),
       keywords: `recent ${model.id} ${model.name} ${providerName} ${account.alias} ${account.providerId}`,
     });
   }
@@ -261,9 +281,9 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
         providerName,
         accountId: account.id,
         accountAlias: account.alias,
-        label: 'Load models',
+        label: t('Load models', 'Tải danh sách mô hình'),
         group: groupLabel,
-        description: 'Enter to refresh · Ctrl+A for a manual model ID',
+        description: t('Enter to refresh · Ctrl+A for a manual model ID', 'Enter tải lại · Ctrl+A nhập mã mô hình'),
         keywords: `${providerName} ${account.alias} ${account.providerId}`,
       });
     }
@@ -280,7 +300,7 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
         label: model.id,
         group: groupLabel,
         current: activeSelection?.accountId === account.id && activeSelection?.modelId === model.id,
-        description: modelDescription(model),
+        description: modelDescription(model, language),
         keywords: `${model.id} ${model.name} ${providerName} ${account.alias} ${account.providerId}`,
       });
     }
@@ -304,7 +324,7 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
 
   for (const integration of disconnectedIntegrations) {
     const provider = integration.provider;
-    const groupLabel = `${provider.name} (not connected)`;
+    const groupLabel = `${provider.name} (${t('not connected', 'chưa kết nối')})`;
     const declaredModels = provider.models?.length
       ? provider.models.map(id => ({id, name: id}))
       : (SUGGESTED_PROVIDER_MODELS[provider.id] ?? []);
@@ -321,7 +341,7 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
           labelTone: 'dim',
           dim: true,
           group: groupLabel,
-          description: 'Sign in to connect',
+          description: t('Sign in to connect', 'Đăng nhập để kết nối'),
           descriptionTone: 'dim',
           keywords: `${candidate.id} ${candidate.name} ${provider.name} ${provider.id} connect login`,
         });
@@ -332,11 +352,11 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
         kind: 'disconnected',
         providerId: provider.id,
         providerName: provider.name,
-        label: `Connect ${provider.name}`,
+        label: t(`Connect ${provider.name}`, `Kết nối ${provider.name}`),
         labelTone: 'dim',
         dim: true,
         group: groupLabel,
-        description: 'Sign in to list models',
+        description: t('Sign in to list models', 'Đăng nhập để xem danh sách mô hình'),
         descriptionTone: 'dim',
         keywords: `${provider.name} ${provider.id} connect login`,
       });
@@ -348,9 +368,9 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
     kind: 'connect',
     providerId: '',
     providerName: 'Other',
-    label: '+ Connect custom or other provider…',
-    group: 'Other',
-    description: 'Open provider setup and custom endpoints',
+    label: t('+ Connect custom or other provider…', '+ Kết nối nhà cung cấp khác…'),
+    group: t('Other', 'Khác'),
+    description: t('Open provider setup and custom endpoints', 'Thiết lập nhà cung cấp hoặc điểm cuối API tùy chỉnh'),
     keywords: 'connect custom provider other endpoint login add',
   });
 

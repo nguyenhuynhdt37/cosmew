@@ -2,6 +2,7 @@
 import {describe, expect, test} from 'bun:test';
 import {createSignal} from 'solid-js';
 import type {JSX} from '@opentui/solid';
+import {dialogFixture} from '../../core/features/picker/test-fixture';
 import {ThemeEngine} from '../../theme/theme';
 import {renderSolid, type SolidRenderOptions} from '../testing/render-solid';
 import {LiveDialog} from './dialog-layout';
@@ -57,6 +58,40 @@ async function mountFull(tree: () => JSX.Element, options: SolidRenderOptions & 
     },
   };
 }
+
+test('Vietnamese shared dialog controls translate default search, empty state, and confirmation labels', async () => {
+  const {client} = dialogFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  const [confirm, setConfirm] = createSignal(false);
+  const view = await mountFull(
+    () =>
+      confirm() ? (
+        <OpenDialogConfirm
+          title="Gỡ máy chủ MCP"
+          message="Gỡ máy chủ này?"
+          width={40}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+      ) : (
+        <OpenDialogSelect title="Máy chủ MCP" options={[]} width={40} />
+      ),
+    {width: 40, rows: 15, client},
+  );
+  try {
+    expect(view.frame()).toContain('Tìm kiếm…');
+    expect(view.frame()).toContain('Chưa có mục nào');
+    await view.press('demo');
+    expect(view.frame()).toContain('Không có kết quả cho "demo"');
+    expect(view.frame()).toContain('esc xóa');
+    setConfirm(true);
+    await view.flush();
+    expect(view.frame()).toContain('Xác nhận');
+    expect(view.frame()).toContain('Hủy');
+  } finally {
+    await view.unmount();
+  }
+});
 
 describe('OpenDialogSelect & OpenCode full-viewport primitives', () => {
   test('scores exact, prefix, boundary, and fuzzy matches with title priority', () => {

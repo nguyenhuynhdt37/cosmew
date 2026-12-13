@@ -5,6 +5,7 @@ import {compactTokens} from '../../../core/features/usage/logic';
 import type {QuotaAccount, SettingsFieldGroup} from '../../../core/features/settings/logic';
 import {useTheme} from '../../contexts/theme';
 import {Box, safeText, Text, TextLine, truncatePath, useUiTheme} from '../../ui';
+import {useSettingsCopy} from './copy';
 
 function distributeFieldGroups(groups: readonly SettingsFieldGroup[]): {
   left: SettingsFieldGroup[];
@@ -29,19 +30,20 @@ function distributeFieldGroups(groups: readonly SettingsFieldGroup[]): {
 
 function FieldGroupCard(props: {group: SettingsFieldGroup; width: number}) {
   const theme = useTheme();
+  const copy = useSettingsCopy();
   const labelWidth = createMemo(() =>
-    Math.min(24, Math.max(19, ...props.group.fields.map(([label]) => label.length + 2))),
+    Math.min(24, Math.max(19, ...props.group.fields.map(([label]) => copy(label).length + 2))),
   );
   return (
     <Box flexDirection="column" minWidth={0}>
       <TextLine bold color={theme.color('accent')}>
-        {props.group.title}
+        {copy(props.group.title)}
       </TextLine>
       <For each={props.group.fields}>
         {([label, value]) => (
           <Box minWidth={0}>
             <Text preserveWhitespace color={theme.color('foregroundMuted')} flexShrink={0}>
-              {`${label}: `.padEnd(labelWidth())}
+              {`${copy(label)}: `.padEnd(labelWidth())}
             </Text>
             <Text
               wrap="wrap"
@@ -50,7 +52,11 @@ function FieldGroupCard(props: {group: SettingsFieldGroup; width: number}) {
             >
               {label === 'Workspace'
                 ? truncatePath(safeText(value), Math.max(4, props.width - labelWidth()))
-                : safeText(value)}
+                : safeText(
+                    ['Provider', 'Account', 'Model', 'Session ID', 'Settings diagnostics'].includes(label)
+                      ? value
+                      : copy(value),
+                  )}
             </Text>
           </Box>
         )}
@@ -103,6 +109,7 @@ export function SettingsFields(props: {groups: SettingsFieldGroup[]; width: numb
 
 function SessionTotals(props: {usage: ReturnType<CosmewClient['usage']>; width: number; wide?: boolean}) {
   const theme = useTheme();
+  const copy = useSettingsCopy();
   const tokens = (value: number | null | undefined) => (value == null ? '—' : compactTokens(value));
   const dollars = (value: number | null | undefined) =>
     value == null ? '—' : value > 0 && value < 0.01 ? '<$0.01' : `$${value.toFixed(2)}`;
@@ -119,18 +126,18 @@ function SessionTotals(props: {usage: ReturnType<CosmewClient['usage']>; width: 
   return (
     <Box flexDirection="column">
       <TextLine bold color={theme.color('accent')}>
-        Session usage
+        {copy('Session usage')}
       </TextLine>
       <Show
         when={props.usage.turns + props.usage.historicalTurns > 0}
-        fallback={<TextLine color={theme.color('foregroundMuted')}>No usage yet in this session.</TextLine>}
+        fallback={<TextLine color={theme.color('foregroundMuted')}>{copy('No usage yet in this session.')}</TextLine>}
       >
         <Box flexWrap="wrap" width="100%">
           <For each={metrics()}>
             {metric => (
               <Box width={Math.floor(spanWidth() / columns())} flexDirection="column" flexShrink={0}>
                 <TextLine color={theme.color('foregroundMuted')} wrap="truncate-end">
-                  {metric.label}
+                  {copy(metric.label)}
                 </TextLine>
                 <TextLine bold wrap="truncate-end">
                   {metric.value}
@@ -146,6 +153,7 @@ function SessionTotals(props: {usage: ReturnType<CosmewClient['usage']>; width: 
 
 function QuotaWindow(props: {window: QuotaAccount['windows'][number]; width: number}) {
   const theme = useTheme();
+  const copy = useSettingsCopy();
   const ui = useUiTheme();
   const muted = () => theme.color('foregroundMuted');
   const narrow = () => props.width < 76;
@@ -154,7 +162,7 @@ function QuotaWindow(props: {window: QuotaAccount['windows'][number]; width: num
   const percent = () => props.window.percent;
   const filled = () => Math.round((Math.min(100, Math.max(0, percent() ?? 0)) / 100) * barWidth());
   const level = () => theme.color((percent() ?? 0) >= 100 ? 'error' : (percent() ?? 0) >= 80 ? 'warning' : 'accent');
-  const reset = () => (props.window.reset ? `Reset ${props.window.reset}` : 'Reset unknown');
+  const reset = () => (props.window.reset ? `${copy('Reset')} ${props.window.reset}` : copy('Reset unknown'));
   return (
     <Box flexDirection="column" paddingLeft={2}>
       <Box flexDirection={narrow() ? 'column' : 'row'} columnGap={2}>
@@ -172,7 +180,7 @@ function QuotaWindow(props: {window: QuotaAccount['windows'][number]; width: num
             </Text>
           </Show>
           <Text wrap="wrap" minWidth={0} color={props.window.historical ? muted() : undefined}>
-            {safeText(props.window.historical ? `Last reported ${props.window.value}` : props.window.value)}
+            {safeText(props.window.historical ? `${copy('Last reported')} ${props.window.value}` : props.window.value)}
           </Text>
         </Box>
         <Show when={!props.window.historical && (props.window.reset || props.window.percent != null)}>
@@ -183,7 +191,9 @@ function QuotaWindow(props: {window: QuotaAccount['windows'][number]; width: num
       </Box>
       <TextLine color={muted()}>
         {props.window.historical
-          ? [props.window.kind, 'Current quota unknown', props.window.reset && reset()].filter(Boolean).join(' · ')
+          ? [props.window.kind, copy('Current quota unknown'), props.window.reset && reset()]
+              .filter(Boolean)
+              .join(' · ')
           : props.window.kind}
       </TextLine>
     </Box>
@@ -192,6 +202,7 @@ function QuotaWindow(props: {window: QuotaAccount['windows'][number]; width: num
 
 function QuotaAccountCard(props: {account: QuotaAccount; width: number; framed: boolean}) {
   const theme = useTheme();
+  const copy = useSettingsCopy();
   const ui = useUiTheme();
   const muted = () => theme.color('foregroundMuted');
   const windowWidth = () => Math.max(20, props.width - (props.framed ? 5 : 2));
@@ -212,13 +223,13 @@ function QuotaAccountCard(props: {account: QuotaAccount; width: number; framed: 
         <Text bold>{safeText(props.account.provider)}</Text>
         {props.account.provider === props.account.alias ? '' : ` / ${safeText(props.account.alias)}`}
         {props.account.status && props.width >= 64 ? (
-          <Text color={muted()}>{` · ${safeText(props.account.status)}`}</Text>
+          <Text color={muted()}>{` · ${safeText(copy(props.account.status))}`}</Text>
         ) : null}
       </Text>
       <Show when={props.width < 64 && props.account.status}>
         {status => (
           <Box paddingLeft={2}>
-            <TextLine color={muted()}>{status()}</TextLine>
+            <TextLine color={muted()}>{copy(status())}</TextLine>
           </Box>
         )}
       </Show>
@@ -234,6 +245,7 @@ export function UsageOverview(props: {
   fullScreen?: boolean;
 }) {
   const theme = useTheme();
+  const copy = useSettingsCopy();
   const muted = () => theme.color('foregroundMuted');
   const wide = createMemo(() => props.width >= 96 && (Boolean(props.fullScreen) || props.accounts.length >= 2));
   const splitAccounts = createMemo(() => wide() && props.accounts.length >= 2 && props.width >= 156);
@@ -253,11 +265,11 @@ export function UsageOverview(props: {
       <SessionTotals usage={props.summary} width={props.width} wide={wide()} />
       <Box flexDirection="column" gap={wide() ? 1 : 0}>
         <TextLine bold color={theme.color('accent')}>
-          Provider quota
+          {copy('Provider quota')}
         </TextLine>
         <Show
           when={props.accounts.length}
-          fallback={<TextLine color={muted()}>No connected accounts. Use /login.</TextLine>}
+          fallback={<TextLine color={muted()}>{copy('No connected accounts. Use /login.')}</TextLine>}
         >
           <Show
             when={splitAccounts()}

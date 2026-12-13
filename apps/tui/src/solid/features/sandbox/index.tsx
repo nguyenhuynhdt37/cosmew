@@ -5,17 +5,14 @@ import {createEffect, createMemo, createSignal, For, onCleanup, Show} from 'soli
 import type {SandboxDependenciesReport} from '@cosmew/contracts';
 import {
   Box,
-  ClickableFooterBar,
   DialogBody,
-  DialogFrame,
   InspectorActions,
+  ListDetailStudio,
   MasterDetailPane,
   PillBar,
   StudioMetaGrid,
-  StudioOverview,
   StudioProblemCard,
   StudioSection,
-  StudioTabs,
   Text,
   TextLine,
   canSplitMasterDetail,
@@ -472,306 +469,295 @@ export function SandboxDialog(props: DialogProps) {
   );
 
   return (
-    <DialogFrame
+    <ListDetailStudio
+      frame="dialog"
+      title="Sandbox"
       width={size.width}
-      ruleGlyph="─"
-      header={{title: 'Sandbox'}}
+      chromeWidth={bodyWidth()}
       onClose={() => router.close()}
-      subject={
-        <>
-          <StudioTabs
-            tabs={studioTabs()}
-            selected={SANDBOX_TABS[tab()]!}
-            width={bodyWidth()}
-            isActive={!task.busy()}
-            showHint={totalRows() >= 18 && !narrow()}
-            hint="Tab/Shift+Tab switch · Click any tab"
-            onSelect={value => {
-              if (task.busy()) return;
-              const next = SANDBOX_TABS.indexOf(value);
-              if (next >= 0) {
-                focus.focusMaster();
-                setTab(next);
-                setCursor(next === 0 ? activeSandboxMode(sandbox()) : 0);
-              }
-            }}
-          />
-          <StudioOverview
-            total={`Sandbox: ${sandbox().enabled ? 'Enabled' : 'Disabled'}`}
-            segments={overviewSegments()}
-            width={bodyWidth()}
-          />
-        </>
-      }
-      body={
-        <Show
-          when={scrollableTab()}
-          fallback={
-            <Show when={tab() === 0 || tab() === 2}>
-              <MasterDetailPane
-                width={Math.max(20, size.width - 2)}
-                rows={totalRows()}
-                minSplitWidth={88}
-                masterRatio={0.48}
-                masterMin={42}
-                arrowFocus={false}
-                focus={focus}
-                actions={inspectorActions()}
-                master={masterWidth => (
-                  <OptionList
-                    width={masterWidth}
-                    cursor={cursor()}
-                    onCursorChange={setCursor}
-                    isActive={!task.busy() && !focus.detailFocused()}
-                    items={selectableItems()}
-                  />
-                )}
-                detail={detailWidth => {
-                  const mode = SANDBOX_MODES[cursor()];
-                  const cardWidth = Math.max(16, detailWidth - 2);
-                  const spacious = totalRows() >= 30;
-                  const sectionGap = spacious ? 1 : 0;
-                  const summary =
-                    tab() === 0
-                      ? cursor() === 0
-                        ? 'Runs Bash inside OS sandbox and automatically allows sandboxed commands without prompting (explicit deny/ask rules still apply).'
-                        : cursor() === 1
-                          ? 'Runs Bash inside OS sandbox for filesystem & network isolation while keeping regular confirmation prompts.'
-                          : 'Disables OS sandboxing; every shell command falls back to standard permission prompts.'
-                      : cursor() === 0
-                        ? 'Permits commands explicitly marked as dangerouslyDisableSandbox after user approval.'
-                        : 'Blocks any command attempting to bypass the sandbox.';
-                  return (
-                    <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                      <Text bold color={color('accent')} wrap="truncate-end">
-                        {tab() === 0
-                          ? (mode?.label ?? 'Sandbox Mode')
-                          : cursor() === 0
-                            ? 'Unsandboxed fallback'
-                            : 'Strict sandbox mode'}
-                      </Text>
-                      <StudioSection title="Protection matrix" width={detailWidth} divider marginTop={sectionGap}>
-                        <StudioMetaGrid width={detailWidth} rows={protectionMatrixRows()} />
-                      </StudioSection>
-                      <StudioSection title="How it works" width={detailWidth} marginTop={sectionGap}>
-                        <For each={wrapText(summary, cardWidth)}>{line => <TextLine>{line}</TextLine>}</For>
-                        <Show when={spacious}>
-                          <For
-                            each={wrapText(
-                              'Protected always: .git, .cosmew, ~/.ssh, ~/.aws, keychain, and private network hosts.',
-                              cardWidth,
-                            )}
-                          >
-                            {line => <TextLine color={color('foregroundMuted')}>{line}</TextLine>}
-                          </For>
-                        </Show>
-                      </StudioSection>
-                      <Show when={tab() === 0 && !sandbox().enabled}>
-                        <Box marginTop={sectionGap} flexDirection="column" minWidth={0}>
-                          <StudioProblemCard
-                            title="Sandbox is disabled"
-                            explanation={
-                              spacious
-                                ? 'Shell commands run without OS filesystem or network isolation until you enable a sandbox mode.'
-                                : 'Runs without OS isolation until enabled.'
-                            }
-                            quickFixLabel="select sandboxed mode"
-                            onQuickFix={() => {
-                              if (!task.busy()) setCursor(0);
-                            }}
-                            isActive={!task.busy()}
-                            width={cardWidth}
-                          />
-                        </Box>
-                      </Show>
-                      <InspectorActions
-                        actions={inspectorActions()}
-                        focused={focus.detailFocused()}
-                        cursor={focus.actionCursor()}
-                        onInvoke={idx => focus.invokeAction(idx)}
-                        arrowHint={false}
-                      />
-                    </Box>
-                  );
-                }}
-              />
-            </Show>
+      message={error()}
+      messageTone="error"
+      footer={footerItems()}
+      wrapFooter={false}
+      tabs={{
+        items: studioTabs(),
+        selected: SANDBOX_TABS[tab()]!,
+        isActive: !task.busy(),
+        showHint: totalRows() >= 18 && !narrow(),
+        hint: 'Tab/Shift+Tab switch · Click any tab',
+        onSelect: value => {
+          if (task.busy()) return;
+          const next = SANDBOX_TABS.indexOf(value);
+          if (next >= 0) {
+            focus.focusMaster();
+            setTab(next);
+            setCursor(next === 0 ? activeSandboxMode(sandbox()) : 0);
           }
-        >
-          <DialogBody arrowKeys active={!task.busy()}>
-            <Show when={tab() === 1}>
-              <Show when={wideDashboard()} fallback={renderDependencyList(true)}>
-                <Box flexDirection="row" columnGap={3} width="100%" minWidth={0}>
-                  <Box flexDirection="column" width={leftColWidth()} minWidth={0} flexShrink={0}>
-                    {renderDependencyList(false)}
-                  </Box>
-                  <Box
-                    flexDirection="column"
-                    width={rightColWidth()}
-                    minWidth={0}
-                    flexShrink={0}
-                    borderLeft
-                    borderTop={false}
-                    borderRight={false}
-                    borderBottom={false}
-                    borderStyle="single"
-                    borderColor={ui.color('dim')}
-                    paddingLeft={2}
-                  >
+        },
+      }}
+      overview={{total: `Sandbox: ${sandbox().enabled ? 'Enabled' : 'Disabled'}`, segments: overviewSegments()}}
+    >
+      <Show
+        when={scrollableTab()}
+        fallback={
+          <Show when={tab() === 0 || tab() === 2}>
+            <MasterDetailPane
+              width={Math.max(20, size.width - 2)}
+              rows={totalRows()}
+              minSplitWidth={88}
+              masterRatio={0.48}
+              masterMin={42}
+              arrowFocus={false}
+              focus={focus}
+              actions={inspectorActions()}
+              master={masterWidth => (
+                <OptionList
+                  width={masterWidth}
+                  cursor={cursor()}
+                  onCursorChange={setCursor}
+                  isActive={!task.busy() && !focus.detailFocused()}
+                  items={selectableItems()}
+                />
+              )}
+              detail={detailWidth => {
+                const mode = SANDBOX_MODES[cursor()];
+                const cardWidth = Math.max(16, detailWidth - 2);
+                const spacious = totalRows() >= 30;
+                const sectionGap = spacious ? 1 : 0;
+                const summary =
+                  tab() === 0
+                    ? cursor() === 0
+                      ? 'Runs Bash inside OS sandbox and automatically allows sandboxed commands without prompting (explicit deny/ask rules still apply).'
+                      : cursor() === 1
+                        ? 'Runs Bash inside OS sandbox for filesystem & network isolation while keeping regular confirmation prompts.'
+                        : 'Disables OS sandboxing; every shell command falls back to standard permission prompts.'
+                    : cursor() === 0
+                      ? 'Permits commands explicitly marked as dangerouslyDisableSandbox after user approval.'
+                      : 'Blocks any command attempting to bypass the sandbox.';
+                return (
+                  <Box flexDirection="column" width={detailWidth} minWidth={0}>
                     <Text bold color={color('accent')} wrap="truncate-end">
-                      Sandbox protection guide
+                      {tab() === 0
+                        ? (mode?.label ?? 'Sandbox Mode')
+                        : cursor() === 0
+                          ? 'Unsandboxed fallback'
+                          : 'Strict sandbox mode'}
                     </Text>
-                    <StudioSection title="Sandbox summary" width={rightContentWidth()} divider>
-                      <StudioMetaGrid width={rightContentWidth()} rows={sandboxSummaryRows()} />
+                    <StudioSection title="Protection matrix" width={detailWidth} divider marginTop={sectionGap}>
+                      <StudioMetaGrid width={detailWidth} rows={protectionMatrixRows()} />
                     </StudioSection>
-                    <Show when={dependencyProblem()}>
-                      {problem => (
-                        <Box marginTop={totalRows() >= 28 ? 1 : 0} flexDirection="column" minWidth={0}>
-                          <StudioProblemCard
-                            title={problem().title}
-                            explanation={problem().explanation}
-                            tone={problem().tone}
-                            quickFixLabel="open Mode tab"
-                            onQuickFix={openModeTab}
-                            isActive={!task.busy()}
-                            width={rightContentWidth()}
-                          />
-                        </Box>
-                      )}
-                    </Show>
-                    <Box marginTop={totalRows() >= 28 ? 1 : 0} flexDirection="column" minWidth={0}>
-                      <For
-                        each={wrapText(
-                          totalRows() >= 28
-                            ? 'OS sandboxing uses macOS Seatbelt (sandbox-exec) or Linux bubblewrap (bwrap) to confine shell writes to the workspace and trusted directories.'
-                            : 'OS sandbox confines writes (Seatbelt / bwrap).',
-                          rightContentWidth(),
-                        )}
-                      >
-                        {line => <TextLine>{line}</TextLine>}
-                      </For>
-                      <For
-                        each={wrapText(
-                          'Always protected: .git, .cosmew, ~/.ssh, ~/.aws, keychain, and private network hosts.',
-                          rightContentWidth(),
-                        )}
-                      >
-                        {line => <TextLine color={color('foregroundMuted')}>{line}</TextLine>}
-                      </For>
-                    </Box>
-                    <Box marginTop={totalRows() >= 28 ? 1 : 0}>
-                      <PillBar
-                        isActive={!task.busy()}
-                        items={[
-                          {
-                            id: 'open-mode',
-                            label: 'Open Mode tab',
-                            tone: 'accent',
-                            onTrigger: openModeTab,
-                          },
-                        ]}
-                      />
-                    </Box>
-                  </Box>
-                </Box>
-              </Show>
-            </Show>
-            <Show when={tab() === 3}>
-              <Show
-                when={wideDashboard()}
-                fallback={
-                  <Box flexDirection="column" minWidth={0}>
-                    <For each={configRows()}>
-                      {row => (
-                        <TextLine
-                          color={
-                            row.heading
-                              ? color('markdownHeading')
-                              : row.muted
-                                ? color('foregroundMuted')
-                                : color('syntaxFunction')
-                          }
+                    <StudioSection title="How it works" width={detailWidth} marginTop={sectionGap}>
+                      <For each={wrapText(summary, cardWidth)}>{line => <TextLine>{line}</TextLine>}</For>
+                      <Show when={spacious}>
+                        <For
+                          each={wrapText(
+                            'Protected always: .git, .cosmew, ~/.ssh, ~/.aws, keychain, and private network hosts.',
+                            cardWidth,
+                          )}
                         >
-                          {row.text}
-                        </TextLine>
+                          {line => <TextLine color={color('foregroundMuted')}>{line}</TextLine>}
+                        </For>
+                      </Show>
+                    </StudioSection>
+                    <Show when={tab() === 0 && !sandbox().enabled}>
+                      <Box marginTop={sectionGap} flexDirection="column" minWidth={0}>
+                        <StudioProblemCard
+                          title="Sandbox is disabled"
+                          explanation={
+                            spacious
+                              ? 'Shell commands run without OS filesystem or network isolation until you enable a sandbox mode.'
+                              : 'Runs without OS isolation until enabled.'
+                          }
+                          quickFixLabel="select sandboxed mode"
+                          onQuickFix={() => {
+                            if (!task.busy()) setCursor(0);
+                          }}
+                          isActive={!task.busy()}
+                          width={cardWidth}
+                        />
+                      </Box>
+                    </Show>
+                    <InspectorActions
+                      actions={inspectorActions()}
+                      focused={focus.detailFocused()}
+                      cursor={focus.actionCursor()}
+                      onInvoke={idx => focus.invokeAction(idx)}
+                      arrowHint={false}
+                    />
+                  </Box>
+                );
+              }}
+            />
+          </Show>
+        }
+      >
+        <DialogBody arrowKeys active={!task.busy()}>
+          <Show when={tab() === 1}>
+            <Show when={wideDashboard()} fallback={renderDependencyList(true)}>
+              <Box flexDirection="row" columnGap={3} width="100%" minWidth={0}>
+                <Box flexDirection="column" width={leftColWidth()} minWidth={0} flexShrink={0}>
+                  {renderDependencyList(false)}
+                </Box>
+                <Box
+                  flexDirection="column"
+                  width={rightColWidth()}
+                  minWidth={0}
+                  flexShrink={0}
+                  borderLeft
+                  borderTop={false}
+                  borderRight={false}
+                  borderBottom={false}
+                  borderStyle="single"
+                  borderColor={ui.color('dim')}
+                  paddingLeft={2}
+                >
+                  <Text bold color={color('accent')} wrap="truncate-end">
+                    Sandbox protection guide
+                  </Text>
+                  <StudioSection title="Sandbox summary" width={rightContentWidth()} divider>
+                    <StudioMetaGrid width={rightContentWidth()} rows={sandboxSummaryRows()} />
+                  </StudioSection>
+                  <Show when={dependencyProblem()}>
+                    {problem => (
+                      <Box marginTop={totalRows() >= 28 ? 1 : 0} flexDirection="column" minWidth={0}>
+                        <StudioProblemCard
+                          title={problem().title}
+                          explanation={problem().explanation}
+                          tone={problem().tone}
+                          quickFixLabel="open Mode tab"
+                          onQuickFix={openModeTab}
+                          isActive={!task.busy()}
+                          width={rightContentWidth()}
+                        />
+                      </Box>
+                    )}
+                  </Show>
+                  <Box marginTop={totalRows() >= 28 ? 1 : 0} flexDirection="column" minWidth={0}>
+                    <For
+                      each={wrapText(
+                        totalRows() >= 28
+                          ? 'OS sandboxing uses macOS Seatbelt (sandbox-exec) or Linux bubblewrap (bwrap) to confine shell writes to the workspace and trusted directories.'
+                          : 'OS sandbox confines writes (Seatbelt / bwrap).',
+                        rightContentWidth(),
                       )}
+                    >
+                      {line => <TextLine>{line}</TextLine>}
+                    </For>
+                    <For
+                      each={wrapText(
+                        'Always protected: .git, .cosmew, ~/.ssh, ~/.aws, keychain, and private network hosts.',
+                        rightContentWidth(),
+                      )}
+                    >
+                      {line => <TextLine color={color('foregroundMuted')}>{line}</TextLine>}
                     </For>
                   </Box>
-                }
-              >
-                <Box flexDirection="row" columnGap={3} width="100%" minWidth={0}>
-                  <Box flexDirection="column" width={leftColWidth()} minWidth={0} flexShrink={0}>
-                    <StudioSection title="Excluded commands" width={leftColWidth()} divider tone="info">
-                      <Show
-                        when={sandbox().excludedCommands.length > 0}
-                        fallback={<TextLine color={color('foregroundMuted')}>{'  (none configured)'}</TextLine>}
-                      >
-                        <For each={sandbox().excludedCommands}>
-                          {value => <TextLine color={color('syntaxFunction')}>{`  • ${value}`}</TextLine>}
-                        </For>
-                      </Show>
-                    </StudioSection>
-                    <StudioSection title="Current sandbox status" width={leftColWidth()} divider marginTop={1}>
-                      <TextLine color={sandbox().enabled ? color('success') : color('foregroundMuted')}>
-                        {`  • Sandbox: ${sandbox().enabled ? 'Enabled' : 'Disabled'}`}
-                      </TextLine>
-                      <TextLine color={color('foregroundMuted')}>
-                        {`  • Auto-allow: ${sandbox().autoAllowBashIfSandboxed ? 'Enabled' : 'Disabled'}`}
-                      </TextLine>
-                      <TextLine color={color('foregroundMuted')}>
-                        {`  • Allow unsandboxed fallback: ${sandbox().allowUnsandboxedCommands ? 'Enabled' : 'Disabled'}`}
-                      </TextLine>
-                    </StudioSection>
-                  </Box>
-                  <Box
-                    flexDirection="column"
-                    width={rightColWidth()}
-                    minWidth={0}
-                    flexShrink={0}
-                    borderLeft
-                    borderTop={false}
-                    borderRight={false}
-                    borderBottom={false}
-                    borderStyle="single"
-                    borderColor={ui.color('dim')}
-                    paddingLeft={2}
-                  >
-                    <StudioSection title="Allowed network domains" width={rightContentWidth()} divider tone="info">
-                      <Show
-                        when={sandbox().allowedDomains.length > 0}
-                        fallback={<TextLine color={color('foregroundMuted')}>{'  (none configured)'}</TextLine>}
-                      >
-                        <For each={sandbox().allowedDomains}>
-                          {value => <TextLine color={color('syntaxFunction')}>{`  • ${value}`}</TextLine>}
-                        </For>
-                      </Show>
-                    </StudioSection>
-                    <StudioSection title="Policy summary" width={rightContentWidth()} divider marginTop={1}>
-                      <StudioMetaGrid width={rightContentWidth()} rows={sandboxSummaryRows()} />
-                    </StudioSection>
-                    <StudioSection title="Network policy" width={rightContentWidth()} marginTop={1}>
-                      <For
-                        each={wrapText(
-                          'Allowed domains route through the Cosmew loopback proxy; localhost direct; private IPs blocked.',
-                          rightContentWidth(),
-                        )}
-                      >
-                        {line => <TextLine color={color('foregroundMuted')}>{line}</TextLine>}
-                      </For>
-                    </StudioSection>
+                  <Box marginTop={totalRows() >= 28 ? 1 : 0}>
+                    <PillBar
+                      isActive={!task.busy()}
+                      items={[
+                        {
+                          id: 'open-mode',
+                          label: 'Open Mode tab',
+                          tone: 'accent',
+                          onTrigger: openModeTab,
+                        },
+                      ]}
+                    />
                   </Box>
                 </Box>
-              </Show>
+              </Box>
             </Show>
-          </DialogBody>
-        </Show>
-      }
-      footer={
-        <>
-          {error() ? <TextLine color={color('error')}>{error()}</TextLine> : null}
-          <ClickableFooterBar items={footerItems()} />
-        </>
-      }
-    />
+          </Show>
+          <Show when={tab() === 3}>
+            <Show
+              when={wideDashboard()}
+              fallback={
+                <Box flexDirection="column" minWidth={0}>
+                  <For each={configRows()}>
+                    {row => (
+                      <TextLine
+                        color={
+                          row.heading
+                            ? color('markdownHeading')
+                            : row.muted
+                              ? color('foregroundMuted')
+                              : color('syntaxFunction')
+                        }
+                      >
+                        {row.text}
+                      </TextLine>
+                    )}
+                  </For>
+                </Box>
+              }
+            >
+              <Box flexDirection="row" columnGap={3} width="100%" minWidth={0}>
+                <Box flexDirection="column" width={leftColWidth()} minWidth={0} flexShrink={0}>
+                  <StudioSection title="Excluded commands" width={leftColWidth()} divider tone="info">
+                    <Show
+                      when={sandbox().excludedCommands.length > 0}
+                      fallback={<TextLine color={color('foregroundMuted')}>{'  (none configured)'}</TextLine>}
+                    >
+                      <For each={sandbox().excludedCommands}>
+                        {value => <TextLine color={color('syntaxFunction')}>{`  • ${value}`}</TextLine>}
+                      </For>
+                    </Show>
+                  </StudioSection>
+                  <StudioSection title="Current sandbox status" width={leftColWidth()} divider marginTop={1}>
+                    <TextLine color={sandbox().enabled ? color('success') : color('foregroundMuted')}>
+                      {`  • Sandbox: ${sandbox().enabled ? 'Enabled' : 'Disabled'}`}
+                    </TextLine>
+                    <TextLine color={color('foregroundMuted')}>
+                      {`  • Auto-allow: ${sandbox().autoAllowBashIfSandboxed ? 'Enabled' : 'Disabled'}`}
+                    </TextLine>
+                    <TextLine color={color('foregroundMuted')}>
+                      {`  • Allow unsandboxed fallback: ${sandbox().allowUnsandboxedCommands ? 'Enabled' : 'Disabled'}`}
+                    </TextLine>
+                  </StudioSection>
+                </Box>
+                <Box
+                  flexDirection="column"
+                  width={rightColWidth()}
+                  minWidth={0}
+                  flexShrink={0}
+                  borderLeft
+                  borderTop={false}
+                  borderRight={false}
+                  borderBottom={false}
+                  borderStyle="single"
+                  borderColor={ui.color('dim')}
+                  paddingLeft={2}
+                >
+                  <StudioSection title="Allowed network domains" width={rightContentWidth()} divider tone="info">
+                    <Show
+                      when={sandbox().allowedDomains.length > 0}
+                      fallback={<TextLine color={color('foregroundMuted')}>{'  (none configured)'}</TextLine>}
+                    >
+                      <For each={sandbox().allowedDomains}>
+                        {value => <TextLine color={color('syntaxFunction')}>{`  • ${value}`}</TextLine>}
+                      </For>
+                    </Show>
+                  </StudioSection>
+                  <StudioSection title="Policy summary" width={rightContentWidth()} divider marginTop={1}>
+                    <StudioMetaGrid width={rightContentWidth()} rows={sandboxSummaryRows()} />
+                  </StudioSection>
+                  <StudioSection title="Network policy" width={rightContentWidth()} marginTop={1}>
+                    <For
+                      each={wrapText(
+                        'Allowed domains route through the Cosmew loopback proxy; localhost direct; private IPs blocked.',
+                        rightContentWidth(),
+                      )}
+                    >
+                      {line => <TextLine color={color('foregroundMuted')}>{line}</TextLine>}
+                    </For>
+                  </StudioSection>
+                </Box>
+              </Box>
+            </Show>
+          </Show>
+        </DialogBody>
+      </Show>
+    </ListDetailStudio>
   );
 }

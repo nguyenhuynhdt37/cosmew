@@ -8,6 +8,7 @@ import {renderSolid} from '../../testing/render-solid';
 import {SolidShell} from '../../shell';
 import {HelpDialog} from '.';
 import {commandRows, shortcutRows} from '../../../core/features/help/logic';
+import {vietnameseCommandDescriptions, vietnameseCommandTitles} from '../../../core/features/help/copy';
 
 test('help lists the SDK commands in order and generates shortcuts from user keybindings', () => {
   expect(commandRows().map(item => item.id)).toEqual(
@@ -49,6 +50,35 @@ test('help tabs show General, built-in Commands and Custom commands', async () =
     expect(view.frame()).toContain('/theme');
   } finally {
     await view.unmount();
+  }
+});
+
+test('Vietnamese help translates both tabs and shortcut text while retaining canonical commands', async () => {
+  const {client} = dialogFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  const view = await renderSolid(() => <HelpDialog />, {client, width: 110, rows: 40});
+  try {
+    expect(view.frame()).toContain('Trợ giúp');
+    expect(view.frame()).toContain('[Chung]');
+    expect(view.frame()).toContain('Phím tắt');
+    expect(view.frame()).toContain('để chạy lệnh shell');
+    await view.press('\t');
+    await view.press('/language');
+    expect(view.frame()).toContain('/language');
+    expect(view.frame()).toContain('Chọn ngôn ngữ hiển thị trong terminal');
+    await view.press('ZZZ');
+    expect(view.frame()).toContain('Không có kết quả');
+    await view.press('\t');
+    expect(view.frame()).toContain('Chưa có lệnh tùy chỉnh');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('every public slash command has localized help and picker labels', () => {
+  for (const row of commandRows()) {
+    expect(vietnameseCommandDescriptions[row.id], row.id).toBeTruthy();
+    expect(vietnameseCommandTitles[row.id], row.id).toBeTruthy();
   }
 });
 

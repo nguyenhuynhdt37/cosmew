@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import type {MouseEvent} from '@opentui/core';
 import {createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
 import {useInputEnabled} from '../../contexts/input-scope';
@@ -24,7 +25,10 @@ export function TaskOutput(props: {
   onControls?: (controls: TaskOutputControls | undefined) => void;
 }) {
   const enabled = useInputEnabled();
-  const lines = createMemo(() => wrapText(safeText(props.text.slice(-8192)) || '(No output yet)', props.width));
+  const tr = useTranslateText();
+  const lines = createMemo(() =>
+    wrapText(safeText(props.text.slice(-8192)) || tr('(No output yet)', '(Chưa có đầu ra)'), props.width),
+  );
   const count = () => Math.max(1, props.visibleRows);
   const max = () => Math.max(0, lines().length - count());
   const [offset, setOffset] = createSignal<number | null>(null);
@@ -97,21 +101,21 @@ export function TaskOutput(props: {
   const followKey = useBindingLabel('Select', 'select:last');
   const visible = createMemo(() => lines().slice(start(), start() + count()));
   const statusText = () =>
-    `${start() + 1}–${Math.min(lines().length, start() + count())}/${lines().length} · ${offset() === null ? 'following' : `${followKey()} follow`}`;
+    `${start() + 1}–${Math.min(lines().length, start() + count())}/${lines().length} · ${offset() === null ? tr('following', 'đang theo dõi') : `${followKey()} ${tr('follow', 'theo dõi')}`}`;
   const statusPills = createMemo<ActionPill[]>(() => {
     if (props.width < 30) return [];
     const items: ActionPill[] = [];
     if (start() > 0) {
       items.push({
         id: 'top',
-        label: '↑ Top',
+        label: tr('↑ Top', '↑ Lên đầu'),
         onTrigger: top,
       });
     }
     if (offset() !== null) {
       items.push({
         id: 'follow',
-        label: '⇣ Follow',
+        label: tr('⇣ Follow', '⇣ Theo dõi'),
         tone: 'accent',
         onTrigger: bottom,
       });

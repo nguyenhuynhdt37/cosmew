@@ -86,6 +86,7 @@ const setup = async (
   options: {
     width?: number;
     rows?: number;
+    uiLanguage?: 'vi';
     snapshot?: McpManagerSnapshot;
     parse?: {candidates?: McpImportCandidate[]; problems?: string[]};
     sources?: McpImportSource[];
@@ -123,6 +124,7 @@ const setup = async (
       return {snapshot: current};
     },
   });
+  if (options.uiLanguage) fixture.client.updateUserPreferences({uiLanguage: options.uiLanguage});
   const themeEngine = new ThemeEngine({env: {COLORTERM: 'truecolor'}, systemDarkPreference: true});
   await themeEngine.initialize();
   const view = await renderSolid(
@@ -162,6 +164,34 @@ const pasteAndSubmit = async (view: SolidRender, value: string) => {
   await view.press(ENTER);
   await view.flush();
 };
+
+test('Vietnamese MCP setup keeps paste, review, confirmation and saved config connected', async () => {
+  const {view, actions} = await setup({uiLanguage: 'vi', parse: {candidates: [local]}});
+  try {
+    await choose(view, 'Dán JSON hoặc URL');
+    expect(view.frame()).toContain('Dán cấu hình MCP');
+    await pasteAndSubmit(view, 'npx -y @example/docs');
+    expect(view.frame()).toContain('Xem trước local-docs');
+    expect(view.frame()).toContain('Tên: local-docs');
+    await choose(view, 'Kiểm tra và xác nhận');
+    expect(view.frame()).toContain('Xác nhận thiết lập');
+    await choose(view, 'Lưu và kết nối sau');
+    await view.flush();
+    expect(view.frame()).toContain('Đã lưu local-docs.');
+    expect(actions).toContainEqual({
+      type: 'add',
+      name: 'local-docs',
+      config: expect.objectContaining({
+        transport: 'stdio',
+        command: 'npx',
+        args: ['-y', '@example/docs'],
+        enabled: false,
+      }),
+    });
+  } finally {
+    await view.unmount();
+  }
+});
 
 test('empty MCP setup shows Smart Default actions, scans once without blocking, and stays usable at 40x15', async () => {
   let finish!: (result: McpManagementResult) => void;

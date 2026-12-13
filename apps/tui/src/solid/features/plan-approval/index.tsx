@@ -5,6 +5,7 @@ import {useClientState} from '../../contexts/client';
 import {useKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText} from '../../contexts/ui-language';
 import {
   ClickableFooterBar,
   DialogBody,
@@ -35,6 +36,7 @@ export function PlanApprovalDialog(
 ) {
   const props = mergeProps({editorLabel: '$EDITOR'}, input);
   const state = useClientState();
+  const tr = useTranslateText();
   const client = state.client;
   const router = useOverlay();
   const owner = router.active?.content;
@@ -71,7 +73,7 @@ export function PlanApprovalDialog(
     if (!current || task.busy()) return;
     if (choice === 2 && !feedback().trim()) {
       setCursor(2);
-      task.setMessage('Tell Cosmew what to change.');
+      task.setMessage(tr('Tell Cosmew what to change.', 'Cho Cosmew biết cần sửa gì.'));
       return;
     }
     void task.run(async () => {
@@ -100,14 +102,18 @@ export function PlanApprovalDialog(
     const current = proposal();
     if (!current || task.busy()) return;
     if (!props.onEdit) {
-      task.setMessage('External editor is unavailable in this host.');
+      task.setMessage(
+        tr('External editor is unavailable in this host.', 'Trình soạn thảo ngoài không khả dụng trên máy chủ này.'),
+      );
       return;
     }
     void task.run(async () => {
       const text = await props.onEdit!(current.plan);
       if (text === undefined || text === current.plan || client.pendingPlanApproval()?.id !== current.id) return;
       await callClient(client, 'editPlanProposal', text, {id: current.id, expectedRevision: current.revision ?? 1});
-      task.setMessage('Plan updated. Review before approving.');
+      task.setMessage(
+        tr('Plan updated. Review before approving.', 'Đã cập nhật kế hoạch. Hãy xem lại trước khi duyệt.'),
+      );
     });
   };
   const handleCancel = () => {
@@ -178,10 +184,10 @@ export function PlanApprovalDialog(
   const subjectLine = () => {
     const current = proposal();
     const rev = current?.revision ?? 1;
-    const base = current?.title ? safeText(current.title) : "Review Cosmew's plan";
+    const base = current?.title ? safeText(current.title) : tr("Review Cosmew's plan", 'Xem lại kế hoạch của Cosmew');
     if (rev <= 1) return base;
-    const suffix = ` · Revision ${rev}`;
-    return `${truncateText(base, Math.max(8, size.width - 2 - suffix.length))}${suffix}`;
+    const suffix = `${tr(' · Revision', ' · Bản sửa')} ${rev}`;
+    return `${truncateText(base, Math.max(8, size.width - 2 - stringCells(suffix)))}${suffix}`;
   };
   const editInfo = () => {
     if (compact()) return '';
@@ -189,30 +195,36 @@ export function PlanApprovalDialog(
     if (path) {
       return truncateText(safeText(path), Math.max(16, size.width - 25 - props.editorLabel.length), 'middle');
     }
-    return props.onEdit ? '' : 'Plan artifact unavailable in this host';
+    return props.onEdit ? '' : tr('Plan artifact unavailable in this host', 'Máy chủ này không cung cấp tệp kế hoạch');
   };
+  const feedbackPrefix = () => tr('Feedback: ', 'Góp ý: ');
   const editingFeedback = createMemo(() => cursor() === 2);
   const primaryFooterItems = createMemo<FooterActionItem[]>(() =>
     editingFeedback()
       ? [
-          {id: 'submit', keys: 'Enter', label: 'request changes', onTrigger: () => submit()},
-          {id: 'cancel', keys: 'Esc', label: 'cancel', onTrigger: handleCancel},
+          {id: 'submit', keys: 'Enter', label: tr('request changes', 'yêu cầu sửa'), onTrigger: () => submit()},
+          {id: 'cancel', keys: 'Esc', label: tr('cancel', 'hủy'), onTrigger: handleCancel},
         ]
       : [
-          {id: 'select', keys: 'Enter', label: 'to select', onTrigger: () => submit()},
-          {id: 'cancel', keys: 'Esc', label: 'to cancel', onTrigger: handleCancel},
+          {id: 'select', keys: 'Enter', label: tr('to select', 'chọn'), onTrigger: () => submit()},
+          {id: 'cancel', keys: 'Esc', label: tr('to cancel', 'hủy'), onTrigger: handleCancel},
         ],
   );
-  const feedbackApproveFooterItems: FooterActionItem[] = [
-    {id: 'approve-feedback', keys: 'Shift+Tab', label: 'approve with feedback', onTrigger: () => submit(2, true)},
-  ];
+  const feedbackApproveFooterItems = createMemo<FooterActionItem[]>(() => [
+    {
+      id: 'approve-feedback',
+      keys: 'Shift+Tab',
+      label: tr('approve with feedback', 'duyệt kèm góp ý'),
+      onTrigger: () => submit(2, true),
+    },
+  ]);
   const editFooterItems = createMemo<FooterActionItem[]>(() => {
     const info = editInfo();
     return [
       {
         id: 'edit',
         keys: 'ctrl+g',
-        label: `to edit in ${props.editorLabel}`,
+        label: `${tr('to edit in', 'sửa bằng')} ${props.editorLabel}`,
         onTrigger: props.onEdit ? openPlanEditor : undefined,
       },
       ...(info ? [{id: 'edit-info', label: info}] : []),
@@ -221,13 +233,16 @@ export function PlanApprovalDialog(
   return (
     <DialogFrame
       width={size.width}
-      header={{title: 'Ready to code?'}}
+      header={{title: tr('Ready to code?', 'Bắt đầu triển khai?')}}
       accent={ui.color('rule')}
       ruleGlyph="▔"
       subject={<TextLine bold>{subjectLine()}</TextLine>}
       body={
         <DialogBody maxRows={Math.max(2, size.visibleRows + 2)} active={!task.busy()}>
-          <Markdown text={proposal()?.plan ?? 'No plan waiting.'} width={size.width - 2} />
+          <Markdown
+            text={proposal()?.plan ?? tr('No plan waiting.', 'Không có kế hoạch nào đang chờ.')}
+            width={size.width - 2}
+          />
         </DialogBody>
       }
       options={
@@ -241,19 +256,21 @@ export function PlanApprovalDialog(
             items={[
               {
                 id: 'acceptEdits',
-                label: compact() ? 'Yes, auto-accept edits' : 'Yes, and accept edits automatically (shift+tab)',
+                label: compact()
+                  ? tr('Yes, auto-accept edits', 'Có, tự duyệt sửa tệp')
+                  : tr('Yes, and accept edits automatically (shift+tab)', 'Có, tự duyệt sửa tệp (Shift+Tab)'),
               },
-              {id: 'manual', label: 'Yes, manually approve edits'},
-              {id: 'feedback', label: 'Tell Cosmew what to change'},
+              {id: 'manual', label: tr('Yes, manually approve edits', 'Có, duyệt từng sửa đổi')},
+              {id: 'feedback', label: tr('Tell Cosmew what to change', 'Góp ý để Cosmew sửa')},
             ]}
           />
           {cursor() === 2 ? (
             <TextLine wrap="truncate-end">
-              {`Feedback: ${sliceCursorWindow(feedback(), feedbackCursor(), Math.max(4, size.width - 2 - stringCells('Feedback: ')))}`}
+              {`${feedbackPrefix()}${sliceCursorWindow(feedback(), feedbackCursor(), Math.max(4, size.width - 2 - stringCells(feedbackPrefix())))}`}
             </TextLine>
           ) : feedback().length > 0 ? (
             <TextLine color={color('foregroundMuted')} wrap="truncate-end">
-              {`Feedback: ${truncateText(safeText(feedback()), Math.max(4, size.width - 2 - stringCells('Feedback: ')))}`}
+              {`${feedbackPrefix()}${truncateText(safeText(feedback()), Math.max(4, size.width - 2 - stringCells(feedbackPrefix())))}`}
             </TextLine>
           ) : null}
           {task.message() ? (
@@ -266,7 +283,9 @@ export function PlanApprovalDialog(
       footer={
         <>
           <ClickableFooterBar isActive={!task.busy()} wrap items={primaryFooterItems()} />
-          {editingFeedback() ? <ClickableFooterBar isActive={!task.busy()} items={feedbackApproveFooterItems} /> : null}
+          {editingFeedback() ? (
+            <ClickableFooterBar isActive={!task.busy()} items={feedbackApproveFooterItems()} />
+          ) : null}
           <ClickableFooterBar isActive={!task.busy()} wrap items={editFooterItems()} />
         </>
       }

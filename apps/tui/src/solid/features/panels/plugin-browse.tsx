@@ -8,6 +8,8 @@ import {
   type OpenDialogSelectOption,
   type OpenDialogStatusNotice,
 } from '../../ui';
+import {englishPluginText, type PluginTranslate} from '../../../core/features/plugins/presentation';
+import {useTranslateText} from '../../contexts/ui-language';
 
 export const PLUGIN_BROWSE_CATEGORIES = [
   'All',
@@ -165,14 +167,14 @@ export function matchesBrowseQuery(item: PluginCatalogItem, normalizedQuery: str
   return haystack.includes(normalizedQuery);
 }
 
-export function formatProvideLabel(raw: string): string {
+export function formatProvideLabel(raw: string, translate: PluginTranslate = englishPluginText): string {
   const lower = raw.trim().toLowerCase();
   if (lower === 'mcp' || lower === 'mcpservers' || lower === 'mcp-server') return 'MCP';
   if (lower === 'lsp' || lower === 'lspservers' || lower === 'lsp-server') return 'LSP';
-  if (lower === 'skill' || lower === 'skills') return 'Skills';
-  if (lower === 'hook' || lower === 'hooks') return 'Hooks';
-  if (lower === 'command' || lower === 'commands') return 'Commands';
-  if (lower === 'agent' || lower === 'agents') return 'Agents';
+  if (lower === 'skill' || lower === 'skills') return translate('Skills', 'Kỹ năng');
+  if (lower === 'hook' || lower === 'hooks') return translate('Hooks', 'Hook');
+  if (lower === 'command' || lower === 'commands') return translate('Commands', 'Lệnh');
+  if (lower === 'agent' || lower === 'agents') return translate('Agents', 'Tác nhân');
   return safeText(raw);
 }
 
@@ -210,6 +212,25 @@ export function normalizeCatalogCategory(item: PluginCatalogItem): string {
   return safeText(raw.charAt(0).toUpperCase() + raw.slice(1));
 }
 
+function catalogCategoryLabel(category: string, translate: PluginTranslate): string {
+  switch (category) {
+    case 'Apps':
+      return translate(category, 'Ứng dụng');
+    case 'Development':
+      return translate(category, 'Phát triển');
+    case 'Security':
+      return translate(category, 'Bảo mật');
+    case 'Productivity':
+      return translate(category, 'Năng suất');
+    case 'Design':
+      return translate(category, 'Thiết kế');
+    case 'Plugins':
+      return translate(category, 'Plugin');
+    default:
+      return category;
+  }
+}
+
 /** Stably group items by category so OpenDialogSelect renders clean non-repeating category headers when browsing. */
 export function groupCatalogItemsByCategory(items: readonly PluginCatalogItem[]): PluginCatalogItem[] {
   const buckets = new Map<string, PluginCatalogItem[]>();
@@ -238,23 +259,32 @@ export function groupCatalogItemsByCategory(items: readonly PluginCatalogItem[])
   return result;
 }
 
-export function formatCatalogSourceLabel(item: PluginCatalogItem): string {
+export function formatCatalogSourceLabel(
+  item: PluginCatalogItem,
+  translate: PluginTranslate = englishPluginText,
+): string {
   if (item.marketplace) {
-    return item.sourceKind === 'curated' ? `${item.marketplace} (curated)` : item.marketplace;
+    return item.sourceKind === 'curated'
+      ? translate(`${item.marketplace} (curated)`, `${item.marketplace} (đề xuất)`)
+      : item.marketplace;
   }
   switch (item.sourceKind) {
     case 'curated':
-      return 'Curated catalog';
+      return translate('Curated catalog', 'Danh mục đề xuất');
     case 'github':
       return 'GitHub';
     case 'npm':
       return 'npm';
     default:
-      return 'Marketplace';
+      return translate('Marketplace', 'Kho plugin');
   }
 }
 
-export function buildBrowseDetailLines(item: PluginCatalogItem, installedIds: ReadonlySet<string>): readonly string[] {
+export function buildBrowseDetailLines(
+  item: PluginCatalogItem,
+  installedIds: ReadonlySet<string>,
+  translate: PluginTranslate = englishPluginText,
+): readonly string[] {
   const installed = isCatalogItemInstalled(item, installedIds);
   const titlePrefix =
     item.displayName && item.displayName.trim().toLowerCase() !== item.name.trim().toLowerCase()
@@ -262,17 +292,23 @@ export function buildBrowseDetailLines(item: PluginCatalogItem, installedIds: Re
       : '';
   const desc = `${titlePrefix}${safeText(item.description || item.sourceSummary || item.name)}`;
 
-  const metaParts: string[] = [formatCatalogSourceLabel(item)];
+  const metaParts: string[] = [formatCatalogSourceLabel(item, translate)];
   if (item.installSpec) metaParts.push(safeText(item.installSpec));
   if (item.provides && item.provides.length > 0) {
-    metaParts.push(item.provides.map(formatProvideLabel).join('/'));
+    metaParts.push(item.provides.map(value => formatProvideLabel(value, translate)).join('/'));
   }
   if (item.version) metaParts.push(`v${safeText(item.version)}`);
-  if (item.author) metaParts.push(`by ${safeText(item.author)}`);
+  if (item.author) metaParts.push(translate(`by ${safeText(item.author)}`, `tác giả ${safeText(item.author)}`));
 
   const thirdLine = installed
-    ? 'Installed · Press Enter to open Plugin Actions (trust, doctor, update, rollback, uninstall).'
-    : 'SHA-256 security: hooks & MCP servers stay paused after install until you review grants and approve.';
+    ? translate(
+        'Installed · Press Enter to open Plugin Actions (trust, doctor, update, rollback, uninstall).',
+        'Đã cài. Nhấn Enter để xem thao tác: phê duyệt, chẩn đoán, cập nhật, khôi phục hoặc gỡ.',
+      )
+    : translate(
+        'SHA-256 security: hooks & MCP servers stay paused after install until you review grants and approve.',
+        'Sau khi cài, hook và máy chủ MCP tạm dừng cho đến khi bạn xem quyền và phê duyệt mã SHA-256.',
+      );
 
   return [desc, metaParts.join(' · '), thirdLine];
 }
@@ -286,10 +322,12 @@ export function buildBrowseSelectOptions(opts: {
   installedIds: ReadonlySet<string>;
   installingSpec?: string | null;
   groupByCategory?: boolean;
+  translate?: PluginTranslate;
 }): {
   options: OpenDialogSelectOption<string>[];
   byValue: Map<string, PluginCatalogItem>;
 } {
+  const translate = opts.translate ?? englishPluginText;
   const ordered = opts.groupByCategory !== false ? groupCatalogItemsByCategory(opts.items) : [...opts.items];
   const byValue = new Map<string, PluginCatalogItem>();
   const options: OpenDialogSelectOption<string>[] = [];
@@ -305,7 +343,10 @@ export function buildBrowseSelectOptions(opts: {
         : item.name;
     const providesText =
       item.provides && item.provides.length > 0
-        ? `[${item.provides.slice(0, 3).map(formatProvideLabel).join('/')}] `
+        ? `[${item.provides
+            .slice(0, 3)
+            .map(value => formatProvideLabel(value, translate))
+            .join('/')}] `
         : '';
     const descBase = safeText(item.description || item.sourceSummary || '').trim();
     const description = descBase ? `${providesText}${descBase}` : providesText.trim();
@@ -329,11 +370,15 @@ export function buildBrowseSelectOptions(opts: {
       value,
       title,
       description,
-      category: normalizeCatalogCategory(item),
-      footer: installing ? 'Installing …' : installed ? 'Installed ✓' : 'Available',
+      category: catalogCategoryLabel(normalizeCatalogCategory(item), translate),
+      footer: installing
+        ? translate('Installing …', 'Đang cài…')
+        : installed
+          ? translate('Installed ✓', 'Đã cài ✓')
+          : translate('Available', 'Có thể cài'),
       footerTone: installing ? 'accent' : installed ? 'success' : undefined,
       searchText,
-      detail: buildBrowseDetailLines(item, opts.installedIds),
+      detail: buildBrowseDetailLines(item, opts.installedIds, translate),
     });
   }
 
@@ -354,12 +399,14 @@ export function PluginGitHubSearchView(props: {
   onSearchAgain: () => void;
   onClose: () => void;
 }) {
+  const translate = useTranslateText();
   const built = createMemo(() =>
     buildBrowseSelectOptions({
       items: props.entries,
       installedIds: props.installedIds,
       installingSpec: props.installingSpec,
       groupByCategory: false,
+      translate,
     }),
   );
 
@@ -367,7 +414,7 @@ export function PluginGitHubSearchView(props: {
     {
       id: 'github-again',
       chord: 'ctrl+g',
-      title: 'search github',
+      title: translate('search github', 'tìm GitHub'),
       disabled: Boolean(props.busy),
       onTrigger: props.onSearchAgain,
     },
@@ -378,20 +425,31 @@ export function PluginGitHubSearchView(props: {
       title={`GitHub · "${safeText(props.query)}"`}
       placeholder={
         props.entries.length > 0
-          ? `Filter ${props.entries.length} GitHub results for "${safeText(props.query)}"…`
-          : `No GitHub plugins found for "${safeText(props.query)}"`
+          ? translate(
+              `Filter ${props.entries.length} GitHub results for "${safeText(props.query)}"…`,
+              `Lọc ${props.entries.length} kết quả GitHub cho “${safeText(props.query)}”…`,
+            )
+          : translate(
+              `No GitHub plugins found for "${safeText(props.query)}"`,
+              `Không tìm thấy plugin GitHub cho “${safeText(props.query)}”`,
+            )
       }
       options={built().options}
-      emptyText={`No GitHub plugins matched "${safeText(props.query)}". Press Ctrl+G to try another query or Esc to go back.`}
+      emptyText={translate(
+        `No GitHub plugins matched "${safeText(props.query)}". Press Ctrl+G to try another query or Esc to go back.`,
+        `Không có plugin GitHub khớp với “${safeText(props.query)}”. Nhấn Ctrl+G để tìm lại hoặc Esc để quay lại.`,
+      )}
       notice={props.notice}
       selectLabel={active => {
-        if (!active) return 'install';
+        if (!active) return translate('install', 'cài');
         const item = built().byValue.get(active.value);
-        if (!item) return 'select';
-        return isCatalogItemInstalled(item, props.installedIds) ? 'actions' : 'install';
+        if (!item) return translate('select', 'chọn');
+        return isCatalogItemInstalled(item, props.installedIds)
+          ? translate('actions', 'thao tác')
+          : translate('install', 'cài');
       }}
       keybinds={keybinds()}
-      closeLabel="esc back"
+      closeLabel={translate('esc back', 'esc quay lại')}
       width={props.width}
       embedded={props.embedded}
       isActive={props.isActive !== false && !props.busy}

@@ -497,7 +497,9 @@ export function createSessionLifecycleHelpers(deps: {
       ...(sessionStartSource ? {sessionStartSource} : {}),
     });
     if (!existing) {
+      // Chat-only sessions (no folder consent) are project-independent (ADR 0196).
       deps.conversations.bindWorkspace(conv.id, deps.canonicalWorkspace);
+      if (!deps.toolsEnabled()) deps.conversations.demoteEmptyToGlobal(conv.id, deps.canonicalWorkspace);
       deps.captureSessionSnapshot(conv.id);
     } else {
       deps.restoreSavedSnapshot(conv.id);
@@ -583,6 +585,7 @@ export function createSessionLifecycleHelpers(deps: {
     deps.workspaceTurns.set(deps.canonicalWorkspace, (deps.workspaceTurns.get(deps.canonicalWorkspace) ?? 0) + 1);
     try {
       deps.checkpointStore.clearRedo(deps.canonicalWorkspace);
+      if (deps.toolsEnabled()) deps.conversations.promoteEmptyGlobalSession(sessionId, deps.canonicalWorkspace);
       const stored = deps.conversations.get(sessionId);
       const conv = deps.activeConversations.get(sessionId) ?? openStoredConversation(sessionId).conv;
       deps.ensureTurnSnapshot(sessionId, stored);
@@ -1154,7 +1157,31 @@ export function buildWorkspaceClientPorts(deps: {
         return null;
       }
     },
-    listSessions: () => deps.conversations.list(deps.canonicalWorkspace),
+    listSessions: () => {
+      const running = deps.catalogs.backgroundTasks.runningCounts();
+      const openId = deps.getClient()?.activeSession()?.id;
+      return deps.conversations.list(deps.canonicalWorkspace, {includeOthers: true}).map(summary => {
+        const live = summary.activity;
+        const shellTasks = running.get(summary.id) ?? 0;
+        // Subagent inspection reads SQLite per session, so only sessions that can have live children pay for it:
+        // the open one and those with a running turn (ADR 0196).
+        const mayHaveAgents =
+          (summary.scope === 'global' || summary.workspace === deps.canonicalWorkspace) &&
+          (summary.id === openId || live?.state === 'running');
+        const agentTasks = mayHaveAgents
+          ? deps.automation.rootSubagents.listSubagents(summary.id).filter(agent => agent.status === 'running').length
+          : 0;
+        return {
+          ...summary,
+          activity: {
+            state: live?.state ?? 'idle',
+            ...(live?.startedAt ? {startedAt: live.startedAt} : {}),
+            shellTasks,
+            agentTasks,
+          },
+        };
+      });
+    },
     renameSession: (id, title) => {
       deps.assertSessionWorkspace(id);
       return deps.conversations.rename(id, title);

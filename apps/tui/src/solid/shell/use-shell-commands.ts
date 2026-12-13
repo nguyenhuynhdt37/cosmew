@@ -13,6 +13,7 @@ import type {TuiUpdateCheck, TuiUpdateResult} from '../../types';
 import type {CosmewClient} from '../contexts/client';
 import type {OverlayRouter} from '../contexts/overlay';
 import type {ThemeValue} from '../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../contexts/ui-language';
 import {DIFF_PANEL_RESIZE_MESSAGE} from '../features/diff';
 import type {useNotices} from '../features/notices';
 import {RESULT_PREFIX} from '../features/panels';
@@ -59,6 +60,8 @@ export interface ShellCommandsOptions {
 
 export function useShellCommands(options: ShellCommandsOptions) {
   const {client, theme, overlay, transcript, notices} = options;
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const commands = new Map<AbortController, Promise<unknown>>();
   let activeOpenPrompt: string | undefined;
   let opened: {id: string; route: string; raw: string} | undefined;
@@ -142,6 +145,7 @@ export function useShellCommands(options: ShellCommandsOptions) {
     const lines: string[] = [];
     const host: CommandHost = {
       client,
+      uiLanguage: language(),
       signal: abort.signal,
       busy: options.commandBusy,
       open: (route, args) => openRoute(route, args, prompt),
@@ -215,9 +219,9 @@ export function useShellCommands(options: ShellCommandsOptions) {
       commands.delete(abort);
       if (id && options.isMounted()) {
         if (client.activeSession()?.id === commandSession)
-          transcript.finishCommand(id, abort.signal.aborted ? ['Command cancelled.'] : lines);
+          transcript.finishCommand(id, abort.signal.aborted ? [tr('Command cancelled.', 'Đã hủy lệnh.')] : lines);
         else if (abort.signal.aborted || lines.includes('Review cancelled: conversation changed.'))
-          notices.addNotice('Command cancelled: conversation changed.');
+          notices.addNotice(tr('Command cancelled: conversation changed.', 'Đã hủy lệnh vì phiên trò chuyện đã đổi.'));
       }
     }
   };
@@ -226,7 +230,7 @@ export function useShellCommands(options: ShellCommandsOptions) {
     const info = opened;
     if (info && overlay.active?.id === info.id) {
       opened = undefined;
-      const result = dismissalResult(info.route, info.raw);
+      const result = dismissalResult(info.route, info.raw, language());
       transcript.addCommand(
         result.prompt.replace(/^❯ /, ''),
         ...result.result.map(line =>

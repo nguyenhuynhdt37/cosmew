@@ -17,6 +17,7 @@ import type {WelcomeUpdateHint} from '../../../core/features/welcome/types';
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useTheme} from '../../contexts/theme';
+import {useUiLanguage, useTranslateText} from '../../contexts/ui-language';
 import {Box, KeyHint, safeText, Text, useUiTheme} from '../../ui';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
 import {NoticeLine, Notices, type TranscriptNotice} from '../notices';
@@ -24,19 +25,22 @@ import {modeParts} from '../status/logic';
 import {activateHeroAction, welcomePath} from './logic';
 
 const stageQuickActions = [
-  ['/model', 'model'],
-  ['/resume', 'sessions'],
-  ['/view', 'view'],
-  ['/sandbox', ''],
-  ['@file', 'files'],
-  ['Shift+Tab', 'mode'],
+  ['/model', 'model', 'mô hình'],
+  ['/resume', 'sessions', 'phiên'],
+  ['/view', 'view', 'chế độ xem'],
+  ['/sandbox', '', ''],
+  ['@file', 'files', 'tệp'],
+  ['Shift+Tab', 'mode', 'chế độ'],
 ] as const;
 
-const starterPrompts = [
-  'Explain this codebase architecture',
-  'Review uncommitted git changes',
-  'Run tests and diagnose failures',
-] as const;
+const starterPrompts = {
+  en: ['Explain this codebase architecture', 'Review uncommitted git changes', 'Run tests and diagnose failures'],
+  vi: [
+    'Giải thích kiến trúc của mã nguồn này',
+    'Xem lại các thay đổi Git chưa commit',
+    'Chạy kiểm thử và tìm nguyên nhân lỗi',
+  ],
+} as const;
 
 const wordmarkWidth = Bun.stringWidth(COSMEW_WORDMARK[0]);
 const mascotHeight = COSMEW_WORDMARK.length;
@@ -80,6 +84,8 @@ export interface HomeStageProps {
  */
 export function HomeStage(props: HomeStageProps) {
   const theme = useTheme();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const ui = useUiTheme();
   const inputEnabled = useInputEnabled();
 
@@ -100,11 +106,22 @@ export function HomeStage(props: HomeStageProps) {
     return !!active && active.status !== 'logged-out';
   };
   const model = () => props.status.selection?.modelId;
-  const action = () => (!connected() ? '/login to connect an account' : !model() ? '/model to choose a model' : '');
-  const readiness = () => (!connected() ? '○ No account connected' : !model() ? '○ Select a model' : '● Ready');
+  const action = () =>
+    !connected()
+      ? tr('/login to connect an account', '/login để kết nối tài khoản')
+      : !model()
+        ? tr('/model to choose a model', '/model để chọn mô hình')
+        : '';
+  const readiness = () =>
+    !connected()
+      ? tr('○ No account connected', '○ Chưa kết nối tài khoản')
+      : !model()
+        ? tr('○ Select a model', '○ Chọn mô hình')
+        : tr('● Ready', '● Sẵn sàng');
   const readyColor = () => ui.color(action() ? 'warning' : 'success');
-  const permissions = () => permissionModeBadge(props.status.permissionMode, !!props.status.sandbox?.enabled);
-  const modeInfo = () => modeParts(props.status.permissionMode);
+  const permissions = () =>
+    permissionModeBadge(props.status.permissionMode, !!props.status.sandbox?.enabled, language());
+  const modeInfo = () => modeParts(props.status.permissionMode, language());
   const modeColor = () =>
     props.status.permissionMode === 'bypassPermissions'
       ? ui.color('bypass')
@@ -113,9 +130,10 @@ export function HomeStage(props: HomeStageProps) {
         : props.status.permissionMode === 'acceptEdits'
           ? theme.color('warning')
           : ui.color('dim');
-  const viewLabel = () => (props.displayMode === 'inline' ? 'Inline' : 'Fullscreen');
+  const viewLabel = () =>
+    props.displayMode === 'inline' ? tr('Inline', 'Trong terminal') : tr('Fullscreen', 'Toàn màn hình');
   const extensionsText = () =>
-    formatExtensionsSummary(props.skillCount ?? 0, props.mcpConnected ?? 0, props.mcpTotal ?? 0);
+    formatExtensionsSummary(props.skillCount ?? 0, props.mcpConnected ?? 0, props.mcpTotal ?? 0, language());
   const capability = () => (theme.manifest.id.endsWith('-ansi') ? '16' : theme.engine.colorCapability);
   const wordmarkColors = createMemo(() => heroWordmarkColors(theme.tokens, theme.colors, capability()));
 
@@ -127,13 +145,14 @@ export function HomeStage(props: HomeStageProps) {
   const visibleQuickActions = createMemo(() => {
     if (props.autocompleteOpen || props.rows < 22) return [];
     const budget = stageWidth();
-    const out: (typeof stageQuickActions)[number][] = [];
+    const out: [(typeof stageQuickActions)[number][0], string][] = [];
     let used = 0;
-    for (const entry of stageQuickActions) {
-      const text = entry[1] ? `${entry[0]} ${entry[1]}` : entry[0];
+    for (const [key, en, vi] of stageQuickActions) {
+      const label = tr(en, vi);
+      const text = label ? `${key} ${label}` : key;
       const needed = Bun.stringWidth(text) + (out.length > 0 ? 3 : 0);
       if (used + needed > budget) continue;
-      out.push(entry);
+      out.push([key, label]);
       used += needed;
     }
     return out;
@@ -288,7 +307,7 @@ export function HomeStage(props: HomeStageProps) {
               color={model() ? theme.color('foreground') : ui.color('warning')}
               onMouseDown={props.onCommand ? event => trigger(event, '/model', props.onCommand) : undefined}
             >
-              {safeText(model() ?? 'No model selected')}
+              {safeText(model() ?? tr('No model selected', 'Chưa chọn mô hình'))}
             </Text>
             <Show when={connected() && account()?.alias}>
               {alias => (
@@ -448,7 +467,7 @@ export function HomeStage(props: HomeStageProps) {
               </Text>
               <Box width={stageWidth()} height={1} justifyContent="space-between" flexShrink={0}>
                 <Text bold color={ui.color('dim')}>
-                  RECENT SESSIONS
+                  {tr('RECENT SESSIONS', 'PHIÊN GẦN ĐÂY')}
                 </Text>
                 <Text
                   color={ui.color('command')}
@@ -459,9 +478,10 @@ export function HomeStage(props: HomeStageProps) {
               </Box>
               <For each={recent()}>
                 {session => {
-                  const age = formatRelativeAge(session.updatedAt ?? '');
-                  const detail = fitCellWidth([age, `${session.messageCount}m`].filter(Boolean).join(' · '), 24);
-                  const titleWidth = () => Math.max(1, stageWidth() - 3 - Bun.stringWidth(detail));
+                  const age = () => formatRelativeAge(session.updatedAt ?? '', undefined, language());
+                  const detail = () =>
+                    fitCellWidth([age(), `${session.messageCount}${tr('m', 'tn')}`].filter(Boolean).join(' · '), 24);
+                  const titleWidth = () => Math.max(1, stageWidth() - 3 - Bun.stringWidth(detail()));
                   return (
                     <Box
                       width={stageWidth()}
@@ -476,7 +496,7 @@ export function HomeStage(props: HomeStageProps) {
                         {fitCellWidth(session.title || session.id, titleWidth())}
                       </Text>
                       <Text marginLeft={1} color={ui.color('dim')}>
-                        {detail}
+                        {detail()}
                       </Text>
                     </Box>
                   );
@@ -492,9 +512,9 @@ export function HomeStage(props: HomeStageProps) {
                 {'─'.repeat(stageWidth())}
               </Text>
               <Text height={1} bold color={ui.color('dim')}>
-                TRY ASKING
+                {tr('TRY ASKING', 'GỢI Ý CÂU HỎI')}
               </Text>
-              <For each={starterPrompts}>
+              <For each={starterPrompts[language()]}>
                 {prompt => (
                   <Box
                     width={stageWidth()}
@@ -531,7 +551,7 @@ export function HomeStage(props: HomeStageProps) {
           when={!props.exitKey}
           fallback={
             <Text wrap="truncate-end">
-              <KeyHint keys={props.exitKey!} label="again to exit" essential />
+              <KeyHint keys={props.exitKey!} label={tr('again to exit', 'lần nữa để thoát')} essential />
             </Text>
           }
         >
@@ -587,7 +607,7 @@ export function HomeStage(props: HomeStageProps) {
                       : undefined
                   }
                 >
-                  {`⧈ Sandbox blocked ${props.sandboxBlockedOperations}`}
+                  {`⧈ ${tr('Sandbox blocked', 'Sandbox đã chặn')} ${props.sandboxBlockedOperations}`}
                 </Text>
               </Show>
               <Show when={props.goalChip}>
@@ -617,7 +637,7 @@ export function HomeStage(props: HomeStageProps) {
             color={ui.color('dim')}
             onMouseDown={props.onCommand ? event => trigger(event, '/help', props.onCommand) : undefined}
           >
-            <KeyHint keys="?" label="help" />
+            <KeyHint keys="?" label={tr('help', 'trợ giúp')} />
           </Text>
           <Show when={barWidth() >= 76}>
             <Text flexShrink={0} color={ui.color('dim')}>
@@ -628,7 +648,7 @@ export function HomeStage(props: HomeStageProps) {
               color={ui.color('dim')}
               onMouseDown={props.onCommand ? event => trigger(event, '/resume', props.onCommand) : undefined}
             >
-              <KeyHint keys="Ctrl+R" label="history" />
+              <KeyHint keys="Ctrl+R" label={tr('history', 'lịch sử')} />
             </Text>
           </Show>
           <Show when={barWidth() >= 88}>
@@ -640,7 +660,7 @@ export function HomeStage(props: HomeStageProps) {
               color={ui.color('dim')}
               onMouseDown={props.onCommand ? event => trigger(event, '/view', props.onCommand) : undefined}
             >
-              <KeyHint keys="Alt+V" label="inline" />
+              <KeyHint keys="Alt+V" label={tr('inline', 'trong terminal')} />
             </Text>
           </Show>
         </Box>

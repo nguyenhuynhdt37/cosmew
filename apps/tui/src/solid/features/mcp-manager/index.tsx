@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import {createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import type {
@@ -111,6 +112,7 @@ export function McpManagerDialog(
     readClipboard?: () => Promise<string | undefined>;
   },
 ) {
+  const tr = useTranslateText();
   const router = useOverlay();
   const terminal = useTerminalSize();
   const task = useDialogTask();
@@ -197,7 +199,7 @@ export function McpManagerDialog(
       return;
     }
     setReturnServerName(server.name);
-    const problem = describeMcpProblem(server);
+    const problem = describeMcpProblem(server, tr);
     if (problem?.fixAction === 'values') {
       const missingKey = /^Missing value for (.+)$/i.exec(server.diagnostic ?? '')?.[1];
       if (!opts?.fromRoot) {
@@ -227,7 +229,12 @@ export function McpManagerDialog(
     }
     if (server.connection === 'connected') {
       setNoticeTone('success');
-      setMessage(`✔ ${server.name} is connected (${server.toolCount} tools ready).`);
+      setMessage(
+        tr(
+          `✔ ${server.name} is connected (${server.toolCount} tools ready).`,
+          `✔ ${server.name} đã kết nối (${server.toolCount} công cụ sẵn sàng).`,
+        ),
+      );
     } else if (opts?.fallbackMsg) {
       setNoticeTone('info');
       setMessage(opts.fallbackMsg);
@@ -263,7 +270,12 @@ export function McpManagerDialog(
             setRootTab('Installed');
             setReturnServerName(added.name);
             setNoticeTone('info');
-            setMessage(`Saved ${added.name}. Press Space to connect or Enter for actions.`);
+            setMessage(
+              tr(
+                `Saved ${added.name}. Press Space to connect or Enter for actions.`,
+                `Đã lưu ${added.name}. Nhấn Space để kết nối hoặc Enter để xem thao tác.`,
+              ),
+            );
           }
         } else {
           stack.reset({kind: 'root'});
@@ -290,13 +302,18 @@ export function McpManagerDialog(
           setJustAdded(prev => prev.filter(name => name !== server.name));
         }
         if (currentStep.kind === 'server-error') {
-          const problem = describeMcpProblem(server);
+          const problem = describeMcpProblem(server, tr);
           if (server.connection === 'connected') {
             stack.reset({kind: 'root'});
             setRootTab('Installed');
             setReturnServerName(server.name);
             setNoticeTone('success');
-            setMessage(`✔ ${server.name} is connected (${server.toolCount} tools ready).`);
+            setMessage(
+              tr(
+                `✔ ${server.name} is connected (${server.toolCount} tools ready).`,
+                `✔ ${server.name} đã kết nối (${server.toolCount} công cụ sẵn sàng).`,
+              ),
+            );
           } else if (problem?.fixAction === 'values') {
             const missingKey = /^Missing value for (.+)$/i.exec(server.diagnostic ?? '')?.[1];
             openEnvFor(server.name, missingKey);
@@ -315,7 +332,7 @@ export function McpManagerDialog(
           return;
         }
         if (currentStep.kind === 'server-actions') {
-          const problem = describeMcpProblem(server);
+          const problem = describeMcpProblem(server, tr);
           if (problem?.fixAction === 'values') {
             const missingKey = /^Missing value for (.+)$/i.exec(server.diagnostic ?? '')?.[1];
             openEnvFor(server.name, missingKey);
@@ -328,7 +345,12 @@ export function McpManagerDialog(
             openAuthFor(server.name, false);
           } else if (server.connection === 'connected') {
             setNoticeTone('success');
-            setMessage(`✔ ${server.name} is connected (${server.toolCount} tools ready).`);
+            setMessage(
+              tr(
+                `✔ ${server.name} is connected (${server.toolCount} tools ready).`,
+                `✔ ${server.name} đã kết nối (${server.toolCount} công cụ sẵn sàng).`,
+              ),
+            );
           }
         }
       }
@@ -453,9 +475,9 @@ export function McpManagerDialog(
     },
     ask: (action, summary, opts) => {
       openConfirm({
-        title: opts?.title ?? 'Confirm change',
+        title: opts?.title ?? tr('Confirm change', 'Xác nhận thay đổi'),
         message: summary,
-        confirmLabel: opts?.confirmLabel ?? 'Confirm',
+        confirmLabel: opts?.confirmLabel ?? tr('Confirm', 'Xác nhận'),
         confirmTone: 'accent',
         defaultFocus: 'confirm',
         action,
@@ -495,7 +517,7 @@ export function McpManagerDialog(
     if (task.busy() || actions.pendingServers().has(serverName)) return;
     const server = serverByName(serverName);
     if (!server) return;
-    const kind = serverStatus(server).kind;
+    const kind = serverStatus(server, tr).kind;
     if (kind === 'connecting') return;
     if (kind === 'auth') {
       openAuthFor(server.name, false);
@@ -518,7 +540,7 @@ export function McpManagerDialog(
     if (!server) return;
     setMessage('');
     setReturnServerName(server.name);
-    const kind = serverStatus(server).kind;
+    const kind = serverStatus(server, tr).kind;
     if (kind === 'auth') {
       openAuthFor(server.name, false);
       return;
@@ -545,39 +567,45 @@ export function McpManagerDialog(
   });
 
   const openTabs = createMemo(() =>
-    buildMcpOpenTabs({
-      serverCount: servers().length,
-      importCount: importNewCount(),
-      browseCount: entries().length > 0 ? entries().length : undefined,
-    }),
+    buildMcpOpenTabs(
+      {
+        serverCount: servers().length,
+        importCount: importNewCount(),
+        browseCount: entries().length > 0 ? entries().length : undefined,
+      },
+      tr,
+    ),
   );
 
   // When embedded at root Installed, render inner tabs via subheader so Tab yields to parent ExtensionsDialog (or stays locked while filtering).
   const yieldTabToParent = () => Boolean(props.embedded && stack.depth() === 1 && rootTab() === 'Installed');
 
   const installedOptions = createMemo(() =>
-    buildInstalledOptions({
-      snapshot: snapshot(),
-      loadError: loadError(),
-      pendingServers: actions.pendingServers(),
-      justAdded: justAdded(),
-      recommendedEntries: entries(),
-      importSources: sources(),
-      compactHeight: compactHeight(),
-    }),
+    buildInstalledOptions(
+      {
+        snapshot: snapshot(),
+        loadError: loadError(),
+        pendingServers: actions.pendingServers(),
+        justAdded: justAdded(),
+        recommendedEntries: entries(),
+        importSources: sources(),
+        compactHeight: compactHeight(),
+      },
+      tr,
+    ),
   );
 
   const installedKeybinds = createMemo<readonly OpenDialogSelectKeybind<InstalledOptionValue>[]>(() => [
     {
       id: 'browse',
       chord: 'ctrl+b',
-      title: 'browse',
+      title: tr('browse', 'khám phá'),
       onTrigger: () => switchRootTab('Browse'),
     },
     {
       id: 'add',
       chord: 'ctrl+a',
-      title: 'add',
+      title: tr('add', 'thêm'),
       onTrigger: () => {
         setMessage('');
         stack.push({kind: 'add-method'});
@@ -586,40 +614,43 @@ export function McpManagerDialog(
     {
       id: 'import',
       chord: 'ctrl+i',
-      title: 'import',
+      title: tr('import', 'nhập'),
       onTrigger: () => switchRootTab('Import'),
     },
     {
       id: 'paste',
       chord: '',
       keybindLabel: 'ctrl+v',
-      title: 'paste',
+      title: tr('paste', 'dán'),
       onTrigger: triggerQuickPaste,
     },
     {
       id: 'refresh',
       chord: 'ctrl+r',
-      title: 'refresh',
+      title: tr('refresh', 'làm mới'),
       onTrigger: () => actions.refresh(),
     },
   ]);
 
   const browseOptions = createMemo(() =>
-    buildBrowseOptions({
-      entries: entries(),
-      servers: servers(),
-      query: browseQuery(),
-      lastQuery: lastQuery(),
-      nextCursor: nextCursor(),
-      existingNames: existingNames(),
-    }),
+    buildBrowseOptions(
+      {
+        entries: entries(),
+        servers: servers(),
+        query: browseQuery(),
+        lastQuery: lastQuery(),
+        nextCursor: nextCursor(),
+        existingNames: existingNames(),
+      },
+      tr,
+    ),
   );
 
   const browseKeybinds = createMemo<readonly OpenDialogSelectKeybind<BrowseOptionValue>[]>(() => [
     {
       id: 'search-registry',
       chord: 'ctrl+s',
-      title: 'search',
+      title: tr('search', 'tìm'),
       hidden: () => !browseQuery().trim() || browseQuery().trim() === lastQuery(),
       onTrigger: () => {
         const q = browseQuery().trim();
@@ -629,56 +660,56 @@ export function McpManagerDialog(
     {
       id: 'import',
       chord: 'ctrl+i',
-      title: 'import',
+      title: tr('import', 'nhập'),
       onTrigger: () => switchRootTab('Import'),
     },
     {
       id: 'add',
       chord: 'ctrl+a',
-      title: 'add',
+      title: tr('add', 'thêm'),
       onTrigger: () => stack.push({kind: 'add-method'}),
     },
     {
       id: 'paste',
       chord: '',
       keybindLabel: 'ctrl+v',
-      title: 'paste',
+      title: tr('paste', 'dán'),
       onTrigger: triggerQuickPaste,
     },
     {
       id: 'refresh',
       chord: 'ctrl+r',
-      title: 'refresh',
+      title: tr('refresh', 'làm mới'),
       onTrigger: () => actions.run(lastQuery() ? {type: 'search', query: lastQuery()} : {type: 'recommended'}),
     },
   ]);
 
-  const importOptions = createMemo(() => buildImportOptions(sources()));
+  const importOptions = createMemo(() => buildImportOptions(sources(), tr));
 
   const importKeybinds = createMemo<readonly OpenDialogSelectKeybind<ImportOptionValue>[]>(() => [
     {
       id: 'browse',
       chord: 'ctrl+b',
-      title: 'browse',
+      title: tr('browse', 'khám phá'),
       onTrigger: () => switchRootTab('Browse'),
     },
     {
       id: 'rescan',
       chord: 'ctrl+r',
-      title: 'rescan',
+      title: tr('rescan', 'quét lại'),
       onTrigger: rescan,
     },
     {
       id: 'add',
       chord: 'ctrl+a',
-      title: 'add',
+      title: tr('add', 'thêm'),
       onTrigger: () => stack.push({kind: 'add-method'}),
     },
     {
       id: 'paste',
       chord: '',
       keybindLabel: 'ctrl+v',
-      title: 'paste',
+      title: tr('paste', 'dán'),
       onTrigger: triggerQuickPaste,
     },
   ]);
@@ -713,7 +744,12 @@ export function McpManagerDialog(
         setRootTab('Installed');
         setReturnServerName(server.name);
         setNoticeTone('info');
-        setMessage(`Saved ${server.name}. Press Space to connect or Enter for actions.`);
+        setMessage(
+          tr(
+            `Saved ${server.name}. Press Space to connect or Enter for actions.`,
+            `Đã lưu ${server.name}. Nhấn Space để kết nối hoặc Enter để xem thao tác.`,
+          ),
+        );
       }
     },
   };
@@ -785,7 +821,7 @@ export function McpManagerDialog(
     const name = returnServerName();
     if (!name) return undefined;
     const srv = serverByName(name);
-    if (!srv || serverStatus(srv).kind !== 'connected') return undefined;
+    if (!srv || serverStatus(srv, tr).kind !== 'connected') return undefined;
     return installedOptions().find(opt => opt.value.kind === 'server' && opt.value.name === name)?.value;
   });
 
@@ -796,10 +832,10 @@ export function McpManagerDialog(
           width={size.width}
           embedded={props.embedded}
           isActive={!task.busy()}
-          title="MCP servers"
-          subtitle={formatMcpOverviewSummary(servers(), justAdded())}
+          title={tr('MCP servers', 'Máy chủ MCP')}
+          subtitle={formatMcpOverviewSummary(servers(), justAdded(), tr)}
           searchInTitle
-          placeholder="Search MCP servers…"
+          placeholder={tr('Search MCP servers…', 'Tìm máy chủ MCP…')}
           tabs={yieldTabToParent() ? undefined : openTabs()}
           selectedTab={yieldTabToParent() ? undefined : rootTab()}
           onSelectTab={yieldTabToParent() ? undefined : switchRootTab}
@@ -809,24 +845,24 @@ export function McpManagerDialog(
           query={installedQuery()}
           onQueryChange={setInstalledQuery}
           loading={!snapshot() && !loadError()}
-          loadingText="Loading MCP servers…"
-          emptyText="No MCP servers configured."
+          loadingText={tr('Loading MCP servers…', 'Đang tải máy chủ MCP…')}
+          emptyText={tr('No MCP servers configured.', 'Chưa cấu hình máy chủ MCP nào.')}
           notice={rootNotice()}
           spaceMode="always"
           spaceLabel={active => {
             if (!active || active.value.kind !== 'server') return undefined;
             const srv = serverByName(active.value.name);
-            return mcpServerSpaceLabel(srv, actions.pendingServers().has(active.value.name));
+            return mcpServerSpaceLabel(srv, actions.pendingServers().has(active.value.name), tr);
           }}
           onSpace={opt => {
             if (opt.value.kind === 'server') handleSpaceToggleServer(opt.value.name);
           }}
           selectLabel={active => {
-            if (!active) return 'select';
-            if (active.value.kind === 'server') return mcpServerSelectLabel(serverByName(active.value.name));
-            if (active.value.kind === 'problems') return 'inspect';
-            if (active.value.kind === 'refresh') return 'retry';
-            return 'open';
+            if (!active) return tr('select', 'chọn');
+            if (active.value.kind === 'server') return mcpServerSelectLabel(serverByName(active.value.name), tr);
+            if (active.value.kind === 'problems') return tr('inspect', 'xem chi tiết');
+            if (active.value.kind === 'refresh') return tr('retry', 'thử lại');
+            return tr('open', 'mở');
           }}
           onHighlight={opt => {
             if (opt?.value.kind === 'server') setReturnServerName(opt.value.name);
@@ -858,10 +894,10 @@ export function McpManagerDialog(
           width={size.width}
           embedded={props.embedded}
           isActive={!task.busy()}
-          title="Browse MCP registry"
+          title={tr('Browse MCP registry', 'Khám phá danh mục MCP')}
           searchInTitle
           skipFilter
-          placeholder="Search MCP registry…"
+          placeholder={tr('Search MCP registry…', 'Tìm trong danh mục MCP…')}
           tabs={openTabs()}
           selectedTab={rootTab()}
           onSelectTab={switchRootTab}
@@ -869,17 +905,21 @@ export function McpManagerDialog(
           query={browseQuery()}
           onQueryChange={setBrowseQuery}
           loading={entries().length === 0 && task.busy()}
-          loadingText="Loading MCP directory…"
-          emptyText={lastQuery() ? `No MCP servers matched "${lastQuery()}".` : 'No popular MCP servers available.'}
+          loadingText={tr('Loading MCP directory…', 'Đang tải danh mục MCP…')}
+          emptyText={
+            lastQuery()
+              ? tr(`No MCP servers matched "${lastQuery()}".`, `Không tìm thấy máy chủ MCP khớp với "${lastQuery()}".`)
+              : tr('No popular MCP servers available.', 'Chưa có máy chủ MCP phổ biến.')
+          }
           notice={rootNotice()}
           spaceMode="off"
           selectLabel={active => {
-            if (!active) return 'select';
-            if (active.value.kind === 'search') return 'search';
-            if (active.value.kind === 'next-page') return 'load more';
+            if (!active) return tr('select', 'chọn');
+            if (active.value.kind === 'search') return tr('search', 'tìm');
+            if (active.value.kind === 'next-page') return tr('load more', 'tải thêm');
             if (active.value.kind === 'reset-popular') return 'reset';
             const installed = catalogInstalledServer(active.value.entry, servers());
-            return installed ? 'manage' : 'install';
+            return installed ? 'manage' : tr('install', 'cài');
           }}
           onSelect={opt => {
             const val = opt.value;
@@ -895,7 +935,13 @@ export function McpManagerDialog(
           onRawPaste={handleRawPasteOnRoot}
           keybinds={browseKeybinds()}
           readClipboard={props.readClipboard}
-          closeLabel={browseQuery() ? 'esc clear' : lastQuery() ? 'esc popular' : 'esc back'}
+          closeLabel={
+            browseQuery()
+              ? tr('esc clear', 'esc xóa')
+              : lastQuery()
+                ? tr('esc popular', 'esc máy chủ phổ biến')
+                : tr('esc back', 'esc quay lại')
+          }
           onClose={() => {
             if (lastQuery()) {
               setBrowseQuery('');
@@ -912,9 +958,9 @@ export function McpManagerDialog(
           width={size.width}
           embedded={props.embedded}
           isActive={!task.busy()}
-          title="Import MCP servers"
+          title={tr('Import MCP servers', 'Nhập máy chủ MCP')}
           searchInTitle
-          placeholder="Filter detected apps…"
+          placeholder={tr('Filter detected apps…', 'Lọc các ứng dụng đã phát hiện…')}
           tabs={openTabs()}
           selectedTab={rootTab()}
           onSelectTab={switchRootTab}
@@ -924,10 +970,10 @@ export function McpManagerDialog(
           notice={rootNotice()}
           spaceMode="off"
           selectLabel={active => {
-            if (!active) return 'select';
+            if (!active) return tr('select', 'chọn');
             if (active.value.kind === 'rescan') return 'scan';
-            if (active.value.kind === 'review-all' || active.value.kind === 'source') return 'review';
-            return 'open';
+            if (active.value.kind === 'review-all' || active.value.kind === 'source') return tr('review', 'kiểm tra');
+            return tr('open', 'mở');
           }}
           onSelect={opt => {
             const val = opt.value;
@@ -941,7 +987,7 @@ export function McpManagerDialog(
           onRawPaste={handleRawPasteOnRoot}
           keybinds={importKeybinds()}
           readClipboard={props.readClipboard}
-          closeLabel={importQuery() ? 'esc clear' : 'esc back'}
+          closeLabel={importQuery() ? tr('esc clear', 'esc xóa') : tr('esc back', 'esc quay lại')}
           onClose={() => switchRootTab('Installed')}
         />
       </Match>
@@ -956,7 +1002,7 @@ export function McpManagerDialog(
           <DiscardForm
             width={size.width}
             embedded={props.embedded}
-            title="Discard this draft?"
+            title={tr('Discard this draft?', 'Bỏ bản nháp này?')}
             keep={() => setDiscardFormOpen(false)}
             discard={() => {
               setDiscardFormOpen(false);
@@ -990,7 +1036,7 @@ export function McpManagerDialog(
                       onOpenTools={() => stack.push({kind: 'server-tools', serverName: server().name})}
                       onOpenEnv={initialKey => openEnvFor(server().name, initialKey)}
                       onOpenAuth={() => openAuthFor(server().name, false)}
-                      onEdit={() => buildEditServerForm(server(), formCallbacks)}
+                      onEdit={() => buildEditServerForm(server(), formCallbacks, tr)}
                       onClose={() => {
                         setMessage('');
                         stack.pop();
@@ -1145,14 +1191,14 @@ export function McpManagerDialog(
               width={size.width}
               embedded={props.embedded}
               filterable={false}
-              title="Add MCP server"
-              subtitle="Choose setup method"
-              closeLabel="esc back"
-              options={buildAddMethodOptions(importNewCount())}
+              title={tr('Add MCP server', 'Thêm máy chủ MCP')}
+              subtitle={tr('Choose setup method', 'Chọn cách thiết lập')}
+              closeLabel={tr('esc back', 'esc quay lại')}
+              options={buildAddMethodOptions(importNewCount(), tr)}
               onSelect={opt => {
                 if (opt.value === 'paste') return openPaste('', false);
-                if (opt.value === 'http') return buildManualServerForm('http', formCallbacks);
-                if (opt.value === 'stdio') return buildManualServerForm('stdio', formCallbacks);
+                if (opt.value === 'http') return buildManualServerForm('http', formCallbacks, tr);
+                if (opt.value === 'stdio') return buildManualServerForm('stdio', formCallbacks, tr);
                 if (opt.value === 'browse') {
                   stack.reset({kind: 'root'});
                   switchRootTab('Browse');
@@ -1177,7 +1223,7 @@ export function McpManagerDialog(
                   autoParse={stepData().autoParse}
                   draftText={pasteDraftText}
                   onDraftTextChange={setPasteDraftText}
-                  onOpenManual={transport => buildManualServerForm(transport, formCallbacks)}
+                  onOpenManual={transport => buildManualServerForm(transport, formCallbacks, tr)}
                   onOpenReview={(candidates: McpImportCandidate[], problems: string[]) => {
                     stack.replace({...stepData(), autoParse: false});
                     stack.push({
@@ -1285,11 +1331,11 @@ export function McpManagerDialog(
                   message={stepData().request.message}
                   details={stepData().request.details}
                   confirmLabel={stepData().request.confirmLabel}
-                  cancelLabel="Cancel"
+                  cancelLabel={tr('Cancel', 'Hủy')}
                   confirmTone={stepData().request.confirmTone ?? 'accent'}
                   defaultFocus={stepData().request.defaultFocus ?? 'confirm'}
                   busy={task.busy()}
-                  busyText={actions.progress() || 'Working…'}
+                  busyText={actions.progress() || tr('Working…', 'Đang xử lý…')}
                   onConfirm={() => actions.run(stepData().request.action)}
                   onCancel={() => {
                     const restore = stepData().returnForm;

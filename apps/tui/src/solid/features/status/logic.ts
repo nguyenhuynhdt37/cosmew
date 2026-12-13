@@ -16,7 +16,20 @@ export function formatTokens(value: number | null | undefined): string {
   return `${Math.round(n / 1000)}k`;
 }
 /** Mode label (coloured) and the dim cycle hint that follows it; wording is the reference's (spec 2). */
-export function modeParts(mode: PermissionMode): {label: string; hint: string} {
+export function modeParts(mode: PermissionMode, language: 'en' | 'vi' = 'en'): {label: string; hint: string} {
+  if (language === 'vi') {
+    const hint = ' (Shift+Tab để đổi chế độ)';
+    switch (mode) {
+      case 'acceptEdits':
+        return {label: '⏵⏵ tự duyệt sửa tệp', hint};
+      case 'plan':
+        return {label: '⏸ lập kế hoạch', hint};
+      case 'bypassPermissions':
+        return {label: '⏵⏵ bỏ qua hỏi quyền', hint};
+      default:
+        return {label: '⏸ hỏi quyền', hint: ''};
+    }
+  }
   switch (mode) {
     case 'acceptEdits':
       return {label: '⏵⏵ accept edits on', hint: ' (shift+tab to cycle)'};
@@ -33,14 +46,17 @@ export function modeLine(mode: PermissionMode): string {
   return label + hint;
 }
 /** `← 1 agent` / `2 shells` pieces that follow the mode and `esc to interrupt`, joined by ` · `. */
-export function footerSuffix(options: {busy?: boolean; agents?: number; shells?: number}): string[] {
+export function footerSuffix(
+  options: {busy?: boolean; agents?: number; shells?: number},
+  language: 'en' | 'vi' = 'en',
+): string[] {
   const parts: string[] = [];
-  if (options.busy) parts.push('esc to interrupt');
+  if (options.busy) parts.push(language === 'vi' ? 'Esc để dừng' : 'esc to interrupt');
   const agents = Math.max(0, Math.floor(options.agents ?? 0));
   const shells = Math.max(0, Math.floor(options.shells ?? 0));
   if (shells) parts.push(`${shells} shell${shells === 1 ? '' : 's'}`);
-  if (agents) parts.push(`← ${agents} agent${agents === 1 ? '' : 's'}`);
-  if (shells || agents) parts.push('↓ to manage');
+  if (agents) parts.push(language === 'vi' ? `← ${agents} tác nhân` : `← ${agents} agent${agents === 1 ? '' : 's'}`);
+  if (shells || agents) parts.push(language === 'vi' ? '↓ để quản lý' : '↓ to manage');
   return parts;
 }
 /** Column widths of the `?` table: 24 and 35 cells at the reference width, thirds when narrower. */

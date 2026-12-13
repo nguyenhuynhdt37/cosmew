@@ -3,6 +3,7 @@ import {createMemo, createSignal, For, Show} from 'solid-js';
 import type {PlanState, PlanItem} from '@cosmew/contracts';
 import {useClientState} from '../../contexts/client';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText} from '../../contexts/ui-language';
 import {Box, Text, ResultLine, safeText} from '../../ui';
 import {LIVE_PLAN_GLYPHS, activePlanLabel, planWindow} from '../../../core/features/plan/logic';
 export {
@@ -40,6 +41,7 @@ export interface PlanProps {
 }
 export function Plan(props: PlanProps) {
   const {color} = useTheme();
+  const tr = useTranslateText();
   const done = () => props.plan?.items.filter(item => item.status === 'completed').length ?? 0;
   const settled = () => props.plan?.items.every(item => item.status === 'completed' || item.status === 'cancelled');
   const items = () =>
@@ -55,7 +57,7 @@ export function Plan(props: PlanProps) {
           <ResultLine width={props.width}>
             <Text
               color={color('foregroundMuted')}
-            >{`${done()}/${props.plan!.items.length} completed${done() !== props.plan!.items.length ? ' · cancelled steps' : ''}`}</Text>
+            >{`${done()}/${props.plan!.items.length} ${tr('completed', 'đã hoàn thành')}${done() !== props.plan!.items.length ? tr(' · cancelled steps', ' · có bước đã hủy') : ''}`}</Text>
           </ResultLine>
         </Show>
         <Show when={items().length}>
@@ -64,9 +66,12 @@ export function Plan(props: PlanProps) {
           </ResultLine>
         </Show>
         <Show when={items().length > 0 && items().length < props.plan!.items.length}>
-          <Text
-            color={color('foregroundMuted')}
-          >{`     … +${props.plan!.items.length - items().length} other steps`}</Text>
+          <Text color={color('foregroundMuted')}>
+            {tr(
+              `     … +${props.plan!.items.length - items().length} other steps`,
+              `     … còn ${props.plan!.items.length - items().length} bước khác`,
+            )}
+          </Text>
         </Show>
       </Box>
     </Show>

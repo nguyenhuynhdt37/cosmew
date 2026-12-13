@@ -4,23 +4,35 @@ import {createMemo, createSignal, Switch, Match} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {useKeymap} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTheme} from '../../contexts/theme';
+import {sessionOnlyLanguageNotice, useUiLanguage, useUiText} from '../../contexts/ui-language';
 import {ClickableFooterBar, DialogBody, DialogFrame, TextLine, type FooterActionItem} from '../../ui';
 import {ConnectDialog} from '../connect';
+import {LanguageDialog} from '../language';
 import {ThemesDialog} from '../themes';
 import {isOnboardingStep, nextStep, previousStep, type OnboardingStep} from '../../../core/features/onboarding/logic';
 export {isOnboardingStep, nextStep, previousStep, type OnboardingStep} from '../../../core/features/onboarding/logic';
 export function useOnboarding() {
   const client = useClient();
+  const {language} = useUiLanguage();
   const saved = client.onboardingState();
   const hasAccount = client.listAccounts().some(account => account.status !== 'logged-out');
   const initial = saved?.completed.filter(isOnboardingStep) ?? [];
+  const hasLanguageStep =
+    initial.includes('language') || (!!saved && initial.length === 0 && !saved.hasStoredTheme && !hasAccount);
   const inheritedTheme = !!saved && hasAccount && saved.hasStoredTheme && !initial.includes('theme');
   if (inheritedTheme) initial.push('theme');
-  const [error, setError] = createSignal('');
+  const [failed, setFailed] = createSignal(false);
+  const [languageSessionOnly, setLanguageSessionOnly] = createSignal(false);
+  const saveError = useUiText(
+    'Could not save onboarding progress. Press Enter to try again.',
+    'Không lưu được tiến độ thiết lập. Nhấn Enter để thử lại.',
+  );
   const [saving, setSaving] = createSignal(false);
   const [completed, setCompleted] = createSignal(initial);
-  const step = createMemo(() => (saved ? nextStep(completed(), hasAccount) : undefined));
+  const step = createMemo(() => (saved ? nextStep(completed(), hasAccount, hasLanguageStep) : undefined));
   const steps: OnboardingStep[] = [
+    ...(hasLanguageStep ? (['language'] as const) : []),
     ...(inheritedTheme ? [] : (['theme'] as const)),
     ...(!hasAccount || initial.includes('auth') ? (['auth'] as const) : []),
     'security',
@@ -35,7 +47,10 @@ export function useOnboarding() {
       return step();
     },
     get error() {
-      return error();
+      return failed() ? saveError() : '';
+    },
+    get languageNotice() {
+      return languageSessionOnly() ? sessionOnlyLanguageNotice(language()) : undefined;
     },
     get canGoBack() {
       return canGoBack();
@@ -46,7 +61,7 @@ export function useOnboarding() {
       if (!current && !fromTrust) return false;
       const target = previousStep(steps, current);
       if (!target) return false;
-      setError('');
+      setFailed(false);
       const targetIndex = steps.indexOf(target);
       const drop = new Set(steps.slice(targetIndex));
       setCompleted(done => done.filter(item => !drop.has(item)));
@@ -56,8 +71,9 @@ export function useOnboarding() {
       const current = step();
       if (!current || saving()) return;
       setSaving(true);
-      setError('');
+      setFailed(false);
       try {
+        if (current === 'language') setLanguageSessionOnly(client.appearanceNotices().length > 0);
         if (current === 'security' && hasAccount) {
           if (inheritedTheme) await callClient(client, 'completeOnboardingStep', 'theme');
           await callClient(client, 'completeOnboardingStep', 'auth');
@@ -65,7 +81,7 @@ export function useOnboarding() {
         await callClient(client, 'completeOnboardingStep', current);
         setCompleted(done => [...done, current]);
       } catch {
-        setError('Could not save onboarding progress. Press Enter to try again.');
+        setFailed(true);
       } finally {
         setSaving(false);
       }
@@ -75,11 +91,13 @@ export function useOnboarding() {
 export function Onboarding(props: {
   step: OnboardingStep;
   progress?: string;
+  languageNotice?: string;
   finish(): void;
   back?: () => void;
   onExit?: () => void;
   width?: number;
 }) {
+  const terminal = useTerminalSize();
   return (
     <Switch
       fallback={
@@ -92,8 +110,23 @@ export function Onboarding(props: {
         />
       }
     >
+      <Match when={props.step === 'language'}>
+        <LanguageDialog
+          width={props.width ?? terminal().columns}
+          onboardingStep={props.progress}
+          onboarding
+          onSelect={props.finish}
+          onClose={props.onExit}
+        />
+      </Match>
       <Match when={props.step === 'theme'}>
-        <ThemesDialog width={props.width} onboardingStep={props.progress} onOnboardingSelect={props.finish} />
+        <ThemesDialog
+          width={props.width}
+          onboardingStep={props.progress}
+          onboardingNotice={props.languageNotice}
+          onOnboardingSelect={props.finish}
+          onOnboardingBack={props.back ?? props.onExit}
+        />
       </Match>
       <Match when={props.step === 'auth'}>
         <ConnectDialog
@@ -114,6 +147,29 @@ export function SecurityNotes(props: {
   onExit?: () => void;
 }) {
   const terminal = useTerminalSize();
+  const theme = useTheme();
+  const copy = useUiText(
+    {
+      title: 'Security notes:',
+      mistakes: 'Cosmew can make mistakes.',
+      review: 'Review edits and commands before approving them.',
+      trusted: 'Trusted code reduces prompt injection risk.',
+      keys: 'Shift+Tab cycles permission mode · Esc stops a turn · /view switches Inline & Fullscreen · ? opens help.',
+      continue: 'to continue',
+      back: 'back',
+      exit: 'exit',
+    },
+    {
+      title: 'Lưu ý bảo mật',
+      mistakes: 'Cosmew có thể mắc lỗi.',
+      review: 'Xem kỹ thay đổi và lệnh trước khi phê duyệt.',
+      trusted: 'Mã nguồn đáng tin cậy giúp giảm nguy cơ bị chèn chỉ dẫn độc hại.',
+      keys: 'Shift+Tab đổi chế độ quyền · Esc dừng lượt · /view đổi Inline và Fullscreen · ? mở trợ giúp.',
+      continue: 'tiếp tục',
+      back: 'quay lại',
+      exit: 'thoát',
+    },
+  );
   useKeymap({
     submit: () => props.onContinue(),
     ...(props.onBack || props.onExit
@@ -126,25 +182,23 @@ export function SecurityNotes(props: {
       : {}),
   });
   const footerItems = createMemo<FooterActionItem[]>(() => [
-    {id: 'continue', keys: 'Enter', label: 'to continue', onTrigger: () => props.onContinue()},
+    {id: 'continue', keys: 'Enter', label: copy().continue, onTrigger: () => props.onContinue()},
     ...(props.onBack
-      ? [{id: 'back', keys: 'Esc', label: 'back', onTrigger: () => props.onBack?.()}]
+      ? [{id: 'back', keys: 'Esc', label: copy().back, onTrigger: () => props.onBack?.()}]
       : props.onExit
-        ? [{id: 'exit', keys: 'Esc', label: 'exit', onTrigger: () => props.onExit?.()}]
+        ? [{id: 'exit', keys: 'Esc', label: copy().exit, onTrigger: () => props.onExit?.()}]
         : []),
   ]);
   return (
     <DialogFrame
       width={props.width ?? terminal().columns}
-      header={{title: 'Security notes:', subtitle: props.progress}}
+      header={{title: copy().title, subtitle: props.progress}}
       body={
         <DialogBody>
-          <TextLine bold>Cosmew can make mistakes.</TextLine>
-          <TextLine>Review edits and commands before approving them.</TextLine>
-          <TextLine>Trusted code reduces prompt injection risk.</TextLine>
-          <TextLine color="dim">
-            Shift+Tab cycles permission mode · Esc stops a turn · /view switches Inline &amp; Fullscreen · ? opens help.
-          </TextLine>
+          <TextLine bold>{copy().mistakes}</TextLine>
+          <TextLine>{copy().review}</TextLine>
+          <TextLine>{copy().trusted}</TextLine>
+          <TextLine color={theme.color('foregroundMuted')}>{copy().keys}</TextLine>
         </DialogBody>
       }
       footer={<ClickableFooterBar wrap items={footerItems()} />}

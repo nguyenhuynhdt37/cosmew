@@ -38,6 +38,10 @@ test('session summaries preserve ordering, title and state with one SELECT for 4
       messageCount: 1,
       lastState: 'pending' as const,
       preview: 'last message ' + i,
+      scope: 'project' as const,
+      workspace: '/test',
+      local: true,
+      activity: {state: 'idle' as const, shellTasks: 0, agentTasks: 0},
     };
   });
   const query = spyOn(db, 'query');

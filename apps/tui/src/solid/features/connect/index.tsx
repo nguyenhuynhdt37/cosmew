@@ -6,6 +6,7 @@ import {copyToClipboard} from '../../../clipboard';
 import {useClient} from '../../contexts/client';
 import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
+import {useUiLanguage, useUiText} from '../../contexts/ui-language';
 import {createDialogStack} from '../../ui';
 import {useDialogRefresh, useDialogTask, type DialogProps} from '../picker';
 import {
@@ -34,6 +35,7 @@ import {
   authenticateAccount,
   ConnectDialogView,
   STEP_HINTS,
+  VI_STEP_HINTS,
   type AuthFlowContext,
 } from './connect-auth-views';
 
@@ -82,6 +84,19 @@ export function ConnectDialog(input: ConnectDialogProps) {
   } = input;
   const client = useClient();
   const router = useOverlay();
+  const {language} = useUiLanguage();
+  const copy = useUiText(
+    {
+      skip: 'Skip for now',
+      skipHint: 'Connect a provider later with /login',
+      providerHint: 'Type to search · ↑/↓ move · Enter select · Esc back',
+    },
+    {
+      skip: 'Tạm bỏ qua',
+      skipHint: 'Có thể kết nối sau bằng /login',
+      providerHint: 'Gõ để tìm · ↑/↓ di chuyển · Enter chọn · Esc quay lại',
+    },
+  );
   const {revision} = useDialogRefresh();
   const task = useDialogTask();
 
@@ -507,12 +522,18 @@ export function ConnectDialog(input: ConnectDialogProps) {
 
   const choices = createMemo(() => {
     revision();
-    const entries = connectionChoices(state(), integrations(), accounts(), client.status().activeAccount?.id);
+    const entries = connectionChoices(
+      state(),
+      integrations(),
+      accounts(),
+      client.status().activeAccount?.id,
+      language() === 'vi',
+    );
     if (onOnboardingDone && state().step === 'provider') {
       entries.unshift({
         id: '__skip-onboarding',
-        label: 'Skip for now',
-        description: 'Connect a provider later with /login',
+        label: copy().skip,
+        description: copy().skipHint,
       });
     }
     return entries;
@@ -526,8 +547,8 @@ export function ConnectDialog(input: ConnectDialogProps) {
   const message = () => task.message() || state().statusMessage;
   const hintFor = (step: ConnectStep) => {
     if (props.onboardingStep) return false as const;
-    if (step === 'provider' && onCancel) return 'Type to search · ↑/↓ move · Enter select · Esc back';
-    return STEP_HINTS[step];
+    if (step === 'provider' && onCancel) return copy().providerHint;
+    return (language() === 'vi' ? VI_STEP_HINTS : STEP_HINTS)[step];
   };
 
   return (

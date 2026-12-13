@@ -1,8 +1,8 @@
 # Hiện trạng triển khai & Điều hướng đặc tả Cosmew
 
-## Mốc hiện hành (`v0.5.0` — Contract `1.113`, SQLite `v17`, IPC `v6`)
+## Mốc hiện hành (Contract `1.115`, SQLite `v17`, IPC `v6`)
 
-- **Hợp đồng & Lưu trữ hiện hành:** `CONTRACT_VERSION = 1.113`, `REMOTE_IPC_PROTOCOL_VERSION = 6` ([IPC contract](contracts/remote-ipc.md)), SQLite `user_version = 17` (6 chỉ mục thứ cấp mới, `tool_audit` pruning `20,000` dòng, `recover()` read-first, WAL check động).
+- **Hợp đồng & Lưu trữ hiện hành:** `CONTRACT_VERSION = 1.115`, `REMOTE_IPC_PROTOCOL_VERSION = 6` ([IPC contract](contracts/remote-ipc.md)), SQLite `user_version = 17` (6 chỉ mục thứ cấp mới, `tool_audit` pruning `20,000` dòng, `recover()` read-first, WAL check động).
 - **Bảo mật & Bất biến Tin cậy (Phase 1):** Vá 3 lỗ hổng P0 (policy-before-oracle cho file edits/patch, fail-closed Live Test cho untrusted repo/plugin hooks, 2-pass tar parser & fail-closed SRI cho npm plugins) cùng chuỗi gia cố P1/P2 (case-insensitive `Read`/`Edit` trên `darwin`/`win32`, `known-safe` traversal/revspec, SBPL regex escaping, Linux `bwrap` secret/deniedFiles masking, atomic 2-step plugin swap, URL-pinned MCP elicitation, `PluginTrustConfirmDialog` safe default focus, `Redactor`/`FileMemories` hardening, `trustedGit`). [ADR 0192](adr/0192-security-hardening-and-trust-invariants.md)
 - **Lõi Agent, Compaction, SQLite `v17` & Provider Parity (Phase 2):** Native `application/pdf` cho tin nhắn người dùng, nguồn chân lý duy nhất `effectiveAutoCompactThreshold` (80% mặc định, `COSMEW_AUTO_COMPACT_PCT` `[10%, 85%]`, `COSMEW_AUTO_COMPACT_TOKEN_LIMIT`), `deliverSteering`/`ExecutionGate`/Continuation Ledger/`CacheTelemetry.finish()`, phân loại `CONTEXT_LIMIT` đa provider, HTTP 401 token refresh & retry, AWS Bedrock `/inference-profiles`, Azure `2025-04-01-preview`, Vertex-Anthropic `anthropic_beta`, xAI `responses`, Gemini 4 `xhigh`/`max`, `supportsFastMode` (Claude 4+ & `gpt-7+`), và ngân sách/worktree subagents. [ADR 0193](adr/0193-core-models-persistence-and-provider-parity.md)
 - **Interactive Control Plane (Web/ACP), Kiến trúc Zero-Cycle & Gia cố Phát hành (Phase 4 & 5):** Local Web Companion tương tác (`cosmew web` với dynamic 128-bit CSP nonces, HttpOnly cookie auth + CSRF guards, SSE ring buffer/`Last-Event-ID`, Question/Plan/Tasks/Mode/Model/Compact/Attachments/Diff/Session CRUD), ACP Control Plane (`session/list`, `session/set_model`, `session/set_config_option`, `/usage`, `/context`, `/diff [base]`, `/trust`, `$/cancel_request`, capability-gated question/plan approval), 14-package zero-cycle DAG kiểm tra tự động qua `scripts/check-architecture.ts` (gồm `@cosmew/agents` và `apps/web`), giấy phép `MIT`, nâng cấp `highlight.js@11`, và hardened Quality/Release CI. [ADR 0194](adr/0194-architecture-guardrails-and-release-hardening.md)
@@ -26,6 +26,8 @@ MCP dialog and bounded JSON Schema 2020-12: [ADR 0104](adr/0104-mcp-dialog-and-j
 TUI: Solid + OpenTUI là giao diện terminal duy nhất ([ADR 0129](adr/0129-solid-opentui-split-process.md)), hỗ trợ hai chế độ hạng nhất **Fullscreen** và **Inline** (`--inline`, `--fullscreen`, `--view`, `/view`, `Alt+V`, native scrollback `split-footer` + temporary alt-screen Studios + `/extensions` hub: [ADR 0181](adr/0181-gui-level-native-terminal-inline-and-fullscreen.md), [ADR 0185](adr/0185-opencode-full-viewport-dialog-ux.md)), chạy trên backend tương tác tách tiến trình (IPC v6).
 
 Desktop notifications and terminal focus reporting. [ADR 0150](adr/0150-desktop-notifications.md) · [IPC contract](contracts/remote-ipc.md)
+
+Giao diện terminal hỗ trợ English và Tiếng Việt trong thiết lập lần đầu và mục `/language` hoặc `/config`. [ADR 0197](adr/0197-tui-display-language.md)
 
 npm distribution (wrapper + native platform packages) and built-in self-update (`cosmew update`, `/update`). [ADR 0171](adr/0171-npm-distribution-and-self-update.md)
 

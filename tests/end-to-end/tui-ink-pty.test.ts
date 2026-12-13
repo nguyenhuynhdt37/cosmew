@@ -862,9 +862,13 @@ test.skipIf(process.platform === 'win32')(
   30000,
 );
 
-test.skipIf(process.platform === 'win32')(
-  'Ink fresh HOME PTY resumes after theme, skips sign-in, and opens Theme and No sandbox without network',
-  async () => {
+test.skipIf(process.platform === 'win32').each([
+  ['resumes after theme, skips sign-in, and opens Theme and No sandbox without network', 'en'],
+  ['persists Tiếng Việt across restart before folder consent', 'vi'],
+] as const)(
+  'Ink fresh HOME PTY %s',
+  async (_description, locale) => {
+    const vi = locale === 'vi';
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-onboarding-pty-')));
     const home = join(root, 'home');
     const temp = join(root, 'tmp');
@@ -947,16 +951,22 @@ globalThis.fetch = async (input, init) => {
     try {
       expect(existsSync(state)).toBe(false);
       launch();
-      await waitForPaint([
-        'Choose a theme',
-        'Step 1 of 4',
-        'To change this later, run /theme',
-        'Enter select · s skip (Auto)',
-      ]);
-      const auth = ['Connect an account', 'Step 2 of 4', 'Skip for now', 'Enter to select · Esc back'];
+      await waitForPaint(['Language / Ngôn ngữ', 'Step 1 of 5', 'English', 'Tiếng Việt']);
+      if (vi) write('\x1b[B');
+      write('\r');
+      const theme = vi ? 'Chọn giao diện' : 'Choose a theme';
+      await waitForPaint(
+        vi
+          ? [theme, 'Bước 2/5', 'Để đổi sau, chạy /theme', 'Tự động']
+          : [theme, 'Step 2 of 5', 'To change this later, run /theme', 'Enter select · s skip (Auto)'],
+      );
+      const auth = vi
+        ? ['Kết nối tài khoản', 'Bước 3/5', 'Tạm bỏ qua', 'Enter chọn · Esc quay lại']
+        : ['Connect an account', 'Step 3 of 5', 'Skip for now', 'Enter to select · Esc back'];
       write('\r');
       await waitForPaint(auth);
-      expect(completed()).toEqual(['theme']);
+      expect(completed()).toEqual(['language', 'theme']);
+      expect(JSON.parse(readFileSync(settings, 'utf8')).uiLanguage).toBe(locale);
 
       write('\x03');
       const timer = setTimeout(() => child?.kill('SIGKILL'), 4000);
@@ -969,19 +979,31 @@ globalThis.fetch = async (input, init) => {
       launch();
 
       await waitForPaint(auth);
-      expect(output).not.toContain('Choose a theme');
+      expect(output).not.toContain(theme);
       write('\r');
-      await waitForPaint(['Security notes:', 'Step 3 of 4', 'Cosmew can make mistakes.', 'Enter to continue']);
-      expect(completed()).toEqual(['theme', 'auth']);
+      await waitForPaint(
+        vi
+          ? ['Lưu ý bảo mật', 'Bước 4/5', 'Cosmew có thể mắc lỗi.', 'Enter tiếp tục']
+          : ['Security notes:', 'Step 4 of 5', 'Cosmew can make mistakes.', 'Enter to continue'],
+      );
+      expect(completed()).toEqual(['language', 'theme', 'auth']);
       write('\r');
-      await waitForPaint([
-        'Accessing workspace:',
-        'Step 4 of 4',
-        'Trust grants no tool permissions.',
-        'Yes, I trust this folder',
-        'Enter confirm',
-      ]);
-      expect(completed()).toEqual(completedOnboarding);
+      await waitForPaint(
+        vi
+          ? ['Truy cập thư mục làm việc', 'Bước 5/5', '❯ Không, thoát', 'Có, tôi tin cậy thư mục này', 'Enter xác nhận']
+          : [
+              'Accessing workspace:',
+              'Step 5 of 5',
+              'Trust grants no tool permissions.',
+              'Yes, I trust this folder',
+              'Enter confirm',
+            ],
+      );
+      expect(completed()).toEqual(['language', ...completedOnboarding]);
+      if (vi) {
+        expect(existsSync(requests) ? readFileSync(requests, 'utf8') : '').toBe('');
+        return;
+      }
       // The cursor move may repaint only the pointer cell.
       write('\x1b[A');
       await waitForPaint(['❯']);
@@ -995,7 +1017,7 @@ globalThis.fetch = async (input, init) => {
       write('Theme');
       await waitForPaint(['Theme', '(Enter to choose)', 'Esc to close']);
       write('\x1b');
-      await waitForPaint(['Workspace', 'Esc to close']);
+      await waitForPaint(['Auto-compact', 'Esc to close']);
       write('\x1b');
       await waitForPaint(['manual mode on']);
       write('/sandbox');

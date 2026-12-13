@@ -5,6 +5,7 @@ import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useUiLanguage} from '../../contexts/ui-language';
 import {
   Box,
   DialogBody,
@@ -29,6 +30,7 @@ import {
 import {PanelTabs} from '../../ui/panel-tabs';
 import {useDialogRefresh, useDialogSize, type DialogProps} from '../picker';
 import {keymapStore} from '../../../core/hooks/keymap/store';
+import {helpVietnamese, vietnameseCommandDescriptions, vietnameseCommandTitles} from '../../../core/features/help/copy';
 import {
   commandRows,
   customCommandRows,
@@ -84,6 +86,9 @@ export function HelpDialog(props: HelpDialogProps) {
   const router = useOverlay();
   const client = useClient();
   const theme = useTheme();
+  const {language} = useUiLanguage();
+  const vietnamese = () => language() === 'vi';
+  const copy = (text: string) => (vietnamese() ? helpVietnamese(text) : text);
   const terminal = useTerminalSize();
   const allocatedRows = useDialogRows();
   const fullScreen = useDialogFullScreen();
@@ -105,7 +110,7 @@ export function HelpDialog(props: HelpDialogProps) {
 
   const shortcuts = createMemo(() => {
     keymapRevision();
-    return shortcutRows(size.width, undefined, {efforts: efforts(), vim: vim()});
+    return shortcutRows(size.width, undefined, {efforts: efforts(), vim: vim(), language: language()});
   });
 
   const [tab, setTab] = createSignal<(typeof TABS)[number]>('General');
@@ -115,13 +120,20 @@ export function HelpDialog(props: HelpDialogProps) {
   const builtInCommands = createMemo(() =>
     groupedCommandRows().map(item => ({
       ...item,
+      description: vietnamese() ? (vietnameseCommandDescriptions[item.id] ?? item.description) : item.description,
+      group: copy(item.group),
       labelTone: 'command' as const,
-      ...(item.arguments === 'required' ? {keywords: `${item.label} ${item.description} ${item.group} args`} : {}),
+      ...(item.arguments === 'required' || vietnamese()
+        ? {
+            keywords: `${item.label} ${item.description} ${item.group}${item.arguments === 'required' ? ' args' : ''}${vietnamese() && vietnameseCommandTitles[item.id] ? ` ${vietnameseCommandTitles[item.id]}` : ''}`,
+          }
+        : {}),
     })),
   );
   const customCommands = createMemo(() =>
     customCommandRows(client.skills().skills).map(item => ({
       ...item,
+      group: copy(item.group),
       labelTone: 'thinking' as const,
     })),
   );
@@ -134,7 +146,11 @@ export function HelpDialog(props: HelpDialogProps) {
         props.onSelectDraft(draft);
         return;
       }
-      setMessage(`${item.id} requires arguments — close Help and type ${draft}<value>.`);
+      setMessage(
+        vietnamese()
+          ? `${item.id} cần tham số. Đóng Trợ giúp rồi nhập ${draft}<value>.`
+          : `${item.id} requires arguments — close Help and type ${draft}<value>.`,
+      );
       return;
     }
     if (props.onCommand) {
@@ -163,7 +179,10 @@ export function HelpDialog(props: HelpDialogProps) {
     return [
       {
         id: 'run',
-        label: cmd.arguments === 'required' ? `Insert draft ${cmd.id}…` : `Run ${cmd.id}`,
+        label:
+          cmd.arguments === 'required'
+            ? `${vietnamese() ? 'Chèn lệnh' : 'Insert draft'} ${cmd.id}…`
+            : `${vietnamese() ? 'Chạy' : 'Run'} ${cmd.id}`,
         tone: 'accent',
         hint: 'Enter',
         onTrigger: () => select(cmd),
@@ -185,13 +204,13 @@ export function HelpDialog(props: HelpDialogProps) {
     const items: ActionPill[] = [
       {
         id: 'tab-commands',
-        label: 'Commands',
+        label: copy('Commands'),
         tone: 'accent',
         onTrigger: () => selectTab('Commands'),
       },
       {
         id: 'tab-custom-commands',
-        label: 'Custom commands',
+        label: copy('Custom commands'),
         tone: 'accent',
         onTrigger: () => selectTab('Custom commands'),
       },
@@ -220,11 +239,13 @@ export function HelpDialog(props: HelpDialogProps) {
   );
 
   const footerHint = () =>
-    tab() === 'General'
-      ? '↑/↓/PgUp/PgDn scroll · ←/→ tabs · Esc close'
-      : canCommandSplit() && focus.detailFocused()
-        ? '↑/↓ action · Enter apply · Alt+←/Esc back to list'
-        : 'Type to filter · ↑/↓ move · Enter run · ←/→ tabs · Esc close';
+    copy(
+      tab() === 'General'
+        ? '↑/↓/PgUp/PgDn scroll · ←/→ tabs · Esc close'
+        : canCommandSplit() && focus.detailFocused()
+          ? '↑/↓ action · Enter apply · Alt+←/Esc back to list'
+          : 'Type to filter · ↑/↓ move · Enter run · ←/→ tabs · Esc close',
+    );
 
   const renderCommandPane = (
     items: readonly (HelpCommandRow & {labelTone: 'command' | 'thinking'; keywords?: string})[],
@@ -266,7 +287,11 @@ export function HelpDialog(props: HelpDialogProps) {
       detail={detailWidth => {
         const cmd = highlightedCommand();
         if (!cmd) {
-          return <TextLine color={theme.color('foregroundMuted')}>Select a command to inspect or execute.</TextLine>;
+          return (
+            <TextLine color={theme.color('foregroundMuted')}>
+              {copy('Select a command to inspect or execute.')}
+            </TextLine>
+          );
         }
         return (
           <Box flexDirection="column" width={detailWidth} minWidth={0}>
@@ -274,10 +299,10 @@ export function HelpDialog(props: HelpDialogProps) {
               {cmd.label}
             </Text>
             <TextLine color={theme.color('foregroundMuted')}>
-              {`Category: ${cmd.group}${cmd.arguments ? ` · Args: ${cmd.arguments}` : ''}`}
+              {`${copy('Category')}: ${cmd.group}${cmd.arguments ? ` · ${copy('Args')}: ${copy(cmd.arguments)}` : ''}`}
             </TextLine>
             <Box marginTop={1} flexDirection="column" minWidth={0}>
-              <For each={wrapText(cmd.description || 'No description.', Math.max(16, detailWidth - 2))}>
+              <For each={wrapText(cmd.description || copy('No description.'), Math.max(16, detailWidth - 2))}>
                 {line => <TextLine>{line}</TextLine>}
               </For>
             </Box>
@@ -299,15 +324,18 @@ export function HelpDialog(props: HelpDialogProps) {
       <DialogFrame
         width={size.width}
         ruleGlyph="▔"
-        header={{title: 'Help'}}
+        header={{title: copy('Help')}}
         subject={
           <PanelTabs
             compact={size.width < 52}
-            tabs={TABS}
-            selected={tab()}
+            tabs={TABS.map(copy)}
+            selected={copy(tab())}
             isActive={!focus.detailFocused()}
             onClose={size.width >= 56 ? () => router.close() : undefined}
-            onSelect={value => selectTab(value as (typeof TABS)[number])}
+            onSelect={value => {
+              const selected = TABS.find(id => copy(id) === value);
+              if (selected) selectTab(selected);
+            }}
           />
         }
         body={
@@ -321,23 +349,28 @@ export function HelpDialog(props: HelpDialogProps) {
                     when={customCommands().length}
                     fallback={
                       <TextLine color={theme.color('foregroundMuted')}>
-                        No custom commands found. Add skills under .cosmew/skills/ or ~/.cosmew/skills/.
+                        {copy('No custom commands found. Add skills under .cosmew/skills/ or ~/.cosmew/skills/.')}
                       </TextLine>
                     }
                   >
-                    {renderCommandPane(customCommands(), 'Filter custom commands…')}
+                    {renderCommandPane(customCommands(), copy('Filter custom commands…'))}
                   </Show>
                 }
               >
-                {renderCommandPane(builtInCommands(), 'Filter commands…')}
+                {renderCommandPane(builtInCommands(), copy('Filter commands…'))}
               </Show>
             }
           >
             <DialogBody arrowKeys>
-              <TextLine>{HELP_INTRO}</TextLine>
+              <TextLine>
+                {vietnamese()
+                  ? 'Cosmew hiểu kho mã, sửa tệp khi được bạn cho phép và chạy lệnh ngay trong terminal.'
+                  : HELP_INTRO}
+              </TextLine>
               <TextLine color={theme.color('foregroundMuted')}>
-                Display modes: Fullscreen workspace (default) or Inline native terminal scrollback — switch anytime with
-                /view, /inline, /fullscreen, or Alt+V.
+                {vietnamese()
+                  ? 'Chế độ hiển thị: toàn màn hình (mặc định) hoặc cuộn trực tiếp trong terminal. Đổi bằng /view, /inline, /fullscreen hoặc Alt+V.'
+                  : 'Display modes: Fullscreen workspace (default) or Inline native terminal scrollback — switch anytime with /view, /inline, /fullscreen, or Alt+V.'}
               </TextLine>
               <Show when={fullScreen() && size.width >= 92}>
                 <Box marginTop={1}>
@@ -345,10 +378,10 @@ export function HelpDialog(props: HelpDialogProps) {
                 </Box>
               </Show>
               <Box height={1} />
-              <TextLine bold>Shortcuts</TextLine>
+              <TextLine bold>{copy('Shortcuts')}</TextLine>
               <For each={shortcuts()}>{row => <TextLine>{row}</TextLine>}</For>
               <Box height={1} />
-              <TextLine>{HELP_MORE}</TextLine>
+              <TextLine>{vietnamese() ? 'Xem thêm tài liệu Cosmew trong kho mã (docs/).' : HELP_MORE}</TextLine>
             </DialogBody>
           </Show>
         }

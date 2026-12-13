@@ -19,6 +19,7 @@ import {
 import {compactUsage} from '../../../core/features/usage/logic';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useTheme} from '../../contexts/theme';
+import {useUiLanguage, useTranslateText} from '../../contexts/ui-language';
 import {
   Box,
   DialogFrame,
@@ -103,6 +104,13 @@ const compactModes: Record<PermissionMode, string> = {
   bypassPermissions: 'Bypass',
 };
 
+const vietnameseCompactModes: Record<PermissionMode, string> = {
+  default: 'Hỏi quyền',
+  acceptEdits: 'Tự duyệt sửa',
+  plan: 'Lập kế hoạch',
+  bypassPermissions: 'Bỏ hỏi quyền',
+};
+
 function isPrimaryClick(event: MouseEvent): boolean {
   return (
     (event.button === undefined || event.button === 0) &&
@@ -146,6 +154,8 @@ function partsEqual(prev: readonly StatusPart[], next: readonly StatusPart[]): b
 export function ComposerFooter(props: ComposerFooterProps) {
   const ui = useUiTheme();
   const theme = useTheme();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const enabled = useInputEnabled(() => props.isActive !== false);
   const triggerAction = (event: MouseEvent, action: ComposerFooterAction | undefined) => {
     if (!action || !props.onAction || !enabled() || !isPrimaryClick(event)) return;
@@ -186,7 +196,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
   });
   const agents = createMemo(() => props.agents);
   const shells = createMemo(() => props.shells);
-  const modeInfo = createMemo(() => modeParts(mode()));
+  const modeInfo = createMemo(() => modeParts(mode(), language()));
   const labelColor = createMemo(() =>
     mode() === 'bypassPermissions'
       ? ui.color('bypass')
@@ -222,41 +232,47 @@ export function ComposerFooter(props: ComposerFooterProps) {
       };
 
       const modeLabel = modeInfo().label;
-      if (props.busy && props.width < 56) add('mode', [compactModes[mode()]], labelColor());
+      const compactMode = (language() === 'vi' ? vietnameseCompactModes : compactModes)[mode()];
+      if (props.busy && props.width < 56) add('mode', [compactMode], labelColor());
       else
         add(
           'mode',
-          [props.width > 24 && props.width <= 40 ? modeLabel.replace(/^\S+ /, '') : modeLabel, compactModes[mode()]],
+          [props.width > 24 && props.width <= 40 ? modeLabel.replace(/^\S+ /, '') : modeLabel, compactMode],
           labelColor(),
         );
 
       if (props.busy) {
         const key = text(props.interruptKey ?? 'Esc').split('/')[0]!;
-        if (key && key !== 'unbound') add('interrupt', ['to interrupt'], undefined, key.replace(/^esc$/i, 'Esc'));
-        if (!segments.has('interrupt')) add('interrupt', ['to interrupt'], undefined, 'Ctrl+C');
+        if (key && key !== 'unbound')
+          add('interrupt', [tr('to interrupt', 'để dừng')], undefined, key.replace(/^esc$/i, 'Esc'));
+        if (!segments.has('interrupt')) add('interrupt', [tr('to interrupt', 'để dừng')], undefined, 'Ctrl+C');
       }
       const compact = compactRemaining();
       if (hasContext() && compact != null && compact <= 20) {
-        add('compact', [`compact in ${compact}%`, `${compact}% left`], theme.color('warning'));
+        add(
+          'compact',
+          [tr(`compact in ${compact}%`, `nén sau ${compact}%`), tr(`${compact}% left`, `còn ${compact}%`)],
+          theme.color('warning'),
+        );
       }
       const modelId = model();
       if (modelId && room >= 7) {
         const width = Math.max(10, Math.floor(contentWidth() / 2));
         // Leave room for help in the idle composer if both labels can be identified.
-        const helpWidth = props.showHelp && !props.busy ? textWidth(' · ? help') : 0;
+        const helpWidth = props.showHelp && !props.busy ? textWidth(tr(' · ? help', ' · ? trợ giúp')) : 0;
         const modelRoom = room - 3 - (room - 3 >= helpWidth + 8 ? helpWidth : 0);
         add('model', [truncateText(text(modelId), Math.min(width, modelRoom))]);
       }
       add('usage', [usage(), contextOnly(), tokensOnly()]);
-      if (props.bash) add('shell', ['for shell mode', 'shell'], ui.color('bashMode'), '!');
+      if (props.bash) add('shell', [tr('for shell mode', 'để chạy shell'), 'shell'], ui.color('bashMode'), '!');
       if (props.transcriptHint) add('transcript', [text(props.transcriptHint)]);
-      const taskHints = footerSuffix({agents: agents(), shells: shells()});
+      const taskHints = footerSuffix({agents: agents(), shells: shells()}, language());
       if (taskHints.length) add('tasks', [taskHints.join(' · '), taskHints.at(-1)!]);
-      if (props.showHelp && !props.busy) add('help', ['help'], undefined, '?');
+      if (props.showHelp && !props.busy) add('help', [tr('help', 'trợ giúp')], undefined, '?');
 
       const effortLabel = effort();
       if (effortLabel) add('effort', [`◐ ${text(effortLabel)}`], ui.color('thinking'));
-      if (fastMode()) add('fast', ['⚡ fast'], theme.color('warning'));
+      if (fastMode()) add('fast', [tr('⚡ fast', '⚡ nhanh')], theme.color('warning'));
       const goal = goalLabel();
       if (goal) add('goal', [text(goal)], goalActive() ? ui.color('thinking') : theme.color('warning'));
       if (effortLabel) add('effortCommand', ['/effort'], ui.color('command'));
@@ -268,7 +284,11 @@ export function ComposerFooter(props: ComposerFooterProps) {
         ]);
       const viewMode = displayMode();
       if (viewMode && props.width >= 96 && !props.busy) {
-        add('displayMode', [viewMode === 'inline' ? 'inline' : 'fullscreen'], ui.color('dim'));
+        add(
+          'displayMode',
+          [viewMode === 'inline' ? tr('inline', 'trong terminal') : tr('fullscreen', 'toàn màn hình')],
+          ui.color('dim'),
+        );
       }
 
       const ordered: StatusPart[] = [];
@@ -334,8 +354,8 @@ export function ComposerFooter(props: ComposerFooterProps) {
           <Box paddingLeft={props.width >= 20 ? 2 : 0} width={props.width} flexShrink={0} minWidth={0}>
             <Text wrap="truncate-end" minWidth={0}>
               <KeyHint
-                keys={props.width < 24 ? `Press ${key().replace('+', '-')}` : key()}
-                label={props.width < 24 ? 'again' : 'again to exit'}
+                keys={props.width < 24 ? `${tr('Press', 'Nhấn')} ${key().replace('+', '-')}` : key()}
+                label={props.width < 24 ? tr('again', 'lần nữa') : tr('again to exit', 'lần nữa để thoát')}
                 essential
               />
             </Text>
@@ -396,7 +416,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
             color={ui.color('dim')}
             wrap={props.width < 20 ? 'truncate-end' : 'wrap'}
             minWidth={0}
-          >{`Context left until auto-compact: ${compactRemaining()}%`}</Text>
+          >{`${tr('Context left until auto-compact', 'Ngữ cảnh còn lại trước khi tự nén')}: ${compactRemaining()}%`}</Text>
         </Box>
       </Match>
     </Switch>
@@ -405,6 +425,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
 
 function ShortcutList(props: {columns: readonly (readonly string[])[]; width: number}) {
   const terminal = useTerminalSize();
+  const tr = useTranslateText();
   const [offset, setOffset] = createSignal(0);
   const padding = () => (props.width >= 6 ? 1 : 0);
   const width = () => Math.max(1, props.width - padding() * 4);
@@ -414,8 +435,8 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
     }
     const compact = props.columns.flat().map(compactShortcutLine);
     // On sub-64 column terminals, promote editor shortcut above suspend on page 1 so common editing keys stay visible.
-    const editIdx = compact.findIndex(line => line.includes('edit'));
-    const suspendIdx = compact.findIndex(line => line.includes('suspend'));
+    const editIdx = compact.findIndex(line => line.includes(tr('edit', '$EDITOR')));
+    const suspendIdx = compact.findIndex(line => line.includes(tr('suspend', 'tạm dừng')));
     if (editIdx > suspendIdx && suspendIdx >= 0) {
       const [editLine] = compact.splice(editIdx, 1);
       compact.splice(suspendIdx, 0, editLine!);
@@ -462,7 +483,7 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
       <DialogFrame
         width={Math.max(1, props.width - padding() * 2)}
         ruleGlyph={false}
-        header={{title: 'Shortcuts · Esc close'}}
+        header={{title: tr('Shortcuts · Esc close', 'Phím tắt · Esc để đóng')}}
         body={
           <For each={rows().slice(first(), first() + limit())}>
             {label => (
@@ -475,7 +496,10 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
         footer={
           clipped() ? (
             <Text wrap="truncate-end" minWidth={0}>
-              <KeyHint keys="PgUp/PgDn" label={`· +${rows().length - limit()} more lines`} />
+              <KeyHint
+                keys="PgUp/PgDn"
+                label={tr(`· +${rows().length - limit()} more lines`, `· còn ${rows().length - limit()} dòng`)}
+              />
             </Text>
           ) : undefined
         }
@@ -486,6 +510,7 @@ function ShortcutList(props: {columns: readonly (readonly string[])[]; width: nu
 
 /** Count reflects backend SANDBOX_DENIED outcomes in the current turn, not an OS log monitor. */
 export function SandboxBanner(props: {enabled: boolean; count: number; isActive?: boolean; onClick?: () => void}) {
+  const tr = useTranslateText();
   const enabled = useInputEnabled(() => props.isActive !== false);
   return (
     <Show when={props.enabled && props.count > 0}>
@@ -499,7 +524,12 @@ export function SandboxBanner(props: {enabled: boolean; count: number; isActive?
               }
             : undefined
         }
-      >{`⧈ Sandbox blocked ${props.count} ${props.count === 1 ? 'operation' : 'operations'}`}</TextLine>
+      >
+        {tr(
+          `⧈ Sandbox blocked ${props.count} ${props.count === 1 ? 'operation' : 'operations'}`,
+          `⧈ Sandbox đã chặn ${props.count} thao tác`,
+        )}
+      </TextLine>
     </Show>
   );
 }
@@ -541,8 +571,10 @@ export function formatUpdateBannerLayout(
   width: number,
   canDismiss: boolean,
   inset?: number,
+  language: 'en' | 'vi' = 'en',
 ): UpdateBannerLayout | undefined {
   if (!banner || width < 1) return undefined;
+  const tr = (en: string, vi: string) => (language === 'vi' ? vi : en);
   const pad = inset !== undefined ? Math.max(0, Math.min(inset, Math.max(0, width - 1))) : width >= 4 ? 2 : 0;
   const innerWidth = Math.max(1, width - pad);
   const dismissSuffix = canDismiss ? ' · ×' : '';
@@ -579,12 +611,17 @@ export function formatUpdateBannerLayout(
     const versionPair = current ? `v${current} → v${latest}` : `v${latest}`;
     const chosen = pick([
       {
-        prefix: `↑ Update available: ${versionPair} · `,
+        prefix: tr(`↑ Update available: ${versionPair} · `, `↑ Có bản cập nhật: ${versionPair} · `),
         command: '/update',
-        tail: ' to upgrade',
+        tail: tr(' to upgrade', ' để cập nhật'),
         dismiss: dismissSuffix,
       },
-      {prefix: `↑ Update ${versionPair} · `, command: '/update', tail: '', dismiss: dismissSuffix},
+      {
+        prefix: tr(`↑ Update ${versionPair} · `, `↑ Cập nhật ${versionPair} · `),
+        command: '/update',
+        tail: '',
+        dismiss: dismissSuffix,
+      },
       {prefix: `↑ v${latest} · `, command: '/update', tail: '', dismiss: dismissSuffix},
       {prefix: `↑ v${latest} · `, command: '/update', tail: '', dismiss: ''},
     ]);
@@ -604,13 +641,31 @@ export function formatUpdateBannerLayout(
   const version = safeText(banner.version).replace(/^v/i, '').replace(/\s+/g, ' ').trim();
   if (!version) return undefined;
   const chosen = pick([
-    {prefix: `✓ Updated to v${version} · restart Cosmew to apply`, command: '', tail: '', dismiss: dismissSuffix},
-    {prefix: `✓ Updated to v${version} · restart`, command: '', tail: '', dismiss: dismissSuffix},
-    {prefix: `✓ v${version} · restart`, command: '', tail: '', dismiss: dismissSuffix},
-    {prefix: `✓ v${version} · restart`, command: '', tail: '', dismiss: ''},
+    {
+      prefix: tr(
+        `✓ Updated to v${version} · restart Cosmew to apply`,
+        `✓ Đã cập nhật v${version} · khởi động lại Cosmew để áp dụng`,
+      ),
+      command: '',
+      tail: '',
+      dismiss: dismissSuffix,
+    },
+    {
+      prefix: tr(`✓ Updated to v${version} · restart`, `✓ Đã cập nhật v${version} · khởi động lại`),
+      command: '',
+      tail: '',
+      dismiss: dismissSuffix,
+    },
+    {
+      prefix: tr(`✓ v${version} · restart`, `✓ v${version} · khởi động lại`),
+      command: '',
+      tail: '',
+      dismiss: dismissSuffix,
+    },
+    {prefix: tr(`✓ v${version} · restart`, `✓ v${version} · khởi động lại`), command: '', tail: '', dismiss: ''},
   ]);
   if (chosen) return chosen;
-  const fallback = truncateText(`✓ v${version} · restart`, innerWidth);
+  const fallback = truncateText(tr(`✓ v${version} · restart`, `✓ v${version} · khởi động lại`), innerWidth);
   return {
     pad,
     kind: 'updated',
@@ -624,10 +679,11 @@ export function formatUpdateBannerLayout(
 
 /** Persistent single-row update notice above the footer in both Fullscreen and Inline modes. */
 export function UpdateBanner(props: UpdateBannerProps) {
+  const {language} = useUiLanguage();
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
   const layout = createMemo(() =>
-    formatUpdateBannerLayout(props.banner, props.width, Boolean(props.onDismiss), props.inset),
+    formatUpdateBannerLayout(props.banner, props.width, Boolean(props.onDismiss), props.inset, language()),
   );
 
   const handleClick = (event: MouseEvent) => {
@@ -690,6 +746,7 @@ export function SessionModeBanner(props: {
   onClick?: () => void;
 }) {
   const ui = useUiTheme();
+  const tr = useTranslateText();
   const enabled = useInputEnabled(() => props.isActive !== false);
   return (
     <Show when={props.mode !== 'chat'}>
@@ -706,7 +763,12 @@ export function SessionModeBanner(props: {
               }
             : undefined
         }
-      >{`${props.mode === 'review' ? 'Review' : 'Plan'} · read-only · /chat to implement`}</TextLine>
+      >
+        {tr(
+          `${props.mode === 'review' ? 'Review' : 'Plan'} · read-only · /chat to implement`,
+          `${props.mode === 'review' ? 'Đánh giá' : 'Lập kế hoạch'} · chỉ đọc · /chat để triển khai`,
+        )}
+      </TextLine>
     </Show>
   );
 }

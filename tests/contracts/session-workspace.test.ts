@@ -20,6 +20,9 @@ async function harness() {
   await clientA.discoverModels();
   clientA.selectModel('fixture-model');
   const clientB = app.createFutrynClient(b);
+  // Project sessions need folder consent; chat-only sessions are project-independent (ADR 0196).
+  clientA.setToolsEnabled(true);
+  clientB.setToolsEnabled(true);
   const first = clientA.createSession();
   app.conversations.append(first.id, {role: 'user', content: 'same title'}, 'committed');
   const second = clientB.createSession();
@@ -320,6 +323,48 @@ test('list() orders sessions by most recent message activity and rename() redact
     h.app.db.query("UPDATE conversations SET title='   ' WHERE id=?").run(older);
     expect(h.clientA.listSessions()[0]?.title).toBe('same title');
     expect(h.app.conversations.get(older)?.title).toBe('same title');
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('chat-only sessions are project-independent General chats; project sessions stay isolated (ADR 0196)', async () => {
+  const h = await harness();
+  try {
+    h.clientA.setToolsEnabled(false);
+    const chat = h.clientA.createSession();
+    h.app.conversations.append(chat.id, {role: 'user', content: 'general question'}, 'committed');
+    expect(h.app.conversations.workspace(chat.id)).toBe('cosmew:global');
+    expect(h.app.conversations.workspace(h.first.id)).toBe(realpathSync(h.a));
+
+    // listSessions() is what this client can resume; listAllSessions() adds foreign projects with their scope.
+    expect(
+      h.clientB
+        .listSessions()
+        .map(s => s.id)
+        .sort(),
+    ).toEqual([chat.id, h.second.id].sort());
+    const all = h.clientB.listAllSessions();
+    expect(all.find(s => s.id === h.first.id)).toMatchObject({scope: 'project', workspace: realpathSync(h.a)});
+    expect(all.find(s => s.id === chat.id)?.scope).toBe('global');
+
+    // A General chat resumes from the other project; a foreign project session still does not.
+    expect(h.clientB.resumeSession(chat.id).id).toBe(chat.id);
+    expect(() => h.clientB.resumeSession(h.first.id)).toThrow(/original.*(directory|workspace)|workspace.*original/i);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test('an empty General chat becomes a project session once tools are enabled before its first turn', async () => {
+  const h = await harness();
+  try {
+    h.clientA.setToolsEnabled(false);
+    const fresh = h.clientA.createSession();
+    expect(h.app.conversations.workspace(fresh.id)).toBe('cosmew:global');
+    h.clientA.setToolsEnabled(true);
+    for await (const _ of h.clientA.sendMessage('hello')) void _;
+    expect(h.app.conversations.workspace(fresh.id)).toBe(realpathSync(h.a));
   } finally {
     await h.cleanup();
   }

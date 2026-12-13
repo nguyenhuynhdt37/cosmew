@@ -1,12 +1,23 @@
 /** @jsxImportSource @opentui/solid */
 import type {SessionRecord, SessionSummary} from '@cosmew/contracts';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
+import {
+  activitySummary,
+  groupHeading,
+  groupSessionsByProject,
+  isResumable,
+  isSessionRunning,
+  pathTail,
+  runningSessions,
+  sessionRunningState,
+} from '../../../core/features/sessions/grouping';
 import {createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch} from 'solid-js';
 import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings, type Keystroke} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {
   Box,
   BreadcrumbBar,
@@ -15,11 +26,8 @@ import {
   ListPicker,
   MasterDetailPane,
   Panel,
-  StudioEmptyState,
   StudioMetaGrid,
-  StudioOverview,
   StudioSection,
-  StudioTabs,
   canSplitMasterDetail,
   safeText,
   Text,
@@ -35,6 +43,7 @@ import {
   type StudioMetaRow,
   type StudioOverviewSegment,
   type StudioTabItem,
+  ListDetailStudio,
 } from '../../ui';
 import {
   Dialog,
@@ -51,22 +60,31 @@ export interface SessionsDialogProps extends DialogProps {
   onNotice?: (text: string) => void;
 }
 
+type Translate = ReturnType<typeof useTranslateText>;
+
+function messageCount(count: number, translate: Translate): string {
+  return translate(`${count} message${count === 1 ? '' : 's'}`, `${count} tin nhắn`);
+}
+
 type SessionDialogMode = 'actions' | 'delete' | 'rename';
-type SessionFilterTab = 'all' | 'active';
+type SessionFilterTab = 'all' | 'active' | 'running';
+const SESSION_TABS: readonly SessionFilterTab[] = ['all', 'active', 'running'];
 type SessionStudioTab = SessionFilterTab | 'new';
 
 function normalizeSessionTitle(raw: string): string {
   return raw.replace(/[\x00-\x1f\x7f\s]+/g, ' ').trim();
 }
 
-function validateSessionTitle(raw: string): string | undefined {
+function validateSessionTitle(translate: Translate, raw: string): string | undefined {
   const normalized = normalizeSessionTitle(raw);
-  if (!normalized) return 'Session title cannot be empty.';
-  if (Array.from(normalized).length > 200) return 'Session title must be 200 characters or fewer.';
+  if (!normalized) return translate('Session title cannot be empty.', 'Tên phiên không được để trống.');
+  if (Array.from(normalized).length > 200)
+    return translate('Session title must be 200 characters or fewer.', 'Tên phiên tối đa 200 ký tự.');
   return undefined;
 }
 
 function extractRecentPreviewLines(
+  translate: Translate,
   session: SessionSummary,
   record: SessionRecord | undefined,
   maxWidth: number,
@@ -78,7 +96,7 @@ function extractRecentPreviewLines(
       if (msg.role !== 'user' && msg.role !== 'assistant') continue;
       const flat = safeText(msg.content).replace(/\s+/g, ' ').trim();
       if (!flat) continue;
-      const speaker = msg.role === 'user' ? 'You' : 'Cosmew';
+      const speaker = msg.role === 'user' ? translate('You', 'Bạn') : 'Cosmew';
       lines.push(`${speaker}: ${flat}`);
     }
   }
@@ -90,10 +108,11 @@ function extractRecentPreviewLines(
   const normalized = safeText(fallback ?? '')
     .replace(/\s+/g, ' ')
     .trim();
-  return [truncateText(normalized || 'No messages yet', maxWidth)];
+  return [truncateText(normalized || translate('No messages yet', 'Chưa có tin nhắn'), maxWidth)];
 }
 
 function buildWrappedPreviewLines(
+  translate: Translate,
   session: SessionSummary,
   record: SessionRecord | undefined,
   wrapWidth: number,
@@ -107,7 +126,7 @@ function buildWrappedPreviewLines(
       if (msg.role !== 'user' && msg.role !== 'assistant') continue;
       const flat = safeText(msg.content).replace(/\s+/g, ' ').trim();
       if (!flat) continue;
-      const speaker = msg.role === 'user' ? 'You' : 'Cosmew';
+      const speaker = msg.role === 'user' ? translate('You', 'Bạn') : 'Cosmew';
       entries.push(`${speaker}: ${flat}`);
     }
     if (entries.length) {
@@ -122,7 +141,7 @@ function buildWrappedPreviewLines(
   const normalized = safeText(fallback ?? '')
     .replace(/\s+/g, ' ')
     .trim();
-  return wrapText(normalized || 'No messages yet', width).slice(0, limit);
+  return wrapText(normalized || translate('No messages yet', 'Chưa có tin nhắn'), width).slice(0, limit);
 }
 
 function formatOptionalDate(raw: string | undefined): string {
@@ -132,28 +151,56 @@ function formatOptionalDate(raw: string | undefined): string {
   return /^\d{4}-\d{2}-\d{2}T/.test(clean) ? clean.slice(0, 10) : clean;
 }
 
-function buildSessionMetaRows(session: SessionSummary, isActive: boolean): StudioMetaRow[] {
+function buildSessionMetaRows(
+  translate: Translate,
+  language: ReturnType<ReturnType<typeof useUiLanguage>['language']>,
+  session: SessionSummary,
+  isActive: boolean,
+  waitingSessionId?: string | null,
+  now = Date.now(),
+): StudioMetaRow[] {
   const statusValue = isActive
-    ? 'Active session'
+    ? translate('Active session', 'Phiên đang mở')
     : session.lastState === 'interrupted'
-      ? 'Saved session · interrupted'
-      : 'Saved session';
+      ? translate('Saved session · interrupted', 'Phiên đã lưu · bị gián đoạn')
+      : translate('Saved session', 'Phiên đã lưu');
   const rows: StudioMetaRow[] = [
     {
-      label: 'Status',
+      label: translate('Status', 'Trạng thái'),
       value: statusValue,
       tone: isActive ? 'success' : session.lastState === 'interrupted' ? 'warning' : 'foregroundMuted',
     },
-    {label: 'Model', value: session.selection.modelId, tone: 'accent'},
+    {label: translate('Model', 'Mô hình'), value: session.selection.modelId, tone: 'accent'},
     {
-      label: 'Messages',
-      value: `${session.messageCount} ${session.messageCount === 1 ? 'message' : 'messages'}`,
+      label: translate('Messages', 'Tin nhắn'),
+      value: messageCount(session.messageCount, translate),
       tone: 'info',
     },
-    {label: 'Session ID', value: session.id},
+    {label: translate('Session ID', 'ID phiên'), value: session.id},
   ];
+  // The current project is implied; only chats that live elsewhere need their owner named.
+  if (session.scope === 'global')
+    rows.splice(3, 0, {
+      label: translate('Project', 'Dự án'),
+      value: translate('General chat (any project)', 'Phiên chat chung (mọi dự án)'),
+    });
+  else if (session.scope === 'unknown')
+    rows.splice(3, 0, {
+      label: translate('Project', 'Dự án'),
+      value: translate('Unknown (legacy history)', 'Chưa rõ (lịch sử cũ)'),
+    });
+  else if (session.workspace && session.local === false)
+    rows.splice(3, 0, {label: translate('Project', 'Dự án'), value: pathTail(session.workspace, 3)});
+  const activity = activitySummary(session, waitingSessionId, now, language);
+  if (isSessionRunning(session, waitingSessionId) && activity) {
+    rows.splice(1, 0, {
+      label: translate('Activity', 'Hoạt động'),
+      value: activity,
+      tone: sessionRunningState(session, waitingSessionId) === 'waiting' ? 'warning' : 'success',
+    });
+  }
   const updated = formatOptionalDate((session as SessionSummary & {updatedAt?: string}).updatedAt);
-  if (updated) rows.push({label: 'Updated', value: updated});
+  if (updated) rows.push({label: translate('Updated', 'Cập nhật'), value: updated});
   return rows;
 }
 
@@ -221,6 +268,8 @@ function SessionRootShortcuts(props: {
 
 export function SessionsDialog(props: SessionsDialogProps) {
   const client = useClient();
+  const {language} = useUiLanguage();
+  const translate = useTranslateText();
   const status = useStatus();
   const router = useOverlay();
   const terminal = useTerminalSize();
@@ -257,17 +306,49 @@ export function SessionsDialog(props: SessionsDialogProps) {
 
   const sessions = createMemo(() => {
     revision();
-    return client.listSessions();
+    // Every project's history; rows of other projects are shown but not resumable.
+    // A backend built before `allSessions` existed sends no such snapshot field.
+    return client.listAllSessions() ?? client.listSessions();
   });
+  const [now, setNow] = createSignal(Date.now());
+  const waitingSessionId = createMemo(() => {
+    revision();
+    try {
+      return client.listPendingPermissions().length > 0 ? (status().activeSessionId ?? null) : null;
+    } catch {
+      return null;
+    }
+  });
+  const running = createMemo(() => runningSessions(sessions(), waitingSessionId()));
+  createEffect(() => {
+    if (!running().length) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    (timer as {unref?: () => void}).unref?.();
+    onCleanup(() => clearInterval(timer));
+  });
+  const groups = createMemo(() => groupSessionsByProject(sessions(), status().workspace));
+  const showGroupHeadings = createMemo(() => groups().length > 1 || (groups()[0] && groups()[0]!.kind !== 'current'));
+  const resumable = (s: SessionSummary) => isResumable(s, status().workspace);
+  const notResumableNotice = (s: SessionSummary) =>
+    s.scope === 'unknown'
+      ? translate(
+          'This legacy chat has no recorded project and cannot be resumed.',
+          'Phiên chat cũ thiếu thông tin dự án nên không thể mở lại.',
+        )
+      : `This chat belongs to ${s.workspace ?? 'another project'}. Start Cosmew there to resume it.`;
   const target = createMemo(() => sessions().find(s => s.id === selected()));
-  const project = createMemo(() => status().workspace.split('/').filter(Boolean).at(-1) ?? 'project');
+  const project = createMemo(
+    () => status().workspace.split('/').filter(Boolean).at(-1) ?? translate('project', 'dự án'),
+  );
   const activeModelId = createMemo(() => status().activeModel?.id ?? status().selection?.modelId ?? '');
   const activeSessions = createMemo(() => {
     const activeId = status().activeSessionId;
     if (!activeId) return [];
     return sessions().filter(s => s.id === activeId);
   });
-  const tabSessions = createMemo(() => (tab() === 'active' ? activeSessions() : sessions()));
+  const tabSessions = createMemo(() =>
+    tab() === 'active' ? activeSessions() : tab() === 'running' ? running() : groups().flatMap(group => group.sessions),
+  );
 
   const filteredSessions = createMemo(() => {
     const q = query().toLocaleLowerCase();
@@ -279,13 +360,36 @@ export function SessionsDialog(props: SessionsDialogProps) {
   });
 
   const studioTabs = createMemo<readonly StudioTabItem<SessionStudioTab>[]>(() => [
-    {id: 'all', label: 'All Sessions', compactLabel: 'All', count: sessions().length},
-    {id: 'active', label: 'Active Chat', compactLabel: 'Active', count: activeSessions().length},
-    {id: 'new', label: '+ New Chat', compactLabel: '+ New'},
+    {
+      id: 'all',
+      label: translate('All Sessions', 'Tất cả phiên'),
+      compactLabel: translate('All', 'Tất cả'),
+      count: sessions().length,
+    },
+    {
+      id: 'active',
+      label: translate('Active Chat', 'Phiên đang mở'),
+      compactLabel: translate('Active', 'Đang mở'),
+      count: activeSessions().length,
+    },
+    {id: 'running', label: translate('Running', 'Đang chạy'), count: running().length, attention: running().length > 0},
+    {
+      id: 'new',
+      label: translate('+ New Chat', '+ Chat mới'),
+      compactLabel: translate('+ New', '+ Mới'),
+      skipCycle: true,
+    },
   ]);
 
   const overviewSegments = createMemo<readonly StudioOverviewSegment[]>(() => {
     const segments: StudioOverviewSegment[] = [{label: project(), tone: 'info'}];
+    const otherProjects = groups().filter(group => group.kind === 'project').length;
+    if (otherProjects > 0)
+      segments.push({
+        label: `${otherProjects} other ${otherProjects === 1 ? 'project' : 'projects'}`,
+        tone: 'foregroundMuted',
+      });
+    if (running().length > 0) segments.push({label: `${running().length} running`, tone: 'warning'});
     const modelId = activeModelId();
     if (modelId) segments.push({label: modelId, tone: 'accent'});
     return segments;
@@ -400,7 +504,7 @@ export function SessionsDialog(props: SessionsDialogProps) {
       sessionCache.clear();
       refresh();
       done();
-      props.onNotice?.('Forked session.');
+      props.onNotice?.(translate('Forked session.', 'Đã tách nhánh phiên.'));
     });
 
   const inspectorActions = createMemo<InspectorActionItem[]>(() => {
@@ -409,43 +513,57 @@ export function SessionsDialog(props: SessionsDialogProps) {
       return [
         {
           id: 'new',
-          label: 'Start new session',
+          label: translate('Start new session', 'Bắt đầu phiên mới'),
           tone: 'accent',
           hint: 'Ctrl+N',
           onTrigger: startNew,
         },
       ];
     }
+    if (!resumable(s)) {
+      return [
+        {
+          id: 'notice',
+          label:
+            s.scope === 'unknown'
+              ? translate('Cannot resume legacy chat', 'Không thể mở lại phiên cũ')
+              : translate('Open from its project to resume', 'Mở từ thư mục dự án để tiếp tục'),
+          hint: 'Enter',
+          onTrigger: () => task.setMessage(notResumableNotice(s)),
+        },
+        {id: 'new', label: translate('Start new session', 'Bắt đầu phiên mới'), hint: 'Ctrl+N', onTrigger: startNew},
+      ];
+    }
     return [
       {
         id: 'resume',
-        label: 'Resume session',
+        label: translate('Resume session', 'Mở lại phiên'),
         tone: 'accent',
         hint: 'Enter',
         onTrigger: () => resumeSessionById(s.id),
       },
       {
         id: 'fork',
-        label: 'Fork session',
+        label: translate('Fork session', 'Tách nhánh phiên'),
         hint: 'Ctrl+F',
         onTrigger: () => forkSessionById(s.id),
       },
       {
         id: 'rename',
-        label: 'Rename session…',
+        label: translate('Rename session…', 'Đổi tên phiên…'),
         hint: 'Ctrl+R',
         onTrigger: () => openRename(s.id),
       },
       {
         id: 'delete',
-        label: 'Delete session…',
+        label: translate('Delete session…', 'Xóa phiên…'),
         tone: 'error',
         hint: 'Ctrl+D',
         onTrigger: () => openDelete(s.id),
       },
       {
         id: 'new',
-        label: 'Start new session',
+        label: translate('Start new session', 'Bắt đầu phiên mới'),
         hint: 'Ctrl+N',
         onTrigger: startNew,
       },
@@ -469,25 +587,10 @@ export function SessionsDialog(props: SessionsDialogProps) {
     setTab(next);
   };
 
-  const toggleSessionTab = () => {
-    selectSessionTab(tab() === 'all' ? 'active' : 'all');
+  const rotateSessionTab = (delta: 1 | -1) => {
+    selectSessionTab(SESSION_TABS[(SESSION_TABS.indexOf(tab()) + delta + SESSION_TABS.length) % SESSION_TABS.length]!);
   };
-
-  createKeybindings(
-    {
-      Tabs: {
-        'tabs:next': stroke => {
-          if (stroke.key === 'right') return false;
-          toggleSessionTab();
-        },
-        'tabs:previous': stroke => {
-          if (stroke.key === 'left') return false;
-          toggleSessionTab();
-        },
-      },
-    },
-    {isActive: () => !target() && !focus.detailFocused() && !task.busy()},
-  );
+  const toggleSessionTab = () => rotateSessionTab(1);
 
   const rootItems = createMemo<readonly PickerItem[]>(() => {
     const isSplit = canMainSplit();
@@ -497,60 +600,103 @@ export function SessionsDialog(props: SessionsDialogProps) {
       return [
         {
           id: '__new',
-          label: 'Start new session',
-          description: isSplit ? undefined : 'No active chat yet — start a new session',
+          label: translate('Start new session', 'Bắt đầu phiên mới'),
+          description: isSplit
+            ? undefined
+            : translate('No active chat yet — start a new session', 'Chưa có phiên đang mở. Hãy bắt đầu phiên mới.'),
           keywords: 'new start active chat',
         },
       ];
     }
-    return list.map(s => ({
-      id: s.id,
-      label: s.title || s.id,
-      current: s.id === activeId,
-      description: isSplit ? undefined : `${s.selection.modelId} · ${s.preview}`,
-      keywords: `${s.id} ${s.selection.modelId} ${s.preview}`,
-    }));
+    if (tab() === 'running' && list.length === 0) {
+      return [
+        {
+          id: '__new',
+          label: translate('Start new session', 'Bắt đầu phiên mới'),
+          description: isSplit
+            ? undefined
+            : translate('Nothing is running in the background', 'Không có tác vụ nền đang chạy'),
+          keywords: 'new start running background',
+        },
+      ];
+    }
+    const headings = new Map<string, string>();
+    if (tab() === 'all' && showGroupHeadings())
+      for (const group of groups()) for (const s of group.sessions) headings.set(s.id, groupHeading(group, language()));
+    return list.map(s => {
+      const state = sessionRunningState(s, waitingSessionId());
+      const live = isSessionRunning(s, waitingSessionId());
+      const activity = live ? activitySummary(s, waitingSessionId(), now(), language()) : '';
+      const mark = state === 'waiting' ? '◷ ' : live ? '● ' : '';
+      const group = headings.get(s.id);
+      return {
+        id: s.id,
+        label: `${mark}${s.title || s.id}`,
+        current: s.id === activeId,
+        ...(group ? {group} : {}),
+        dim: !resumable(s),
+        description: isSplit
+          ? tab() === 'running'
+            ? activity || undefined
+            : undefined
+          : tab() === 'running'
+            ? `${activity} · ${s.selection.modelId}`
+            : `${s.selection.modelId} · ${s.preview}`,
+        keywords: `${s.id} ${s.selection.modelId} ${s.preview} ${s.workspace ?? ''} ${s.scope === 'global' ? 'general chats' : ''}`,
+      };
+    });
   });
 
   const rootFooterItems = createMemo<readonly FooterActionItem[]>(() => {
     if (!sessions().length) {
       return [
-        {id: 'new', keys: 'Ctrl+N', label: 'start a chat', tone: 'accent', onTrigger: startNew},
-        {id: 'close', keys: 'Esc', label: 'close', onTrigger: () => router.close()},
+        {
+          id: 'new',
+          keys: 'Ctrl+N',
+          label: translate('start a chat', 'bắt đầu chat'),
+          tone: 'accent',
+          onTrigger: startNew,
+        },
+        {id: 'close', keys: 'Esc', label: translate('close', 'đóng'), onTrigger: () => router.close()},
       ];
     }
     if (canMainSplit() && focus.detailFocused()) {
       return [
-        {id: 'nav', keys: '↑/↓', label: 'action'},
-        {id: 'apply', keys: 'Enter', label: 'apply'},
-        {id: 'back', keys: '←/Esc', label: 'back to list', onTrigger: () => focus.focusMaster()},
+        {id: 'nav', keys: '↑/↓', label: translate('action', 'thao tác')},
+        {id: 'apply', keys: 'Enter', label: translate('apply', 'áp dụng')},
+        {
+          id: 'back',
+          keys: '←/Esc',
+          label: translate('back to list', 'về danh sách'),
+          onTrigger: () => focus.focusMaster(),
+        },
       ];
     }
     const closeItem: FooterActionItem = query()
-      ? {id: 'clear', keys: 'Esc', label: 'clear'}
-      : {id: 'close', keys: 'Esc', label: 'close', onTrigger: () => router.close()};
+      ? {id: 'clear', keys: 'Esc', label: translate('clear', 'xóa bộ lọc')}
+      : {id: 'close', keys: 'Esc', label: translate('close', 'đóng'), onTrigger: () => router.close()};
     if (size.width < 64) {
       return [
-        {id: 'new', keys: 'Ctrl+N', label: 'new', tone: 'accent', onTrigger: startNew},
-        {id: 'select', keys: 'Enter', label: 'open'},
+        {id: 'new', keys: 'Ctrl+N', label: translate('new', 'mới'), tone: 'accent', onTrigger: startNew},
+        {id: 'select', keys: 'Enter', label: translate('open', 'mở')},
         closeItem,
       ];
     }
     if (canMainSplit()) {
       return [
-        {id: 'new', keys: 'Ctrl+N', label: 'new', tone: 'accent', onTrigger: startNew},
-        {id: 'nav', keys: '↑/↓', label: 'move'},
-        {id: 'actions', keys: '→', label: 'actions', onTrigger: () => focus.focusDetail(0)},
-        {id: 'select', keys: 'Enter', label: 'select'},
-        {id: 'tabs', keys: 'Tab', label: 'tabs', onTrigger: toggleSessionTab},
+        {id: 'new', keys: 'Ctrl+N', label: translate('new', 'mới'), tone: 'accent', onTrigger: startNew},
+        {id: 'nav', keys: '↑/↓', label: translate('move', 'di chuyển')},
+        {id: 'actions', keys: '→', label: translate('actions', 'thao tác'), onTrigger: () => focus.focusDetail(0)},
+        {id: 'select', keys: 'Enter', label: translate('select', 'chọn')},
+        {id: 'tabs', keys: 'Tab', label: translate('tabs', 'thẻ'), onTrigger: toggleSessionTab},
         closeItem,
       ];
     }
     return [
-      {id: 'new', keys: 'Ctrl+N', label: 'new', tone: 'accent', onTrigger: startNew},
-      {id: 'nav', keys: '↑/↓', label: 'move'},
-      {id: 'select', keys: 'Enter', label: 'select'},
-      {id: 'tabs', keys: 'Tab', label: 'tabs', onTrigger: toggleSessionTab},
+      {id: 'new', keys: 'Ctrl+N', label: translate('new', 'mới'), tone: 'accent', onTrigger: startNew},
+      {id: 'nav', keys: '↑/↓', label: translate('move', 'di chuyển')},
+      {id: 'select', keys: 'Enter', label: translate('select', 'chọn')},
+      {id: 'tabs', keys: 'Tab', label: translate('tabs', 'thẻ'), onTrigger: toggleSessionTab},
       closeItem,
     ];
   });
@@ -558,7 +704,8 @@ export function SessionsDialog(props: SessionsDialogProps) {
 
   const renderTargetInspector = (session: SessionSummary, detailWidth: number, showRenameHint = false) => {
     const isActiveSession = () => session.id === status().activeSessionId;
-    const metaRows = () => buildSessionMetaRows(session, isActiveSession());
+    const metaRows = () =>
+      buildSessionMetaRows(translate, language(), session, isActiveSession(), waitingSessionId(), now());
     const compactInspector = () => effectiveRows() < 28;
     const maxPreviewLines = () => {
       const rows = effectiveRows();
@@ -569,14 +716,20 @@ export function SessionsDialog(props: SessionsDialogProps) {
     };
     const showDivider = () => !compactInspector();
     const lines = () =>
-      buildWrappedPreviewLines(session, recordFor(session), Math.max(16, detailWidth - 2), maxPreviewLines());
+      buildWrappedPreviewLines(
+        translate,
+        session,
+        recordFor(session),
+        Math.max(16, detailWidth - 2),
+        maxPreviewLines(),
+      );
     return (
       <Box flexDirection="column" width={detailWidth} minWidth={0}>
         <Text bold color={theme.color('accent')} wrap="truncate-end">
           {safeText(session.title || session.id)}
         </Text>
         <StudioSection
-          title="Session details"
+          title={translate('Session details', 'Chi tiết phiên')}
           width={detailWidth}
           divider={showDivider()}
           marginTop={compactInspector() ? 0 : 1}
@@ -586,15 +739,15 @@ export function SessionsDialog(props: SessionsDialogProps) {
         <StudioSection
           title={
             compactInspector()
-              ? `Conversation Preview · ${session.messageCount} message${session.messageCount === 1 ? '' : 's'}${isActiveSession() ? ' · Active session' : ''}`
-              : 'Conversation preview'
+              ? `${translate('Conversation Preview', 'Xem trước cuộc trò chuyện')} · ${messageCount(session.messageCount, translate)}${isActiveSession() ? translate(' · Active session', ' · Phiên đang mở') : ''}`
+              : translate('Conversation preview', 'Xem trước cuộc trò chuyện')
           }
           width={detailWidth}
           marginTop={compactInspector() ? 0 : 1}
         >
           <Show when={!compactInspector()}>
             <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
-              {`Preview · ${session.messageCount} message${session.messageCount === 1 ? '' : 's'}${isActiveSession() ? ' · Active session' : ''}`}
+              {`${translate('Preview', 'Xem trước')} · ${messageCount(session.messageCount, translate)}${isActiveSession() ? translate(' · Active session', ' · Phiên đang mở') : ''}`}
             </Text>
           </Show>
           <For each={lines()}>
@@ -608,10 +761,14 @@ export function SessionsDialog(props: SessionsDialogProps) {
         <Show when={showRenameHint}>
           <Box marginTop={1} flexDirection="column" minWidth={0}>
             <TextLine color={theme.color('foregroundMuted')}>
-              {isActiveSession() ? 'Rename: Edit title of active session' : 'Rename:'}
+              {isActiveSession()
+                ? translate('Rename: Edit title of active session', 'Đổi tên: Sửa tên phiên đang mở')
+                : translate('Rename:', 'Đổi tên:')}
             </TextLine>
             <Show when={!isActiveSession()}>
-              <TextLine color={theme.color('foregroundMuted')}>{'  Switches to this session and renames it'}</TextLine>
+              <TextLine color={theme.color('foregroundMuted')}>
+                {translate('  Switches to this session and renames it', '  Chuyển sang phiên này để đổi tên')}
+              </TextLine>
             </Show>
           </Box>
         </Show>
@@ -622,149 +779,94 @@ export function SessionsDialog(props: SessionsDialogProps) {
   return (
     <Switch
       fallback={
-        <Panel
-          title="Resume session"
+        <ListDetailStudio
+          title={translate('Resume session', 'Mở lại phiên')}
           width={size.width}
           onClose={() => router.close()}
-          footer={
-            <Box flexDirection="column" minWidth={0}>
-              <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
-              <ClickableFooterBar wrap items={rootFooterItems()} isActive={!target() && !task.busy()} />
-            </Box>
+          footer={rootFooterItems()}
+          footerActive={!target() && !task.busy()}
+          message={task.message() || undefined}
+          tabs={{
+            items: studioTabs(),
+            selected: tab(),
+            onSelect: selectSessionTab,
+            hint: translate('Tab/Shift+Tab switch · Click any tab', 'Tab/Shift+Tab đổi thẻ · Có thể bấm vào thẻ'),
+            isActive: !target() && !task.busy(),
+            cycleKeys: !target() && !focus.detailFocused() && !task.busy(),
+          }}
+          empty={
+            sessions().length > 0
+              ? undefined
+              : {
+                  intro: translate(
+                    'Start a new chat with Ctrl+N or click + New Chat to begin a conversation in this workspace.',
+                    'Nhấn Ctrl+N hoặc chọn + Chat mới để bắt đầu trò chuyện trong thư mục này.',
+                  ),
+                }
           }
+          overview={{
+            total: `${sessions().length} ${sessions().length === 1 ? 'session' : 'sessions'}`,
+            segments: overviewSegments(),
+          }}
         >
-          <Box
-            flexDirection="column"
-            width="100%"
-            minWidth={0}
-            flexGrow={fullScreen() ? 1 : undefined}
-            minHeight={fullScreen() ? 0 : undefined}
-          >
-            <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-              <StudioTabs
-                tabs={studioTabs()}
-                selected={tab()}
-                onSelect={selectSessionTab}
-                width={size.width}
-                hint="Tab/Shift+Tab switch · Click any tab"
-                isActive={!target() && !task.busy()}
+          <MasterDetailPane
+            width={Math.max(20, size.width - 4)}
+            rows={effectiveRows()}
+            minSplitWidth={sessions().length > 0 ? 88 : Number.MAX_SAFE_INTEGER}
+            masterRatio={0.46}
+            masterMin={42}
+            focus={focus}
+            actions={inspectorActions()}
+            master={(_masterWidth, isSplit) => (
+              <ListPicker
+                items={rootItems()}
+                sectionGroups
+                placeholder={translate('Filter sessions…', 'Lọc phiên…')}
+                showSearch
+                empty={
+                  tab() === 'active'
+                    ? translate('No active chat yet.', 'Chưa có phiên đang mở.')
+                    : tab() === 'running'
+                      ? translate('Nothing is running in the background.', 'Không có tác vụ nền đang chạy.')
+                      : translate('No saved chats to resume yet.', 'Chưa có phiên đã lưu để mở lại.')
+                }
+                visibleRows={listVisibleRows()}
+                isActive={!isSplit || !focus.detailFocused()}
+                onQueryChange={setQuery}
+                onHighlight={item => setHighlightedId(item.id === '__new' ? null : item.id)}
+                hint={false}
+                onSelect={item => {
+                  if (item.id === '__new') {
+                    startNew();
+                    return;
+                  }
+                  task.setMessage('');
+                  const picked = sessions().find(s => s.id === item.id);
+                  if (picked && !resumable(picked)) {
+                    task.setMessage(notResumableNotice(picked));
+                    return;
+                  }
+                  if (tab() === 'running' && picked) {
+                    resumeSessionById(picked.id);
+                    return;
+                  }
+                  setMode('actions');
+                  setSelected(item.id);
+                }}
               />
-              <Show
-                when={sessions().length > 0}
-                fallback={
-                  <StudioEmptyState
-                    intro="Start a new chat with Ctrl+N or click + New Chat to begin a conversation in this workspace."
-                    width={size.width}
-                  />
-                }
-              >
-                <StudioOverview
-                  total={`${sessions().length} ${sessions().length === 1 ? 'session' : 'sessions'}`}
-                  segments={overviewSegments()}
-                  width={size.width}
-                />
-              </Show>
-            </Box>
-            <MasterDetailPane
-              width={Math.max(20, size.width - 4)}
-              rows={effectiveRows()}
-              minSplitWidth={sessions().length > 0 ? 88 : Number.MAX_SAFE_INTEGER}
-              masterRatio={0.46}
-              masterMin={42}
-              focus={focus}
-              actions={inspectorActions()}
-              master={(_masterWidth, isSplit) => (
-                <ListPicker
-                  items={rootItems()}
-                  placeholder="Filter sessions…"
-                  showSearch
-                  empty={tab() === 'active' ? 'No active chat yet.' : 'No saved chats to resume yet.'}
-                  visibleRows={listVisibleRows()}
-                  isActive={!isSplit || !focus.detailFocused()}
-                  onQueryChange={setQuery}
-                  onHighlight={item => setHighlightedId(item.id === '__new' ? null : item.id)}
-                  hint={false}
-                  onSelect={item => {
-                    if (item.id === '__new') {
-                      startNew();
-                      return;
-                    }
-                    task.setMessage('');
-                    setMode('actions');
-                    setSelected(item.id);
-                  }}
-                />
-              )}
-              detail={detailWidth => {
-                const s = highlightedSession();
-                if (!s) {
-                  return (
-                    <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                      <TextLine color={theme.color('foregroundMuted')}>
-                        {tab() === 'active' && !activeSessions().length
-                          ? 'No active chat yet.'
-                          : 'No matching session.'}
-                      </TextLine>
-                      <InspectorActions
-                        actions={inspectorActions()}
-                        focused={focus.detailFocused()}
-                        cursor={focus.actionCursor()}
-                        onInvoke={idx => focus.invokeAction(idx)}
-                      />
-                    </Box>
-                  );
-                }
-                const isActive = () => s.id === status().activeSessionId;
-                const metaRows = () => buildSessionMetaRows(s, isActive());
-                const compactInspector = () => effectiveRows() < 28;
-                const maxPreviewLines = () => {
-                  const rows = effectiveRows();
-                  const innerRows = Math.max(8, rows - (fullScreen() && rows >= 18 ? 9 : 8));
-                  const fixedOverhead = compactInspector()
-                    ? 1 + 1 + metaRows().length + 1 + inspectorActions().length + 2
-                    : 1 + 1 + 1 + 1 + metaRows().length + 1 + 1 + 1 + inspectorActions().length + 2;
-                  const budget = Math.max(1, innerRows - fixedOverhead);
-                  const cap = rows >= 36 ? 14 : rows >= 32 ? 12 : rows >= 26 ? 8 : rows < 22 ? 2 : 3;
-                  return Math.min(cap, budget);
-                };
-                const showDivider = () => !compactInspector();
-                const lines = () =>
-                  buildWrappedPreviewLines(s, recordFor(s), Math.max(16, detailWidth - 2), maxPreviewLines());
+            )}
+            detail={detailWidth => {
+              const s = highlightedSession();
+              if (!s) {
                 return (
                   <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                    <Text bold color={theme.color('accent')} wrap="truncate-end">
-                      {safeText(s.title || s.id)}
-                    </Text>
-                    <StudioSection
-                      title="Session details"
-                      width={detailWidth}
-                      divider={showDivider()}
-                      marginTop={compactInspector() ? 0 : 1}
-                    >
-                      <StudioMetaGrid width={detailWidth} rows={metaRows()} />
-                    </StudioSection>
-                    <StudioSection
-                      title={
-                        compactInspector()
-                          ? `Conversation Preview · ${s.messageCount} message${s.messageCount === 1 ? '' : 's'}${isActive() ? ' · Active session' : ''}`
-                          : 'Conversation preview'
-                      }
-                      width={detailWidth}
-                      marginTop={compactInspector() ? 0 : 1}
-                    >
-                      <Show when={!compactInspector()}>
-                        <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
-                          {`Preview · ${s.messageCount} message${s.messageCount === 1 ? '' : 's'}${isActive() ? ' · Active session' : ''}`}
-                        </Text>
-                      </Show>
-                      <For each={lines()}>
-                        {wrapped => (
-                          <Text color={theme.color('foreground')} wrap="truncate-end">
-                            {`  ${wrapped}`}
-                          </Text>
-                        )}
-                      </For>
-                    </StudioSection>
+                    <TextLine color={theme.color('foregroundMuted')}>
+                      {tab() === 'active' && !activeSessions().length
+                        ? translate('No active chat yet.', 'Chưa có phiên đang mở.')
+                        : tab() === 'running' && !running().length
+                          ? translate('Nothing is running in the background.', 'Không có tác vụ nền đang chạy.')
+                          : translate('No matching session.', 'Không tìm thấy phiên phù hợp.')}
+                    </TextLine>
                     <InspectorActions
                       actions={inspectorActions()}
                       focused={focus.detailFocused()}
@@ -773,28 +875,89 @@ export function SessionsDialog(props: SessionsDialogProps) {
                     />
                   </Box>
                 );
-              }}
-            />
-            <Show when={previewActive() ? highlightedSession() : undefined}>
-              {s => {
-                const lines = () => extractRecentPreviewLines(s(), recordFor(s()), Math.max(16, size.width - 8));
-                return (
-                  <Box flexDirection="column" minWidth={0} marginTop={1} flexShrink={0}>
-                    <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
-                      {`  Preview · ${s().messageCount} message${s().messageCount === 1 ? '' : 's'}${s().id === status().activeSessionId ? ' · Active session' : ''}`}
-                    </Text>
+              }
+              const isActive = () => s.id === status().activeSessionId;
+              const metaRows = () =>
+                buildSessionMetaRows(translate, language(), s, isActive(), waitingSessionId(), now());
+              const compactInspector = () => effectiveRows() < 28;
+              const maxPreviewLines = () => {
+                const rows = effectiveRows();
+                const innerRows = Math.max(8, rows - (fullScreen() && rows >= 18 ? 9 : 8));
+                const fixedOverhead = compactInspector()
+                  ? 1 + 1 + metaRows().length + 1 + inspectorActions().length + 2
+                  : 1 + 1 + 1 + 1 + metaRows().length + 1 + 1 + 1 + inspectorActions().length + 2;
+                const budget = Math.max(1, innerRows - fixedOverhead);
+                const cap = rows >= 36 ? 14 : rows >= 32 ? 12 : rows >= 26 ? 8 : rows < 22 ? 2 : 3;
+                return Math.min(cap, budget);
+              };
+              const showDivider = () => !compactInspector();
+              const lines = () =>
+                buildWrappedPreviewLines(translate, s, recordFor(s), Math.max(16, detailWidth - 2), maxPreviewLines());
+              return (
+                <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                  <Text bold color={theme.color('accent')} wrap="truncate-end">
+                    {safeText(s.title || s.id)}
+                  </Text>
+                  <StudioSection
+                    title={translate('Session details', 'Chi tiết phiên')}
+                    width={detailWidth}
+                    divider={showDivider()}
+                    marginTop={compactInspector() ? 0 : 1}
+                  >
+                    <StudioMetaGrid width={detailWidth} rows={metaRows()} />
+                  </StudioSection>
+                  <StudioSection
+                    title={
+                      compactInspector()
+                        ? `${translate('Conversation Preview', 'Xem trước cuộc trò chuyện')} · ${messageCount(s.messageCount, translate)}${isActive() ? translate(' · Active session', ' · Phiên đang mở') : ''}`
+                        : translate('Conversation preview', 'Xem trước cuộc trò chuyện')
+                    }
+                    width={detailWidth}
+                    marginTop={compactInspector() ? 0 : 1}
+                  >
+                    <Show when={!compactInspector()}>
+                      <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
+                        {`${translate('Preview', 'Xem trước')} · ${messageCount(s.messageCount, translate)}${isActive() ? translate(' · Active session', ' · Phiên đang mở') : ''}`}
+                      </Text>
+                    </Show>
                     <For each={lines()}>
-                      {line => (
+                      {wrapped => (
                         <Text color={theme.color('foreground')} wrap="truncate-end">
-                          {`    ${line}`}
+                          {`  ${wrapped}`}
                         </Text>
                       )}
                     </For>
-                  </Box>
-                );
-              }}
-            </Show>
-          </Box>
+                  </StudioSection>
+                  <InspectorActions
+                    actions={inspectorActions()}
+                    focused={focus.detailFocused()}
+                    cursor={focus.actionCursor()}
+                    onInvoke={idx => focus.invokeAction(idx)}
+                  />
+                </Box>
+              );
+            }}
+          />
+          <Show when={previewActive() ? highlightedSession() : undefined}>
+            {s => {
+              const lines = () =>
+                extractRecentPreviewLines(translate, s(), recordFor(s()), Math.max(16, size.width - 8));
+              return (
+                <Box flexDirection="column" minWidth={0} marginTop={1} flexShrink={0}>
+                  <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
+                    {`  ${translate('Preview', 'Xem trước')} · ${messageCount(s().messageCount, translate)}${s().id === status().activeSessionId ? translate(' · Active session', ' · Phiên đang mở') : ''}`}
+                  </Text>
+                  <For each={lines()}>
+                    {line => (
+                      <Text color={theme.color('foreground')} wrap="truncate-end">
+                        {`    ${line}`}
+                      </Text>
+                    )}
+                  </For>
+                </Box>
+              );
+            }}
+          </Show>
           <SessionRootShortcuts
             onNew={startNew}
             onRename={() => {
@@ -809,16 +972,19 @@ export function SessionsDialog(props: SessionsDialogProps) {
               const s = highlightedSession();
               if (s) openDelete(s.id);
             }}
-            hasHighlighted={() => Boolean(highlightedSession())}
+            hasHighlighted={() => {
+              const s = highlightedSession();
+              return Boolean(s && resumable(s));
+            }}
             disabled={() => task.busy()}
           />
-        </Panel>
+        </ListDetailStudio>
       }
     >
       <Match when={target() && mode() === 'delete' ? target() : undefined}>
         {t => {
           const deleteItems = () => [
-            {id: 'cancel', label: 'Keep session'},
+            {id: 'cancel', label: translate('Keep session', 'Giữ phiên')},
             {id: 'delete', label: `Delete ${t().title || t().id}`},
           ];
           const cancelDelete = () => {
@@ -832,7 +998,7 @@ export function SessionsDialog(props: SessionsDialogProps) {
             }
             void task.run(async () => {
               if (!(await callClient(client, 'deleteSession', t().id))) {
-                task.setMessage('Session was not deleted.');
+                task.setMessage(translate('Session was not deleted.', 'Chưa xóa được phiên.'));
                 return;
               }
               sessionCache.delete(t().id);
@@ -847,7 +1013,7 @@ export function SessionsDialog(props: SessionsDialogProps) {
               when={canSubflowSplit()}
               fallback={
                 <PickerDialog
-                  title="Delete session?"
+                  title={translate('Delete session?', 'Xóa phiên này?')}
                   width={props.width}
                   visibleRows={props.visibleRows}
                   filterable={false}
@@ -861,22 +1027,25 @@ export function SessionsDialog(props: SessionsDialogProps) {
                   <Show when={effectiveRows() >= 10}>
                     <BreadcrumbBar
                       compact
-                      backLabel="Sessions"
+                      backLabel={translate('Sessions', 'Các phiên')}
                       current={size.width >= 48 ? t().title || t().id : undefined}
                       onBack={backToSessions}
                     />
                   </Show>
-                  <TextLine>{`${t().messageCount} message${t().messageCount === 1 ? '' : 's'} · ${t().selection.modelId}`}</TextLine>
+                  <TextLine>{`${messageCount(t().messageCount, translate)} · ${t().selection.modelId}`}</TextLine>
                   <Show when={t().id === status().activeSessionId}>
                     <TextLine color={theme.color('warning')}>
-                      Active session — deleting clears the current chat view.
+                      {translate(
+                        'Active session — deleting clears the current chat view.',
+                        'Xóa phiên đang mở sẽ làm trống màn hình chat.',
+                      )}
                     </TextLine>
                   </Show>
                 </PickerDialog>
               }
             >
               <Panel
-                title="Delete session?"
+                title={translate('Delete session?', 'Xóa phiên này?')}
                 width={size.width}
                 onClose={cancelDelete}
                 footer={
@@ -886,9 +1055,9 @@ export function SessionsDialog(props: SessionsDialogProps) {
                     </Show>
                     <ClickableFooterBar
                       items={[
-                        {id: 'nav', keys: '↑/↓', label: 'move'},
-                        {id: 'select', keys: 'Enter', label: 'confirm'},
-                        {id: 'back', keys: 'Esc', label: 'back', onTrigger: cancelDelete},
+                        {id: 'nav', keys: '↑/↓', label: translate('move', 'di chuyển')},
+                        {id: 'select', keys: 'Enter', label: translate('confirm', 'xác nhận')},
+                        {id: 'back', keys: 'Esc', label: translate('back', 'quay lại'), onTrigger: cancelDelete},
                       ]}
                     />
                   </Box>
@@ -902,7 +1071,11 @@ export function SessionsDialog(props: SessionsDialogProps) {
                   minHeight={fullScreen() ? 0 : undefined}
                 >
                   <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                    <BreadcrumbBar backLabel="Sessions" current={t().title || t().id} onBack={backToSessions} />
+                    <BreadcrumbBar
+                      backLabel={translate('Sessions', 'Các phiên')}
+                      current={t().title || t().id}
+                      onBack={backToSessions}
+                    />
                   </Box>
                   <MasterDetailPane
                     width={Math.max(20, size.width - 4)}
@@ -914,10 +1087,13 @@ export function SessionsDialog(props: SessionsDialogProps) {
                     arrowFocus={false}
                     master={() => (
                       <Box flexDirection="column" minWidth={0}>
-                        <TextLine>{`${t().messageCount} message${t().messageCount === 1 ? '' : 's'} · ${t().selection.modelId}`}</TextLine>
+                        <TextLine>{`${messageCount(t().messageCount, translate)} · ${t().selection.modelId}`}</TextLine>
                         <Show when={t().id === status().activeSessionId}>
                           <TextLine color={theme.color('warning')}>
-                            Active session — deleting clears the current chat view.
+                            {translate(
+                              'Active session — deleting clears the current chat view.',
+                              'Xóa phiên đang mở sẽ làm trống màn hình chat.',
+                            )}
                           </TextLine>
                         </Show>
                         <ListPicker
@@ -958,35 +1134,43 @@ export function SessionsDialog(props: SessionsDialogProps) {
               setSelected(null);
               refresh();
               props.onChanged?.();
-              props.onNotice?.('Session renamed.');
-              task.setMessage('Session renamed.');
+              props.onNotice?.(translate('Session renamed.', 'Đã đổi tên phiên.'));
+              task.setMessage(translate('Session renamed.', 'Đã đổi tên phiên.'));
             });
           };
           return (
             <Show
               when={canSubflowSplit()}
               fallback={
-                <Dialog title="Rename session" width={props.width} onClose={cancelRename} message={task.message()}>
+                <Dialog
+                  title={translate('Rename session', 'Đổi tên phiên')}
+                  width={props.width}
+                  onClose={cancelRename}
+                  message={task.message()}
+                >
                   <Show when={effectiveRows() >= 10}>
                     <BreadcrumbBar
                       compact
-                      backLabel="Sessions"
+                      backLabel={translate('Sessions', 'Các phiên')}
                       current={size.width >= 48 ? t().title || t().id : undefined}
                       onBack={backToSessions}
                     />
                   </Show>
                   <Show when={t().id !== status().activeSessionId}>
                     <TextLine color={theme.color('foregroundMuted')}>
-                      Renaming switches the active view to this session.
+                      {translate(
+                        'Renaming switches the active view to this session.',
+                        'Khi đổi tên, màn hình sẽ chuyển sang phiên này.',
+                      )}
                     </TextLine>
                   </Show>
                   <TextEntry
-                    label="Session title"
+                    label={translate('Session title', 'Tên phiên')}
                     initialValue={t().title || t().id}
                     clearOnSubmit={false}
                     maxLength={200}
-                    validate={validateSessionTitle}
-                    hint="Enter save · Esc back"
+                    validate={value => validateSessionTitle(translate, value)}
+                    hint={translate('Enter save · Esc back', 'Enter lưu · Esc quay lại')}
                     isActive={!task.busy()}
                     onCancel={cancelRename}
                     onSubmit={submitRename}
@@ -995,7 +1179,7 @@ export function SessionsDialog(props: SessionsDialogProps) {
               }
             >
               <Panel
-                title="Rename session"
+                title={translate('Rename session', 'Đổi tên phiên')}
                 width={size.width}
                 onClose={cancelRename}
                 footer={
@@ -1005,8 +1189,8 @@ export function SessionsDialog(props: SessionsDialogProps) {
                     </Show>
                     <ClickableFooterBar
                       items={[
-                        {id: 'save', keys: 'Enter', label: 'save'},
-                        {id: 'back', keys: 'Esc', label: 'back', onTrigger: cancelRename},
+                        {id: 'save', keys: 'Enter', label: translate('save', 'lưu')},
+                        {id: 'back', keys: 'Esc', label: translate('back', 'quay lại'), onTrigger: cancelRename},
                       ]}
                     />
                   </Box>
@@ -1020,7 +1204,11 @@ export function SessionsDialog(props: SessionsDialogProps) {
                   minHeight={fullScreen() ? 0 : undefined}
                 >
                   <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                    <BreadcrumbBar backLabel="Sessions" current={t().title || t().id} onBack={backToSessions} />
+                    <BreadcrumbBar
+                      backLabel={translate('Sessions', 'Các phiên')}
+                      current={t().title || t().id}
+                      onBack={backToSessions}
+                    />
                   </Box>
                   <MasterDetailPane
                     width={Math.max(20, size.width - 4)}
@@ -1034,17 +1222,20 @@ export function SessionsDialog(props: SessionsDialogProps) {
                       <Box flexDirection="column" minWidth={0}>
                         <Show when={t().id !== status().activeSessionId}>
                           <TextLine color={theme.color('foregroundMuted')}>
-                            Renaming switches the active view to this session.
+                            {translate(
+                              'Renaming switches the active view to this session.',
+                              'Khi đổi tên, màn hình sẽ chuyển sang phiên này.',
+                            )}
                           </TextLine>
                         </Show>
                         <TextEntry
-                          label="Session title"
+                          label={translate('Session title', 'Tên phiên')}
                           width={masterWidth}
                           initialValue={t().title || t().id}
                           clearOnSubmit={false}
                           maxLength={200}
-                          validate={validateSessionTitle}
-                          hint="Enter save · Esc back"
+                          validate={value => validateSessionTitle(translate, value)}
+                          hint={translate('Enter save · Esc back', 'Enter lưu · Esc quay lại')}
                           isActive={!task.busy()}
                           onCancel={cancelRename}
                           onSubmit={submitRename}
@@ -1062,23 +1253,28 @@ export function SessionsDialog(props: SessionsDialogProps) {
       <Match when={target()}>
         {t => {
           const actionItems = (includeDescriptions: boolean) => [
-            {id: 'resume', label: 'Resume session'},
-            {id: 'delete', label: 'Delete session'},
+            {id: 'resume', label: translate('Resume session', 'Mở lại phiên')},
+            {id: 'delete', label: translate('Delete session', 'Xóa phiên')},
             {
               id: 'fork',
-              label: 'Fork session',
-              description: includeDescriptions ? 'Clone history into a new active session' : undefined,
+              label: translate('Fork session', 'Tách nhánh phiên'),
+              description: includeDescriptions
+                ? translate(
+                    'Clone history into a new active session',
+                    'Sao chép lịch sử sang phiên mới rồi mở phiên đó',
+                  )
+                : undefined,
             },
             {
               id: 'rename',
-              label: 'Rename session',
+              label: translate('Rename session', 'Đổi tên phiên'),
               description: includeDescriptions
                 ? t().id === status().activeSessionId
-                  ? 'Edit title of active session'
-                  : 'Switches to this session and renames it'
+                  ? translate('Edit title of active session', 'Sửa tên phiên đang mở')
+                  : translate('Switches to this session and renames it', 'Chuyển sang phiên này để đổi tên')
                 : undefined,
             },
-            {id: 'back', label: 'Back to sessions'},
+            {id: 'back', label: translate('Back to sessions', 'Về danh sách phiên')},
           ];
           const handleActionSelect = (item: {id: string}) => {
             if (item.id === 'delete') {
@@ -1112,7 +1308,7 @@ export function SessionsDialog(props: SessionsDialogProps) {
                   onSelect={handleActionSelect}
                 >
                   <Show when={effectiveRows() >= 10}>
-                    <BreadcrumbBar compact backLabel="Sessions" onBack={backToSessions} />
+                    <BreadcrumbBar compact backLabel={translate('Sessions', 'Các phiên')} onBack={backToSessions} />
                   </Show>
                   <TextLine>{t().preview}</TextLine>
                 </PickerDialog>
@@ -1129,9 +1325,9 @@ export function SessionsDialog(props: SessionsDialogProps) {
                     </Show>
                     <ClickableFooterBar
                       items={[
-                        {id: 'nav', keys: '↑/↓', label: 'move'},
-                        {id: 'select', keys: 'Enter', label: 'select'},
-                        {id: 'back', keys: 'Esc', label: 'back', onTrigger: backToSessions},
+                        {id: 'nav', keys: '↑/↓', label: translate('move', 'di chuyển')},
+                        {id: 'select', keys: 'Enter', label: translate('select', 'chọn')},
+                        {id: 'back', keys: 'Esc', label: translate('back', 'quay lại'), onTrigger: backToSessions},
                       ]}
                     />
                   </Box>
@@ -1145,7 +1341,11 @@ export function SessionsDialog(props: SessionsDialogProps) {
                   minHeight={fullScreen() ? 0 : undefined}
                 >
                   <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                    <BreadcrumbBar backLabel="Sessions" current={t().title || t().id} onBack={backToSessions} />
+                    <BreadcrumbBar
+                      backLabel={translate('Sessions', 'Các phiên')}
+                      current={t().title || t().id}
+                      onBack={backToSessions}
+                    />
                   </Box>
                   <MasterDetailPane
                     width={Math.max(20, size.width - 4)}

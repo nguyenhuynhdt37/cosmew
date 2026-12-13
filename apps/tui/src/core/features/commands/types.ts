@@ -1,8 +1,9 @@
-import type {CosmewClient, DisplayMode, SlashCommandDef} from '@cosmew/sdk';
+import type {CosmewClient, DisplayMode, SlashCommandDef, UiLanguage} from '@cosmew/sdk';
 import type {TuiUpdateCheck, TuiUpdateResult} from '../../../types';
 
 export interface CommandHost {
   client: CosmewClient;
+  uiLanguage?: UiLanguage;
   signal?: AbortSignal;
   beforeWork?(): Promise<void>;
   busy(): boolean;
@@ -40,6 +41,10 @@ export interface CommandContext {
 }
 
 export type CommandAction = (context: CommandContext) => Promise<boolean | void> | boolean | void;
+
+export function commandTranslator(host: CommandHost): (en: string, vi: string) => string {
+  return (en, vi) => (host.uiLanguage === 'vi' ? vi : en);
+}
 
 export async function saveCommandText(host: CommandHost, filename: string, content: string): Promise<void> {
   await host.beforeWork?.();

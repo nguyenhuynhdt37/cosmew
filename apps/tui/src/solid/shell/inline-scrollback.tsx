@@ -3,6 +3,7 @@ import {createEffect, createMemo, createSignal, on, untrack, type Accessor} from
 import {useRenderer, writeSolidToScrollback} from '@opentui/solid';
 import type {ClientStatus} from '../contexts/client';
 import {ThemeProvider, type ThemeValue} from '../contexts/theme';
+import {UiLanguageProvider, useUiLanguage} from '../contexts/ui-language';
 import {TerminalSizeProvider} from '../contexts/terminal-size';
 import {useDisplayMode} from '../contexts/display-mode';
 import {TranscriptItem as TranscriptItemView} from '../features/transcript/transcript-item';
@@ -97,6 +98,7 @@ export interface InlineScrollbackOptions {
  */
 export function useInlineScrollback(options: InlineScrollbackOptions) {
   const display = useDisplayMode();
+  const {language} = useUiLanguage();
   let renderer: ReturnType<typeof useRenderer> | undefined;
   try {
     renderer = useRenderer();
@@ -130,27 +132,30 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
     const meta = untrack(options.heroMetadata);
     const updateHint = untrack(() => options.updateAvailable?.());
     const engine = options.theme.engine;
+    const initialLanguage = untrack(language);
     const cols = Math.max(1, untrack(options.columns));
     const availableRows = Math.max(12, Math.min(24, untrack(options.terminalRows) - 6));
     try {
       writeSolidToScrollback(renderer, ctx => (
         <ThemeProvider engine={engine}>
           <TerminalSizeProvider>
-            <Box flexDirection="column" width={ctx.width || cols} paddingBottom={1}>
-              <WelcomeHero
-                status={snapshotStatus}
-                width={ctx.width || cols}
-                availableRows={availableRows}
-                inline
-                displayMode="inline"
-                updateAvailable={updateHint}
-                recentSessions={meta?.recentSessions}
-                skillCount={meta?.skillCount}
-                mcpConnected={meta?.mcpConnected}
-                mcpTotal={meta?.mcpTotal}
-                animate={false}
-              />
-            </Box>
+            <UiLanguageProvider initialLanguage={initialLanguage}>
+              <Box flexDirection="column" width={ctx.width || cols} paddingBottom={1}>
+                <WelcomeHero
+                  status={snapshotStatus}
+                  width={ctx.width || cols}
+                  availableRows={availableRows}
+                  inline
+                  displayMode="inline"
+                  updateAvailable={updateHint}
+                  recentSessions={meta?.recentSessions}
+                  skillCount={meta?.skillCount}
+                  mcpConnected={meta?.mcpConnected}
+                  mcpTotal={meta?.mcpTotal}
+                  animate={false}
+                />
+              </Box>
+            </UiLanguageProvider>
           </TerminalSizeProvider>
         </ThemeProvider>
       ));
@@ -166,6 +171,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
     options.onCommitTestItem?.('item', item.id);
     if (!canCommitNative() || !renderer) return;
     const engine = options.theme.engine;
+    const initialLanguage = untrack(language);
     const verbose = untrack(options.verbose);
     const showTurnDuration = untrack(options.showTurnDuration);
     const model = untrack(options.model);
@@ -173,17 +179,19 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
       writeSolidToScrollback(renderer, ctx => (
         <ThemeProvider engine={engine}>
           <TerminalSizeProvider>
-            <Box flexDirection="column" width={ctx.width}>
-              <TranscriptItemView
-                item={item}
-                width={ctx.width}
-                verbose={verbose}
-                showTurnDuration={showTurnDuration}
-                model={model}
-                animate={false}
-                showSpinner={false}
-              />
-            </Box>
+            <UiLanguageProvider initialLanguage={initialLanguage}>
+              <Box flexDirection="column" width={ctx.width}>
+                <TranscriptItemView
+                  item={item}
+                  width={ctx.width}
+                  verbose={verbose}
+                  showTurnDuration={showTurnDuration}
+                  model={model}
+                  animate={false}
+                  showSpinner={false}
+                />
+              </Box>
+            </UiLanguageProvider>
           </TerminalSizeProvider>
         </ThemeProvider>
       ));

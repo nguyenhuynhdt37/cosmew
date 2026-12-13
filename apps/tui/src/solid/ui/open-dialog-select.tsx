@@ -7,6 +7,7 @@ import {useInputEnabled} from '../contexts/input-scope';
 import {createKeybindings} from '../contexts/keymap';
 import {useOverlay} from '../contexts/overlay';
 import {useTheme} from '../contexts/theme';
+import {useTranslateText} from '../contexts/ui-language';
 import {
   isPrimaryMouseClick,
   OpenDialogDetailStrip,
@@ -190,6 +191,7 @@ type DisplayRow<T> =
  */
 export function OpenDialogSelect<T = string, TTab extends string = string>(props: OpenDialogSelectProps<T, TTab>) {
   const theme = useTheme();
+  const tr = useTranslateText();
   const ui = useUiTheme();
   const overlay = useOverlay();
   const enabled = useInputEnabled(() => props.isActive !== false);
@@ -595,7 +597,8 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
     return typeof opt.detail === 'string' ? [opt.detail] : opt.detail;
   });
 
-  const searchPlaceholder = () => safeText(props.placeholder ?? `Search ${props.title.toLowerCase()}…`);
+  const searchPlaceholder = () =>
+    safeText(props.placeholder ?? tr(`Search ${props.title.toLowerCase()}…`, 'Tìm kiếm…'));
   const searchFieldWidth = () => Math.max(12, props.width - inset() * 2 - 14);
   const searchWindow = createMemo(() => sliceCursorWindow(editState().text, editState().cursor, searchFieldWidth()));
 
@@ -625,7 +628,7 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
     if (props.tabs && props.tabs.length > 1 && props.onSelectTab) {
       secondary.push({
         id: 'tab-cycle',
-        title: 'view',
+        title: tr('view', 'đổi tab'),
         keybind: 'tab',
         onTrigger: () => {
           cycleTabs(1);
@@ -650,7 +653,10 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
     }
 
     if (spaceMode() !== 'off' && props.onSpace) {
-      const label = typeof props.spaceLabel === 'function' ? props.spaceLabel(current) : (props.spaceLabel ?? 'toggle');
+      const label =
+        typeof props.spaceLabel === 'function'
+          ? props.spaceLabel(current)
+          : (props.spaceLabel ?? tr('toggle', 'bật/tắt'));
       if (label) {
         primary.push({
           id: 'space-toggle',
@@ -665,7 +671,9 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
     }
 
     const enterLabel =
-      typeof props.selectLabel === 'function' ? props.selectLabel(current) : (props.selectLabel ?? 'select');
+      typeof props.selectLabel === 'function'
+        ? props.selectLabel(current)
+        : (props.selectLabel ?? tr('select', 'chọn'));
     if (enterLabel) {
       primary.push({
         id: 'enter-select',
@@ -760,7 +768,9 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
           when={!props.loading}
           fallback={
             <Box paddingTop={1} paddingLeft={rowPadding()} paddingRight={rowPadding()}>
-              <Text color={theme.color('foregroundMuted')}>{`… ${safeText(props.loadingText ?? 'Loading…')}`}</Text>
+              <Text color={theme.color('foregroundMuted')}>
+                {`… ${safeText(props.loadingText ?? tr('Loading…', 'Đang tải…'))}`}
+              </Text>
             </Box>
           }
         >
@@ -771,8 +781,9 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
                 <Text color={theme.color('foregroundMuted')}>
                   {safeText(
                     queryText().trim().length > 0
-                      ? (props.noMatchText ?? `No matches for "${queryText().trim()}"`)
-                      : (props.emptyText ?? 'No items available'),
+                      ? (props.noMatchText ??
+                          tr(`No matches for "${queryText().trim()}"`, `Không có kết quả cho "${queryText().trim()}"`))
+                      : (props.emptyText ?? tr('No items available', 'Chưa có mục nào')),
                   )}
                 </Text>
               </Box>
@@ -930,8 +941,12 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
                 >
                   <Text color={theme.color('foregroundSubtle')}>
                     {[
-                      windowBounds().above > 0 ? `↑ ${windowBounds().above} more` : '',
-                      windowBounds().below > 0 ? `↓ ${windowBounds().below} more` : '',
+                      windowBounds().above > 0
+                        ? tr(`↑ ${windowBounds().above} more`, `↑ còn ${windowBounds().above}`)
+                        : '',
+                      windowBounds().below > 0
+                        ? tr(`↓ ${windowBounds().below} more`, `↓ còn ${windowBounds().below}`)
+                        : '',
                       `${activeIndex() + 1}/${filtered().length}`,
                     ]
                       .filter(Boolean)
@@ -955,7 +970,7 @@ export function OpenDialogSelect<T = string, TTab extends string = string>(props
           title={props.title}
           subtitle={props.subtitle}
           left={searchInTitle() ? renderSearchLine() : undefined}
-          closeLabel={props.closeLabel ?? (queryText().length > 0 ? 'esc clear' : 'esc')}
+          closeLabel={props.closeLabel ?? (queryText().length > 0 ? tr('esc clear', 'esc xóa') : 'esc')}
           width={props.width}
           isActive={props.isActive}
           onClose={() => {

@@ -16,26 +16,35 @@ import {
   type OpenDialogStatusNotice,
   type UiThemeToken,
 } from '../../ui';
+import {formatPluginDoctorCheck} from '../../../core/features/plugins/doctor-copy';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
+import {englishPluginText, pluginDoctorStatus, type PluginTranslate} from '../../../core/features/plugins/presentation';
 
 export type PluginFeedback = OpenDialogStatusNotice;
 
-export function formatPluginSource(plugin: InstalledPluginView): string {
+export function formatPluginSource(
+  plugin: InstalledPluginView,
+  translate: PluginTranslate = englishPluginText,
+): string {
   const src = plugin.source;
-  if (!src) return 'local';
+  if (!src) return translate('local', 'cục bộ');
   if (src.kind === 'marketplace') return `${safeText(src.pluginName)}@${safeText(src.marketplace)}`;
   if (src.kind === 'npm') return `npm:${safeText(src.packageName)}@${safeText(src.version)}`;
   if (src.kind === 'git') return src.url ? safeText(src.url) : 'git';
-  return src.path ? safeText(src.path) : 'local';
+  return src.path ? safeText(src.path) : translate('local', 'cục bộ');
 }
 
-export function formatPluginAssets(plugin: InstalledPluginView): string {
+export function formatPluginAssets(
+  plugin: InstalledPluginView,
+  translate: PluginTranslate = englishPluginText,
+): string {
   const c = plugin.counts;
   return [
     c.mcpServers ? `${c.mcpServers} MCP` : '',
-    c.hooks ? `${c.hooks} ${c.hooks === 1 ? 'hook' : 'hooks'}` : '',
-    c.skills ? `${c.skills} ${c.skills === 1 ? 'skill' : 'skills'}` : '',
-    c.commands ? `${c.commands} ${c.commands === 1 ? 'cmd' : 'cmds'}` : '',
-    c.agents ? `${c.agents} ${c.agents === 1 ? 'agent' : 'agents'}` : '',
+    c.hooks ? translate(`${c.hooks} ${c.hooks === 1 ? 'hook' : 'hooks'}`, `${c.hooks} hook`) : '',
+    c.skills ? translate(`${c.skills} ${c.skills === 1 ? 'skill' : 'skills'}`, `${c.skills} kỹ năng`) : '',
+    c.commands ? translate(`${c.commands} ${c.commands === 1 ? 'cmd' : 'cmds'}`, `${c.commands} lệnh`) : '',
+    c.agents ? translate(`${c.agents} ${c.agents === 1 ? 'agent' : 'agents'}`, `${c.agents} tác nhân`) : '',
     c.lspServers ? `${c.lspServers} LSP` : '',
   ]
     .filter(Boolean)
@@ -46,41 +55,55 @@ export function pluginNeedsTrust(plugin: InstalledPluginView): boolean {
   return plugin.trustState === 'untrusted' || plugin.trustState === 'trust-changed';
 }
 
-export function pluginRowStatus(plugin: InstalledPluginView): {
+export function pluginRowStatus(
+  plugin: InstalledPluginView,
+  translate: PluginTranslate = englishPluginText,
+): {
   footer: string;
   footerTone: UiThemeToken;
   current: boolean;
 } {
   if (plugin.trustState === 'trust-changed') {
-    return {footer: 'Trust changed ⚠', footerTone: 'warning', current: false};
+    return {footer: translate('Trust changed ⚠', 'Mã tin cậy đã đổi ⚠'), footerTone: 'warning', current: false};
   }
   if (plugin.trustState === 'untrusted') {
-    return {footer: 'Trust required ⚠', footerTone: 'warning', current: false};
+    return {footer: translate('Trust required ⚠', 'Cần phê duyệt ⚠'), footerTone: 'warning', current: false};
   }
   if (plugin.diagnostics.length > 0) {
-    return {footer: 'Error !', footerTone: 'error', current: false};
+    return {footer: translate('Error !', 'Lỗi !'), footerTone: 'error', current: false};
   }
   if (!plugin.enabled) {
-    return {footer: 'Disabled ○', footerTone: 'dim', current: false};
+    return {footer: translate('Disabled ○', 'Đã tắt ○'), footerTone: 'dim', current: false};
   }
-  return {footer: 'Enabled ✓', footerTone: 'success', current: true};
+  return {footer: translate('Enabled ✓', 'Đã bật ✓'), footerTone: 'success', current: true};
 }
 
-export function buildInstalledDetailLines(plugin: InstalledPluginView): readonly string[] {
+export function buildInstalledDetailLines(
+  plugin: InstalledPluginView,
+  translate: PluginTranslate = englishPluginText,
+): readonly string[] {
   const lines: string[] = [];
   if (plugin.description) {
     lines.push(safeText(plugin.description));
   }
-  const sha = plugin.contentHash ? plugin.contentHash.slice(0, 16) : 'invalid';
-  const metaParts = [`v${safeText(plugin.version)}`, `SHA-256 ${sha}`, formatPluginSource(plugin)];
+  const sha = plugin.contentHash ? plugin.contentHash.slice(0, 16) : translate('invalid', 'không hợp lệ');
+  const metaParts = [`v${safeText(plugin.version)}`, `SHA-256 ${sha}`, formatPluginSource(plugin, translate)];
   if (plugin.grants.length > 0) {
-    metaParts.push(`${plugin.grants.length} ${plugin.grants.length === 1 ? 'grant' : 'grants'}`);
+    metaParts.push(
+      translate(
+        `${plugin.grants.length} ${plugin.grants.length === 1 ? 'grant' : 'grants'}`,
+        `${plugin.grants.length} quyền`,
+      ),
+    );
   }
   if ((plugin.rollbackCount ?? 0) > 0) {
     metaParts.push(
       plugin.previousVersion
-        ? `${plugin.rollbackCount} rollback (prev v${safeText(plugin.previousVersion)})`
-        : `${plugin.rollbackCount} rollback`,
+        ? translate(
+            `${plugin.rollbackCount} rollback (prev v${safeText(plugin.previousVersion)})`,
+            `${plugin.rollbackCount} bản lưu (trước đó v${safeText(plugin.previousVersion)})`,
+          )
+        : translate(`${plugin.rollbackCount} rollback`, `${plugin.rollbackCount} bản lưu`),
     );
   }
   lines.push(metaParts.join(' · '));
@@ -94,16 +117,30 @@ export function buildInstalledDetailLines(plugin: InstalledPluginView): readonly
       .join(' · ');
     lines.push(
       grantSummary
-        ? `Paused pending SHA-256 approval: ${grantSummary}`
-        : 'Paused until you review grants and approve SHA-256 trust (Space or Enter).',
+        ? translate(
+            `Paused pending SHA-256 approval: ${grantSummary}`,
+            `Tạm dừng chờ phê duyệt mã SHA-256: ${grantSummary}`,
+          )
+        : translate(
+            'Paused until you review grants and approve SHA-256 trust (Space or Enter).',
+            'Đang tạm dừng. Nhấn Space hoặc Enter để xem quyền và phê duyệt mã SHA-256.',
+          ),
     );
   } else if (plugin.mcpServerNames && plugin.mcpServerNames.length > 0) {
-    lines.push(`MCP servers: ${plugin.mcpServerNames.map(safeText).join(', ')} · Press Enter to configure`);
+    lines.push(
+      translate(
+        `MCP servers: ${plugin.mcpServerNames.map(safeText).join(', ')} · Press Enter to configure`,
+        `Máy chủ MCP: ${plugin.mcpServerNames.map(safeText).join(', ')} · Enter cấu hình`,
+      ),
+    );
   }
   return lines;
 }
 
-export function buildInstalledPluginOptions(plugins: readonly InstalledPluginView[]): {
+export function buildInstalledPluginOptions(
+  plugins: readonly InstalledPluginView[],
+  translate: PluginTranslate = englishPluginText,
+): {
   options: OpenDialogSelectOption<string>[];
   byId: Map<string, InstalledPluginView>;
 } {
@@ -112,8 +149,8 @@ export function buildInstalledPluginOptions(plugins: readonly InstalledPluginVie
 
   for (const plugin of plugins) {
     byId.set(plugin.id, plugin);
-    const status = pluginRowStatus(plugin);
-    const assets = formatPluginAssets(plugin);
+    const status = pluginRowStatus(plugin, translate);
+    const assets = formatPluginAssets(plugin, translate);
     const description = assets ? `v${safeText(plugin.version)} · ${assets}` : `v${safeText(plugin.version)}`;
     const searchText = [
       plugin.id,
@@ -121,7 +158,7 @@ export function buildInstalledPluginOptions(plugins: readonly InstalledPluginVie
       plugin.description,
       plugin.trustState,
       plugin.enabled ? 'enabled' : 'disabled',
-      formatPluginSource(plugin),
+      formatPluginSource(plugin, translate),
       ...(plugin.mcpServerNames ?? []),
       ...(plugin.lspServers ?? []),
       ...(plugin.tags ?? []),
@@ -138,26 +175,34 @@ export function buildInstalledPluginOptions(plugins: readonly InstalledPluginVie
       footerTone: status.footerTone,
       current: status.current,
       searchText,
-      detail: buildInstalledDetailLines(plugin),
+      detail: buildInstalledDetailLines(plugin, translate),
     });
   }
 
   return {options, byId};
 }
 
-export function formatDoctorQuickFixLabel(check: PluginDoctorCheck, plugin: InstalledPluginView): string | undefined {
+export function formatDoctorQuickFixLabel(
+  check: PluginDoctorCheck,
+  plugin: InstalledPluginView,
+  translate: PluginTranslate = englishPluginText,
+): string | undefined {
   const server = check.targetServer ?? plugin.mcpServerNames?.[0];
   switch (check.quickFix) {
     case 'trust':
-      return 'Approve SHA-256 trust';
+      return translate('Approve SHA-256 trust', 'Phê duyệt mã SHA-256');
     case 'mcp-env':
-      return server ? `Configure MCP (${server})` : 'Configure MCP env';
+      return server
+        ? translate(`Configure MCP (${server})`, `Cấu hình MCP (${server})`)
+        : translate('Configure MCP env', 'Cấu hình biến môi trường MCP');
     case 'mcp-auth':
-      return server ? `Sign in MCP (${server})` : 'Sign in MCP';
+      return server
+        ? translate(`Sign in MCP (${server})`, `Đăng nhập MCP (${server})`)
+        : translate('Sign in MCP', 'Đăng nhập MCP');
     case 'enable':
-      return 'Enable plugin';
+      return translate('Enable plugin', 'Bật plugin');
     case 'reinstall':
-      return 'Update / Reinstall';
+      return translate('Update / Reinstall', 'Cập nhật / Cài lại');
     default:
       return undefined;
   }
@@ -189,6 +234,7 @@ export function PluginActionsDialog(props: {
   onAction: (action: PluginActionKind) => void;
   onClose: () => void;
 }) {
+  const translate = useTranslateText();
   const options = createMemo<OpenDialogSelectOption<PluginActionKind>[]>(() => {
     const p = props.plugin;
     const list: OpenDialogSelectOption<PluginActionKind>[] = [];
@@ -197,9 +243,12 @@ export function PluginActionsDialog(props: {
       list.push({
         id: 'action:approve-trust',
         value: 'approve-trust',
-        title: 'Approve / Review SHA-256 Trust',
-        description: `Review ${p.grants.length} grant(s) & SHA-256 ${p.contentHash.slice(0, 12)}`,
-        footer: 'Required ⚠',
+        title: translate('Approve / Review SHA-256 Trust', 'Xem và phê duyệt mã SHA-256'),
+        description: translate(
+          `Review ${p.grants.length} grant(s) & SHA-256 ${p.contentHash.slice(0, 12)}`,
+          `Xem ${p.grants.length} quyền và mã SHA-256 ${p.contentHash.slice(0, 12)}`,
+        ),
+        footer: translate('Required ⚠', 'Bắt buộc ⚠'),
         footerTone: 'warning',
       });
     }
@@ -209,8 +258,8 @@ export function PluginActionsDialog(props: {
       list.push({
         id: 'action:configure-mcp',
         value: 'configure-mcp',
-        title: 'Configure Plugin MCP',
-        description: `Open MCP vault & auth for ${servers}`,
+        title: translate('Configure Plugin MCP', 'Cấu hình MCP cho plugin'),
+        description: translate(`Open MCP vault & auth for ${servers}`, `Mở kho khóa và xác thực MCP cho ${servers}`),
         footer: 'MCP →',
         footerTone: 'path',
       });
@@ -219,17 +268,23 @@ export function PluginActionsDialog(props: {
     list.push({
       id: 'action:doctor',
       value: 'doctor',
-      title: 'Run Doctor',
-      description: 'Check manifest, SHA-256 trust, hooks, MCP & LSP health',
-      footer: 'Check',
+      title: translate('Run Doctor', 'Chẩn đoán'),
+      description: translate(
+        'Check manifest, SHA-256 trust, hooks, MCP & LSP health',
+        'Kiểm tra manifest, mã tin cậy SHA-256, hook, MCP và LSP',
+      ),
+      footer: translate('Check', 'Kiểm tra'),
     });
 
     list.push({
       id: 'action:update',
       value: 'update',
-      title: 'Update plugin',
-      description: `Fetch latest version from ${formatPluginSource(p)}`,
-      footer: 'Update',
+      title: translate('Update plugin', 'Cập nhật plugin'),
+      description: translate(
+        `Fetch latest version from ${formatPluginSource(p, translate)}`,
+        `Tải phiên bản mới nhất từ ${formatPluginSource(p, translate)}`,
+      ),
+      footer: translate('Update', 'Cập nhật'),
     });
 
     if ((p.rollbackCount ?? 0) > 0) {
@@ -237,11 +292,17 @@ export function PluginActionsDialog(props: {
       list.push({
         id: 'action:rollback',
         value: 'rollback',
-        title: 'Rollback version',
+        title: translate('Rollback version', 'Khôi phục phiên bản'),
         description: p.previousVersion
-          ? `Restore v${safeText(p.previousVersion)} (${count} snapshot${count === 1 ? '' : 's'} saved)`
-          : `Choose from ${count} saved rollback snapshot${count === 1 ? '' : 's'}`,
-        footer: 'History',
+          ? translate(
+              `Restore v${safeText(p.previousVersion)} (${count} snapshot${count === 1 ? '' : 's'} saved)`,
+              `Khôi phục v${safeText(p.previousVersion)} (${count} bản lưu)`,
+            )
+          : translate(
+              `Choose from ${count} saved rollback snapshot${count === 1 ? '' : 's'}`,
+              `Chọn từ ${count} bản lưu để khôi phục`,
+            ),
+        footer: translate('History', 'Lịch sử'),
         footerTone: 'warning',
       });
     }
@@ -249,18 +310,26 @@ export function PluginActionsDialog(props: {
     list.push({
       id: 'action:toggle-enable',
       value: 'toggle-enable',
-      title: p.enabled ? 'Disable plugin' : 'Enable plugin',
-      description: p.enabled ? 'Pause skills, commands, hooks & MCP without uninstalling' : 'Re-enable this plugin',
-      footer: p.enabled ? 'Disable' : 'Enable',
+      title: p.enabled ? translate('Disable plugin', 'Tắt plugin') : translate('Enable plugin', 'Bật plugin'),
+      description: p.enabled
+        ? translate(
+            'Pause skills, commands, hooks & MCP without uninstalling',
+            'Tạm dừng kỹ năng, lệnh, hook và MCP nhưng vẫn giữ plugin đã cài',
+          )
+        : translate('Re-enable this plugin', 'Bật lại plugin này'),
+      footer: p.enabled ? translate('Disable', 'Tắt') : translate('Enable', 'Bật'),
     });
 
     if (p.trustState === 'trusted') {
       list.push({
         id: 'action:revoke-trust',
         value: 'revoke-trust',
-        title: 'Revoke SHA-256 Trust',
-        description: 'Pause executable hooks & MCP servers until re-approved',
-        footer: 'Revoke',
+        title: translate('Revoke SHA-256 Trust', 'Thu hồi phê duyệt mã SHA-256'),
+        description: translate(
+          'Pause executable hooks & MCP servers until re-approved',
+          'Tạm dừng hook và máy chủ MCP có thể thực thi cho đến khi được phê duyệt lại',
+        ),
+        footer: translate('Revoke', 'Thu hồi'),
         footerTone: 'warning',
       });
     }
@@ -268,9 +337,12 @@ export function PluginActionsDialog(props: {
     list.push({
       id: 'action:uninstall',
       value: 'uninstall',
-      title: 'Uninstall plugin',
-      description: 'Permanently remove plugin files, hooks, commands & MCP entries',
-      footer: 'Remove',
+      title: translate('Uninstall plugin', 'Gỡ plugin'),
+      description: translate(
+        'Permanently remove plugin files, hooks, commands & MCP entries',
+        'Xóa tệp plugin, hook, lệnh và mục MCP',
+      ),
+      footer: translate('Remove', 'Gỡ'),
       footerTone: 'error',
     });
 
@@ -278,7 +350,7 @@ export function PluginActionsDialog(props: {
   });
 
   const subtitle = () => {
-    const status = pluginRowStatus(props.plugin);
+    const status = pluginRowStatus(props.plugin, translate);
     return `v${safeText(props.plugin.version)} · ${status.footer}`;
   };
 
@@ -288,10 +360,10 @@ export function PluginActionsDialog(props: {
       subtitle={subtitle()}
       filterable={false}
       options={options()}
-      detailLines={() => buildInstalledDetailLines(props.plugin)}
+      detailLines={() => buildInstalledDetailLines(props.plugin, translate)}
       notice={props.notice}
-      selectLabel="run"
-      closeLabel="esc back"
+      selectLabel={translate('run', 'chạy')}
+      closeLabel={translate('esc back', 'esc quay lại')}
       width={props.width}
       embedded={props.embedded}
       isActive={props.isActive !== false && !props.busy}
@@ -312,25 +384,33 @@ export function PluginTrustConfirmDialog(props: {
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const translate = useTranslateText();
   const ui = useUiTheme();
   const isChanged = () => props.plugin.trustState === 'trust-changed';
   const details = createMemo<readonly string[]>(() => {
     const p = props.plugin;
-    const lines: string[] = [`SHA-256: ${p.contentHash || 'missing'}`];
+    const lines: string[] = [`SHA-256: ${p.contentHash || translate('missing', 'chưa có')}`];
     if (p.trustedHash && p.trustedHash !== p.contentHash) {
-      lines.push(`Previous trusted SHA-256: ${p.trustedHash}`);
+      lines.push(
+        translate(`Previous trusted SHA-256: ${p.trustedHash}`, `Mã SHA-256 đã duyệt trước đó: ${p.trustedHash}`),
+      );
     }
-    lines.push(`Source: ${formatPluginSource(p)}`);
+    lines.push(translate(`Source: ${formatPluginSource(p, translate)}`, `Nguồn: ${formatPluginSource(p, translate)}`));
     if (p.grants.length > 0) {
-      lines.push(`Executable grants (${p.grants.length}):`);
+      lines.push(translate(`Executable grants (${p.grants.length}):`, `Quyền thực thi (${p.grants.length}):`));
       for (const grant of p.grants.slice(0, 8)) {
         lines.push(`  • [${grant.kind}] ${safeText(grant.summary)}`);
       }
       if (p.grants.length > 8) {
-        lines.push(`  … +${p.grants.length - 8} more grant(s)`);
+        lines.push(translate(`  … +${p.grants.length - 8} more grant(s)`, `  … thêm ${p.grants.length - 8} quyền`));
       }
     } else {
-      lines.push('Executable grants: plugin manifest requires explicit SHA-256 approval');
+      lines.push(
+        translate(
+          'Executable grants: plugin manifest requires explicit SHA-256 approval',
+          'Quyền thực thi: manifest plugin yêu cầu phê duyệt mã SHA-256',
+        ),
+      );
     }
     for (const diag of p.diagnostics.slice(0, 2)) {
       lines.push(`⚠ ${safeText(diag)}`);
@@ -340,20 +420,26 @@ export function PluginTrustConfirmDialog(props: {
 
   return (
     <OpenDialogConfirm
-      title="Approve SHA-256 Trust"
+      title={translate('Approve SHA-256 Trust', 'Phê duyệt mã SHA-256')}
       subtitle={`${safeText(props.plugin.id)} v${safeText(props.plugin.version)}`}
       message={
         isChanged()
-          ? 'Plugin files changed on disk since previous approval. Review the updated SHA-256 hash and execution grants before re-enabling executables.'
-          : 'This plugin declares executable hooks, MCP servers, or LSP servers. They remain paused until you review the grants below and explicitly approve this SHA-256 hash.'
+          ? translate(
+              'Plugin files changed on disk since previous approval. Review the updated SHA-256 hash and execution grants before re-enabling executables.',
+              'Các tệp plugin đã đổi kể từ lần phê duyệt trước. Hãy xem mã SHA-256 mới và các quyền trước khi bật lại phần có thể thực thi.',
+            )
+          : translate(
+              'This plugin declares executable hooks, MCP servers, or LSP servers. They remain paused until you review the grants below and explicitly approve this SHA-256 hash.',
+              'Plugin này khai báo hook, máy chủ MCP hoặc LSP có thể thực thi. Chúng tạm dừng cho đến khi bạn xem các quyền bên dưới và phê duyệt mã SHA-256 này.',
+            )
       }
       details={details()}
-      confirmLabel="Approve Trust"
-      cancelLabel="Keep Paused"
+      confirmLabel={translate('Approve Trust', 'Phê duyệt')}
+      cancelLabel={translate('Keep Paused', 'Giữ tạm dừng')}
       confirmTone="warning"
       defaultFocus="cancel"
       busy={props.busy}
-      busyText={props.busyText ?? 'Approving SHA-256 trust…'}
+      busyText={props.busyText ?? translate('Approving SHA-256 trust…', 'Đang phê duyệt mã SHA-256…')}
       width={props.width}
       embedded={props.embedded}
       isActive={props.isActive}
@@ -383,14 +469,22 @@ export function PluginDoctorDialog(props: {
   onRerun: () => void;
   onClose: () => void;
 }) {
+  const translate = useTranslateText();
+  const {language} = useUiLanguage();
   const issueCount = createMemo(() => props.report.checks.filter(c => c.status !== 'ok').length);
 
   const summary = createMemo(() => {
     const issues = issueCount();
     if (issues === 0) {
-      return `All ${props.report.checks.length} health checks passed for ${safeText(props.plugin.id)} v${safeText(props.plugin.version)}.`;
+      return translate(
+        `All ${props.report.checks.length} health checks passed for ${safeText(props.plugin.id)} v${safeText(props.plugin.version)}.`,
+        `${safeText(props.plugin.id)} v${safeText(props.plugin.version)} đạt cả ${props.report.checks.length} mục kiểm tra.`,
+      );
     }
-    return `${issues} ${issues === 1 ? 'issue' : 'issues'} detected for ${safeText(props.plugin.id)} v${safeText(props.plugin.version)} (${props.report.status}).`;
+    return translate(
+      `${issues} ${issues === 1 ? 'issue' : 'issues'} detected for ${safeText(props.plugin.id)} v${safeText(props.plugin.version)} (${props.report.status}).`,
+      `Phát hiện ${issues} vấn đề với ${safeText(props.plugin.id)} v${safeText(props.plugin.version)} (${pluginDoctorStatus(props.report.status, translate)}).`,
+    );
   });
 
   const summaryTone = (): UiThemeToken =>
@@ -401,7 +495,7 @@ export function PluginDoctorDialog(props: {
     const seen = new Set<string>();
     for (const check of props.report.checks) {
       if (!check.quickFix) continue;
-      const label = formatDoctorQuickFixLabel(check, props.plugin);
+      const label = formatDoctorQuickFixLabel(check, props.plugin, translate);
       if (!label) continue;
       const key = `${check.quickFix}:${check.targetServer ?? ''}`;
       if (seen.has(key)) continue;
@@ -431,7 +525,7 @@ export function PluginDoctorDialog(props: {
     }
     for (const check of props.report.checks) {
       out.push({
-        text: `${doctorStatusGlyph(check.status)} [${check.kind}] ${safeText(check.summary)}`,
+        text: `${doctorStatusGlyph(check.status)} [${check.kind}] ${safeText(formatPluginDoctorCheck(check, language()))}`,
         tone: doctorStatusTone(check.status),
         bold: check.status !== 'ok',
       });
@@ -441,12 +535,18 @@ export function PluginDoctorDialog(props: {
       if (check.quickFix) {
         const entry = fixByKey.get(`${check.quickFix}:${check.targetServer ?? ''}`);
         if (entry) {
-          out.push({text: `   → Quick-fix ready in footer (${entry.chord})`, tone: 'accent'});
+          out.push({
+            text: translate(
+              `   → Quick-fix ready in footer (${entry.chord})`,
+              `   → Có thao tác sửa nhanh ở cuối (${entry.chord})`,
+            ),
+            tone: 'accent',
+          });
         }
       }
     }
     if (props.report.checks.length === 0) {
-      out.push({text: 'No diagnostic checks reported.'});
+      out.push({text: translate('No diagnostic checks reported.', 'Không có kết quả kiểm tra chẩn đoán.')});
     }
     return out;
   });
@@ -463,7 +563,7 @@ export function PluginDoctorDialog(props: {
     }));
     list.push({
       id: 'rerun',
-      title: 're-run',
+      title: translate('re-run', 'kiểm tra lại'),
       keybind: 'ctrl+r',
       chord: 'ctrl+r',
       disabled: Boolean(props.busy),
@@ -474,8 +574,11 @@ export function PluginDoctorDialog(props: {
 
   return (
     <OpenDialogErrorDetails
-      title={`Doctor · ${safeText(props.plugin.id)}`}
-      subtitle={`Status: ${props.report.status} (${props.report.checks.length} checks)`}
+      title={translate(`Doctor · ${safeText(props.plugin.id)}`, `Chẩn đoán · ${safeText(props.plugin.id)}`)}
+      subtitle={translate(
+        `Status: ${props.report.status} (${props.report.checks.length} checks)`,
+        `Trạng thái: ${pluginDoctorStatus(props.report.status, translate)} (${props.report.checks.length} mục kiểm tra)`,
+      )}
       summary={summary()}
       summaryTone={summaryTone()}
       lines={lines()}
@@ -498,6 +601,7 @@ export function PluginRollbackDialog(props: {
   onRollback: () => void;
   onClose: () => void;
 }) {
+  const translate = useTranslateText();
   const count = () => Math.max(0, Math.min(5, props.plugin.rollbackCount ?? 0));
 
   const options = createMemo<OpenDialogSelectOption<string>[]>(() => {
@@ -508,10 +612,16 @@ export function PluginRollbackDialog(props: {
         id: 'rollback:latest',
         value: 'latest',
         title: props.plugin.previousVersion
-          ? `v${safeText(props.plugin.previousVersion)} (latest snapshot)`
-          : 'Latest saved snapshot',
-        description: `Restore previous version from v${safeText(props.plugin.version)} (1 of ${total} saved)`,
-        footer: 'Restore',
+          ? translate(
+              `v${safeText(props.plugin.previousVersion)} (latest snapshot)`,
+              `v${safeText(props.plugin.previousVersion)} (bản lưu gần nhất)`,
+            )
+          : translate('Latest saved snapshot', 'Bản lưu gần nhất'),
+        description: translate(
+          `Restore previous version from v${safeText(props.plugin.version)} (1 of ${total} saved)`,
+          `Khôi phục phiên bản trước từ v${safeText(props.plugin.version)} (1 trong ${total} bản lưu)`,
+        ),
+        footer: translate('Restore', 'Khôi phục'),
         footerTone: 'warning',
       },
     ];
@@ -519,9 +629,12 @@ export function PluginRollbackDialog(props: {
       list.push({
         id: `rollback:slot-${i}`,
         value: `slot-${i}`,
-        title: `History snapshot #${i}`,
-        description: 'Restore latest snapshot first to step further back in history',
-        footer: 'Earlier',
+        title: translate(`History snapshot #${i}`, `Bản lưu số ${i}`),
+        description: translate(
+          'Restore latest snapshot first to step further back in history',
+          'Khôi phục bản mới nhất trước để lùi sâu hơn trong lịch sử',
+        ),
+        footer: translate('Earlier', 'Trước đó'),
         disabled: true,
       });
     }
@@ -530,18 +643,30 @@ export function PluginRollbackDialog(props: {
 
   return (
     <OpenDialogSelect
-      title={`Rollback · ${safeText(props.plugin.id)}`}
-      subtitle={`Current v${safeText(props.plugin.version)} · ${count()} snapshot${count() === 1 ? '' : 's'} saved`}
+      title={translate(`Rollback · ${safeText(props.plugin.id)}`, `Khôi phục · ${safeText(props.plugin.id)}`)}
+      subtitle={translate(
+        `Current v${safeText(props.plugin.version)} · ${count()} snapshot${count() === 1 ? '' : 's'} saved`,
+        `Hiện tại v${safeText(props.plugin.version)} · ${count()} bản lưu`,
+      )}
       filterable={false}
       options={options()}
-      emptyText="No rollback history snapshots available for this plugin."
+      emptyText={translate(
+        'No rollback history snapshots available for this plugin.',
+        'Plugin này chưa có bản lưu để khôi phục.',
+      )}
       detailLines={() => [
-        'Cosmew retains up to 5 rollback snapshots per installed plugin.',
-        'If rolled-back executables differ from your approved SHA-256 hash, Cosmew prompts for re-approval.',
+        translate(
+          'Cosmew retains up to 5 rollback snapshots per installed plugin.',
+          'Cosmew giữ tối đa 5 bản lưu cho mỗi plugin đã cài.',
+        ),
+        translate(
+          'If rolled-back executables differ from your approved SHA-256 hash, Cosmew prompts for re-approval.',
+          'Nếu mã SHA-256 của phần có thể thực thi khác mã đã phê duyệt, Cosmew sẽ hỏi lại.',
+        ),
       ]}
       notice={props.notice}
-      selectLabel="restore"
-      closeLabel="esc back"
+      selectLabel={translate('restore', 'khôi phục')}
+      closeLabel={translate('esc back', 'esc quay lại')}
       width={props.width}
       embedded={props.embedded}
       isActive={props.isActive !== false && !props.busy}
@@ -565,20 +690,33 @@ export function PluginInstallPromptDialog(props: {
   onConfirm: (spec: string) => void;
   onCancel: () => void;
 }) {
+  const translate = useTranslateText();
   return (
     <OpenDialogPrompt
-      title="Install Plugin"
-      subtitle="Catalog · GitHub · npm · Git URL · Local path"
+      title={translate('Install Plugin', 'Cài plugin')}
+      subtitle={translate(
+        'Catalog · GitHub · npm · Git URL · Local path',
+        'Danh mục · GitHub · npm · URL Git · Đường dẫn cục bộ',
+      )}
       description={[
-        'Install from plugin@marketplace, owner/repo, npm:<pkg>[@version], HTTPS Git URL, or local directory path.',
-        'Security: hooks & MCP servers stay paused after install until you review grants and approve SHA-256 trust.',
+        translate(
+          'Install from plugin@marketplace, owner/repo, npm:<pkg>[@version], HTTPS Git URL, or local directory path.',
+          'Cài từ plugin@marketplace, owner/repo, npm:<pkg>[@version], URL Git HTTPS hoặc thư mục cục bộ.',
+        ),
+        translate(
+          'Security: hooks & MCP servers stay paused after install until you review grants and approve SHA-256 trust.',
+          'Sau khi cài, hook và máy chủ MCP tạm dừng cho đến khi bạn xem quyền và phê duyệt mã SHA-256.',
+        ),
       ]}
-      placeholder="owner/repo, npm:pkg, plugin@claude-plugins-official, Git URL, or /path"
+      placeholder={translate(
+        'owner/repo, npm:pkg, plugin@claude-plugins-official, Git URL, or /path',
+        'owner/repo, npm:pkg, plugin@claude-plugins-official, URL Git hoặc /path',
+      )}
       initialValue={props.initialValue}
-      submitLabel="Install"
+      submitLabel={translate('Install', 'Cài')}
       error={props.error}
       busy={props.busy}
-      busyText={props.busyText ?? 'Installing plugin…'}
+      busyText={props.busyText ?? translate('Installing plugin…', 'Đang cài plugin…')}
       width={props.width}
       embedded={props.embedded}
       isActive={props.isActive}
@@ -600,15 +738,16 @@ export function PluginUninstallConfirmDialog(props: {
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const translate = useTranslateText();
   const ui = useUiTheme();
   const details = createMemo<readonly string[]>(() => {
     const p = props.plugin;
     const lines: string[] = [
-      `Source: ${formatPluginSource(p)}`,
-      `SHA-256: ${p.contentHash ? p.contentHash.slice(0, 16) : 'invalid'}`,
+      translate(`Source: ${formatPluginSource(p, translate)}`, `Nguồn: ${formatPluginSource(p, translate)}`),
+      `SHA-256: ${p.contentHash ? p.contentHash.slice(0, 16) : translate('invalid', 'không hợp lệ')}`,
     ];
-    const assets = formatPluginAssets(p);
-    if (assets) lines.push(`Provides: ${assets}`);
+    const assets = formatPluginAssets(p, translate);
+    if (assets) lines.push(translate(`Provides: ${assets}`, `Thành phần: ${assets}`));
     for (const grant of p.grants.slice(0, 4)) {
       lines.push(`  • [${grant.kind}] ${safeText(grant.summary)}`);
     }
@@ -620,16 +759,19 @@ export function PluginUninstallConfirmDialog(props: {
 
   return (
     <OpenDialogConfirm
-      title={`Uninstall ${safeText(props.plugin.id)}?`}
+      title={translate(`Uninstall ${safeText(props.plugin.id)}?`, `Gỡ ${safeText(props.plugin.id)}?`)}
       subtitle={`v${safeText(props.plugin.version)}`}
-      message={`Remove plugin files, registered hooks, commands, agents, and MCP server entries for ${safeText(props.plugin.id)}.`}
+      message={translate(
+        `Remove plugin files, registered hooks, commands, agents, and MCP server entries for ${safeText(props.plugin.id)}.`,
+        `Xóa tệp plugin, hook đã đăng ký, lệnh, tác nhân và mục máy chủ MCP của ${safeText(props.plugin.id)}.`,
+      )}
       details={details()}
-      confirmLabel="Uninstall"
-      cancelLabel="Cancel"
+      confirmLabel={translate('Uninstall', 'Gỡ')}
+      cancelLabel={translate('Cancel', 'Hủy')}
       confirmTone="error"
       defaultFocus="cancel"
       busy={props.busy}
-      busyText={props.busyText ?? 'Uninstalling plugin…'}
+      busyText={props.busyText ?? translate('Uninstalling plugin…', 'Đang gỡ plugin…')}
       width={props.width}
       embedded={props.embedded}
       isActive={props.isActive}
@@ -662,6 +804,7 @@ export function PluginUninstallConfirmView(props: {
   onConfirm?: () => void;
   onCursorChange?: (index: number) => void;
 }) {
+  const translate = useTranslateText();
   const handleCancel = () => {
     if (props.onBack) props.onBack();
     else props.onCancel?.();
@@ -671,7 +814,9 @@ export function PluginUninstallConfirmView(props: {
       plugin={props.plugin}
       error={props.feedback?.tone === 'error' ? props.feedback.text : undefined}
       busy={props.busy}
-      busyText={props.cancelling ? 'Cancelling…' : 'Uninstalling plugin…'}
+      busyText={
+        props.cancelling ? translate('Cancelling…', 'Đang hủy…') : translate('Uninstalling plugin…', 'Đang gỡ plugin…')
+      }
       width={props.width}
       onConfirm={() => props.onConfirm?.()}
       onCancel={handleCancel}

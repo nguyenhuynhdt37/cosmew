@@ -13,7 +13,7 @@ import {ThemeEngine} from '../../../theme/theme';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {LiveDialog} from '../../ui';
-import {PluginTrustConfirmDialog} from './plugin-detail';
+import {PluginDoctorDialog, PluginTrustConfirmDialog} from './plugin-detail';
 import {PluginsDialog} from './plugins-dialog';
 
 const ENTER = '\r';
@@ -181,6 +181,45 @@ function makeLargeCatalog(count = 275): PluginCatalogItem[] {
   }
   return items;
 }
+
+test('Vietnamese plugin diagnostics keep the MCP server identifier and raw diagnostic', async () => {
+  const plugin = makePlugin({id: 'docs'});
+  const {client} = dialogFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={20} fullScreen>
+        <PluginDoctorDialog
+          plugin={plugin}
+          report={{
+            pluginId: plugin.id,
+            status: 'warning',
+            checks: [
+              {
+                id: 'mcp:docs-server',
+                kind: 'mcp',
+                status: 'warn',
+                summary: 'MCP server "docs-server" requires authentication.',
+                detail: 'HTTP 401 from https://fixture.invalid',
+              },
+            ],
+          }}
+          width={80}
+          onClose={() => {}}
+          onQuickFix={() => {}}
+          onRerun={() => {}}
+        />
+      </LiveDialog>
+    ),
+    {client, width: 80, rows: 20},
+  );
+  try {
+    expect(view.frame()).toContain('Máy chủ MCP "docs-server" yêu cầu xác thực.');
+    expect(view.frame()).toContain('HTTP 401 from https://fixture.invalid');
+  } finally {
+    await view.unmount();
+  }
+});
 
 describe('Plugins OpenCode Full-Viewport 1-Column UX', () => {
   test('Smart Default opens Browse directly when 0 installed, filters 275 plugins by typing "chrome" without "/", navigates ↑/↓ simultaneously, and supports 2-step Esc', async () => {

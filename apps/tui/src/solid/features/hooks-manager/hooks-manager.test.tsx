@@ -296,6 +296,46 @@ function makeTestResult(event: HookEventName, live: boolean, overrides: Partial<
   };
 }
 
+test('Vietnamese hook removal leaves the event and command intact and cancels safely by default', async () => {
+  const actions: HookManagementAction[] = [];
+  const hook = makeHook({id: 'guard', command: 'echo guard'});
+  const snapshot = buildSnapshot([hook]);
+  const {client} = dialogFixture({
+    hooksManagerSnapshot: async () => snapshot,
+    manageHooks: async action => {
+      actions.push(action);
+      return {ok: true, snapshot, ...(action.type === 'remove' ? {message: 'Removed hook.'} : {})};
+    },
+  });
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  const view = await renderSolid(
+    () => (
+      <LiveDialog rows={30} fullScreen>
+        <HooksManagerDialog width={100} />
+      </LiveDialog>
+    ),
+    {client, width: 100, rows: 30},
+  );
+  try {
+    await flushAsync(view);
+    await clickText(view, 'PreToolUse · Bash');
+    await clickText(view, 'Xóa hook');
+    const confirm = view.frame();
+    expect(confirm).toContain('Xóa hook');
+    expect(confirm).toContain('PreToolUse');
+    expect(confirm).toContain('echo guard');
+    await view.press(ENTER);
+    expect(actions.some(action => action.type === 'remove')).toBe(false);
+    await clickText(view, 'Xóa hook');
+    await view.press('y');
+    await flushAsync(view);
+    expect(actions).toContainEqual({type: 'remove', id: 'guard'});
+    expect(view.frame()).toContain('Đã xóa hook.');
+  } finally {
+    await view.unmount();
+  }
+});
+
 describe('Hooks Manager OpenCode 1-column full-viewport UX (ADR 0184)', () => {
   test('Smart Default opens Templates when 0 hooks configured, respects explicit initialTab, and supports 1-click template install', async () => {
     const actions: HookManagementAction[] = [];

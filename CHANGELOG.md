@@ -6,6 +6,32 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Giao diện Tiếng Việt cho tiện ích mở rộng:** các màn hình quản lý và biểu mẫu của MCP, Plugin và Hook dùng ngôn ngữ đã chọn, bao gồm lời nhắc thao tác, xác nhận, trạng thái trống và kết quả.
+- **Giao diện Tiếng Việt:** bổ sung bản dịch cho bộ chọn mô hình, danh sách phiên, tác vụ nền, ngữ cảnh, xem thay đổi, câu hỏi, xử lý kế hoạch và quản lý kỹ năng. Các nhãn hoạt động và kết quả công cụ trong cuộc trò chuyện cũng hiển thị theo ngôn ngữ đã chọn.
+- **Theme sáng:** tiêu đề danh sách, nội dung thông báo và các dòng chữ chưa gán màu riêng lấy màu chữ từ theme, tránh chữ trắng trên nền sáng.
+
+### Thêm
+
+- **Ngôn ngữ giao diện TUI:** chọn English hoặc Tiếng Việt khi thiết lập lần đầu, qua `/language` hoặc trong `/config`. Áp dụng ngay và lưu theo người dùng. Các luồng thiết lập, nhập lệnh, trợ giúp và lời nhắc quyền chính có bản tiếng Việt. [ADR 0197](docs/adr/0197-tui-display-language.md)
+- **Khung Studio dùng chung** (ADR 0196): `ListDetailStudio` gom tiêu đề, thẻ, tóm tắt hoặc trạng thái trống, thông báo và thanh thao tác cho màn hình danh sách/chi tiết. `StudioTabs` có `cycleKeys` để xử lý Tab/Shift+Tab. `/resume` dùng khung này và làm nổi bật tên nhóm trong danh sách phiên (`ListPicker.sectionGroups`). `/mcp` chưa chuyển.
+  - `/tasks` dùng khung chung cho danh sách có khung chi tiết và dùng `cycleKeys` để chuyển thẻ.
+  - `/memory` dùng khung chung cho danh sách bộ nhớ, bài học và các màn hình thao tác có khung chi tiết.
+  - `/permissions` dùng khung chung cho thẻ quyền, bộ lọc, cảnh báo và thao tác.
+  - `/model` dùng khung chung cho danh sách mô hình, thông tin mô hình đang dùng và thanh thao tác.
+  - `/sandbox` dùng biến thể `DialogFrame` của khung chung cho các thẻ cấu hình và phần nội dung cuộn.
+- **Lịch sử chat theo dự án + chat chung** (ADR 0196): `/sessions` nhóm các phiên đã lưu theo workspace (dự án hiện tại trước, rồi "General chats", rồi các dự án khác theo độ mới, cuối cùng là lịch sử cũ không rõ chủ). `SessionSummary` có thêm `workspace`, `scope` (`project` | `global` | `unknown`) và `activity` (đều optional, không bump contract). Phiên tạo khi chưa được cấp quyền thư mục (chỉ chat) được lưu với `conversations.workspace = 'cosmew:global'`, hiện ở mọi dự án và resume được từ bất kỳ thư mục nào. Phiên của dự án khác chỉ để xem: Enter báo cần mở Cosmew ở thư mục gốc của nó. Không đổi schema SQLite (cột `workspace` đã có từ v10), `user_version` vẫn 17.
+- **Tab "Running" trong `/sessions`**: liệt kê phiên đang chạy nền (turn đang thực thi, shell/dev server nền, subagent nền) kèm trạng thái running / waiting for permission / idle, thời gian đã chạy và số agent/shell. Enter nhảy thẳng vào phiên đó.
+- **Panel Tasks tách Agents và Shell & dev servers**: hai tab riêng (phím 4 và 5), tiêu đề nhóm khi danh sách có cả hai loại, icon khác nhau (`◆` agent, `$` shell, `⇄` dev server), cờ "Dev server" kèm URL/port đọc từ output (`http://localhost:5173`). Danh sách ghim trên composer xếp agent trước shell, hiện lệnh thật của shell và `:PORT`. Pill trên header hiện `2 agents · 1 shell · 1 dev server` khi đủ rộng. Stop / inspect / output giữ nguyên.
+- **Recall tất định cho output đã bị prune** (ADR 0195, cờ `COSMEW_OPT_PRUNE_RECALL`, mặc định bật): khi bằng chứng mới (stack trace `file:line`, kết quả grep, yêu cầu của người dùng, file mới đọc gọi hàm đã khai báo trong output bị prune) phụ thuộc vào một output đã bị cache-aware pruning thay bằng marker, harness tự gắn một đoạn trích có giới hạn (tối đa 48 dòng/đoạn, 3 đoạn, 2,5% cửa sổ mỗi frame, 6% mỗi turn) vào CUỐI request. Prefix đã cache giữ nguyên từng byte. Không gọi thêm model, không thêm I/O, chỉ dùng text model đã thấy và chỉ khi archive còn truy xuất được. File đã bị `edit`/`write`/`apply_patch` sau lần đọc thì không khôi phục nội dung cũ mà báo cần đọc lại.
+- Chưa kiểm chứng: hiệu quả với model thật, token/độ trễ thực tế trên phiên dài, và độ chính xác với ngôn ngữ ngoài tập regex khai báo. Index ký hiệu là lexical, chưa dùng `@cosmew/code-intel`.
+
+### Lưu ý khi nâng cấp
+
+- `listSessions()` của SDK giờ trả cả phiên của dự án khác (kèm `scope`/`workspace`). ACP, web companion, màn hình Welcome và thống kê quota đã lọc bằng `isSessionInScope`; client bên ngoài cần tự lọc.
+- Chưa kiểm chứng: trạng thái "waiting for permission" chỉ biết chắc cho phiên đang mở (lời nhắc quyền của phiên khác không được SDK liệt kê); số subagent nền chỉ đếm cho phiên thuộc dự án hiện tại hoặc chat chung; chưa chạy TUI thật qua PTY với nhiều dự án.
+
 ### Phát hành
 
 - File nén release (`.tar.gz`, `.zip`) được đóng gói tất định (thứ tự entry, mtime theo commit, owner `0:0`, quyền chuẩn hoá, `gzip -n`, `zip -X`). Chạy lại job release cho cùng một commit giờ ra đúng SHA-256 đã đăng, nên không còn bị bước chống ghi đè chặn (ADR 0194).

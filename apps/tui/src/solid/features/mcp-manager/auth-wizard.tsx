@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import {createMemo, createSignal, Match, onCleanup, Switch} from 'solid-js';
 import {MCP_OAUTH_ISSUES} from '@cosmew/contracts';
 import {McpManagementError, type McpManagedServer, type McpManagerSnapshot} from '@cosmew/sdk';
@@ -35,6 +36,7 @@ export interface AuthWizardProps {
 
 /** Unified OpenCode sign-in flow: browser OAuth when supported with seamless masked API key / PAT fallback. */
 export function AuthWizard(props: AuthWizardProps) {
+  const tr = useTranslateText();
   const client = useClient();
   const task = useSetupTask();
   const browserSupported = () => supportsBrowserSignIn(props.server);
@@ -76,21 +78,29 @@ export function AuthWizard(props: AuthWizardProps) {
         if (!mounted || controller.signal.aborted) return;
         browserAbort = undefined;
         props.onSnapshot(result.snapshot);
-        props.onDone(`Signed in to ${props.server.name}.`);
+        props.onDone(tr(`Signed in to ${props.server.name}.`, `Đã đăng nhập vào ${props.server.name}.`));
       })
       .catch(async error => {
         if (!mounted) return;
         if (controller.signal.aborted) {
           if (cancelReason === 'switch-to-token') return;
           if (cancelReason === 'user-cancel') {
-            setNotice('Browser sign-in cancelled. Choose another option or try again.');
+            setNotice(
+              tr(
+                'Browser sign-in cancelled. Choose another option or try again.',
+                'Đã hủy đăng nhập qua trình duyệt. Chọn cách khác hoặc thử lại.',
+              ),
+            );
             setNoticeTone('info');
             setStage('choose');
           }
           return;
         }
         browserAbort = undefined;
-        const message = setupError(error, 'Browser sign-in did not complete.');
+        const message = setupError(
+          error,
+          tr('Browser sign-in did not complete.', 'Đăng nhập qua trình duyệt chưa hoàn tất.'),
+        );
         const latest = await client.mcpManager().catch(() => undefined);
         if (!mounted) return;
         if (latest) props.onSnapshot(latest);
@@ -103,7 +113,12 @@ export function AuthWizard(props: AuthWizardProps) {
         if (shouldFallbackToToken) {
           setCanReturnToChoose(false);
           setNoticeTone('warning');
-          setNotice(`Browser sign-in isn’t available for ${props.server.name}. Paste an API key or token below.`);
+          setNotice(
+            tr(
+              `Browser sign-in isn’t available for ${props.server.name}. Paste an API key or token below.`,
+              `${props.server.name} không hỗ trợ đăng nhập qua trình duyệt. Dán khóa API hoặc token bên dưới.`,
+            ),
+          );
           setStage('token');
           return;
         }
@@ -122,7 +137,7 @@ export function AuthWizard(props: AuthWizardProps) {
 
   const cancelBrowserWait = () => {
     stopBrowserWait('user-cancel');
-    setNotice('Browser sign-in cancelled.');
+    setNotice(tr('Browser sign-in cancelled.', 'Đã hủy đăng nhập qua trình duyệt.'));
     setNoticeTone('info');
     setStage('choose');
   };
@@ -132,7 +147,7 @@ export function AuthWizard(props: AuthWizardProps) {
     setToken(raw);
     if (!trimmed) {
       setNoticeTone('error');
-      setNotice('Paste an API key or access token first.');
+      setNotice(tr('Paste an API key or access token first.', 'Hãy dán khóa API hoặc token truy cập trước.'));
       return;
     }
     setNotice('');
@@ -155,8 +170,8 @@ export function AuthWizard(props: AuthWizardProps) {
         const updated = result.snapshot.servers.find(item => item.name === server.name);
         props.onDone(
           updated?.connection === 'connected'
-            ? `Saved API key and connected ${server.name}.`
-            : `Saved API key for ${server.name}.`,
+            ? tr(`Saved API key and connected ${server.name}.`, `Đã lưu khóa API và kết nối ${server.name}.`)
+            : tr(`Saved API key for ${server.name}.`, `Đã lưu khóa API cho ${server.name}.`),
         );
       } catch (error) {
         if (owner.aborted) return;
@@ -165,13 +180,16 @@ export function AuthWizard(props: AuthWizardProps) {
           if (owner.aborted) return;
           if (latest) props.onSnapshot(latest);
           setNoticeTone('info');
-          setNotice('Save cancelled. Try again when ready.');
+          setNotice(tr('Save cancelled. Try again when ready.', 'Đã hủy lưu. Hãy thử lại khi sẵn sàng.'));
         } else {
           setNoticeTone('error');
           setNotice(
             error instanceof McpManagementError
-              ? setupError(error, 'Could not save the API key.')
-              : 'Could not save the API key. Check the value and try again.',
+              ? setupError(error, tr('Could not save the API key.', 'Không lưu được khóa API.'))
+              : tr(
+                  'Could not save the API key. Check the value and try again.',
+                  'Không lưu được khóa API. Kiểm tra giá trị rồi thử lại.',
+                ),
           );
         }
       }
@@ -181,24 +199,27 @@ export function AuthWizard(props: AuthWizardProps) {
   const chooseOptions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
     {
       value: 'browser',
-      title: 'Sign in with browser (recommended)',
-      description: 'Open OAuth authorization in your web browser',
+      title: tr('Sign in with browser (recommended)', 'Đăng nhập qua trình duyệt (khuyên dùng)'),
+      description: tr('Open OAuth authorization in your web browser', 'Mở trang cấp quyền OAuth trong trình duyệt'),
       footer: 'OAuth',
       footerTone: 'accent',
       onSelect: startBrowserLogin,
     },
     {
       value: 'token',
-      title: 'Enter an API key or token…',
-      description: 'Masked input locked in your OS keychain',
-      footer: 'Keychain',
+      title: tr('Enter an API key or token…', 'Nhập khóa API hoặc token…'),
+      description: tr(
+        'Masked input locked in your OS keychain',
+        'Giá trị nhập được che và lưu trong kho khóa hệ thống',
+      ),
+      footer: tr('Keychain', 'Kho khóa'),
       footerTone: 'dim',
       onSelect: () => openTokenStage(false),
     },
     {
       value: 'later',
-      title: 'Later',
-      description: 'Return to MCP servers without signing in',
+      title: tr('Later', 'Để sau'),
+      description: tr('Return to MCP servers without signing in', 'Quay lại danh sách máy chủ MCP'),
       onSelect: props.onBack,
     },
   ]);
@@ -206,14 +227,17 @@ export function AuthWizard(props: AuthWizardProps) {
   const browserOptions = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
     {
       value: 'use-token',
-      title: 'Use an API key or token instead',
-      description: 'Stop browser wait and paste a token securely',
+      title: tr('Use an API key or token instead', 'Dùng khóa API hoặc token'),
+      description: tr(
+        'Stop browser wait and paste a token securely',
+        'Dừng chờ trình duyệt và dán token ở chế độ an toàn',
+      ),
       onSelect: () => openTokenStage(true),
     },
     {
       value: 'cancel-browser',
-      title: 'Cancel sign-in',
-      description: 'Return to sign-in methods',
+      title: tr('Cancel sign-in', 'Hủy đăng nhập'),
+      description: tr('Return to sign-in methods', 'Quay lại các cách đăng nhập'),
       onSelect: cancelBrowserWait,
     },
   ]);
@@ -222,7 +246,10 @@ export function AuthWizard(props: AuthWizardProps) {
     if (notice()) return {text: notice(), tone: noticeTone()};
     if (props.autoTriggered) {
       return {
-        text: `Added ${props.server.name}! Finish signing in below to turn on its tools.`,
+        text: tr(
+          `Added ${props.server.name}! Finish signing in below to turn on its tools.`,
+          `Đã thêm ${props.server.name}. Hoàn tất đăng nhập bên dưới để bật công cụ.`,
+        ),
         tone: 'success',
       };
     }
@@ -234,12 +261,23 @@ export function AuthWizard(props: AuthWizardProps) {
     if (notice() && noticeTone() !== 'error') {
       lines.push(notice());
     } else if (props.autoTriggered) {
-      lines.push(`Added ${props.server.name}! Paste your key below to finish connecting.`);
+      lines.push(
+        tr(
+          `Added ${props.server.name}! Paste your key below to finish connecting.`,
+          `Đã thêm ${props.server.name}. Dán khóa bên dưới để kết nối.`,
+        ),
+      );
     }
     lines.push(
       props.server.auth.method === 'github-pat'
-        ? 'Paste a GitHub personal access token (PAT). Cosmew masks it and locks it in your system keychain.'
-        : 'Paste the API key or access token from this service. Cosmew masks it and saves it in your system keychain.',
+        ? tr(
+            'Paste a GitHub personal access token (PAT). Cosmew masks it and locks it in your system keychain.',
+            'Dán token truy cập cá nhân GitHub (PAT). Cosmew che và lưu token trong kho khóa hệ thống.',
+          )
+        : tr(
+            'Paste the API key or access token from this service. Cosmew masks it and saves it in your system keychain.',
+            'Dán khóa API hoặc token truy cập của dịch vụ. Cosmew che và lưu giá trị trong kho khóa hệ thống.',
+          ),
     );
     return lines;
   });
@@ -251,15 +289,21 @@ export function AuthWizard(props: AuthWizardProps) {
           width={props.width}
           embedded={props.embedded}
           filterable={false}
-          title={`Sign in to ${props.server.name}`}
+          title={tr(`Sign in to ${props.server.name}`, `Đăng nhập vào ${props.server.name}`)}
           subtitle={props.server.endpoint}
-          closeLabel="esc back"
+          closeLabel={tr('esc back', 'esc quay lại')}
           options={chooseOptions()}
           notice={chooseNotice()}
           detailLines={() => [
             props.server.endpoint
-              ? `${props.server.name} (${props.server.endpoint}) needs your account permission.`
-              : `${props.server.name} needs your account permission before Cosmew can use it.`,
+              ? tr(
+                  `${props.server.name} (${props.server.endpoint}) needs your account permission.`,
+                  `${props.server.name} (${props.server.endpoint}) cần bạn cấp quyền truy cập tài khoản.`,
+                )
+              : tr(
+                  `${props.server.name} needs your account permission before Cosmew can use it.`,
+                  `Hãy cấp quyền tài khoản cho ${props.server.name} để Cosmew có thể sử dụng.`,
+                ),
           ]}
           onClose={props.onBack}
         />
@@ -269,13 +313,23 @@ export function AuthWizard(props: AuthWizardProps) {
           width={props.width}
           embedded={props.embedded}
           filterable={false}
-          title={`Signing in to ${props.server.name}`}
+          title={tr(`Signing in to ${props.server.name}`, `Đang đăng nhập vào ${props.server.name}`)}
           subtitle={props.server.endpoint}
-          closeLabel="esc cancel"
+          closeLabel={tr('esc cancel', 'esc hủy')}
           options={browserOptions()}
-          notice={{text: `Waiting for browser sign-in to ${props.server.name}…`, tone: 'info', busy: true}}
+          notice={{
+            text: tr(
+              `Waiting for browser sign-in to ${props.server.name}…`,
+              `Đang chờ đăng nhập vào ${props.server.name} qua trình duyệt…`,
+            ),
+            tone: 'info',
+            busy: true,
+          }}
           detailLines={() => [
-            'Finish signing in inside the web browser window that just opened, or switch to pasting an API key below.',
+            tr(
+              'Finish signing in inside the web browser window that just opened, or switch to pasting an API key below.',
+              'Hoàn tất đăng nhập trong cửa sổ trình duyệt vừa mở hoặc dán khóa API bên dưới.',
+            ),
           ]}
           onClose={cancelBrowserWait}
         />
@@ -286,22 +340,26 @@ export function AuthWizard(props: AuthWizardProps) {
           embedded={props.embedded}
           title={
             props.server.auth.method === 'github-pat'
-              ? `GitHub access token for ${props.server.name}`
-              : `API key or token for ${props.server.name}`
+              ? tr(`GitHub access token for ${props.server.name}`, `Token truy cập GitHub cho ${props.server.name}`)
+              : tr(`API key or token for ${props.server.name}`, `Khóa API hoặc token cho ${props.server.name}`)
           }
           subtitle={props.server.endpoint}
           description={tokenDescription()}
           placeholder={
             props.server.auth.method === 'github-pat'
-              ? 'Paste GitHub personal access token…'
-              : 'Paste API key or access token…'
+              ? tr('Paste GitHub personal access token…', 'Dán token truy cập cá nhân GitHub…')
+              : tr('Paste API key or access token…', 'Dán khóa API hoặc token truy cập…')
           }
           initialValue={token()}
           masked
-          submitLabel="Save & connect"
+          submitLabel={tr('Save & connect', 'Lưu và kết nối')}
           error={noticeTone() === 'error' ? notice() : undefined}
           busy={task.busy()}
-          busyText={task.cancelling() ? 'Cancelling…' : 'Saving API key and connecting…'}
+          busyText={
+            task.cancelling()
+              ? tr('Cancelling…', 'Đang hủy…')
+              : tr('Saving API key and connecting…', 'Đang lưu khóa API và kết nối…')
+          }
           readClipboard={props.readClipboard}
           onChange={next => {
             setToken(next);

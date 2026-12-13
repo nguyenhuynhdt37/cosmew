@@ -30,6 +30,18 @@ export const SPINNER_TIPS: readonly string[] = [
   'Use /agents to see subagents and custom agents',
   'Name sessions with /rename to find them in /resume',
 ];
+const VIETNAMESE_SPINNER_TIPS = [
+  'Gửi tin nhắn giữa tác vụ để hướng dẫn Cosmew',
+  'Nhấn shift+tab để đổi chế độ cấp quyền',
+  'Dùng /compact để giải phóng dung lượng ngữ cảnh',
+  'Dùng /permissions để xem các quy tắc cấp quyền',
+  'Gõ @ để nhắc đến một tệp',
+  'Nhấn ctrl+o để xem mọi lượt gọi công cụ',
+  'Nhấn ctrl+t để hiện hoặc ẩn danh sách việc cần làm',
+  'Dùng /memory để xem nội dung Cosmew ghi nhớ',
+  'Dùng /agents để xem tác nhân phụ và tác nhân tùy chỉnh',
+  'Dùng /rename để dễ tìm phiên trong /resume',
+] as const;
 /** Elapsed seconds before the spinner adds its `(7s · ↓ 279 tokens)` detail; Needs verification against Claude Code. */
 export const SPINNER_DETAIL_AFTER_SECONDS = 2;
 function hash(seed: string | number | undefined): number {
@@ -43,8 +55,9 @@ export function turnVerb(seed?: string | number): {present: string; past: string
   const [present, past] = TURN_VERBS[hash(seed) % TURN_VERBS.length]!;
   return {present, past};
 }
-export function spinnerTip(seed?: string | number): string {
-  return SPINNER_TIPS[hash(seed) % SPINNER_TIPS.length]!;
+export function spinnerTip(seed?: string | number, language: 'en' | 'vi' = 'en'): string {
+  const tips = language === 'vi' ? VIETNAMESE_SPINNER_TIPS : SPINNER_TIPS;
+  return tips[hash(seed) % tips.length]!;
 }
 export function spinnerTokens(tokens?: number): string {
   if (tokens === undefined || !Number.isFinite(tokens)) return '';

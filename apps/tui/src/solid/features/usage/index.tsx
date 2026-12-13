@@ -6,6 +6,7 @@ import {useClient, useStatus} from '../../contexts/client';
 import {createKeybindings, useKeymap} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {Box, safeText, SectionHeader, Text, wrapText} from '../../ui';
 import {textRoles} from '../../ui/design';
 import {SettingsDialog} from '../settings';
@@ -33,6 +34,7 @@ export type {ReportKind} from '../../../core/features/usage/types';
 export function useUsage(options: {kind?: ReportKind; draft?: string; onClose(): void; isActive?: boolean}) {
   const client = useClient();
   const reportClient = useWorkspaceReportClient();
+  const {language} = useUiLanguage();
   const status = useStatus();
   const kind = () => options.kind ?? 'usage';
   const draft = () => options.draft ?? '';
@@ -67,7 +69,7 @@ export function useUsage(options: {kind?: ReportKind; draft?: string; onClose():
       });
   const currentRows = () => {
     status();
-    return reportRows(safeReportClient, kind(), draft(), details());
+    return reportRows(safeReportClient, kind(), draft(), details(), language());
   };
   const maxRowOffset = () => Math.max(0, currentRows().length - 1);
   useKeymap(
@@ -133,6 +135,7 @@ export interface UsageProps {
 
 function ContextDetailsView(props: {rows: readonly string[]; offset: number; width?: number; visibleRows?: number}) {
   const theme = useTheme();
+  const tr = useTranslateText();
   const terminal = useTerminalSize();
   const muted = () => theme.color('foregroundMuted');
   const width = () => props.width ?? terminal().columns;
@@ -149,10 +152,10 @@ function ContextDetailsView(props: {rows: readonly string[]; offset: number; wid
   const end = () => Math.min(lines().length, start() + limit());
   return (
     <Box flexDirection="column" paddingLeft={2} width={props.width}>
-      <SectionHeader title="Context · details" />
+      <SectionHeader title={tr('Context · details', 'Ngữ cảnh · chi tiết')} />
       <For each={lines().slice(start(), end())}>{line => <Text wrap="truncate-end">{line || ' '}</Text>}</For>
       <Text color={muted()} wrap="truncate-end">
-        {`${lines().length ? start() + 1 : 0}–${end()}/${lines().length} · d summary · ↑/↓ scroll · Enter/Esc close`}
+        {`${lines().length ? start() + 1 : 0}–${end()}/${lines().length} · ${tr('d summary · ↑/↓ scroll · Enter/Esc close', 'd tóm tắt · ↑/↓ cuộn · Enter/Esc đóng')}`}
       </Text>
     </Box>
   );
@@ -183,6 +186,8 @@ export function Usage(props: UsageProps) {
 /** The `/context` grid and legend; also drawn inside the transcript, as Claude Code does. */
 export function ContextBlockView(props: {block: ContextBlock; width?: number; showHint?: boolean}) {
   const theme = useTheme();
+  const tr = useTranslateText();
+  const {language} = useUiLanguage();
   const muted = () => theme.color('foregroundMuted');
   const cellColor = (kind: ContextCellKind) =>
     kind === 'free' || kind === 'buffer'
@@ -202,27 +207,30 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number; sh
   const usedPercent = () =>
     props.block.limitTokens ? Math.round((used() / props.block.limitTokens) * 1000) / 10 : null;
   const summaryLine = () => {
-    const usedText = `Used ~${contextTokens(used())}`;
+    const usedText = `${tr('Used', 'Đã dùng')} ~${contextTokens(used())}`;
+    const window = tr('Context window', 'Cửa sổ ngữ cảnh');
     if (!props.block.limitTokens) {
-      return narrow() ? `${usedText} · Window: not reported` : `Context window: ${usedText} · Not reported`;
+      return narrow()
+        ? `${usedText} · ${tr('Window: not reported', 'Chưa có dung lượng tối đa')}`
+        : `${window}: ${usedText} · ${tr('Not reported', 'Chưa có dung lượng tối đa')}`;
     }
     const ratio = `${usedText} / ${contextTokens(props.block.limitTokens)} tokens (${usedPercent()}%)`;
-    return narrow() ? ratio : `Context window: ${ratio}`;
+    return narrow() ? ratio : `${window}: ${ratio}`;
   };
   const labels = () => ({
-    instructions: 'Instructions',
+    instructions: tr('Instructions', 'Chỉ dẫn'),
     messages:
       props.block.categories.find(item => item.kind === 'messages')?.label === 'Messages'
-        ? 'Messages'
-        : 'Messages / tools',
-    free: 'Free space',
-    buffer: 'Autocompact buffer',
+        ? tr('Messages', 'Tin nhắn')
+        : tr('Messages / tools', 'Tin nhắn và công cụ'),
+    free: tr('Free space', 'Dung lượng còn trống'),
+    buffer: tr('Autocompact buffer', 'Dự phòng tự động rút gọn'),
   });
   const sources = () =>
-    `MCP: ${props.block.mcpNote.replace(/^└ (?:User )?/, '')} · ${props.block.agents} agents · ${props.block.skills} ${props.block.skills === 1 ? 'skill' : 'skills'}`;
+    `MCP: ${props.block.mcpNote.replace(/^└ (?:User )?/, '').replace(/^(\d+) servers? · (\d+) tools?$/, tr('$&', '$1 máy chủ · $2 công cụ'))} · ${props.block.agents} ${tr('agents', 'tác nhân')} · ${props.block.skills} ${tr(props.block.skills === 1 ? 'skill' : 'skills', 'kỹ năng')}`;
   return (
     <Box flexDirection="column" paddingLeft={2} width={props.width}>
-      <SectionHeader title="Context · estimated usage" />
+      <SectionHeader title={tr('Context · estimated usage', 'Ngữ cảnh · mức dùng ước tính')} />
       <Text bold={textRoles.subtitle.bold} color={theme.color(textRoles.body.token)} wrap="truncate-end">
         {summaryLine()}
       </Text>
@@ -255,17 +263,19 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number; sh
               <Text wrap="truncate-end">
                 <For each={runs()}>{run => <Text color={cellColor(run.kind)}>{run.text}</Text>}</For>
                 <Show when={side() === 'header'}>
-                  <Text color={theme.color(textRoles.meta.token)}>{`${gap()}Estimated usage by category`}</Text>
+                  <Text
+                    color={theme.color(textRoles.meta.token)}
+                  >{`${gap()}${tr('Estimated usage by category', 'Mức dùng ước tính theo nhóm')}`}</Text>
                 </Show>
                 <Show when={side() && side() !== 'header' ? (side() as ContextBlock['categories'][number]) : undefined}>
                   {item => {
-                    const name = compactLegend() ? labels()[item().kind] : item().label;
+                    const name = () => (compactLegend() || language() === 'vi' ? labels()[item().kind] : item().label);
                     const unit = compactLegend() ? '' : ' tokens';
                     return (
                       <Text>
                         {gap()}
                         <Text color={cellColor(item().kind)}>{CONTEXT_GLYPH[item().kind]}</Text>
-                        {` ${name}: ${contextTokens(item().tokens)}${unit} (${item().percent}%)`}
+                        {` ${name()}: ${contextTokens(item().tokens)}${unit} (${item().percent}%)`}
                       </Text>
                     );
                   }}
@@ -290,20 +300,24 @@ export function ContextBlockView(props: {block: ContextBlock; width?: number; sh
             }
             wrap="truncate-end"
           >
-            {`Optimization: ${formatTokenOptimizationSummary(opt())}`}
+            {`${tr('Optimization', 'Tối ưu token')}: ${formatTokenOptimizationSummary(opt())}`}
           </Text>
         )}
       </Show>
       <Text color={muted()} wrap="truncate-end">
-        {narrow()
-          ? props.block.note.startsWith('System prompt')
-            ? 'System/tools excluded from estimate'
-            : 'Provider framing excluded from estimate'
-          : props.block.note}
+        {props.block.note.startsWith('System prompt')
+          ? tr(
+              narrow() ? 'System/tools excluded from estimate' : props.block.note,
+              'Ước tính chưa tính chỉ dẫn hệ thống và công cụ.',
+            )
+          : tr(
+              narrow() ? 'Provider framing excluded from estimate' : props.block.note,
+              'Ước tính chưa tính nội dung do nhà cung cấp bổ sung.',
+            )}
       </Text>
       <Show when={props.showHint}>
         <Text color={muted()} wrap="truncate-end">
-          d toggle details · Esc close
+          {tr('d toggle details · Esc close', 'd xem chi tiết · Esc đóng')}
         </Text>
       </Show>
     </Box>

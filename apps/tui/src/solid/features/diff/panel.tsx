@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import type {MouseEvent} from '@opentui/core';
 import {createMemo, createSignal, mergeProps} from 'solid-js';
 import {Box, Text} from '../../ui/primitives';
@@ -52,6 +53,7 @@ export interface DiffSidePanelProps {
 }
 /** Read-only current workspace pane. It never presents staged/unstaged layers as comparison bases. */
 export function DiffSidePanel(input: DiffSidePanelProps) {
+  const tr = useTranslateText();
   const props = mergeProps({width: DIFF_PANEL_WIDTH, height: 30, isActive: true, focused: false}, input);
   const {color} = useTheme();
   const ui = useUiTheme();
@@ -108,7 +110,7 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
       text,
       props.onCopy,
       () => props.onNotice?.(`Copied diff for ${current.path}`),
-      () => props.onNotice?.('Clipboard unavailable.'),
+      () => props.onNotice?.(tr('Clipboard unavailable.', 'Không thể dùng bảng nhớ tạm.')),
     );
   };
   const toggleExpanded = (focusWhenOpening = false) => {
@@ -202,13 +204,17 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     if (!props.focused) {
       const line1: FooterActionItem[] = [
         {id: 'focus', keys: focusKey(), label: 'focus', onTrigger: props.onFocus},
-        {id: 'source', keys: sourceKey(), label: 'source', onTrigger: () => changeBase(1)},
+        {id: 'source', keys: sourceKey(), label: tr('source', 'nguồn'), onTrigger: () => changeBase(1)},
       ];
       const line2: FooterActionItem[] = [
-        {id: 'files', keys: `${scrollUpKey().split('/')[0]}/${scrollDownKey().split('/')[0]}`, label: 'files'},
+        {
+          id: 'files',
+          keys: `${scrollUpKey().split('/')[0]}/${scrollDownKey().split('/')[0]}`,
+          label: tr('files', 'tệp'),
+        },
       ];
       if (width >= 26) {
-        line2.push({id: 'copy', label: 'copy', disabled: !hasFile, onTrigger: copyCurrent});
+        line2.push({id: 'copy', label: tr('copy', 'sao chép'), disabled: !hasFile, onTrigger: copyCurrent});
       }
       return [line1, line2];
     }
@@ -217,25 +223,31 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
       const line1: FooterActionItem[] =
         width >= 36
           ? [
-              {id: 'scroll', keys: `${arrows}/${pageKey().toLowerCase()}`, label: 'scroll'},
-              {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
-              {id: 'files', keys: backKey(), label: 'files', onTrigger: collapseToFiles},
+              {id: 'scroll', keys: `${arrows}/${pageKey().toLowerCase()}`, label: tr('scroll', 'cuộn')},
+              {id: 'copy', keys: copyKey(), label: tr('copy', 'sao chép'), disabled: !hasFile, onTrigger: copyCurrent},
+              {id: 'files', keys: backKey(), label: tr('files', 'tệp'), onTrigger: collapseToFiles},
             ]
           : width >= 28
             ? [
-                {id: 'scroll', keys: arrows, label: 'scroll'},
-                {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
-                {id: 'files', keys: backKey(), label: 'files', onTrigger: collapseToFiles},
+                {id: 'scroll', keys: arrows, label: tr('scroll', 'cuộn')},
+                {
+                  id: 'copy',
+                  keys: copyKey(),
+                  label: tr('copy', 'sao chép'),
+                  disabled: !hasFile,
+                  onTrigger: copyCurrent,
+                },
+                {id: 'files', keys: backKey(), label: tr('files', 'tệp'), onTrigger: collapseToFiles},
               ]
             : [
                 {id: 'scroll', label: arrows},
                 {id: 'copy', label: copyKey(), disabled: !hasFile, onTrigger: copyCurrent},
-                {id: 'files', keys: backKey(), label: 'files', onTrigger: collapseToFiles},
+                {id: 'files', keys: backKey(), label: tr('files', 'tệp'), onTrigger: collapseToFiles},
               ];
       const line2: FooterActionItem[] =
         width >= 28
           ? [
-              {id: 'source', keys: sourceKey(), label: 'source', onTrigger: () => changeBase(1)},
+              {id: 'source', keys: sourceKey(), label: tr('source', 'nguồn'), onTrigger: () => changeBase(1)},
               {id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur},
             ]
           : [{id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur}];
@@ -244,15 +256,21 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     const line1: FooterActionItem[] =
       width >= 31
         ? [
-            {id: 'files', keys: arrows, label: 'files'},
-            {id: 'open', keys: openKey(), label: 'open', disabled: !hasFile, onTrigger: () => toggleExpanded(false)},
-            {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
+            {id: 'files', keys: arrows, label: tr('files', 'tệp')},
+            {
+              id: 'open',
+              keys: openKey(),
+              label: tr('open', 'mở'),
+              disabled: !hasFile,
+              onTrigger: () => toggleExpanded(false),
+            },
+            {id: 'copy', keys: copyKey(), label: tr('copy', 'sao chép'), disabled: !hasFile, onTrigger: copyCurrent},
           ]
         : width >= 22
           ? [
-              {id: 'files', keys: arrows, label: 'files'},
+              {id: 'files', keys: arrows, label: tr('files', 'tệp')},
               {id: 'open', label: openKey(), disabled: !hasFile, onTrigger: () => toggleExpanded(false)},
-              {id: 'copy', keys: copyKey(), label: 'copy', disabled: !hasFile, onTrigger: copyCurrent},
+              {id: 'copy', keys: copyKey(), label: tr('copy', 'sao chép'), disabled: !hasFile, onTrigger: copyCurrent},
             ]
           : [
               {id: 'files', label: arrows},
@@ -262,7 +280,7 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
     const line2: FooterActionItem[] =
       width >= 28
         ? [
-            {id: 'source', keys: sourceKey(), label: 'source', onTrigger: () => changeBase(1)},
+            {id: 'source', keys: sourceKey(), label: tr('source', 'nguồn'), onTrigger: () => changeBase(1)},
             {id: 'prompt', keys: focusKey(), label: 'prompt', onTrigger: props.onBlur},
           ]
         : width >= 21
@@ -291,7 +309,7 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
   const fileStatus = () => (file() ? DIFF_FILE_STATUS_LABELS[file()!.status] : '');
   const fileStatusToken = () => (file() ? diffFileStatusStyles[file()!.status].token : 'foregroundMuted');
   const fileHeaderLeft = () => {
-    const label = `${files().length ? selected() + 1 : 0}/${files().length} ${file()?.path ?? 'Workspace diff'}`;
+    const label = `${files().length ? selected() + 1 : 0}/${files().length} ${file()?.path ?? tr('Workspace diff', 'Thay đổi trong thư mục')}`;
     const right = fileStatus();
     if (!right) return safeText(label).replace(/\n/g, ' ');
     return pair(label, right).slice(0, -right.length);
@@ -312,7 +330,7 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
       </Box>
       <Box width={inner()} flexDirection="column" flexShrink={0}>
         <SectionHeader
-          title={props.focused ? 'Diff · Focused' : 'Diff'}
+          title={props.focused ? tr('Diff · Focused', 'Thay đổi · đang chọn') : tr('Diff', 'Thay đổi')}
           extra={
             <Box
               flexShrink={0}
@@ -404,7 +422,10 @@ export function DiffSidePanel(input: DiffSidePanelProps) {
               )
             ) : (
               <TextLine width={inner()}>
-                {props.report.message ?? (props.report.gitAvailable ? 'No changes' : 'Workspace diff unavailable')}
+                {props.report.message ??
+                  (props.report.gitAvailable
+                    ? tr('No changes', 'Không có thay đổi')
+                    : tr('Workspace diff unavailable', 'Không thể xem thay đổi trong thư mục'))}
               </TextLine>
             )}
             {file()?.truncated || props.report.truncated ? (

@@ -3,6 +3,7 @@ import {createMemo, For, Show} from 'solid-js';
 import type {MouseEvent} from '@opentui/core';
 import type {JSX} from '@opentui/solid';
 import {useInputEnabled} from '../contexts/input-scope';
+import {createKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
 import {Box, Text} from './primitives';
 import {safeText, stringCells, TextLine, truncateText, wrapText} from './text-line';
@@ -26,6 +27,8 @@ export interface StudioTabItem<T extends string = string> {
   count?: number;
   attention?: boolean;
   tone?: StudioTabTone;
+  /** An action tab (e.g. "+ New"): clicking runs it, but Tab / Shift+Tab cycling steps over it. */
+  skipCycle?: boolean;
 }
 
 export interface StudioTabsProps<T extends string = string> {
@@ -37,6 +40,11 @@ export interface StudioTabsProps<T extends string = string> {
   isActive?: boolean;
   showHint?: boolean;
   hint?: string;
+  /**
+   * Bind Tab / Shift+Tab (`tabs:next` / `tabs:previous`) to cycle through the tabs while true. Left/Right are
+   * left alone so they keep moving focus between list and detail. Omit for studios that own their tab keys.
+   */
+  cycleKeys?: boolean;
 }
 
 function formatTabLabel<T extends string>(item: StudioTabItem<T>, tight: boolean): string {
@@ -53,6 +61,21 @@ export function StudioTabs<T extends string = string>(props: StudioTabsProps<T>)
   const enabled = useInputEnabled(() => props.isActive !== false);
   const compact = () => props.width < 68;
   const tight = () => props.width < 52;
+  const cycle = (delta: 1 | -1) => {
+    const ids = props.tabs.filter(tab => !tab.skipCycle || tab.id === props.selected).map(tab => tab.id);
+    if (ids.length < 2) return;
+    const at = Math.max(0, ids.indexOf(props.selected));
+    props.onSelect(ids[(at + delta + ids.length) % ids.length]!);
+  };
+  createKeybindings(
+    {
+      Tabs: {
+        'tabs:next': stroke => (stroke.key === 'right' ? false : cycle(1)),
+        'tabs:previous': stroke => (stroke.key === 'left' ? false : cycle(-1)),
+      },
+    },
+    {isActive: () => props.cycleKeys === true},
+  );
   const tabAccent = () => ui.readableRule();
   const hintText = () =>
     props.hint ??

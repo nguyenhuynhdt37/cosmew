@@ -1,6 +1,6 @@
 ────────────────────────────────────────
  Choose a theme
- Step 1 of 4
+ Step 2 of 5
  Preview the terminal colors.
  ❯ ✔ Auto
      Dark
@@ -10,4 +10,4 @@
   2 -  console.log("Hello, World!");
   2 +  console.log("Hello, Cosmew!");
  To change this later, run /theme
- Enter select · s skip (Auto)
+ Enter select · s skip · Esc back

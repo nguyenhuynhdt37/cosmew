@@ -2,6 +2,7 @@
 import {Box, KeyHint, SectionHeader, Text, safeText, useUiTheme} from '../../ui';
 import {For, Show} from 'solid-js';
 import {useStatus} from '../../contexts/client';
+import {useTranslateText} from '../../contexts/ui-language';
 import {version} from '../../../../package.json';
 import {spacing} from '../../ui/design';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
@@ -13,17 +14,18 @@ export {welcomePath} from './logic';
 export const useWelcome = () => useStatus();
 export function Welcome(props: WelcomeProps) {
   const ui = useUiTheme();
+  const tr = useTranslateText();
   const width = () => props.width ?? 80;
   const mascotWidth = () => cosmewMascotWidth(width());
   const gap = () => (width() <= 40 ? spacing.inset : spacing.section);
   const textWidth = () => Math.max(1, width() - mascotWidth() - gap());
-  const model = () => props.status.selection?.modelId ?? 'No model selected';
+  const model = () => props.status.selection?.modelId ?? tr('No model selected', 'Chưa chọn mô hình');
   const connected = () => props.status.activeAccount && props.status.activeAccount.status !== 'logged-out';
   const account = () =>
     safeText(
       mascotWidth() === 3
         ? model()
-        : `${model()}${props.status.reasoningEffort ? ` with ${props.status.reasoningEffort} effort` : ''} · ${props.status.activeAccount?.alias ?? 'no account'}`,
+        : `${model()}${props.status.reasoningEffort ? tr(` with ${props.status.reasoningEffort} effort`, ` · mức suy luận ${props.status.reasoningEffort}`) : ''} · ${props.status.activeAccount?.alias ?? tr('no account', 'chưa có tài khoản')}`,
     ).replace(/\n/g, ' ');
   const quickCommands = () => {
     const room = textWidth();
@@ -62,19 +64,28 @@ export function Welcome(props: WelcomeProps) {
           }
         />
         <Text color={ui.color('dim')} wrap="truncate-end">
-          {connected() ? account() : textWidth() < 20 ? 'No account' : 'No account connected'}
+          {connected()
+            ? account()
+            : textWidth() < 20
+              ? tr('No account', 'Chưa kết nối')
+              : tr('No account connected', 'Chưa kết nối tài khoản')}
         </Text>
         <Text color={ui.color('dim')} wrap="truncate-end">
           {welcomePath(props.status.workspace, textWidth())}
         </Text>
         <Show when={!connected()}>
           <Box onMouseDown={event => activateHeroAction(event, '/login', props.onCommand)}>
-            <KeyHint keys="/login" label={textWidth() < 28 ? 'to connect' : 'to connect an account'} />
+            <KeyHint
+              keys="/login"
+              label={
+                textWidth() < 28 ? tr('to connect', 'để kết nối') : tr('to connect an account', 'để kết nối tài khoản')
+              }
+            />
           </Box>
         </Show>
         <Show when={connected() && !props.status.selection}>
           <Box onMouseDown={event => activateHeroAction(event, '/model', props.onCommand)}>
-            <KeyHint keys="/model" label="to choose a model" />
+            <KeyHint keys="/model" label={tr('to choose a model', 'để chọn mô hình')} />
           </Box>
         </Show>
         <Show when={connected() && props.status.selection}>

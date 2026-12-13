@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import {createSignal} from 'solid-js';
 import {McpManagementError} from '@cosmew/sdk';
 import {useKeymap} from '../../contexts/keymap';
@@ -17,14 +18,15 @@ export function DiscardForm(props: {
   keep: () => void;
   discard: () => void;
 }) {
+  const tr = useTranslateText();
   return (
     <OpenDialogConfirm
       width={props.width}
       embedded={props.embedded}
-      title={props.title ?? 'Discard this draft?'}
-      message={props.message ?? 'Your unsaved changes will be lost.'}
-      confirmLabel="Discard draft"
-      cancelLabel="Keep editing"
+      title={props.title ?? tr('Discard this draft?', 'Bỏ bản nháp này?')}
+      message={props.message ?? tr('Your unsaved changes will be lost.', 'Các thay đổi chưa lưu sẽ bị mất.')}
+      confirmLabel={tr('Discard draft', 'Bỏ bản nháp')}
+      cancelLabel={tr('Keep editing', 'Tiếp tục chỉnh sửa')}
       confirmTone="warning"
       defaultFocus="cancel"
       onConfirm={props.discard}

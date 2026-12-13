@@ -41,4 +41,6 @@ export interface ListPickerProps<T extends PickerItem = PickerItem> {
   onStep?: (item: T, delta: 1 | -1) => void;
   /** Values are part of each row (e.g. ON/OFF in settings). Keep them visible at narrow widths. */
   keepDescriptions?: boolean;
+  /** Draw group headings as sections: accent heading, blank line between groups, indented rows. */
+  sectionGroups?: boolean;
 }

@@ -5,6 +5,7 @@ import {useRenderer, type JSX} from '@opentui/solid';
 import {Box, Text, useUiTheme, wrapTextPreservingSpaces} from '../../ui';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTranslateText} from '../../contexts/ui-language';
 import {
   Transcript,
   PromptAnchors,
@@ -168,6 +169,7 @@ export interface TranscriptViewportProps extends TranscriptProps {
 /** Native sticky scroll, logical placeholders and the detailed viewer share one central keymap. */
 export function TranscriptViewport(props: TranscriptViewportProps) {
   const terminal = useTerminalSize();
+  const tr = useTranslateText();
   const ui = useUiTheme();
   const width = () => props.width ?? terminal().columns;
   const rows = () => Math.max(1, props.rows ?? terminal().rows - 8);
@@ -713,19 +715,25 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 anchors: activities,
                 toggle,
                 get expandHint() {
-                  return expandHint() === 'unbound' ? '(click to expand)' : `(click or ${expandHint()} to expand)`;
+                  return expandHint() === 'unbound'
+                    ? tr('(click to expand)', '(nhấp để mở rộng)')
+                    : tr(`(click or ${expandHint()} to expand)`, `(nhấp hoặc ${expandHint()} để mở rộng)`);
                 },
                 get compactExpandHint() {
-                  return expandHint() === 'unbound' ? '(click)' : `(${expandHint()})`;
+                  return expandHint() === 'unbound' ? tr('(click)', '(nhấp)') : `(${expandHint()})`;
                 },
                 get collapseHint() {
-                  return expandHint() === 'unbound' ? '(click to collapse)' : `(click or ${expandHint()} to collapse)`;
+                  return expandHint() === 'unbound'
+                    ? tr('(click to collapse)', '(nhấp để thu gọn)')
+                    : tr(`(click or ${expandHint()} to collapse)`, `(nhấp hoặc ${expandHint()} để thu gọn)`);
                 },
                 get compactCollapseHint() {
-                  return '(collapse)';
+                  return tr('(collapse)', '(thu gọn)');
                 },
                 get focusedCollapseHint() {
-                  return expandHint() === 'unbound' ? '(click to collapse)' : `(${expandHint()} to collapse)`;
+                  return expandHint() === 'unbound'
+                    ? tr('(click to collapse)', '(nhấp để thu gọn)')
+                    : tr(`(${expandHint()} to collapse)`, `(${expandHint()} để thu gọn)`);
                 },
               }}
             >
@@ -806,7 +814,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         {!props.inline && back() > 0 && !draggingSelection() ? (
           <Box position="absolute" bottom={0} right={1} onMouseUp={bottom}>
             <Text inverse color={ui.color('dim')} wrap="truncate-end">
-              {` ↓ ${width() < 45 ? 'Bottom' : 'Jump to bottom'} (${bottomKey()}) `}
+              {` ↓ ${width() < 45 ? tr('Bottom', 'Cuối') : tr('Jump to bottom', 'Về cuối cuộc trò chuyện')} (${bottomKey()}) `}
             </Text>
           </Box>
         ) : null}

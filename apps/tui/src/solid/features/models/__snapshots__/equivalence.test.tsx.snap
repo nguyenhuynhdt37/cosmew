@@ -91,7 +91,7 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Active directory     /fixture
    Shell                Runtime-select…
    Notifications        ON
-   Language             English interf…
+   Language             English
    Learn from mistakes  ON
    Terminal shortcuts   Defaults plus …
    Editor mode          normal
@@ -267,7 +267,7 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Active directory     /fixture
    Shell                Runtime-selected shell
    Notifications        ON
-   Language             English interface
+   Language             English
    Learn from mistakes  ON
    Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.json (run /keybind…
    Editor mode          normal
@@ -498,7 +498,7 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Active directory     /fixture
    Shell                Runtime-selected shell
    Notifications        ON
-   Language             English interface
+   Language             English
    Learn from mistakes  ON
    Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.json (run /keybindings to edit)
    Editor mode          normal

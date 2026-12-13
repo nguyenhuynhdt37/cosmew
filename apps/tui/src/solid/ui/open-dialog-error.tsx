@@ -3,6 +3,7 @@ import {createMemo, createSignal, For, Show} from 'solid-js';
 import {useInputEnabled} from '../contexts/input-scope';
 import {createKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
+import {useTranslateText} from '../contexts/ui-language';
 import {
   OpenDialogFooter,
   OpenDialogHeader,
@@ -63,6 +64,7 @@ function matchChord(
 
 /** Full-viewport scrollable details / log / doctor / test output viewer matching OpenCode's DialogErrorDetails. */
 export function OpenDialogErrorDetails(props: OpenDialogErrorDetailsProps) {
+  const tr = useTranslateText();
   const theme = useTheme();
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
@@ -172,7 +174,7 @@ export function OpenDialogErrorDetails(props: OpenDialogErrorDetailsProps) {
         </For>
         <Show when={maxScroll() > 0}>
           <Text color={theme.color('foregroundSubtle')}>
-            {`${clampedStart() + 1}–${Math.min(wrappedLines().length, clampedStart() + listHeight())} of ${wrappedLines().length} lines · ↑/↓ scroll`}
+            {`${clampedStart() + 1}–${Math.min(wrappedLines().length, clampedStart() + listHeight())} ${tr('of', 'trên')} ${wrappedLines().length} ${tr('lines · ↑/↓ scroll', 'dòng · ↑/↓ cuộn')}`}
           </Text>
         </Show>
       </Box>
@@ -197,7 +199,7 @@ export function OpenDialogErrorDetails(props: OpenDialogErrorDetailsProps) {
         <OpenDialogHeader
           title={props.title}
           subtitle={props.subtitle}
-          closeLabel="esc back"
+          closeLabel={tr('esc back', 'esc quay lại')}
           width={props.width}
           isActive={props.isActive}
           onClose={props.onClose}
@@ -209,7 +211,7 @@ export function OpenDialogErrorDetails(props: OpenDialogErrorDetailsProps) {
           inset={inset()}
           isActive={props.isActive}
           secondary={secondaryFooter()}
-          primary={[{id: 'back', title: 'back', keybind: 'esc', onTrigger: props.onClose}]}
+          primary={[{id: 'back', title: tr('back', 'quay lại'), keybind: 'esc', onTrigger: props.onClose}]}
         />
       }
     >

@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type {DisplayMode} from '@cosmew/sdk';
+import {taskIcon, taskShellLabel} from '../../../core/features/background-tasks/tasks';
 import {sessionDisplayCost, type SessionUsageDisplay} from '../../../core/features/usage/logic';
 import {createEffect, createMemo, For, mergeProps, onCleanup, Show} from 'solid-js';
 import type {MouseEvent} from '@opentui/core';
@@ -8,6 +9,7 @@ import {nextGrapheme, textWidth} from '../../../input/text';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useBindingLabel} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText} from '../../contexts/ui-language';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
 import {
   Box,
@@ -57,19 +59,25 @@ export {
 /** Keep a compact preview of queued messages so it cannot displace the active prompt. */
 export function QueuedMessages(props: {messages: readonly string[]; width: number}) {
   const ui = useUiTheme();
+  const tr = useTranslateText();
   const terminal = useTerminalSize();
   const send = useBindingLabel('Chat', 'chat:sendNow');
   const sendKey = () => send().split('/')[0] ?? '';
   const limit = () => Math.max(1, Math.min(5, Math.floor((terminal().rows - 8) / 4)));
-  const title = () => `Queued · ${props.messages.length}`;
+  const title = () => `${tr('Queued', 'Đang chờ gửi')} · ${props.messages.length}`;
   return (
     <Show when={props.messages.length > 0}>
       <Box flexDirection="column" width={props.width} paddingLeft={2} minWidth={0}>
         <SectionHeader
           title={title()}
           extra={
-            <Show when={sendKey() !== 'unbound' && textWidth(`${title()}  ${sendKey()} send now`) <= props.width - 2}>
-              <KeyHint keys={sendKey()} label="send now" />
+            <Show
+              when={
+                sendKey() !== 'unbound' &&
+                textWidth(`${title()}  ${sendKey()} ${tr('send now', 'gửi ngay')}`) <= props.width - 2
+              }
+            >
+              <KeyHint keys={sendKey()} label={tr('send now', 'gửi ngay')} />
             </Show>
           }
         />
@@ -87,6 +95,7 @@ export function QueuedMessages(props: {messages: readonly string[]; width: numbe
 
 function ComposerHint(props: {controller: ComposerController; width: number; bash: boolean}) {
   const ui = useUiTheme();
+  const tr = useTranslateText();
   const complete = useBindingLabel('Autocomplete', 'autocomplete:accept');
   const previous = useBindingLabel('Autocomplete', 'autocomplete:previous');
   const next = useBindingLabel('Autocomplete', 'autocomplete:next');
@@ -109,41 +118,51 @@ function ComposerHint(props: {controller: ComposerController; width: number; bas
     const historyKey = history().split('/')[0]!;
     const paletteKey = palette().split('/')[0]!;
     const compact = props.width < 56;
-    const suggestions = [[prevKey, nextKey].filter(key => key !== 'unbound').join('/'), compact ? '' : 'select'];
+    const suggestions = [
+      [prevKey, nextKey].filter(key => key !== 'unbound').join('/'),
+      compact ? '' : tr('select', 'chọn'),
+    ];
     const enterAction =
       controller.selected < 0
         ? compact
-          ? 'send'
-          : 'send as typed'
+          ? tr('send', 'gửi')
+          : tr('send as typed', 'gửi nội dung đã nhập')
         : controller.completionRunsCommand
-          ? 'run'
-          : 'insert';
+          ? tr('run', 'chạy')
+          : tr('insert', 'chèn');
     const hints = controller.items.length
       ? [
           [sendKey, enterAction],
-          [completeKey, compact ? 'fill' : 'complete'],
+          [completeKey, compact ? tr('fill', 'điền') : tr('complete', 'hoàn thành')],
           suggestions,
-          [dismissKey, compact ? '' : 'dismiss'],
+          [dismissKey, compact ? '' : tr('dismiss', 'đóng')],
         ]
       : controller.startupSuggestion
         ? [
-            [[completeKey, '→'].filter(key => key !== 'unbound').join('/'), 'accept suggestion'],
-            [modeKey, 'permissions'],
-            ['/', 'commands'],
-            ...(controller.workspaceAccess ? [['@', 'files']] : []),
-            [paletteKey, 'palette'],
-            [historyKey, 'history'],
+            [[completeKey, '→'].filter(key => key !== 'unbound').join('/'), tr('accept suggestion', 'dùng gợi ý')],
+            [modeKey, tr('permissions', 'quyền')],
+            ['/', tr('commands', 'lệnh')],
+            ...(controller.workspaceAccess ? [['@', tr('files', 'tệp')]] : []),
+            [paletteKey, tr('palette', 'bảng lệnh')],
+            [historyKey, tr('history', 'lịch sử')],
           ]
         : [
-            [sendKey, controller.busy ? 'queue/steer' : props.bash ? 'run shell' : 'send'],
-            [newlineKey, 'new line'],
-            ...(!controller.busy ? [[modeKey, 'permissions']] : []),
+            [
+              sendKey,
+              controller.busy
+                ? tr('queue/steer', 'xếp hàng / điều hướng')
+                : props.bash
+                  ? tr('run shell', 'chạy lệnh shell')
+                  : tr('send', 'gửi'),
+            ],
+            [newlineKey, tr('new line', 'xuống dòng')],
+            ...(!controller.busy ? [[modeKey, tr('permissions', 'quyền')]] : []),
             ...(!controller.draft.value && !controller.busy
               ? [
-                  ['/', 'commands'],
-                  ...(controller.workspaceAccess ? [['@', 'files']] : []),
-                  [paletteKey, 'palette'],
-                  [historyKey, 'history'],
+                  ['/', tr('commands', 'lệnh')],
+                  ...(controller.workspaceAccess ? [['@', tr('files', 'tệp')]] : []),
+                  [paletteKey, tr('palette', 'bảng lệnh')],
+                  [historyKey, tr('history', 'lịch sử')],
                 ]
               : []),
           ];
@@ -225,6 +244,7 @@ export function ComposerView(props: ComposerViewProps) {
   const editorKey = useBindingLabel('Chat', 'chat:externalEditor');
   const theme = useTheme();
   const ui = useUiTheme();
+  const tr = useTranslateText();
 
   const isActive = () => props.isActive !== false;
   const maxRows = () => Math.max(1, props.maxRows ?? 6);
@@ -239,17 +259,19 @@ export function ComposerView(props: ComposerViewProps) {
   const taskStart = () =>
     Math.max(0, props.controller.tasks.findIndex(task => task.id === props.controller.selectedTask) - taskRows() + 1);
   const hint = () => {
-    if (props.controller.draft.value === '!') return props.placeholder ?? 'Type a shell command';
+    if (props.controller.draft.value === '!') return props.placeholder ?? tr('Type a shell command', 'Nhập lệnh shell');
     if (props.controller.busy)
-      return props.controller.queued.length ? '↑ edit queued messages' : 'Type to queue or steer';
+      return props.controller.queued.length
+        ? tr('↑ edit queued messages', '↑ sửa tin nhắn đang chờ')
+        : tr('Type to queue or steer', 'Nhập để xếp hàng hoặc điều hướng');
     const suggestion = props.controller.startupSuggestion;
     return (
       props.placeholder ??
       (suggestion
-        ? `Suggestion · ${suggestion}`
+        ? `${tr('Suggestion', 'Gợi ý')} · ${suggestion}`
         : outerWidth() >= 56
-          ? 'Ask anything, or type / for commands, @ for files'
-          : 'Type a message')
+          ? tr('Ask anything, or type / for commands, @ for files', 'Nhập câu hỏi, / để xem lệnh, @ để chọn tệp')
+          : tr('Type a message', 'Nhập tin nhắn'))
     );
   };
   // `#` is only a dispatch prefix now: it keeps the normal prompt and rules (spec 2).
@@ -297,10 +319,12 @@ export function ComposerView(props: ComposerViewProps) {
       : '';
   const multiline = createMemo(() => displayValue().split('\n').length);
   const multilineLabel = () =>
-    `Multiline · line ${displayValue().slice(0, displayCursor()).split('\n').length}/${multiline()}`;
+    `${tr('Multiline · line', 'Nhiều dòng · dòng')} ${displayValue().slice(0, displayCursor()).split('\n').length}/${multiline()}`;
   const slot = () =>
     props.controller.slotNotice ||
-    (!props.controller.exitKey && props.controller.pasteDeletedHint ? 'ctrl+y to paste deleted text' : '');
+    (!props.controller.exitKey && props.controller.pasteDeletedHint
+      ? tr('ctrl+y to paste deleted text', 'ctrl+y để dán đoạn đã xóa')
+      : '');
 
   let renderer: ReturnType<typeof useRenderer> | undefined;
   try {
@@ -441,7 +465,10 @@ export function ComposerView(props: ComposerViewProps) {
                     {multilineLabel()}
                     <Show when={editorKey() !== 'unbound' && outerWidth() >= 56}>
                       {' · '}
-                      <KeyHint keys={editorKey().split('/')[0]!} label={`edit in ${editorName()}`} />
+                      <KeyHint
+                        keys={editorKey().split('/')[0]!}
+                        label={`${tr('edit in', 'sửa bằng')} ${editorName()}`}
+                      />
                     </Show>
                   </Text>
                 }
@@ -454,7 +481,7 @@ export function ComposerView(props: ComposerViewProps) {
                     </Text>
                   }
                 >
-                  <KeyHint keys="ctrl+y" label="to paste deleted text" />
+                  <KeyHint keys="ctrl+y" label={tr('to paste deleted text', 'để dán đoạn đã xóa')} />
                 </Show>
               </Show>
             </Box>
@@ -468,7 +495,7 @@ export function ComposerView(props: ComposerViewProps) {
                   </Text>
                 )}
               </For>
-              <Text color={ui.color('dim')}>← select · delete remove</Text>
+              <Text color={ui.color('dim')}>{tr('← select · delete remove', '← chọn · Delete để xóa')}</Text>
             </Box>
           </Show>
           <Rule width={outerWidth()} color={ruleColor()} />
@@ -597,7 +624,9 @@ export function ComposerView(props: ComposerViewProps) {
                             : undefined
                         }
                       >
-                        {safeText(props.controller.status.selection?.modelId ?? 'No model selected')}
+                        {safeText(
+                          props.controller.status.selection?.modelId ?? tr('No model selected', 'Chưa chọn mô hình'),
+                        )}
                       </Text>
                       <Show when={effort()}>
                         {level => (
@@ -640,7 +669,7 @@ export function ComposerView(props: ComposerViewProps) {
                               : undefined
                           }
                         >
-                          ⚡ fast
+                          {tr('⚡ fast', '⚡ nhanh')}
                         </Text>
                       </Show>
                     </>
@@ -660,12 +689,12 @@ export function ComposerView(props: ComposerViewProps) {
                     <>
                       <Show when={props.controller.startupSuggestion && !displayValue()}>
                         <Text flexShrink={0} color={ui.color('dim')}>
-                          <KeyHint keys="Tab" label="accept" />
+                          <KeyHint keys="Tab" label={tr('accept', 'chấp nhận')} />
                           {' · '}
                         </Text>
                       </Show>
                       <Text flexShrink={0} color={ui.color('dim')}>
-                        <KeyHint keys="Enter" label={mode() === 'bash' ? 'run' : 'send'} />
+                        <KeyHint keys="Enter" label={mode() === 'bash' ? tr('run', 'chạy') : tr('send', 'gửi')} />
                         {' · '}
                       </Text>
                       <Text
@@ -681,7 +710,7 @@ export function ComposerView(props: ComposerViewProps) {
                             : undefined
                         }
                       >
-                        <KeyHint keys="Shift+Tab" label="mode" />
+                        <KeyHint keys="Shift+Tab" label={tr('mode', 'chế độ')} />
                       </Text>
                     </>
                   }
@@ -691,18 +720,18 @@ export function ComposerView(props: ComposerViewProps) {
                       keys="enter"
                       label={
                         props.controller.selected < 0
-                          ? 'send as typed'
+                          ? tr('send as typed', 'gửi nội dung đã nhập')
                           : props.controller.completionRunsCommand
-                            ? 'run'
-                            : 'insert'
+                            ? tr('run', 'chạy')
+                            : tr('insert', 'chèn')
                       }
                     />
                     {' · '}
-                    <KeyHint keys="tab" label="complete" />
+                    <KeyHint keys="tab" label={tr('complete', 'hoàn thành')} />
                     {' · '}
-                    <KeyHint keys="↑/↓" label="select" />
+                    <KeyHint keys="↑/↓" label={tr('select', 'chọn')} />
                     {' · '}
-                    <KeyHint keys="esc" label="dismiss" />
+                    <KeyHint keys="esc" label={tr('dismiss', 'đóng')} />
                   </Text>
                 </Show>
               </Box>
@@ -789,7 +818,7 @@ export function ComposerView(props: ComposerViewProps) {
             <Show when={!compactExit() && !props.controller.shortcuts && props.controller.tasks.length > 0}>
               <Box flexDirection="column" width={outerWidth()} paddingLeft={2} minWidth={0}>
                 <Text wrap="truncate-end" color={ui.color('dim')}>
-                  {`Tasks · ${manageKey()} to manage`}
+                  {tr(`Tasks · ${manageKey()} to manage`, `Tác vụ · ${manageKey()} để quản lý`)}
                 </Text>
                 <For each={props.controller.tasks.slice(taskStart(), taskStart() + taskRows())}>
                   {(task, index) => (
@@ -798,19 +827,21 @@ export function ComposerView(props: ComposerViewProps) {
                       inverse={task.id === props.controller.selectedTask}
                       color={theme.color('foreground')}
                     >
-                      {`${task.id === props.controller.selectedTask ? '❯' : '·'} ${
+                      {`${task.id === props.controller.selectedTask ? '❯' : '·'} ${taskIcon(task)} ${
                         task.kind === 'shell'
-                          ? `Shell task ${taskStart() + index() + 1}`
+                          ? taskShellLabel(task, taskStart() + index() + 1)
                           : truncateText(safeText(task.description).replace(/\s+/g, ' '), 54)
                       }`}
                     </Text>
                   )}
                 </For>
                 <Show when={props.controller.tasks.length > taskRows()}>
-                  <Text
-                    wrap="truncate-end"
-                    dimColor
-                  >{`${props.controller.tasks.length} tasks · ←/→ select after ↓`}</Text>
+                  <Text wrap="truncate-end" dimColor>
+                    {tr(
+                      `${props.controller.tasks.length} tasks · ←/→ select after ↓`,
+                      `${props.controller.tasks.length} tác vụ · ↓ rồi ←/→ để chọn`,
+                    )}
+                  </Text>
                 </Show>
               </Box>
             </Show>

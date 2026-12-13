@@ -3,7 +3,7 @@
 exports[`onboarding resumes at Connect and goes through security before trust at 80 columns 1`] = `
 "────────────────────────────────────────────────────────────────────────────────
  Choose a theme
- Step 1 of 4
+ Step 2 of 5
  Preview the terminal colors.
  ❯ ✔ Auto
      Dark
@@ -21,11 +21,11 @@ exports[`onboarding resumes at Connect and goes through security before trust at
   2 +  console.log("Hello, Cosmew!");
   3   }
  To change this later, run /theme
- Enter select · s skip (Auto)
+ Enter select · s skip (Auto) · Esc back
 
 ────────────────────────────────────────────────────────────────────────────────
  Connect an account
- Step 2 of 4
+ Step 3 of 5
  ╭────────────────────────────────────────────────────────────────────────────╮
  │ ⌕ Search providers                                                         │
  ╰────────────────────────────────────────────────────────────────────────────╯
@@ -36,7 +36,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
 
 ────────────────────────────────────────────────────────────────────────────────
  Security notes:
- Step 3 of 4
+ Step 4 of 5
  Cosmew can make mistakes.
  Review edits and commands before approving them.
  Trusted code reduces prompt injection risk.
@@ -46,7 +46,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
 
 ────────────────────────────────────────────────────────────────────────────────
  Accessing workspace:
- Step 4 of 4
+ Step 5 of 5
  /fixture
  Trust enables workspace tools.
  Tools can read, edit, and run files.
@@ -61,7 +61,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
 exports[`onboarding resumes at Connect and goes through security before trust at 40 columns 1`] = `
 "────────────────────────────────────────
  Choose a theme
- Step 1 of 4
+ Step 2 of 5
  Preview the terminal colors.
  ❯ ✔ Auto
      Dark
@@ -71,11 +71,11 @@ exports[`onboarding resumes at Connect and goes through security before trust at
   2 -  console.log("Hello, World!");
   2 +  console.log("Hello, Cosmew!");
  To change this later, run /theme
- Enter select · s skip (Auto)
+ Enter select · s skip · Esc back
 
 ────────────────────────────────────────
  Connect an account
- Step 2 of 4
+ Step 3 of 5
  ╭────────────────────────────────────╮
  │ ⌕ Search providers                 │
  ╰────────────────────────────────────╯
@@ -86,7 +86,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
 
 ────────────────────────────────────────
  Security notes:
- Step 3 of 4
+ Step 4 of 5
  Cosmew can make mistakes.
  Review edits and commands before
  approving them.
@@ -99,7 +99,7 @@ exports[`onboarding resumes at Connect and goes through security before trust at
 
 ────────────────────────────────────────
  Accessing workspace:
- Step 4 of 4
+ Step 5 of 5
  /fixture
  Trust enables workspace tools.
  Tools can read, edit, and run files.

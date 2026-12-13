@@ -3,6 +3,7 @@ import {SLASH_COMMANDS} from '@cosmew/sdk';
 import {keymapStore} from '../../hooks/keymap/store';
 import {shortcutColumns} from '../../hooks/keymap/help';
 import {graphemes, stringCells} from '../../ui/text-layout';
+import {helpVietnamese} from './copy';
 
 /**
  * Shortcut table of `/help` and of the `?` footer (spec 2/7), column-major as drawn.
@@ -12,8 +13,13 @@ export function helpShortcutColumns(
   efforts = true,
   transcriptItems = false,
   vim = false,
+  language: 'en' | 'vi' = 'en',
 ): readonly (readonly string[])[] {
-  return shortcutColumns(keymapStore.get(), {efforts, transcriptItems, vim, mac: process.platform === 'darwin'});
+  return shortcutColumns(
+    keymapStore.get(),
+    {efforts, transcriptItems, vim, mac: process.platform === 'darwin'},
+    language === 'vi' ? helpVietnamese : undefined,
+  );
 }
 
 /** Default table (with effort), kept for callers that want a constant. */
@@ -40,6 +46,7 @@ export interface ShortcutRowsOptions {
   efforts?: boolean;
   vim?: boolean;
   transcriptItems?: boolean;
+  language?: 'en' | 'vi';
 }
 
 /** Rows of the table: 3 columns at >=96, 2 compact columns at 62..95, stacked below 62. */
@@ -48,7 +55,12 @@ export function shortcutRows(
   columnWidths: readonly number[] = [26, 33, 34],
   options: ShortcutRowsOptions = {},
 ): string[] {
-  const columns = helpShortcutColumns(options.efforts ?? true, options.transcriptItems ?? false, options.vim ?? false);
+  const columns = helpShortcutColumns(
+    options.efforts ?? true,
+    options.transcriptItems ?? false,
+    options.vim ?? false,
+    options.language,
+  );
   const total = columnWidths.reduce((sum, w) => sum + w, 0);
   const threeColumnThreshold = columnWidths.length === 3 && total === 93 ? 96 : total + 4;
   if (width >= threeColumnThreshold) {
@@ -56,17 +68,19 @@ export function shortcutRows(
       const maxColCells = Math.max(0, ...column.map(cell => stringCells(cell)));
       return Math.max(columnWidths[at] ?? 0, at < columns.length - 1 ? maxColCells + 2 : maxColCells);
     });
-    const height = Math.max(...columns.map(c => c.length));
-    return Array.from({length: height}, (_, row) =>
-      columns
-        .map((column, at) => {
-          const cell = column[row] ?? '';
-          const pad = Math.max(0, effectiveWidths[at]! - stringCells(cell));
-          return `${cell}${' '.repeat(pad)}`;
-        })
-        .join('')
-        .trimEnd(),
-    );
+    if (options.language !== 'vi' || effectiveWidths.reduce((sum, cells) => sum + cells, 0) <= width - 2) {
+      const height = Math.max(...columns.map(c => c.length));
+      return Array.from({length: height}, (_, row) =>
+        columns
+          .map((column, at) => {
+            const cell = column[row] ?? '';
+            const pad = Math.max(0, effectiveWidths[at]! - stringCells(cell));
+            return `${cell}${' '.repeat(pad)}`;
+          })
+          .join('')
+          .trimEnd(),
+      );
+    }
   }
   if (width >= 62) {
     const flat = columns.flat();
@@ -154,8 +168,9 @@ export function footerShortcutColumns(
   efforts: boolean,
   transcriptItems = false,
   vim = false,
+  language: 'en' | 'vi' = 'en',
 ): readonly (readonly string[])[] {
-  return helpShortcutColumns(efforts, transcriptItems, vim).map(column =>
+  return helpShortcutColumns(efforts, transcriptItems, vim, language).map(column =>
     // The `?` table spells the newline key out (reference 02-shortcuts); /help abbreviates it.
     column.map(line => (line.startsWith('\\ then') ? `backslash (\\) then enter for newline` : line)),
   );

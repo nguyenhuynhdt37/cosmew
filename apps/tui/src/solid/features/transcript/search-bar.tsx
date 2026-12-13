@@ -16,6 +16,7 @@ import {
 } from '../../ui';
 import type {Key} from '../../core/key';
 import {createKeybindings} from '../../contexts/keymap';
+import {useTranslateText} from '../../contexts/ui-language';
 import {safeText} from '../../../core/ui/text-layout';
 
 const MAX_QUERY_LENGTH = 512;
@@ -30,6 +31,7 @@ export function SearchBar(props: {
   readClipboard?: () => Promise<string | undefined>;
 }) {
   const ui = useUiTheme();
+  const tr = useTranslateText();
   const [editState, setEditState] = createSignal<CursorEditState>({
     text: props.query,
     cursor: props.query.length,
@@ -80,15 +82,21 @@ export function SearchBar(props: {
     {rawFirst: true, onKey: edit},
   );
   createKeybindings({}, {onKey: edit});
-  const badgeText = () => props.badge ?? (editState().text && props.count === 0 ? '0 matches' : undefined);
+  const badge = () => props.badge ?? (editState().text && props.count === 0 ? '0 matches' : undefined);
+  const badgeText = () => {
+    const value = badge();
+    if (!value) return value;
+    if (isNoMatch()) return tr(value, 'Không có kết quả');
+    return tr(value, value.replace(/^(\d+) of (\d+)$/, '$1/$2').replace(/^(\d+) matches?$/, '$1 kết quả'));
+  };
   const isNoMatch = () => {
-    const status = badgeText();
+    const status = badge();
     return status === '0 matches' || status === 'no matches';
   };
   const trailingHints = () =>
     [
-      props.width >= 70 && (props.count ?? 0) > 0 ? 'enter to keep' : null,
-      props.width >= 50 ? 'esc to cancel' : null,
+      props.width >= 70 && (props.count ?? 0) > 0 ? tr('enter to keep', 'Enter để giữ') : null,
+      props.width >= 50 ? tr('esc to cancel', 'Esc để hủy') : null,
     ].filter((item): item is string => Boolean(item));
   const rightCells = () => {
     const parts = [badgeText(), ...trailingHints()].filter(Boolean);
@@ -107,7 +115,7 @@ export function SearchBar(props: {
         <Box flexGrow={1} flexShrink={1} width={0}>
           <Text preserveWhitespace>
             {'⌕ '}
-            {renderedInput() ?? <Text dimColor>Search transcript…</Text>}
+            {renderedInput() ?? <Text dimColor>{tr('Search transcript…', 'Tìm trong cuộc trò chuyện…')}</Text>}
           </Text>
         </Box>
         <Box flexShrink={0} paddingX={2}>

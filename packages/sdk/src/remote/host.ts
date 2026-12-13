@@ -1,4 +1,5 @@
 import {
+  isSessionInScope,
   CosmewError,
   type Attachment,
   sanitizeNotificationText,
@@ -52,8 +53,10 @@ function safeCall<T>(fn: () => T, fallback: T): T {
 }
 
 function readSnapshotMetadata(client: FutrynClient) {
+  const allSessions = client.listAllSessions();
   return {
-    sessions: client.listSessions(),
+    sessions: allSessions.filter(session => isSessionInScope(session, client.workspace())),
+    allSessions,
     checkpoints: client.checkpoints(),
     memories: safeCall(() => client.memories(), []),
     lessons: safeCall(() => client.lessons(), []),

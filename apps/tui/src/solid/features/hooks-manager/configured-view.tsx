@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {englishHookText, type HookText, hookScopeLabel} from './copy';
+import {useTranslateText} from '../../contexts/ui-language';
 import {createMemo} from 'solid-js';
 import type {HookHandlerType, HooksManagerSnapshot, ManagedHookView} from '@cosmew/contracts';
 import {
@@ -52,32 +54,36 @@ export function shortHookPath(path: string | undefined): string {
   return '…/' + parts.slice(-3).join('/');
 }
 
-export function formatHookTargetLabel(handlerType: HookHandlerType): string {
+export function formatHookTargetLabel(handlerType: HookHandlerType, t: HookText = englishHookText): string {
   switch (handlerType) {
     case 'http':
       return 'URL';
     case 'prompt':
-      return 'Prompt';
+      return t('Prompt', 'Lời nhắc');
     case 'agent':
-      return 'Agent prompt';
+      return t('Agent prompt', 'Lời nhắc cho agent');
     case 'mcp_tool':
-      return 'MCP tool';
+      return t('MCP tool', 'Công cụ MCP');
     case 'command':
-      return 'Command';
+      return t('Command', 'Lệnh');
   }
 }
 
-export function formatHookScope(hook: ManagedHookView): string {
+export function formatHookScope(hook: ManagedHookView, t: HookText = englishHookText): string {
   if (hook.scope === 'plugin') {
     const base = hook.pluginId ? `plugin:${safeText(hook.pluginId)}` : 'plugin';
     return hook.filePath ? `${base} (${shortHookPath(hook.filePath)})` : base;
   }
   if (hook.filePath) {
-    return `${hook.scope} (${shortHookPath(hook.filePath)})`;
+    return `${hookScopeLabel(hook.scope, t)} (${shortHookPath(hook.filePath)})`;
   }
-  if (hook.scope === 'user') return 'user (~/.cosmew/settings.json)';
-  if (hook.scope === 'project') return 'project (.cosmew/settings.json)';
-  return 'local (.cosmew/settings.local.json)';
+  const path =
+    hook.scope === 'user'
+      ? '~/.cosmew/settings.json'
+      : hook.scope === 'project'
+        ? '.cosmew/settings.json'
+        : '.cosmew/settings.local.json';
+  return `${hookScopeLabel(hook.scope, t)} (${path})`;
 }
 
 export function formatHookFlags(hook: ManagedHookView): string {
@@ -88,64 +94,85 @@ export function formatHookFlags(hook: ManagedHookView): string {
   return [...flags].join(' · ');
 }
 
-export function formatHookBadge(hook: ManagedHookView): {label: string; tone: UiThemeToken} {
+export function formatHookBadge(
+  hook: ManagedHookView,
+  t: HookText = englishHookText,
+): {label: string; tone: UiThemeToken} {
   switch (hook.status) {
     case 'untrusted':
-      return {label: 'Untrusted repo ⚠', tone: 'warning'};
+      return {label: t('Untrusted repo ⚠', 'Kho mã chưa được tin cậy ⚠'), tone: 'warning'};
     case 'plugin-untrusted':
-      return {label: 'Plugin · Untrusted ⚠', tone: 'warning'};
+      return {label: t('Plugin · Untrusted ⚠', 'Plugin · Chưa được tin cậy ⚠'), tone: 'warning'};
     case 'plugin-active':
       return {label: 'Plugin', tone: 'accent'};
     case 'plugin-disabled':
-      return {label: 'Plugin · Disabled ○', tone: 'dim'};
+      return {label: t('Plugin · Disabled ○', 'Plugin · Đã tắt ○'), tone: 'dim'};
     case 'disabled':
-      return {label: 'Disabled ○', tone: 'dim'};
+      return {label: t('Disabled ○', 'Đã tắt ○'), tone: 'dim'};
     case 'active':
-      return {label: 'Enabled ✓', tone: 'success'};
+      return {label: t('Enabled ✓', 'Đã bật ✓'), tone: 'success'};
   }
 }
 
 export function buildHookDetailLines(
   hook: ManagedHookView | undefined,
   snapshot: HooksManagerSnapshot,
+  t: HookText = englishHookText,
 ): readonly string[] {
   if (!hook) {
     const lines: string[] = [];
     if (!snapshot.enabled) {
-      lines.push(snapshot.disabledReason ?? 'Hooks are paused in plan mode (read-only).');
+      lines.push(
+        snapshot.disabledReason ??
+          t('Hooks are paused in plan mode (read-only).', 'Hook tạm dừng trong chế độ lập kế hoạch (chỉ đọc).'),
+      );
     }
     if (snapshot.untrustedRepoCount > 0) {
       lines.push(
-        `${snapshot.untrustedRepoCount} untrusted repository hook${snapshot.untrustedRepoCount === 1 ? '' : 's'} — review in /permissions.`,
+        t(
+          `${snapshot.untrustedRepoCount} untrusted repository hook${snapshot.untrustedRepoCount === 1 ? '' : 's'} — review in /permissions.`,
+          `${snapshot.untrustedRepoCount} hook từ kho mã chưa được tin cậy. Xem trong /permissions.`,
+        ),
       );
     }
     if (snapshot.untrustedPluginCount > 0) {
       lines.push(
-        `${snapshot.untrustedPluginCount} untrusted plugin hook${snapshot.untrustedPluginCount === 1 ? '' : 's'} — review in /plugin.`,
+        t(
+          `${snapshot.untrustedPluginCount} untrusted plugin hook${snapshot.untrustedPluginCount === 1 ? '' : 's'} — review in /plugin.`,
+          `${snapshot.untrustedPluginCount} hook từ plugin chưa được tin cậy. Xem trong /plugin.`,
+        ),
       );
     }
     if (lines.length === 0) {
-      lines.push('Press Ctrl+A to add a hook or paste JSON, or switch to Templates for 14 ready-to-use hooks.');
+      lines.push(
+        t(
+          'Press Ctrl+A to add a hook or paste JSON, or switch to Templates for 14 ready-to-use hooks.',
+          'Nhấn Ctrl+A để thêm hook hoặc dán JSON. Thẻ Mẫu có 14 hook dùng ngay.',
+        ),
+      );
     }
     return lines.slice(0, 3);
   }
 
   const lines: string[] = [];
-  const targetLabel = formatHookTargetLabel(hook.handlerType);
+  const targetLabel = formatHookTargetLabel(hook.handlerType, t);
   lines.push(`${targetLabel}: ${safeText(hook.command)}`);
 
   const flags = formatHookFlags(hook);
   const readOnlyTag =
     hook.status === 'untrusted'
-      ? 'Untrusted repo hook (read-only)'
+      ? t('Untrusted repo hook (read-only)', 'Hook từ kho mã chưa được tin cậy (chỉ đọc)')
       : hook.status === 'plugin-untrusted'
-        ? 'Untrusted plugin hook (read-only)'
+        ? t('Untrusted plugin hook (read-only)', 'Hook từ plugin chưa được tin cậy (chỉ đọc)')
         : hook.scope === 'plugin'
-          ? 'Plugin hook (read-only)'
+          ? t('Plugin hook (read-only)', 'Hook từ plugin (chỉ đọc)')
           : '';
   const metaParts = [
-    `Matcher: ${hook.matcher ? safeText(hook.matcher) : 'all'}`,
-    `Scope: ${formatHookScope(hook)}`,
+    t(
+      `Matcher: ${hook.matcher ? safeText(hook.matcher) : 'all'}`,
+      `Quy tắc khớp: ${hook.matcher ? safeText(hook.matcher) : 'tất cả'}`,
+    ),
+    t(`Scope: ${formatHookScope(hook, t)}`, `Phạm vi: ${formatHookScope(hook, t)}`),
     `${Math.max(1, Math.round(hook.timeoutMs / 1000))}s`,
     ...(readOnlyTag ? [readOnlyTag] : []),
     ...(flags ? [flags] : []),
@@ -156,13 +183,30 @@ export function buildHookDetailLines(
   if (hook.diagnostic) {
     lines.push(`⚠ ${safeText(hook.diagnostic)}`);
   } else if (hook.status === 'untrusted') {
-    lines.push('⚠ Untrusted repo hook (read-only) — approve SHA-256 hash in /permissions to activate.');
+    lines.push(
+      t(
+        '⚠ Untrusted repo hook (read-only) — approve SHA-256 hash in /permissions to activate.',
+        '⚠ Hook từ kho mã chưa được tin cậy (chỉ đọc). Duyệt mã băm SHA-256 trong /permissions để kích hoạt.',
+      ),
+    );
   } else if (hook.status === 'plugin-untrusted') {
-    lines.push('⚠ Untrusted plugin hook (read-only) — approve SHA-256 trust in /plugin.');
+    lines.push(
+      t(
+        '⚠ Untrusted plugin hook (read-only) — approve SHA-256 trust in /plugin.',
+        '⚠ Hook từ plugin chưa được tin cậy (chỉ đọc). Xác nhận mã băm SHA-256 trong /plugin.',
+      ),
+    );
   } else if (hook.scope === 'plugin') {
-    lines.push('Plugin hook (read-only) — manage enablement and trust in /plugin.');
+    lines.push(
+      t(
+        'Plugin hook (read-only) — manage enablement and trust in /plugin.',
+        'Hook từ plugin (chỉ đọc). Quản lý việc bật và cấp độ tin cậy trong /plugin.',
+      ),
+    );
   } else if (!snapshot.enabled) {
-    lines.push(`⚠ ${safeText(snapshot.disabledReason ?? 'Hooks are paused in plan mode (read-only).')}`);
+    lines.push(
+      `⚠ ${safeText(snapshot.disabledReason ?? t('Hooks are paused in plan mode (read-only).', 'Hook tạm dừng trong chế độ lập kế hoạch (chỉ đọc).'))}`,
+    );
   } else if (snapshot.diagnostics.length > 0) {
     lines.push(`⚠ ${safeText(snapshot.diagnostics[0]!)}`);
   }
@@ -195,6 +239,7 @@ export interface ConfiguredHooksViewProps<TTab extends string = string> {
 
 /** 1-column full-viewport Configured Hooks studio built on OpenDialogSelect. */
 export function ConfiguredHooksView<TTab extends string = string>(props: ConfiguredHooksViewProps<TTab>) {
+  const t = useTranslateText();
   const sortedHooks = createMemo(() => {
     const copy = props.snapshot.hooks.map((hook, idx) => ({hook, idx}));
     copy.sort((a, b) => {
@@ -206,7 +251,7 @@ export function ConfiguredHooksView<TTab extends string = string>(props: Configu
 
   const options = createMemo<OpenDialogSelectOption<ManagedHookView>[]>(() =>
     sortedHooks().map(hook => {
-      const badge = formatHookBadge(hook);
+      const badge = formatHookBadge(hook, t);
       const title = hook.matcher ? `${hook.event} · ${safeText(hook.matcher)}` : hook.event;
       const cleanCmd = safeText(hook.command).replace(/\s+/g, ' ').trim();
       const description = hook.handlerType === 'command' ? cleanCmd : `[${hook.handlerType}] ${cleanCmd}`;
@@ -236,7 +281,9 @@ export function ConfiguredHooksView<TTab extends string = string>(props: Configu
     if (props.notice) return props.notice;
     if (!props.snapshot.enabled) {
       return {
-        text: props.snapshot.disabledReason ?? 'Hooks are paused in plan mode (read-only).',
+        text:
+          props.snapshot.disabledReason ??
+          t('Hooks are paused in plan mode (read-only).', 'Hook tạm dừng trong chế độ lập kế hoạch (chỉ đọc).'),
         tone: 'warning',
       };
     }
@@ -247,14 +294,14 @@ export function ConfiguredHooksView<TTab extends string = string>(props: Configu
     {
       id: 'add',
       chord: 'ctrl+a',
-      title: 'add',
+      title: t('add', 'thêm'),
       disabled: props.busy,
       onTrigger: () => props.onOpenAdd(),
     },
     {
       id: 'test',
       chord: 'ctrl+t',
-      title: 'test',
+      title: t('test', 'chạy thử'),
       disabled: active => props.busy || !active,
       onTrigger: active => {
         if (active) props.onQuickTest(active.value);
@@ -263,7 +310,7 @@ export function ConfiguredHooksView<TTab extends string = string>(props: Configu
     {
       id: 'refresh',
       chord: 'ctrl+r',
-      title: 'refresh',
+      title: t('refresh', 'làm mới'),
       disabled: props.busy,
       onTrigger: () => props.onRefresh(),
     },
@@ -275,8 +322,11 @@ export function ConfiguredHooksView<TTab extends string = string>(props: Configu
 
   return (
     <OpenDialogSelect<ManagedHookView, TTab>
-      title="Hooks"
-      placeholder="Search hooks by event, matcher, command, or scope…"
+      title={t('Hooks', 'Hook')}
+      placeholder={t(
+        'Search hooks by event, matcher, command, or scope…',
+        'Tìm hook theo sự kiện, quy tắc khớp, lệnh hoặc phạm vi…',
+      )}
       options={options()}
       current={currentHook()}
       onHighlight={opt => props.onHighlightHook?.(opt?.value.id)}
@@ -297,10 +347,16 @@ export function ConfiguredHooksView<TTab extends string = string>(props: Configu
           />
         ) : undefined
       }
-      emptyText="No hooks configured yet. Press Ctrl+A to add one, or switch to Templates to install in 1 click."
-      noMatchText="No matching hooks. Press Esc to clear search."
+      emptyText={t(
+        'No hooks configured yet. Press Ctrl+A to add one, or switch to Templates to install in 1 click.',
+        'Chưa có hook nào được cấu hình. Nhấn Ctrl+A để thêm hoặc mở thẻ Mẫu để cài một mẫu có sẵn.',
+      )}
+      noMatchText={t(
+        'No matching hooks. Press Esc to clear search.',
+        'Không tìm thấy hook phù hợp. Nhấn Esc để xóa bộ lọc.',
+      )}
       notice={effectiveNotice()}
-      detailLines={active => buildHookDetailLines(active?.value, props.snapshot)}
+      detailLines={active => buildHookDetailLines(active?.value, props.snapshot, t)}
       spaceMode="whenEmpty"
       spaceLabel={active => {
         const hook = active?.value;
@@ -311,7 +367,7 @@ export function ConfiguredHooksView<TTab extends string = string>(props: Configu
         if (props.busy || isHookReadOnly(opt.value)) return;
         props.onToggleEnable(opt.value);
       }}
-      selectLabel={active => (active ? 'actions' : undefined)}
+      selectLabel={active => (active ? t('actions', 'thao tác') : undefined)}
       onSelect={opt => {
         if (!props.busy) props.onOpenActions(opt.value);
       }}
@@ -348,6 +404,7 @@ export interface HookActionsViewProps {
 
 /** Concise full-viewport action menu opened when pressing Enter on a configured hook. */
 export function HookActionsView(props: HookActionsViewProps) {
+  const t = useTranslateText();
   const readOnly = () => isHookReadOnly(props.hook);
   const untrusted = () => isHookUntrusted(props.hook);
   const planPaused = () => !props.snapshot.enabled;
@@ -359,34 +416,44 @@ export function HookActionsView(props: HookActionsViewProps) {
       {
         id: 'dry-run',
         value: 'dry-run',
-        title: 'Dry-run Test',
-        category: 'Test & Verify',
-        description: 'Validate definition & matcher safely without running commands',
-        footer: 'Safe',
+        title: t('Dry-run Test', 'Chạy thử mô phỏng'),
+        category: t('Test & Verify', 'Chạy thử và kiểm tra'),
+        description: t(
+          'Validate definition & matcher safely without running commands',
+          'Kiểm tra cấu hình và quy tắc khớp mà không thực thi lệnh',
+        ),
+        footer: t('Safe', 'An toàn'),
         footerTone: 'success',
         disabled: props.busy,
       },
       {
         id: 'live-test',
         value: 'live-test',
-        title: 'Live Test (Sandboxed)',
-        category: 'Test & Verify',
+        title: t('Live Test (Sandboxed)', 'Chạy thử trong sandbox'),
+        category: t('Test & Verify', 'Chạy thử và kiểm tra'),
         description: planPaused()
-          ? 'Disabled while hooks are paused in plan mode'
+          ? t('Disabled while hooks are paused in plan mode', 'Hook tạm dừng trong chế độ lập kế hoạch')
           : untrusted()
-            ? 'Approve SHA-256 trust before executing live test'
-            : 'Run in OS sandbox and inspect exit code, decision & redacted output',
-        footer: planPaused() ? 'Plan mode' : untrusted() ? 'Untrusted ⚠' : 'Sandboxed',
+            ? t('Approve SHA-256 trust before executing live test', 'Duyệt mã băm SHA-256 trước khi chạy thử')
+            : t(
+                'Run in OS sandbox and inspect exit code, decision & redacted output',
+                'Chạy trong sandbox của hệ điều hành để xem mã thoát, quyết định và đầu ra đã che dữ liệu nhạy cảm',
+              ),
+        footer: planPaused()
+          ? t('Plan mode', 'Chế độ lập kế hoạch')
+          : untrusted()
+            ? t('Untrusted ⚠', 'Chưa được tin cậy ⚠')
+            : t('Sandboxed', 'Trong sandbox'),
         footerTone: 'warning',
         disabled: liveDisabled(),
       },
       {
         id: 'validate',
         value: 'validate',
-        title: 'Validate Hook',
-        category: 'Test & Verify',
-        description: 'Run host schema & policy checks on this hook',
-        footer: 'Check',
+        title: t('Validate Hook', 'Kiểm tra hook'),
+        category: t('Test & Verify', 'Chạy thử và kiểm tra'),
+        description: t('Run host schema & policy checks on this hook', 'Kiểm tra cấu trúc và quy tắc áp dụng cho hook'),
+        footer: t('Check', 'Kiểm tra'),
         footerTone: 'path',
         disabled: props.busy,
       },
@@ -397,32 +464,38 @@ export function HookActionsView(props: HookActionsViewProps) {
         {
           id: 'edit',
           value: 'edit',
-          title: 'Edit Hook',
-          category: 'Manage',
-          description: 'Modify event, matcher, handler, timeout, or scope',
-          footer: 'Builder →',
+          title: t('Edit Hook', 'Sửa hook'),
+          category: t('Manage', 'Quản lý'),
+          description: t(
+            'Modify event, matcher, handler, timeout, or scope',
+            'Đổi sự kiện, quy tắc khớp, bộ xử lý, thời hạn hoặc phạm vi',
+          ),
+          footer: t('Builder →', 'Trình tạo →'),
           footerTone: 'accent',
           disabled: props.busy,
         },
         {
           id: 'toggle',
           value: 'toggle',
-          title: hook.enabled ? 'Disable Hook' : 'Enable Hook',
-          category: 'Manage',
+          title: hook.enabled ? t('Disable Hook', 'Tắt hook') : t('Enable Hook', 'Bật hook'),
+          category: t('Manage', 'Quản lý'),
           description: hook.enabled
-            ? 'Keep hook in settings without executing it'
-            : 'Re-enable this hook for matching events',
-          footer: hook.enabled ? 'Disable' : 'Enable',
+            ? t('Keep hook in settings without executing it', 'Giữ hook trong cấu hình ở trạng thái tắt')
+            : t('Re-enable this hook for matching events', 'Bật lại hook cho các sự kiện phù hợp'),
+          footer: hook.enabled ? t('Disable', 'Tắt') : t('Enable', 'Bật'),
           footerTone: hook.enabled ? 'warning' : 'success',
           disabled: props.busy,
         },
         {
           id: 'remove',
           value: 'remove',
-          title: 'Remove Hook',
-          category: 'Manage',
-          description: `Delete from ${hook.scope} settings (asks confirmation)`,
-          footer: 'Delete',
+          title: t('Remove Hook', 'Xóa hook'),
+          category: t('Manage', 'Quản lý'),
+          description: t(
+            `Delete from ${hook.scope} settings (asks confirmation)`,
+            `Xóa khỏi cài đặt ${hookScopeLabel(hook.scope, t)} (cần xác nhận)`,
+          ),
+          footer: t('Delete', 'Xóa'),
           footerTone: 'error',
           disabled: props.busy,
         },
@@ -433,10 +506,13 @@ export function HookActionsView(props: HookActionsViewProps) {
       items.push({
         id: 'open-permissions',
         value: 'open-permissions',
-        title: 'Open /permissions',
-        category: 'Trust & Security',
-        description: 'Review and approve repository settings SHA-256 trust',
-        footer: 'Untrusted ⚠',
+        title: t('Open /permissions', 'Mở /permissions'),
+        category: t('Trust & Security', 'Tin cậy và bảo mật'),
+        description: t(
+          'Review and approve repository settings SHA-256 trust',
+          'Xem và duyệt mã băm SHA-256 của cài đặt kho mã',
+        ),
+        footer: t('Untrusted ⚠', 'Chưa được tin cậy ⚠'),
         footerTone: 'warning',
         disabled: props.busy,
       });
@@ -446,9 +522,12 @@ export function HookActionsView(props: HookActionsViewProps) {
       items.push({
         id: 'open-plugins',
         value: 'open-plugins',
-        title: 'Open /plugin',
-        category: 'Trust & Security',
-        description: 'Manage plugin enablement and SHA-256 trust in /plugin',
+        title: t('Open /plugin', 'Mở /plugin'),
+        category: t('Trust & Security', 'Tin cậy và bảo mật'),
+        description: t(
+          'Manage plugin enablement and SHA-256 trust in /plugin',
+          'Quản lý việc bật plugin và duyệt mã băm SHA-256 trong /plugin',
+        ),
         footer: 'Plugin',
         footerTone: 'accent',
         disabled: props.busy,
@@ -492,14 +571,14 @@ export function HookActionsView(props: HookActionsViewProps) {
 
   return (
     <OpenDialogSelect<HookActionId>
-      title={`Hook Actions · ${title()}`}
-      subtitle={formatHookScope(props.hook)}
+      title={t(`Hook Actions · ${title()}`, `Thao tác với hook · ${title()}`)}
+      subtitle={formatHookScope(props.hook, t)}
       filterable={false}
       options={options()}
       notice={props.notice}
-      detailLines={() => buildHookDetailLines(props.hook, props.snapshot)}
-      selectLabel="run"
-      closeLabel="esc back"
+      detailLines={() => buildHookDetailLines(props.hook, props.snapshot, t)}
+      selectLabel={t('run', 'chạy')}
+      closeLabel={t('esc back', 'esc quay lại')}
       onSelect={handleSelect}
       width={props.width}
       embedded={props.embedded}

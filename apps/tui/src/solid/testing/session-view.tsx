@@ -10,6 +10,7 @@ import {createClientFixture, type ClientFixture} from '../../core/testing/client
 import {Box} from '../ui';
 import {trackInput} from './wait';
 import {ThemeProvider, useTheme} from '../contexts/theme';
+import {UiLanguageProvider} from '../contexts/ui-language';
 import type {ThemeEngine} from '../../theme/theme';
 
 const lifecycle = createContext<{
@@ -137,20 +138,22 @@ export function SessionApp(
   for (const step of ['theme', 'auth', 'security']) props.client.completeOnboardingStep(step);
   return (
     <ClientProvider client={props.client}>
-      <ThemeProvider engine={props.themeEngine ?? theme.engine}>
-        {slots ? (
-          <SolidSlotShell {...props} slots={slots} />
-        ) : (
-          <SolidShell
-            {...props}
-            registerShutdown={fn => {
-              host?.registerShutdown(fn);
-              props.registerShutdown?.(fn);
-            }}
-            onExit={props.onExit ?? (() => void host?.close())}
-          />
-        )}
-      </ThemeProvider>
+      <UiLanguageProvider client={props.client}>
+        <ThemeProvider engine={props.themeEngine ?? theme.engine}>
+          {slots ? (
+            <SolidSlotShell {...props} slots={slots} />
+          ) : (
+            <SolidShell
+              {...props}
+              registerShutdown={fn => {
+                host?.registerShutdown(fn);
+                props.registerShutdown?.(fn);
+              }}
+              onExit={props.onExit ?? (() => void host?.close())}
+            />
+          )}
+        </ThemeProvider>
+      </UiLanguageProvider>
     </ClientProvider>
   );
 }

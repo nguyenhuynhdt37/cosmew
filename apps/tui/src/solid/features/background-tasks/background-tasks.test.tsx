@@ -803,6 +803,10 @@ test('BackgroundTasksDialog renders StudioProblemCard for failed/waiting tasks a
     expect(footerLine).toContain('esc close');
     expect(footerLine).not.toContain('│');
 
+    // Agents are listed first: the waiting agent is highlighted and shows its warning card.
+    expect(view.frame()).toContain('⚠ Waiting for permission approval');
+    await view.press('\x1b[B');
+
     // Click x stop and Enter output directly on footer
     const stopPos = locate(view.frame(), 'x stop');
     await view.mockMouse.click(stopPos.column + 1, stopPos.row, 0);
@@ -823,10 +827,6 @@ test('BackgroundTasksDialog renders StudioProblemCard for failed/waiting tasks a
     await view.flush();
     expect(view.frame()).toContain('TS2322 type mismatch');
     await view.press('\x1b');
-
-    // Waiting-for-permission agent shows warning StudioProblemCard
-    await view.press('\x1b[B');
-    expect(view.frame()).toContain('⚠ Waiting for permission approval');
   } finally {
     await view.unmount();
   }
@@ -989,4 +989,104 @@ test('BackgroundTasksDialog renders Full-Height 40-row layout with close button,
   } finally {
     await narrowFull.unmount();
   }
+});
+
+describe('Agents and Shell & dev servers are separate sections', () => {
+  const child = {
+    id: 'agent-1',
+    parentConversationId: 'owner',
+    parentTurnId: null,
+    callId: 'c1',
+    depth: 1,
+    agentType: 'explore',
+    description: 'Review the parser',
+    selection,
+    forkContext: false,
+    background: true,
+    status: 'running' as const,
+    toolCount: 0,
+    usage: null,
+    createdAt: '2026-11-29T00:00:00.000Z',
+    finishedAt: null,
+    steps: [],
+    summary: '',
+  };
+  const shells = (): BackgroundTask[] => [
+    {
+      id: 'dev',
+      kind: 'shell',
+      status: 'running',
+      description: 'npm run dev',
+      outputTail: 'VITE ready\n  Local: http://localhost:5173/',
+      startedAt: new Date().toISOString(),
+    },
+    {
+      id: 'lint',
+      kind: 'shell',
+      status: 'running',
+      description: 'bun run lint',
+      outputTail: 'checking',
+      startedAt: new Date().toISOString(),
+    },
+  ];
+
+  async function open(width = 120) {
+    const fixture = dialogFixture({
+      startSession: () => ({id: 'owner', selection, messages: []}),
+      backgroundTasks: () => shells(),
+      subagents: () => [child],
+    });
+    fixture.client.createSession();
+    const view = await renderSolid(() => <BackgroundTasksDialog width={width} />, {
+      client: fixture.client,
+      width,
+      rows: 40,
+    });
+    return view;
+  }
+
+  test('the mixed list gets section headings, kind icons and a dev server flagged with its URL', async () => {
+    const view = await open();
+    try {
+      const frame = view.frame();
+      expect(frame).toContain('Agents · 1 (1 running)');
+      expect(frame).toContain('Shell & dev servers · 2 (2 running)');
+      expect(frame).toContain('◆ ● running · Review the parser');
+      expect(frame).toContain('⇄ ● running · npm run dev · http://localhost:5173');
+      expect(frame).toContain('$ ● running · bun run lint');
+      expect(frame.indexOf('Review the parser')).toBeLessThan(frame.indexOf('npm run dev'));
+      expect(frame).toContain('Agents (1)');
+      expect(frame).toContain('Shell & servers (2)');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('digit 4 shows only agents and 5 only shell tasks and servers; Enter still opens output', async () => {
+    const view = await open();
+    try {
+      await view.press('4');
+      expect(view.frame()).toContain('Review the parser');
+      expect(view.frame()).not.toContain('npm run dev');
+      await view.press('5');
+      expect(view.frame()).toContain('npm run dev');
+      expect(view.frame()).not.toContain('Review the parser');
+      await view.press('\r');
+      expect(view.frame()).toContain('Local: http://localhost:5173/');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('narrow dialogs keep the three status tabs and ignore the kind shortcuts', async () => {
+    const view = await open(50);
+    try {
+      expect(view.frame()).not.toContain('Shell & servers');
+      await view.press('4');
+      expect(view.frame()).toContain('npm run');
+      expect(view.frame()).toContain('Review the');
+    } finally {
+      await view.unmount();
+    }
+  });
 });

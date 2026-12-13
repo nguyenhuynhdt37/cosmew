@@ -1,5 +1,5 @@
 import {PERMISSION_MODE_LABELS, effectiveAutoCompactThreshold, type TokenOptimizationAudit} from '@cosmew/contracts';
-import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
+import type {AccountLimits, CosmewClient, LimitItem, UiLanguage} from '@cosmew/sdk';
 import type {ReportKind} from './types';
 
 export const count = (value: number | null | undefined) =>
@@ -252,7 +252,13 @@ function usageReportRows(usage: ReturnType<CosmewClient['usage']>, limits: strin
 
 type UsageClient = CosmewClient;
 
-export function reportRows(client: UsageClient, kind: ReportKind, draft = '', details = false): string[] {
+export function reportRows(
+  client: UsageClient,
+  kind: ReportKind,
+  draft = '',
+  details = false,
+  language: UiLanguage = 'en',
+): string[] {
   const usage = client.usage();
   if (kind === 'usage') return usageReportRows(usage, limitRows(client.limits()), details);
   const status = client.status();
@@ -348,58 +354,80 @@ export function reportRows(client: UsageClient, kind: ReportKind, draft = '', de
       ),
     ];
   }
+  const tr = (en: string, vi: string) => (kind === 'context' && language === 'vi' ? vi : en);
+  const measuredCount = (value: number | null | undefined) =>
+    value == null ? tr('Unknown / not reported', 'Chưa có số liệu') : count(value);
   const usableWindow = context.limitTokens != null ? Math.max(0, context.limitTokens - context.outputReserve) : null;
   const autoCompactThreshold =
     context.autoCompactThresholdTokens ?? (usableWindow != null ? effectiveAutoCompactThreshold(usableWindow) : null);
   const autoCompactLine =
     autoCompactThreshold != null && autoCompactThreshold > 0
-      ? `At ${count(autoCompactThreshold)} tokens${usableWindow && usableWindow > 0 ? ` (${Math.round((autoCompactThreshold / usableWindow) * 100)}% of usable window)` : ''}, automatic compaction tries to summarize older history. /compact runs on demand when idle.`
+      ? `At ${measuredCount(autoCompactThreshold)} tokens${usableWindow && usableWindow > 0 ? ` (${Math.round((autoCompactThreshold / usableWindow) * 100)}% of usable window)` : ''}, automatic compaction tries to summarize older history. /compact runs on demand when idle.`
       : `At ${Math.round(effectiveAutoCompactThreshold(100))}% of the usable context window, automatic compaction tries to summarize older history. /compact runs on demand when idle.`;
   const contextRows = [
-    'CONTEXT WINDOW',
-    `Model: ${status.selection?.modelId ?? 'None'}`,
-    `Workspace reading: ${status.workspaceReadStatus === 'read-only' ? 'read/glob/grep through Cosmew permissions' : status.workspaceReadStatus}`,
-    `Window: ${count(context.limitTokens)} · Output reserve: ${count(context.outputReserve)}`,
-    `Model output ceiling: ${count(context.outputLimit)}`,
-    `Estimated request: ~${count(context.estimateTokens)} tokens (${context.messages} messages)`,
-    `Method: ${context.estimateMethod}`,
+    tr('CONTEXT WINDOW', 'CỬA SỔ NGỮ CẢNH'),
+    `${tr('Model', 'Mô hình')}: ${status.selection?.modelId ?? tr('None', 'Chưa chọn')}`,
+    `${tr('Workspace reading', 'Quyền đọc thư mục')}: ${status.workspaceReadStatus === 'read-only' ? tr('read/glob/grep through Cosmew permissions', 'read/glob/grep theo quyền của Cosmew') : status.workspaceReadStatus}`,
+    `${tr('Window', 'Cửa sổ')}: ${measuredCount(context.limitTokens)} · ${tr('Output reserve', 'Dự phòng đầu ra')}: ${measuredCount(context.outputReserve)}`,
+    `${tr('Model output ceiling', 'Giới hạn đầu ra của mô hình')}: ${measuredCount(context.outputLimit)}`,
+    `${tr('Estimated request', 'Yêu cầu ước tính')}: ~${measuredCount(context.estimateTokens)} tokens (${context.messages} ${tr('messages', 'tin nhắn')})`,
+    `${tr('Method', 'Phương pháp')}: ${context.estimateMethod}`,
     context.estimatedPercent == null
-      ? 'Context percentage: unavailable (the model reports no context window).'
-      : `Estimated occupancy: ~${context.estimatedPercent}% (not a provider measurement)`,
-    'Provider-added framing and instructions are outside the local estimate.',
-    `Metadata source: ${context.metadataSource ?? 'Unavailable'}`,
-    `Metadata observed: ${context.metadataAt ?? 'Unknown'}`,
+      ? tr(
+          'Context percentage: unavailable (the model reports no context window).',
+          'Chưa có tỷ lệ sử dụng vì mô hình không công bố kích thước cửa sổ ngữ cảnh.',
+        )
+      : `${tr('Estimated occupancy', 'Tỷ lệ sử dụng ước tính')}: ~${context.estimatedPercent}% (${tr('not a provider measurement', 'không phải số đo của nhà cung cấp')})`,
+    tr(
+      'Provider-added framing and instructions are outside the local estimate.',
+      'Ước tính cục bộ chưa tính nội dung và chỉ dẫn do nhà cung cấp thêm.',
+    ),
+    `${tr('Metadata source', 'Nguồn thông số')}: ${context.metadataSource ?? tr('Unavailable', 'Không có')}`,
+    `${tr('Metadata observed', 'Thời điểm ghi thông số')}: ${context.metadataAt ?? tr('Unknown', 'Chưa rõ')}`,
     '',
-    'PROJECT INSTRUCTIONS · USER/PROJECT CONTEXT',
+    tr('PROJECT INSTRUCTIONS · USER/PROJECT CONTEXT', 'CHỈ DẪN · NGỮ CẢNH NGƯỜI DÙNG VÀ DỰ ÁN'),
     ...(project
       ? [
-          `Root: ${project.root}`,
-          `Working directory: ${project.workingDirectory ?? 'Unavailable'}`,
-          `Budget: ${project.usedBytes}/${project.budgetBytes} bytes · fingerprint ${project.fingerprint}`,
-          `Loaded: ${project.loadedAt}`,
+          `${tr('Root', 'Thư mục gốc')}: ${project.root}`,
+          `${tr('Working directory', 'Thư mục làm việc')}: ${project.workingDirectory ?? tr('Unavailable', 'Không có')}`,
+          `${tr('Budget', 'Ngân sách')}: ${project.usedBytes}/${project.budgetBytes} bytes · fingerprint ${project.fingerprint}`,
+          `${tr('Loaded', 'Đã tải')}: ${project.loadedAt}`,
           ...project.sources.map(
             source =>
               `${source.path} · scope ${source.scope} · ${source.bytes} bytes${source.truncated ? ' · truncated' : ''} · sha256 ${source.hash}`,
           ),
-          ...project.diagnostics.map(d => `Skipped/limited: ${d.path ?? '(loader)'} · ${d.code}`),
+          ...project.diagnostics.map(
+            d => `${tr('Skipped/limited', 'Bỏ qua hoặc giới hạn')}: ${d.path ?? '(loader)'} · ${d.code}`,
+          ),
         ]
-      : ['Not loaded: folder consent or a conversational request is required.']),
+      : [
+          tr(
+            'Not loaded: folder consent or a conversational request is required.',
+            'Chưa tải. Cần cấp quyền thư mục hoặc gửi yêu cầu đầu tiên.',
+          ),
+        ]),
     '',
-    'LAST PROVIDER/RUNTIME MEASUREMENT',
-    `Used: ${count(context.lastMeasured?.usedTokens)} · Window: ${count(context.lastMeasured?.limitTokens)}`,
-    `Measured at: ${context.lastMeasured?.measuredAt ?? 'Never'}`,
-    'This historical measurement is not the next request estimate.',
-    'Session cumulative token consumption is not context occupancy.',
+    tr('LAST PROVIDER/RUNTIME MEASUREMENT', 'SỐ ĐO GẦN NHẤT'),
+    `${tr('Used', 'Đã dùng')}: ${measuredCount(context.lastMeasured?.usedTokens)} · ${tr('Window', 'Cửa sổ')}: ${measuredCount(context.lastMeasured?.limitTokens)}`,
+    `${tr('Measured at', 'Thời điểm đo')}: ${context.lastMeasured?.measuredAt ?? tr('Never', 'Chưa đo')}`,
+    tr(
+      'This historical measurement is not the next request estimate.',
+      'Đây là số đo từ lần trước. Yêu cầu tiếp theo có ước tính riêng.',
+    ),
+    tr(
+      'Session cumulative token consumption is not context occupancy.',
+      'Tổng token đã dùng trong phiên và dung lượng ngữ cảnh đang dùng là hai số liệu riêng.',
+    ),
     autoCompactLine,
     ...(context.tokenOptimization
       ? [
           '',
-          'TOKEN OPTIMIZATION REVIEW',
-          `Verdict: ${context.tokenOptimization.verdict}`,
-          `Saved (model-visible): ~${count(context.tokenOptimization.grossSavedTokens)} tokens (${count(context.tokenOptimization.grossSavedBytes)} bytes · history ${count(context.tokenOptimization.historyCompactionSavedTokens)}, elision ${count(context.tokenOptimization.readElisionSavedTokens)}, folding ${count(context.tokenOptimization.outputFoldingSavedTokens)}, pruning ${count(context.tokenOptimization.prunedSavedTokens)}, truncation ${count(context.tokenOptimization.truncationSavedTokens)})`,
-          `Refetch overhead: ~${count(context.tokenOptimization.refetchTokens)} tokens (${count(context.tokenOptimization.archiveRetrievals)} archive retrieval(s), ${count(context.tokenOptimization.rereadsAfterCompaction)} reread(s))`,
-          `Net gain: ${context.tokenOptimization.netSavedTokens >= 0 ? '+' : '-'}${count(Math.abs(context.tokenOptimization.netSavedTokens))} tokens`,
-          `Review notes: ${context.tokenOptimization.reasons.length ? context.tokenOptimization.reasons.join('; ') : 'No over-optimization signals detected.'}`,
+          tr('TOKEN OPTIMIZATION REVIEW', 'ĐÁNH GIÁ TỐI ƯU TOKEN'),
+          `${tr('Verdict', 'Đánh giá')}: ${context.tokenOptimization.verdict}`,
+          `${tr('Saved (model-visible)', 'Tiết kiệm (phần mô hình nhận được)')}: ~${measuredCount(context.tokenOptimization.grossSavedTokens)} tokens (${measuredCount(context.tokenOptimization.grossSavedBytes)} bytes · history ${measuredCount(context.tokenOptimization.historyCompactionSavedTokens)}, elision ${measuredCount(context.tokenOptimization.readElisionSavedTokens)}, folding ${measuredCount(context.tokenOptimization.outputFoldingSavedTokens)}, pruning ${measuredCount(context.tokenOptimization.prunedSavedTokens)}, truncation ${measuredCount(context.tokenOptimization.truncationSavedTokens)})`,
+          `${tr('Refetch overhead', 'Chi phí truy xuất lại')}: ~${measuredCount(context.tokenOptimization.refetchTokens)} tokens (${measuredCount(context.tokenOptimization.archiveRetrievals)} archive retrieval(s), ${measuredCount(context.tokenOptimization.rereadsAfterCompaction)} reread(s))`,
+          `${tr('Net gain', 'Mức tiết kiệm ròng')}: ${context.tokenOptimization.netSavedTokens >= 0 ? '+' : '-'}${measuredCount(Math.abs(context.tokenOptimization.netSavedTokens))} tokens`,
+          `${tr('Review notes', 'Ghi chú đánh giá')}: ${context.tokenOptimization.reasons.length ? context.tokenOptimization.reasons.join('; ') : tr('No over-optimization signals detected.', 'Chưa phát hiện dấu hiệu tối ưu quá mức.')}`,
         ]
       : []),
   ];

@@ -4,6 +4,7 @@ import {createSignal} from 'solid-js';
 import {dialogFixture, model, selection} from '../../../core/features/picker/test-fixture';
 import {createClientFixture} from '../../../solid/testing';
 import {InputScope} from '../../contexts/input-scope';
+import {useUiLanguage} from '../../contexts/ui-language';
 import {SolidShell} from '../../shell';
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {Composer, ComposerView, useComposer, type ComposerController, type ComposerOptions} from './index';
@@ -50,6 +51,30 @@ function Harness(props: ComposerOptions & {width?: number}) {
 async function key(view: SolidRender, input: string) {
   await view.press(input);
 }
+
+test('changing the language refreshes compact composer hints without replacing the draft', async () => {
+  const {client} = createClientFixture();
+  let setLanguage!: ReturnType<typeof useUiLanguage>['setLanguage'];
+  function LocalizedComposer() {
+    setLanguage = useUiLanguage().setLanguage;
+    return <Composer width={40} onSubmit={() => {}} />;
+  }
+  const view = await renderSolid(() => <LocalizedComposer />, {client, width: 40, rows: 15});
+  try {
+    expect(view.frame()).toContain('Suggestion · Explain this codebase');
+    await setLanguage('vi');
+    await view.flush();
+    expect(view.frame()).toContain('Gợi ý · Giải thích mã nguồn này');
+    expect(view.frame()).toContain('hỏi quyền');
+    await view.mockInput.typeText('Đang soạn dở');
+    await setLanguage('en');
+    await view.flush();
+    expect(view.frame()).toContain('Đang soạn dở');
+    expect(view.frame()).toContain('manual mode on');
+  } finally {
+    await view.unmount();
+  }
+});
 
 test('Composer renders full-width rules, placeholder, mode footer and edits a Unicode draft in place', async () => {
   const sent: string[] = [];

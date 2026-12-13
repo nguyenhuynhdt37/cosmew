@@ -37,6 +37,7 @@ function stubClient(onBackground: () => BackgroundTask | undefined): FutrynClien
     isSending: () => true,
     activeSession: () => ({id: 's1', messages: []}),
     listSessions: () => [],
+    listAllSessions: () => [],
     checkpoints: () => [],
     imageAttachments: () => [],
     queuedMessages: () => [],

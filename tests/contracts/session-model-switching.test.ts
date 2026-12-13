@@ -110,6 +110,7 @@ test('same-account default and session-only model switches update the active ses
   });
   const accountA = await app.accounts.add('provider-a', 'acct-a', {kind: 'none'});
   const client = app.createFutrynClient(ws);
+  client.setToolsEnabled(true); // project sessions need folder consent (ADR 0196)
   await client.discoverModels();
   client.selectModel('model-a');
   client.updateUserPreferences({autoCompact: false});
@@ -185,6 +186,7 @@ test('cross-account switch + compact + new turns survive SQLite restart on the e
   const accountB = await app.accounts.add('provider-b', 'acct-b', {kind: 'none'});
 
   let client = app.createFutrynClient(ws);
+  client.setToolsEnabled(true);
   await client.discoverModels({accountId: accountA.id});
   client.selectModel('model-a', {accountId: accountA.id});
   client.updateUserPreferences({autoCompact: false});
@@ -216,6 +218,7 @@ test('cross-account switch + compact + new turns survive SQLite restart on the e
   app.db.close();
   app = startup(home, mock.services);
   client = app.createFutrynClient(ws);
+  client.setToolsEnabled(true);
   const resumed = client.resumeSession(originalSessionId);
 
   expect(resumed.id).toBe(originalSessionId);
@@ -364,6 +367,8 @@ test('security invariants: cross-workspace updateSelection, active turn guard, r
   await app.accounts.add('provider', 'acct', {kind: 'none'});
   const clientA = app.createFutrynClient(wsA);
   const clientB = app.createFutrynClient(wsB);
+  clientA.setToolsEnabled(true);
+  clientB.setToolsEnabled(true);
   await clientA.discoverModels();
   clientA.selectModel('model-a');
   clientA.updateUserPreferences({autoCompact: false});

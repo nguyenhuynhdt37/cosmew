@@ -1,3 +1,4 @@
+import {englishMcpText, type McpTranslate} from '../../../core/features/mcp-manager/copy';
 import type {McpOAuthIssue} from '@cosmew/contracts';
 import type {McpCatalogItem, McpManagedServer, McpManagementAction} from '@cosmew/sdk';
 import {describeMcpProblem} from '../../../core/features/mcp-manager/diagnose';
@@ -6,7 +7,7 @@ import {shortPath} from './import';
 
 export type ServerStatusKind = 'disabled' | 'connected' | 'failed' | 'auth' | 'connecting' | 'stopped';
 
-export const MCP_AUTH_LABELS: Record<McpManagedServer['auth']['state'], string> = {
+const MCP_AUTH_LABELS: Record<McpManagedServer['auth']['state'], string> = {
   'not-required': 'Not required',
   unknown: 'Not checked yet',
   'needs-login': 'Sign-in needed',
@@ -14,7 +15,19 @@ export const MCP_AUTH_LABELS: Record<McpManagedServer['auth']['state'], string> 
   expired: 'Sign-in expired',
 };
 
-export const MCP_OAUTH_ISSUE_DESCRIPTIONS: Record<McpOAuthIssue, string> = {
+const MCP_AUTH_LABELS_VI: Record<McpManagedServer['auth']['state'], string> = {
+  'not-required': 'Không yêu cầu',
+  unknown: 'Chưa kiểm tra',
+  'needs-login': 'Cần đăng nhập',
+  authorized: 'Đã đăng nhập',
+  expired: 'Hết hạn đăng nhập',
+};
+
+export function mcpAuthLabel(state: McpManagedServer['auth']['state'], tr: McpTranslate): string {
+  return tr(MCP_AUTH_LABELS[state], MCP_AUTH_LABELS_VI[state]);
+}
+
+const MCP_OAUTH_ISSUE_DESCRIPTIONS: Record<McpOAuthIssue, string> = {
   'metadata-unavailable': 'This service uses an API key or manual token instead of automatic browser login.',
   'metadata-invalid': 'Browser login metadata could not be verified. Use an API key if the provider gives one.',
   'client-registration-required': 'This service expects a registered app or an API key.',
@@ -24,26 +37,46 @@ export const MCP_OAUTH_ISSUE_DESCRIPTIONS: Record<McpOAuthIssue, string> = {
   'token-exchange-failed': 'Could not finish sign-in. Try signing in again.',
 };
 
-export function serverStatus(server: McpManagedServer): {
+const MCP_OAUTH_ISSUE_DESCRIPTIONS_VI: Record<McpOAuthIssue, string> = {
+  'metadata-unavailable': 'Dịch vụ này dùng khóa API hoặc token nhập tay.',
+  'metadata-invalid':
+    'Không xác minh được thông tin đăng nhập qua trình duyệt. Dùng khóa API nếu nhà cung cấp có hỗ trợ.',
+  'client-registration-required': 'Dịch vụ này yêu cầu app đã đăng ký hoặc khóa API.',
+  'unsupported-flow': 'Dịch vụ này chưa hỗ trợ đăng nhập tự động qua trình duyệt. Hãy dán khóa API.',
+  'registration-failed': 'Không đăng ký được app cho trình duyệt. Thử lại hoặc dùng khóa API.',
+  'authorization-failed': 'Đăng nhập qua trình duyệt chưa hoàn tất. Thử lại hoặc dán khóa API.',
+  'token-exchange-failed': 'Không hoàn tất được đăng nhập. Hãy thử đăng nhập lại.',
+};
+
+export function mcpOauthIssueDescription(issue: McpOAuthIssue, tr: McpTranslate): string {
+  return tr(MCP_OAUTH_ISSUE_DESCRIPTIONS[issue], MCP_OAUTH_ISSUE_DESCRIPTIONS_VI[issue]);
+}
+
+export function serverStatus(
+  server: McpManagedServer,
+  tr: McpTranslate = englishMcpText,
+): {
   icon: string;
   text: string;
   tone: 'foregroundMuted' | 'success' | 'error' | 'warning' | 'info';
   kind: ServerStatusKind;
 } {
   if (!server.enabled || server.connection === 'disabled')
-    return {icon: '○', text: 'Disabled', tone: 'foregroundMuted', kind: 'disabled'};
-  if (server.connection === 'connected') return {icon: '✓', text: 'Connected', tone: 'success', kind: 'connected'};
-  if (server.connection === 'failed') return {icon: '!', text: 'Failed', tone: 'error', kind: 'failed'};
+    return {icon: '○', text: tr('Disabled', 'Đã tắt'), tone: 'foregroundMuted', kind: 'disabled'};
+  if (server.connection === 'connected')
+    return {icon: '✓', text: tr('Connected', 'Đã kết nối'), tone: 'success', kind: 'connected'};
+  if (server.connection === 'failed') return {icon: '!', text: tr('Failed', 'Thất bại'), tone: 'error', kind: 'failed'};
   if (server.connection === 'needs-auth' || ['needs-login', 'expired'].includes(server.auth.state))
-    return {icon: '→', text: 'Sign in required', tone: 'warning', kind: 'auth'};
+    return {icon: '→', text: tr('Sign in required', 'Cần đăng nhập'), tone: 'warning', kind: 'auth'};
   if (server.connection === 'connecting' || server.connection === 'reconnecting')
-    return {icon: '…', text: 'Connecting', tone: 'info', kind: 'connecting'};
-  return {icon: '○', text: 'Not connected', tone: 'foregroundMuted', kind: 'stopped'};
+    return {icon: '…', text: tr('Connecting', 'Đang kết nối'), tone: 'info', kind: 'connecting'};
+  return {icon: '○', text: tr('Not connected', 'Chưa kết nối'), tone: 'foregroundMuted', kind: 'stopped'};
 }
 
 export function mcpStatusBadge(
   server: McpManagedServer,
   pending = false,
+  tr: McpTranslate = englishMcpText,
 ): {
   text: string;
   tone: UiThemeToken;
@@ -51,22 +84,22 @@ export function mcpStatusBadge(
   connected: boolean;
 } {
   if (pending || server.connection === 'connecting' || server.connection === 'reconnecting') {
-    return {text: 'Connecting …', tone: 'accent', kind: 'connecting', connected: false};
+    return {text: tr('Connecting …', 'Đang kết nối …'), tone: 'accent', kind: 'connecting', connected: false};
   }
-  const status = serverStatus(server);
+  const status = serverStatus(server, tr);
   switch (status.kind) {
     case 'connected':
-      return {text: 'Connected ✓', tone: 'success', kind: 'connected', connected: true};
+      return {text: tr('Connected ✓', 'Đã kết nối ✓'), tone: 'success', kind: 'connected', connected: true};
     case 'failed':
-      return {text: 'Failed !', tone: 'error', kind: 'failed', connected: false};
+      return {text: tr('Failed !', 'Thất bại !'), tone: 'error', kind: 'failed', connected: false};
     case 'auth':
-      return {text: 'Sign in required →', tone: 'warning', kind: 'auth', connected: false};
+      return {text: tr('Sign in required →', 'Cần đăng nhập →'), tone: 'warning', kind: 'auth', connected: false};
     case 'disabled':
-      return {text: 'Disabled ○', tone: 'dim', kind: 'disabled', connected: false};
+      return {text: tr('Disabled ○', 'Đã tắt ○'), tone: 'dim', kind: 'disabled', connected: false};
     case 'stopped':
-      return {text: 'Disabled ○', tone: 'dim', kind: 'stopped', connected: false};
+      return {text: tr('Disabled ○', 'Đã tắt ○'), tone: 'dim', kind: 'stopped', connected: false};
     case 'connecting':
-      return {text: 'Connecting …', tone: 'accent', kind: 'connecting', connected: false};
+      return {text: tr('Connecting …', 'Đang kết nối …'), tone: 'accent', kind: 'connecting', connected: false};
   }
 }
 
@@ -75,39 +108,47 @@ export function needsServerAttention(server: McpManagedServer): boolean {
   return server.enabled && (kind === 'auth' || kind === 'failed');
 }
 
-export function mcpServerDescription(server: McpManagedServer, staged = false): string {
-  const status = serverStatus(server);
+export function mcpServerDescription(
+  server: McpManagedServer,
+  staged = false,
+  tr: McpTranslate = englishMcpText,
+): string {
+  const status = serverStatus(server, tr);
   const parts: string[] = [];
   if (server.source === 'plugin') parts.push('Plugin');
   parts.push(server.transport === 'http' ? 'HTTP' : 'stdio');
   if (status.kind === 'connected') {
-    parts.push(`${server.toolCount} ${server.toolCount === 1 ? 'tool' : 'tools'}`);
+    parts.push(tr(`${server.toolCount} ${server.toolCount === 1 ? 'tool' : 'tools'}`, `${server.toolCount} công cụ`));
   } else if (staged) {
-    parts.push('Ready to connect');
+    parts.push(tr('Ready to connect', 'Sẵn sàng kết nối'));
   } else if (server.source === 'registry') {
-    parts.push('registry');
+    parts.push(tr('registry', 'danh mục chính thức'));
   } else if (server.source === 'recommended') {
-    parts.push('catalog');
+    parts.push(tr('catalog', 'danh mục'));
   }
   return parts.join(' · ');
 }
 
-export function mcpServerSpaceLabel(server: McpManagedServer | undefined, pending = false): string | undefined {
+export function mcpServerSpaceLabel(
+  server: McpManagedServer | undefined,
+  pending = false,
+  tr: McpTranslate = englishMcpText,
+): string | undefined {
   if (!server || pending) return undefined;
-  const kind = serverStatus(server).kind;
+  const kind = serverStatus(server, tr).kind;
   if (kind === 'connecting') return undefined;
-  if (kind === 'connected') return 'disconnect';
-  if (kind === 'failed') return 'retry';
-  if (kind === 'auth') return 'sign in';
-  return 'connect';
+  if (kind === 'connected') return tr('disconnect', 'ngắt kết nối');
+  if (kind === 'failed') return tr('retry', 'thử lại');
+  if (kind === 'auth') return tr('sign in', 'đăng nhập');
+  return tr('connect', 'kết nối');
 }
 
-export function mcpServerSelectLabel(server: McpManagedServer | undefined): string {
-  if (!server) return 'select';
-  const kind = serverStatus(server).kind;
-  if (kind === 'auth') return 'sign in';
-  if (kind === 'failed') return 'view error';
-  return 'actions';
+export function mcpServerSelectLabel(server: McpManagedServer | undefined, tr: McpTranslate = englishMcpText): string {
+  if (!server) return tr('select', 'chọn');
+  const kind = serverStatus(server, tr).kind;
+  if (kind === 'auth') return tr('sign in', 'đăng nhập');
+  if (kind === 'failed') return tr('view error', 'xem lỗi');
+  return tr('actions', 'thao tác');
 }
 
 export function estimateToolTokens(server: McpManagedServer): number {
@@ -118,26 +159,31 @@ export function mcpServerDetailLines(
   server: McpManagedServer,
   configPath: string,
   opts?: {staged?: boolean; compactHeight?: boolean},
+  tr: McpTranslate = englishMcpText,
 ): string[] {
-  const status = serverStatus(server);
+  const status = serverStatus(server, tr);
   const pkg = server.installation.packageName
     ? `${server.installation.packageName}${server.installation.version ? `@${server.installation.version}` : ''}`
     : '';
   const target = server.endpoint || pkg;
-  const kindLabel = server.transport === 'http' ? 'Online service' : 'Local tool';
+  const kindLabel =
+    server.transport === 'http' ? tr('Online service', 'Dịch vụ trực tuyến') : tr('Local tool', 'Công cụ cục bộ');
   const sourceBadge =
     server.source === 'plugin'
       ? 'Plugin'
       : server.source === 'registry'
-        ? 'Registry'
+        ? tr('Registry', 'Danh mục chính thức')
         : server.source === 'recommended'
-          ? 'Catalog'
+          ? tr('Catalog', 'Danh mục')
           : undefined;
   const toolSummary =
     status.kind === 'connected'
       ? server.tools.length > 0
-        ? `${server.toolCount} ${server.toolCount === 1 ? 'tool' : 'tools'} (~${estimateToolTokens(server)} tokens)`
-        : `${server.toolCount} ${server.toolCount === 1 ? 'tool' : 'tools'}`
+        ? tr(
+            `${server.toolCount} ${server.toolCount === 1 ? 'tool' : 'tools'} (~${estimateToolTokens(server)} tokens)`,
+            `${server.toolCount} công cụ (~${estimateToolTokens(server)} token)`,
+          )
+        : tr(`${server.toolCount} ${server.toolCount === 1 ? 'tool' : 'tools'}`, `${server.toolCount} công cụ`)
       : undefined;
 
   const line1Parts = [
@@ -145,12 +191,12 @@ export function mcpServerDetailLines(
     kindLabel,
     target,
     toolSummary,
-    server.transport === 'http' ? `Account: ${MCP_AUTH_LABELS[server.auth.state]}` : undefined,
+    server.transport === 'http' ? `${tr('Account', 'Tài khoản')}: ${mcpAuthLabel(server.auth.state, tr)}` : undefined,
   ].filter((part): part is string => Boolean(part));
 
-  const problem = describeMcpProblem(server);
+  const problem = describeMcpProblem(server, tr);
   const issueLine =
-    server.auth.issue && status.kind !== 'connected' ? MCP_OAUTH_ISSUE_DESCRIPTIONS[server.auth.issue] : undefined;
+    server.auth.issue && status.kind !== 'connected' ? mcpOauthIssueDescription(server.auth.issue, tr) : undefined;
 
   let line2 = '';
   if (problem) {
@@ -158,29 +204,50 @@ export function mcpServerDetailLines(
   } else if (issueLine) {
     line2 = issueLine;
   } else if (opts?.staged) {
-    line2 = 'Saved off — press Space to connect or Enter for actions.';
+    line2 = tr(
+      'Saved off — press Space to connect or Enter for actions.',
+      'Đã lưu ở trạng thái tắt. Nhấn Space để kết nối hoặc Enter để xem thao tác.',
+    );
   } else if (status.kind === 'connected') {
-    line2 = 'Ready — Cosmew can use these tools in your chats.';
+    line2 = tr(
+      'Ready — Cosmew can use these tools in your chats.',
+      'Sẵn sàng. Cosmew có thể dùng các công cụ này trong cuộc trò chuyện.',
+    );
   } else if (status.kind === 'auth') {
     line2 =
       server.auth.method === 'github-pat'
-        ? 'Press Enter or Space to sign in with your GitHub access token.'
-        : 'Sign in with your browser or enter an API key (Enter / Space).';
+        ? tr(
+            'Press Enter or Space to sign in with your GitHub access token.',
+            'Nhấn Enter hoặc Space để đăng nhập bằng token truy cập GitHub.',
+          )
+        : tr(
+            'Sign in with your browser or enter an API key (Enter / Space).',
+            'Đăng nhập qua trình duyệt hoặc nhập khóa API (Enter hoặc Space).',
+          );
   } else if (status.kind === 'failed') {
-    line2 = 'Connection failed — press Enter for details or Space to retry.';
+    line2 = tr(
+      'Connection failed — press Enter for details or Space to retry.',
+      'Kết nối thất bại. Nhấn Enter để xem chi tiết hoặc Space để thử lại.',
+    );
   } else if (status.kind === 'connecting') {
-    line2 = 'Connecting and discovering tools…';
+    line2 = tr('Connecting and discovering tools…', 'Đang kết nối và tìm công cụ…');
   } else if (status.kind === 'disabled') {
-    line2 = 'Disabled — press Space to connect or Enter for actions.';
+    line2 = tr(
+      'Disabled — press Space to connect or Enter for actions.',
+      'Đã tắt. Nhấn Space để kết nối hoặc Enter để xem thao tác.',
+    );
   } else {
-    line2 = 'Not connected — press Space to connect or Enter for actions.';
+    line2 = tr(
+      'Not connected — press Space to connect or Enter for actions.',
+      'Chưa kết nối. Nhấn Space để kết nối hoặc Enter để xem thao tác.',
+    );
   }
 
   const lines = [line1Parts.join(' · '), line2].filter(Boolean);
   if (!opts?.compactHeight) {
     const meta3 = [
-      pkg && server.endpoint ? `Package: ${pkg}` : '',
-      configPath ? `Config: ${shortPath(configPath)}` : '',
+      pkg && server.endpoint ? tr(`Package: ${pkg}`, `Gói: ${pkg}`) : '',
+      configPath ? tr(`Config: ${shortPath(configPath)}`, `Cấu hình: ${shortPath(configPath)}`) : '',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -189,9 +256,9 @@ export function mcpServerDetailLines(
   return lines;
 }
 
-export function serverRow(server: McpManagedServer): string {
-  const badge = mcpStatusBadge(server);
-  const desc = mcpServerDescription(server);
+export function serverRow(server: McpManagedServer, tr: McpTranslate = englishMcpText): string {
+  const badge = mcpStatusBadge(server, false, tr);
+  const desc = mcpServerDescription(server, false, tr);
   return `${server.name} · ${desc} · ${badge.text}`;
 }
 
@@ -240,58 +307,70 @@ export function catalogInstalledServer(
 
 export {suggestedServerName} from '@cosmew/sdk';
 
-export function mcpActionProgressText(action: McpManagementAction): string {
+export function mcpActionProgressText(action: McpManagementAction, tr: McpTranslate = englishMcpText): string {
   switch (action.type) {
     case 'reconnect':
-      return 'Reconnecting and checking tools…';
+      return tr('Reconnecting and checking tools…', 'Đang kết nối lại và kiểm tra công cụ…');
     case 'enable':
-      return 'Connecting and discovering tools…';
+      return tr('Connecting and discovering tools…', 'Đang kết nối và tìm công cụ…');
     case 'disable':
-      return 'Disconnecting server…';
+      return tr('Disconnecting server…', 'Đang ngắt kết nối máy chủ…');
     case 'login':
-      return action.bearer ? 'Saving sign-in credentials…' : 'Waiting for browser sign-in…';
+      return action.bearer
+        ? tr('Saving sign-in credentials…', 'Đang lưu thông tin đăng nhập…')
+        : tr('Waiting for browser sign-in…', 'Đang chờ đăng nhập qua trình duyệt…');
     case 'logout':
-      return 'Signing out…';
+      return tr('Signing out…', 'Đang đăng xuất…');
     case 'credentials':
-      return action.bearer === null ? 'Clearing saved API key…' : 'Saving API key securely…';
+      return action.bearer === null
+        ? tr('Clearing saved API key…', 'Đang xóa khóa API đã lưu…')
+        : tr('Saving API key securely…', 'Đang lưu khóa API vào kho khóa…');
     case 'doctor':
-      return 'Testing connection…';
+      return tr('Testing connection…', 'Đang kiểm tra kết nối…');
     case 'add':
-      return action.config.enabled === false ? 'Saving server configuration…' : 'Adding and connecting server…';
+      return action.config.enabled === false
+        ? tr('Saving server configuration…', 'Đang lưu cấu hình máy chủ…')
+        : tr('Adding and connecting server…', 'Đang thêm và kết nối máy chủ…');
     case 'edit':
-      return 'Updating server settings…';
+      return tr('Updating server settings…', 'Đang cập nhật thiết lập máy chủ…');
     case 'remove':
-      return 'Removing server…';
+      return tr('Removing server…', 'Đang gỡ máy chủ…');
     case 'install':
-      return 'Installing MCP tool and connecting…';
+      return tr('Installing MCP tool and connecting…', 'Đang cài và kết nối công cụ MCP…');
     case 'update':
-      return 'Updating MCP tool…';
+      return tr('Updating MCP tool…', 'Đang cập nhật công cụ MCP…');
     case 'rollback':
-      return 'Restoring previous version…';
+      return tr('Restoring previous version…', 'Đang khôi phục phiên bản trước…');
     case 'search':
-      return 'Searching MCP registry…';
+      return tr('Searching MCP registry…', 'Đang tìm trong danh mục MCP…');
     case 'recommended':
-      return 'Loading popular MCP servers…';
+      return tr('Loading popular MCP servers…', 'Đang tải máy chủ MCP phổ biến…');
     case 'parse':
-      return 'Reading setup…';
+      return tr('Reading setup…', 'Đang đọc cấu hình…');
     case 'import-scan':
-      return 'Scanning apps on this computer…';
+      return tr('Scanning apps on this computer…', 'Đang quét ứng dụng trên máy này…');
     case 'set-env':
-      return 'Saving settings…';
+      return tr('Saving settings…', 'Đang lưu thiết lập…');
     case 'set-headers':
-      return 'Saving API keys and headers…';
+      return tr('Saving API keys and headers…', 'Đang lưu khóa API và tiêu đề HTTP…');
     case 'secure-env':
-      return 'Moving secrets to system keychain…';
+      return tr('Moving secrets to system keychain…', 'Đang chuyển giá trị bí mật vào kho khóa hệ thống…');
   }
 }
 
-export function remoteUrlError(value: string): string | undefined {
+export function remoteUrlError(value: string, tr: McpTranslate = englishMcpText): string | undefined {
   try {
     const url = new URL(value);
     if (!['https:', 'http:'].includes(url.protocol)) throw new Error();
     if (url.username || url.password || url.search || url.hash)
-      return 'Use a clean web address without embedded passwords, ?query parameters, or #fragments.';
+      return tr(
+        'Use a clean web address without embedded passwords, ?query parameters, or #fragments.',
+        'Dùng địa chỉ web không chứa mật khẩu, tham số ?query hoặc phần #fragment.',
+      );
   } catch {
-    return 'Enter a valid http:// or https:// address, for example https://developers.openai.com/mcp';
+    return tr(
+      'Enter a valid http:// or https:// address, for example https://developers.openai.com/mcp',
+      'Nhập địa chỉ http:// hoặc https:// hợp lệ, ví dụ https://developers.openai.com/mcp',
+    );
   }
 }

@@ -16,6 +16,7 @@ import {StartupGate, type useStartupGate} from '../features/startup-gate';
 import {isThinking, transcriptPlainText, type useTranscript} from '../features/transcript';
 import type {TranscriptItem} from '../../core/features/transcript/logic';
 import {describeActiveProgress} from '../../core/features/transcript/progress';
+import {useUiLanguage} from '../contexts/ui-language';
 import {TranscriptViewport} from '../features/transcript/viewport';
 import {Welcome, WelcomeHero} from '../features/welcome';
 import type {WelcomeUpdateHint} from '../../core/features/welcome/types';
@@ -365,6 +366,7 @@ export interface ShellComposerPaneProps {
 }
 
 export function ShellComposerPane(props: ShellComposerPaneProps) {
+  const {language} = useUiLanguage();
   const inputEnabled = useInputEnabled();
   return (
     <>
@@ -436,8 +438,8 @@ export function ShellComposerPane(props: ShellComposerPaneProps) {
                     tokens={item().usage?.outputTokens ?? undefined}
                     effort={props.status().reasoningEffort ?? undefined}
                     thinking={props.activityPhase() === 'reasoning' || isThinking(item())}
-                    verb={describeActiveProgress(item(), props.activityPhase(), isThinking(item())).verb}
-                    tip={spinnerTip(props.userTurnCount())}
+                    verb={describeActiveProgress(item(), props.activityPhase(), isThinking(item()), language()).verb}
+                    tip={spinnerTip(props.userTurnCount(), language())}
                     width={props.terminal().columns}
                   />
                   <Show when={!props.planSlot && props.submissionBusy && props.plan.todosVisible}>

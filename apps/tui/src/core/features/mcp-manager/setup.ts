@@ -1,3 +1,4 @@
+import {englishMcpText, type McpTranslate} from './copy';
 import type {
   McpImportCandidate,
   McpImportSource,
@@ -9,26 +10,33 @@ import type {
 export const visibleImportSources = (sources: McpImportSource[]) =>
   sources.filter(source => source.candidates.length || source.problems.length);
 
-export function importLabel(sources: McpImportSource[]): string | undefined {
+export function importLabel(sources: McpImportSource[], tr: McpTranslate = englishMcpText): string | undefined {
   const available = sources
     .map(source => ({label: source.label, count: source.candidates.filter(item => !item.alreadyConfigured).length}))
     .filter(source => source.count);
   const count = available.reduce((sum, source) => sum + source.count, 0);
   if (count)
-    return `Import ${count} ${count === 1 ? 'server' : 'servers'} from ${available.map(source => source.label).join(', ')}`;
+    return tr(
+      `Import ${count} ${count === 1 ? 'server' : 'servers'} from ${available.map(source => source.label).join(', ')}`,
+      `Nhập ${count} máy chủ từ ${available.map(source => source.label).join(', ')}`,
+    );
 }
 
-export function targetDescription(config: McpServerConfiguration, short = false): string {
+export function targetDescription(
+  config: McpServerConfiguration,
+  short = false,
+  tr: McpTranslate = englishMcpText,
+): string {
   if (config.transport === 'http') {
     const [endpoint, query] = config.url.split('?', 2);
     const target = endpoint + (query !== undefined ? '?…' : '');
-    return short ? target : `Connects to: ${target}`;
+    return short ? target : tr(`Connects to: ${target}`, `Kết nối đến: ${target}`);
   }
   const args = config.args ?? [];
   const command = [config.command, ...args.map((arg, at) => displayArgument(arg, args[at - 1]))]
     .map(part => (/\s/.test(part) || !part ? JSON.stringify(part) : part))
     .join(' ');
-  return short ? command : `Runs on your computer: ${command}`;
+  return short ? command : tr(`Runs on your computer: ${command}`, `Chạy trên máy này: ${command}`);
 }
 
 function displayArgument(arg: string, previous: string | undefined): string {
@@ -38,15 +46,23 @@ function displayArgument(arg: string, previous: string | undefined): string {
   return arg;
 }
 
-export function targetSummary(config: McpServerConfiguration): string {
-  const target = targetDescription(config, true);
+export function targetSummary(config: McpServerConfiguration, tr: McpTranslate = englishMcpText): string {
+  const target = targetDescription(config, true, tr);
   return target.length <= 116 ? target : target.slice(0, 113) + '…';
 }
 
-export function setupNameError(name: string, existing: readonly string[]): string | undefined {
+export function setupNameError(
+  name: string,
+  existing: readonly string[],
+  tr: McpTranslate = englishMcpText,
+): string | undefined {
   if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name) || name.includes('__') || ['prototype', 'constructor'].includes(name))
-    return 'Use 1–32 letters, digits, hyphens or single underscores. Choose a different name if this one is reserved.';
-  if (existing.includes(name)) return 'This name is already used. Choose a different name.';
+    return tr(
+      'Use 1–32 letters, digits, hyphens or single underscores. Choose a different name if this one is reserved.',
+      'Dùng 1–32 chữ cái, chữ số, dấu gạch ngang hoặc gạch dưới đơn. Chọn tên khác nếu tên này đã được dành riêng.',
+    );
+  if (existing.includes(name))
+    return tr('This name is already used. Choose a different name.', 'Tên này đã được dùng. Hãy chọn tên khác.');
 }
 
 export interface CandidateDraft {
@@ -104,7 +120,7 @@ function hostVariableNames(value: string): string[] {
   return [...new Set([...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g)].map(match => match[1]!))];
 }
 
-export function fieldLabel(value: McpManagedValue): string {
+export function fieldLabel(value: McpManagedValue, tr: McpTranslate = englishMcpText): string {
   switch (value.kind) {
     case 'missing':
       return 'missing';
@@ -112,10 +128,14 @@ export function fieldLabel(value: McpManagedValue): string {
       return 'keychain';
     case 'host-env': {
       const names = hostVariableNames(value.value ?? '').map(name => '$' + name);
-      return names.length ? `from your shell: ${names.join(', ')}` : 'from your shell';
+      return names.length
+        ? tr(`from your shell: ${names.join(', ')}`, `từ shell: ${names.join(', ')}`)
+        : tr('from your shell', 'từ shell');
     }
     case 'plain':
-      return value.value === undefined ? '••• · stored as text' : value.value || '«empty»';
+      return value.value === undefined
+        ? tr('••• · stored as text', '••• · lưu dưới dạng văn bản')
+        : value.value || '«empty»';
   }
 }
 

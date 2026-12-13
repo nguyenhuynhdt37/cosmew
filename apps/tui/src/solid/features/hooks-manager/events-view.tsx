@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {hookEventDescription} from './copy';
+import {useTranslateText} from '../../contexts/ui-language';
 import {createMemo} from 'solid-js';
 import {
   HOOK_EVENTS,
@@ -43,6 +45,7 @@ export interface EventsCatalogViewProps<TTab extends string = string> {
 
 /** 1-column full-viewport catalog of all 20 lifecycle hook events with attached counts and instant Add on Enter. */
 export function EventsCatalogView<TTab extends string = string>(props: EventsCatalogViewProps<TTab>) {
+  const t = useTranslateText();
   const hooksByEvent = createMemo(() => {
     const map = new Map<HookEventName, ManagedHookView[]>();
     for (const hook of props.snapshot.hooks) {
@@ -66,23 +69,23 @@ export function EventsCatalogView<TTab extends string = string>(props: EventsCat
       let footer: string;
       let footerTone: UiThemeToken;
       if (active > 0 && total > active) {
-        footer = `${active}/${total} hooks`;
+        footer = t(`${active}/${total} hooks`, `${active}/${total} hook`);
         footerTone = 'success';
       } else if (active > 0) {
-        footer = `${active} ${active === 1 ? 'hook' : 'hooks'}`;
+        footer = t(`${active} ${active === 1 ? 'hook' : 'hooks'}`, `${active} hook`);
         footerTone = 'success';
       } else if (total > 0) {
-        footer = `${total} pending ⚠`;
+        footer = t(`${total} pending ⚠`, `${total} đang chờ ⚠`);
         footerTone = 'warning';
       } else {
-        footer = '0 hooks';
+        footer = t('0 hooks', '0 hook');
         footerTone = 'dim';
       }
       return {
         id: ev,
         value: ev,
         title: ev,
-        description: HOOK_EVENT_DESCRIPTIONS[ev],
+        description: hookEventDescription(ev, t),
         footer,
         footerTone,
         searchText: [
@@ -97,24 +100,41 @@ export function EventsCatalogView<TTab extends string = string>(props: EventsCat
 
   const detailLinesFor = (active: OpenDialogSelectOption<HookEventName> | undefined): readonly string[] => {
     const ev = active?.value;
-    if (!ev) return ['Select any of the 20 lifecycle events and press Enter to add a hook for it.'];
+    if (!ev)
+      return [
+        t(
+          'Select any of the 20 lifecycle events and press Enter to add a hook for it.',
+          'Chọn một trong 20 sự kiện vòng đời rồi nhấn Enter để thêm hook.',
+        ),
+      ];
     const {attached, active: activeCount, total} = statsFor(ev);
     const lines: string[] = [
-      `${ev} — ${HOOK_EVENT_DESCRIPTIONS[ev]}`,
+      `${ev} — ${hookEventDescription(ev, t)}`,
       [
-        `Matcher: ${MATCHER_EVENT_SET.has(ev) ? 'Supported' : 'None'}`,
-        HOOK_UNBLOCKABLE_EVENTS.has(ev) ? 'Observe-only' : 'Can block action',
-        `Active: ${activeCount}`,
-        `Total: ${total}`,
+        t(
+          `Matcher: ${MATCHER_EVENT_SET.has(ev) ? 'Supported' : 'None'}`,
+          `Quy tắc khớp: ${MATCHER_EVENT_SET.has(ev) ? 'có hỗ trợ' : 'không có'}`,
+        ),
+        HOOK_UNBLOCKABLE_EVENTS.has(ev)
+          ? t('Observe-only', 'Chỉ quan sát')
+          : t('Can block action', 'Có thể chặn thao tác'),
+        t(`Active: ${activeCount}`, `Đang hoạt động: ${activeCount}`),
+        t(`Total: ${total}`, `Tổng: ${total}`),
       ].join(' · '),
     ];
     if (attached.length > 0) {
       const first = attached[0]!;
       const scopeLabel = first.scope === 'plugin' && first.pluginId ? `plugin:${first.pluginId}` : first.scope;
-      const more = attached.length > 1 ? ` (+${attached.length - 1} more)` : '';
-      lines.push(`Attached: [${scopeLabel}] ${safeText(first.command)}${more}`);
+      const more =
+        attached.length > 1 ? t(` (+${attached.length - 1} more)`, ` (+${attached.length - 1} hook nữa)`) : '';
+      lines.push(
+        t(
+          `Attached: [${scopeLabel}] ${safeText(first.command)}${more}`,
+          `Đã gắn: [${scopeLabel}] ${safeText(first.command)}${more}`,
+        ),
+      );
     } else {
-      lines.push(`Press Enter to create a new ${ev} hook.`);
+      lines.push(t(`Press Enter to create a new ${ev} hook.`, `Nhấn Enter để tạo hook ${ev} mới.`));
     }
     return lines.slice(0, 3);
   };
@@ -123,14 +143,14 @@ export function EventsCatalogView<TTab extends string = string>(props: EventsCat
     {
       id: 'add',
       chord: 'ctrl+a',
-      title: 'add',
+      title: t('add', 'thêm'),
       disabled: props.busy,
       onTrigger: () => props.onOpenAdd(),
     },
     {
       id: 'refresh',
       chord: 'ctrl+r',
-      title: 'refresh',
+      title: t('refresh', 'làm mới'),
       disabled: props.busy,
       onTrigger: () => props.onRefresh(),
     },
@@ -138,8 +158,8 @@ export function EventsCatalogView<TTab extends string = string>(props: EventsCat
 
   return (
     <OpenDialogSelect<HookEventName, TTab>
-      title="Events"
-      placeholder="Search 20 lifecycle hook events…"
+      title={t('Events', 'Sự kiện')}
+      placeholder={t('Search 20 lifecycle hook events…', 'Tìm trong 20 sự kiện vòng đời của hook…')}
       options={options()}
       query={props.query}
       onQueryChange={props.onQueryChange}
@@ -158,10 +178,13 @@ export function EventsCatalogView<TTab extends string = string>(props: EventsCat
           />
         ) : undefined
       }
-      noMatchText="No matching lifecycle events. Press Esc to clear search."
+      noMatchText={t(
+        'No matching lifecycle events. Press Esc to clear search.',
+        'Không tìm thấy sự kiện phù hợp. Nhấn Esc để xóa bộ lọc.',
+      )}
       notice={props.notice}
       detailLines={detailLinesFor}
-      selectLabel={active => (active ? 'add hook' : undefined)}
+      selectLabel={active => (active ? t('add hook', 'thêm hook') : undefined)}
       onSelect={opt => {
         if (!props.busy) props.onAddHookForEvent(opt.value);
       }}

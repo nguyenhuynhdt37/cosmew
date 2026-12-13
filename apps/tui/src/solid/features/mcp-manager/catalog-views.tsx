@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
+import {englishMcpText, type McpTranslate} from '../../../core/features/mcp-manager/copy';
 import {createMemo, createSignal, Show} from 'solid-js';
 import type {McpCatalogItem, McpCatalogRecipe, McpManagedServer, McpManagementAction} from '@cosmew/sdk';
 import {setupNameError} from '../../../core/features/mcp-manager/setup';
@@ -17,11 +19,17 @@ export type BrowseOptionValue =
   | {kind: 'next-page'}
   | {kind: 'reset-popular'};
 
-function recipeSummary(recipe: McpCatalogRecipe | undefined): string {
+function recipeSummary(recipe: McpCatalogRecipe | undefined, tr: McpTranslate = englishMcpText): string {
   if (!recipe) return '';
-  if (recipe.kind === 'remote') return `Connects online: ${recipe.url}`;
-  if (recipe.kind === 'npm') return `Runs locally via npm: ${recipe.packageName}@${recipe.version}`;
-  return recipe.suggestedSnippet ? `Runs command: ${recipe.suggestedSnippet}` : recipe.reason;
+  if (recipe.kind === 'remote') return tr(`Connects online: ${recipe.url}`, `Kết nối trực tuyến: ${recipe.url}`);
+  if (recipe.kind === 'npm')
+    return tr(
+      `Runs locally via npm: ${recipe.packageName}@${recipe.version}`,
+      `Chạy cục bộ qua npm: ${recipe.packageName}@${recipe.version}`,
+    );
+  return recipe.suggestedSnippet
+    ? tr(`Runs command: ${recipe.suggestedSnippet}`, `Chạy lệnh: ${recipe.suggestedSnippet}`)
+    : recipe.reason;
 }
 
 function recipeTransportTag(recipe: McpCatalogRecipe | undefined): string {
@@ -35,34 +43,46 @@ export function catalogDetailLines(
   entry: McpCatalogItem,
   installed: McpManagedServer | undefined,
   existingNames: readonly string[],
+  tr: McpTranslate = englishMcpText,
 ): string[] {
   const recipe = entry.recipes[0];
   const origin = entry.registryListed
     ? entry.version
-      ? `Official Registry · v${entry.version}`
-      : 'Official Registry'
-    : 'Popular catalog';
+      ? tr(`Official Registry · v${entry.version}`, `Danh mục chính thức · v${entry.version}`)
+      : tr('Official Registry', 'Danh mục chính thức')
+    : tr('Popular catalog', 'Danh mục phổ biến');
   const line1 = [
     entry.name,
     origin,
-    installed ? `Installed as '${installed.name}'` : `Install as '${suggestedServerName(entry.id, existingNames)}'`,
+    installed
+      ? tr(`Installed as '${installed.name}'`, `Đã cài với tên '${installed.name}'`)
+      : tr(
+          `Install as '${suggestedServerName(entry.id, existingNames)}'`,
+          `Cài với tên '${suggestedServerName(entry.id, existingNames)}'`,
+        ),
   ].join(' · ');
-  const line2 = entry.description || recipeSummary(recipe);
-  const line3 = [recipeSummary(recipe), entry.sourceUrl ? `Website: ${entry.sourceUrl}` : '']
+  const line2 = entry.description || recipeSummary(recipe, tr);
+  const line3 = [
+    recipeSummary(recipe, tr),
+    entry.sourceUrl ? tr(`Website: ${entry.sourceUrl}`, `Trang web: ${entry.sourceUrl}`) : '',
+  ]
     .filter(Boolean)
     .join(' · ');
   return [line1, line2, line3].filter(Boolean);
 }
 
 /** Build Browse tab options with instant local fuzzy filtering + explicit backend Registry search. */
-export function buildBrowseOptions(opts: {
-  entries: readonly McpCatalogItem[];
-  servers: readonly McpManagedServer[];
-  query: string;
-  lastQuery: string;
-  nextCursor: string | undefined;
-  existingNames: readonly string[];
-}): OpenDialogSelectOption<BrowseOptionValue>[] {
+export function buildBrowseOptions(
+  opts: {
+    entries: readonly McpCatalogItem[];
+    servers: readonly McpManagedServer[];
+    query: string;
+    lastQuery: string;
+    nextCursor: string | undefined;
+    existingNames: readonly string[];
+  },
+  tr: McpTranslate = englishMcpText,
+): OpenDialogSelectOption<BrowseOptionValue>[] {
   const rawEntries: OpenDialogSelectOption<BrowseOptionValue>[] = opts.entries.map(entry => {
     const existing = catalogInstalledServer(entry, opts.servers);
     const primary = entry.recipes[0];
@@ -74,11 +94,17 @@ export function buildBrowseOptions(opts: {
       title: entry.name,
       description: desc,
       current: Boolean(existing),
-      category: opts.lastQuery ? `Results for "${opts.lastQuery}"` : 'Popular MCP servers',
-      footer: existing ? 'Installed ✓' : entry.registryListed ? 'Registry' : 'Popular',
+      category: opts.lastQuery
+        ? tr(`Results for "${opts.lastQuery}"`, `Kết quả cho "${opts.lastQuery}"`)
+        : tr('Popular MCP servers', 'Máy chủ MCP phổ biến'),
+      footer: existing
+        ? tr('Installed ✓', 'Đã cài ✓')
+        : entry.registryListed
+          ? tr('Registry', 'Danh mục chính thức')
+          : tr('Popular', 'Phổ biến'),
       footerTone: existing ? 'success' : 'dim',
       searchText: `${entry.id} ${entry.name} ${entry.description} ${tag} ${entry.sourceUrl ?? ''}`,
-      detail: catalogDetailLines(entry, existing, opts.existingNames),
+      detail: catalogDetailLines(entry, existing, opts.existingNames, tr),
     };
   });
 
@@ -97,12 +123,17 @@ export function buildBrowseOptions(opts: {
     const searchOpt: OpenDialogSelectOption<BrowseOptionValue> = {
       id: `search-registry:${trimmed}`,
       value: {kind: 'search', query: trimmed},
-      title: `Search MCP registry for "${trimmed}"`,
-      description: 'Query official registry directory online',
-      category: 'Registry search',
-      footer: 'Search →',
+      title: tr(`Search MCP registry for "${trimmed}"`, `Tìm "${trimmed}" trong danh mục MCP`),
+      description: tr('Query official registry directory online', 'Tìm trực tuyến trong danh mục chính thức'),
+      category: tr('Registry search', 'Tìm trong danh mục'),
+      footer: tr('Search →', 'Tìm →'),
       footerTone: 'accent',
-      detail: [`Press Enter or Ctrl+S to search the MCP registry for "${trimmed}".`],
+      detail: [
+        tr(
+          `Press Enter or Ctrl+S to search the MCP registry for "${trimmed}".`,
+          `Nhấn Enter hoặc Ctrl+S để tìm "${trimmed}" trong danh mục MCP.`,
+        ),
+      ],
     };
     if (matched.length === 0) result.unshift(searchOpt);
     else result.push(searchOpt);
@@ -112,12 +143,12 @@ export function buildBrowseOptions(opts: {
     result.push({
       id: 'next-page',
       value: {kind: 'next-page'},
-      title: 'Load more MCPs…',
-      description: 'Fetch next page of registry results',
-      category: 'Navigation',
-      footer: 'More ↓',
+      title: tr('Load more MCPs…', 'Tải thêm máy chủ MCP…'),
+      description: tr('Fetch next page of registry results', 'Tải trang kết quả tiếp theo'),
+      category: tr('Navigation', 'Điều hướng'),
+      footer: tr('More ↓', 'Thêm ↓'),
       footerTone: 'accent',
-      detail: ['Load additional results from the MCP registry.'],
+      detail: [tr('Load additional results from the MCP registry.', 'Tải thêm kết quả từ danh mục MCP.')],
     });
   }
 
@@ -125,12 +156,12 @@ export function buildBrowseOptions(opts: {
     result.push({
       id: 'reset-popular',
       value: {kind: 'reset-popular'},
-      title: 'Back to popular MCPs',
-      description: 'Clear registry search and show recommended servers',
-      category: 'Navigation',
-      footer: 'Reset',
+      title: tr('Back to popular MCPs', 'Về danh sách máy chủ MCP phổ biến'),
+      description: tr('Clear registry search and show recommended servers', 'Xóa tìm kiếm và hiện máy chủ đề xuất'),
+      category: tr('Navigation', 'Điều hướng'),
+      footer: tr('Reset', 'Đặt lại'),
       footerTone: 'dim',
-      detail: ['Return to the curated list of popular MCP servers.'],
+      detail: [tr('Return to the curated list of popular MCP servers.', 'Quay lại danh sách máy chủ MCP phổ biến.')],
     });
   }
 
@@ -147,17 +178,21 @@ export function McpCatalogRecipesView(props: {
   onChooseRecipe: (recipe: McpCatalogRecipe) => void;
   onClose: () => void;
 }) {
+  const tr = useTranslateText();
   const options = createMemo<readonly OpenDialogSelectOption<number>[]>(() =>
     props.catalog.recipes.map((recipe, index) => ({
       id: `recipe:${index}`,
       value: index,
       title:
         recipe.kind === 'npm'
-          ? `Install local tool (${recipe.packageName}@${recipe.version})`
+          ? tr(
+              `Install local tool (${recipe.packageName}@${recipe.version})`,
+              `Cài công cụ cục bộ (${recipe.packageName}@${recipe.version})`,
+            )
           : recipe.kind === 'remote'
-            ? `Connect online (${recipe.url})`
-            : `Set up manually (${recipe.reason})`,
-      description: recipeSummary(recipe),
+            ? tr(`Connect online (${recipe.url})`, `Kết nối trực tuyến (${recipe.url})`)
+            : tr(`Set up manually (${recipe.reason})`, `Thiết lập thủ công (${recipe.reason})`),
+      description: recipeSummary(recipe, tr),
       footer: recipeTransportTag(recipe),
       footerTone: recipe.kind === 'manual' ? 'dim' : 'accent',
       onSelect: () => props.onChooseRecipe(recipe),
@@ -170,10 +205,10 @@ export function McpCatalogRecipesView(props: {
       embedded={props.embedded}
       filterable={false}
       title={props.catalog.name}
-      subtitle="Choose setup method"
-      closeLabel="esc back"
+      subtitle={tr('Choose setup method', 'Chọn cách thiết lập')}
+      closeLabel={tr('esc back', 'esc quay lại')}
       options={options()}
-      detailLines={() => catalogDetailLines(props.catalog, props.installedServer, props.existingNames())}
+      detailLines={() => catalogDetailLines(props.catalog, props.installedServer, props.existingNames(), tr)}
       onClose={props.onClose}
     />
   );
@@ -194,6 +229,7 @@ export function McpCatalogInstallView(props: {
   onRun: (action: McpManagementAction) => void;
   onClose: () => void;
 }) {
+  const tr = useTranslateText();
   const [renaming, setRenaming] = createSignal(false);
   const [renameError, setRenameError] = createSignal('');
 
@@ -221,9 +257,9 @@ export function McpCatalogInstallView(props: {
   const options = createMemo<readonly OpenDialogSelectOption<string>[]>(() => [
     {
       value: 'add-connect',
-      title: `Add & Connect as '${props.name}'`,
-      description: recipeSummary(props.recipe),
-      footer: 'Install',
+      title: tr(`Add & Connect as '${props.name}'`, `Thêm và kết nối với tên '${props.name}'`),
+      description: recipeSummary(props.recipe, tr),
+      footer: tr('Install', 'Cài đặt'),
       footerTone: 'success',
       onSelect: () => props.onRun(installAction(props.name, true)),
     },
@@ -231,9 +267,9 @@ export function McpCatalogInstallView(props: {
       ? [
           {
             value: 'save-only',
-            title: 'Save without connecting',
-            description: 'Add configuration disabled until you enable it',
-            footer: 'Off',
+            title: tr('Save without connecting', 'Lưu và kết nối sau'),
+            description: tr('Add configuration disabled until you enable it', 'Lưu cấu hình ở trạng thái tắt'),
+            footer: tr('Off', 'Tắt'),
             footerTone: 'dim' as const,
             onSelect: () => props.onRun(installAction(props.name, false)),
           },
@@ -241,9 +277,9 @@ export function McpCatalogInstallView(props: {
       : []),
     {
       value: 'rename',
-      title: `Change display name (${props.name})…`,
-      description: 'Customize how this MCP server is named in Cosmew',
-      footer: 'Edit',
+      title: tr(`Change display name (${props.name})…`, `Đổi tên hiển thị (${props.name})…`),
+      description: tr('Customize how this MCP server is named in Cosmew', 'Đặt tên máy chủ MCP trong Cosmew'),
+      footer: tr('Edit', 'Sửa'),
       footerTone: 'dim',
       onSelect: () => {
         setRenameError('');
@@ -252,16 +288,17 @@ export function McpCatalogInstallView(props: {
     },
     {
       value: 'cancel',
-      title: 'Cancel',
-      description: 'Go back without installing',
+      title: tr('Cancel', 'Hủy'),
+      description: tr('Go back without installing', 'Quay lại trước khi cài'),
       onSelect: props.onClose,
     },
   ]);
 
   const detailLines = createMemo(() => {
-    const lines = [recipeSummary(props.recipe)];
+    const lines = [recipeSummary(props.recipe, tr)];
     if (props.catalog.description) lines.push(props.catalog.description);
-    if (props.catalog.sourceUrl) lines.push(`Website: ${props.catalog.sourceUrl}`);
+    if (props.catalog.sourceUrl)
+      lines.push(tr(`Website: ${props.catalog.sourceUrl}`, `Trang web: ${props.catalog.sourceUrl}`));
     return lines;
   });
 
@@ -272,17 +309,20 @@ export function McpCatalogInstallView(props: {
         <OpenDialogPrompt
           width={props.width}
           embedded={props.embedded}
-          title="Display name"
+          title={tr('Display name', 'Tên hiển thị')}
           subtitle={props.catalog.name}
-          description="Use 1–32 letters, digits, hyphens, or underscores."
+          description={tr(
+            'Use 1–32 letters, digits, hyphens, or underscores.',
+            'Dùng 1–32 chữ cái, chữ số, dấu gạch ngang hoặc gạch dưới.',
+          )}
           initialValue={props.name}
-          submitLabel="Keep"
+          submitLabel={tr('Keep', 'Giữ')}
           error={renameError() || undefined}
           readClipboard={props.readClipboard}
           onChange={() => setRenameError('')}
           onConfirm={raw => {
             const trimmed = raw.trim();
-            const err = setupNameError(trimmed, props.existingNames());
+            const err = setupNameError(trimmed, props.existingNames(), tr);
             if (err) {
               setRenameError(err);
               return;
@@ -303,9 +343,13 @@ export function McpCatalogInstallView(props: {
         embedded={props.embedded}
         filterable={false}
         isActive={!props.busy}
-        title={`Add ${props.catalog.name}`}
-        subtitle={props.catalog.registryListed ? 'Official Registry' : 'Popular catalog'}
-        closeLabel="esc back"
+        title={tr(`Add ${props.catalog.name}`, `Thêm ${props.catalog.name}`)}
+        subtitle={
+          props.catalog.registryListed
+            ? tr('Official Registry', 'Danh mục chính thức')
+            : tr('Popular catalog', 'Danh mục phổ biến')
+        }
+        closeLabel={tr('esc back', 'esc quay lại')}
         options={options()}
         notice={props.notice}
         detailLines={() => detailLines()}

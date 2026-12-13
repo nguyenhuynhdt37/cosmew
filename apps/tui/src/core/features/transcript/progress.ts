@@ -1,4 +1,5 @@
 import {isFileChangeTool, type ToolCall} from '@cosmew/contracts';
+import type {UiLanguage} from '@cosmew/sdk';
 import {changeReceipt} from '../diff/logic';
 import {diffStats} from '../../ui/diff-logic';
 import {safeText, truncateText} from '../../ui/text-layout';
@@ -32,41 +33,44 @@ function compactPath(raw: string, maxChars = 32): string {
   return tail.length <= maxChars - 2 ? `…/${tail}` : truncateText(parts.at(-1)!, maxChars);
 }
 
-function formatSingleToolProgress(call: ToolCall): string {
+function formatSingleToolProgress(call: ToolCall, language: UiLanguage): string {
   const arg = toolArgument(call);
+  const label = (en: string, vi: string) => (language === 'vi' ? vi : en);
   switch (call.name) {
     case 'read':
-      return arg ? `Reading ${compactPath(arg)}` : 'Reading file';
+      return `${label('Reading', 'Đang đọc')} ${arg ? compactPath(arg) : label('file', 'tệp')}`;
     case 'edit':
     case 'apply_patch':
-      return arg ? `Editing ${compactPath(arg)}` : 'Editing file';
+      return `${label('Editing', 'Đang sửa')} ${arg ? compactPath(arg) : label('file', 'tệp')}`;
     case 'write':
-      return arg ? `Writing ${compactPath(arg)}` : 'Writing file';
+      return `${label('Writing', 'Đang ghi')} ${arg ? compactPath(arg) : label('file', 'tệp')}`;
     case 'exec_command':
     case 'write_stdin':
-      return arg ? `Running ${compactArg(arg, 30)}` : 'Running command';
+      return `${label('Running', 'Đang chạy')} ${arg ? compactArg(arg, 30) : label('command', 'lệnh')}`;
     case 'grep':
-      return arg ? `Searching ${compactArg(arg, 28)}` : 'Searching codebase';
+      return `${label('Searching', 'Đang tìm')} ${arg ? compactArg(arg, 28) : label('codebase', 'trong mã nguồn')}`;
     case 'glob':
-      return arg ? `Finding ${compactArg(arg, 28)}` : 'Finding files';
+      return `${label('Finding', 'Đang tìm')} ${arg ? compactArg(arg, 28) : label('files', 'tệp')}`;
     case 'web_search':
-      return arg ? `Searching web: ${compactArg(arg, 24)}` : 'Searching web';
+      return `${label('Searching web', 'Đang tìm trên web')}${arg ? `: ${compactArg(arg, 24)}` : ''}`;
     case 'web_fetch':
-      return arg ? `Fetching ${compactArg(arg, 28)}` : 'Fetching page';
+      return `${label('Fetching', 'Đang tải')} ${arg ? compactArg(arg, 28) : label('page', 'trang')}`;
     case 'agent':
-      return arg ? `Subagent: ${compactArg(arg, 28)}` : 'Running subagent';
+      return arg
+        ? `${label('Subagent', 'Tác nhân phụ')}: ${compactArg(arg, 28)}`
+        : label('Running subagent', 'Đang chạy tác nhân phụ');
     case 'lsp':
     case 'lsp_rename':
-      return arg ? `Analyzing ${compactPath(arg)}` : 'Analyzing code';
+      return `${label('Analyzing', 'Đang phân tích')} ${arg ? compactPath(arg) : label('code', 'mã nguồn')}`;
     case 'update_plan':
-      return 'Updating plan';
+      return label('Updating plan', 'Đang cập nhật kế hoạch');
     default: {
       if (call.name.startsWith('mcp__')) {
         const segments = call.name.split('__').filter(Boolean);
         const shortName = segments.length >= 3 ? `${segments[1]}:${segments.slice(2).join('_')}` : call.name;
-        return `Running ${compactArg(shortName, 30)}`;
+        return `${label('Running', 'Đang chạy')} ${compactArg(shortName, 30)}`;
       }
-      return arg ? `Running ${call.name} (${compactArg(arg, 22)})` : `Running ${call.name}`;
+      return `${label('Running', 'Đang chạy')} ${call.name}${arg ? ` (${compactArg(arg, 22)})` : ''}`;
     }
   }
 }
@@ -76,25 +80,27 @@ export function describeActiveProgress(
   item: TranscriptItem | undefined,
   phase: string | undefined,
   thinking: boolean,
+  language: UiLanguage = 'en',
 ): ActiveProgressDescription {
   const calls = item?.toolCalls;
   if (calls?.length) {
     const completed = new Set((item?.toolResults ?? []).map(result => result.callId));
     const pending = calls.filter(call => !completed.has(call.id));
     if (pending.length === 1) {
-      return {verb: formatSingleToolProgress(pending[0]!), activeTools: 1};
+      return {verb: formatSingleToolProgress(pending[0]!, language), activeTools: 1};
     }
     if (pending.length > 1) {
       return {
-        verb: `${formatSingleToolProgress(pending[0]!)} (+${pending.length - 1} more)`,
+        verb: `${formatSingleToolProgress(pending[0]!, language)} (+${pending.length - 1} ${language === 'vi' ? 'nữa' : 'more'})`,
         activeTools: pending.length,
       };
     }
   }
-  if (phase === 'streaming') return {verb: 'Responding', activeTools: 0};
-  if (phase === 'reasoning' || thinking) return {verb: 'Thinking', activeTools: 0};
-  if (phase === 'tool') return {verb: 'Running tools', activeTools: 0};
-  return {verb: 'Working', activeTools: 0};
+  const vi = language === 'vi';
+  if (phase === 'streaming') return {verb: vi ? 'Đang trả lời' : 'Responding', activeTools: 0};
+  if (phase === 'reasoning' || thinking) return {verb: vi ? 'Đang suy nghĩ' : 'Thinking', activeTools: 0};
+  if (phase === 'tool') return {verb: vi ? 'Đang chạy công cụ' : 'Running tools', activeTools: 0};
+  return {verb: vi ? 'Đang làm việc' : 'Working', activeTools: 0};
 }
 
 /** Aggregate real file modifications committed during a completed assistant turn. */
@@ -124,16 +130,28 @@ export function summarizeTurnFileChanges(item: TranscriptItem): TurnFileChangeSu
 }
 
 /** Format a compact, scannable file-change summary strip with discoverable next actions. */
-export function formatTurnFileChanges(summary: TurnFileChangeSummary, width: number): string {
-  const countLabel = `${summary.files.length} ${summary.files.length === 1 ? 'file' : 'files'}`;
+export function formatTurnFileChanges(
+  summary: TurnFileChangeSummary,
+  width: number,
+  language: UiLanguage = 'en',
+): string {
+  const vi = language === 'vi';
+  const countLabel = `${summary.files.length} ${vi ? 'tệp' : summary.files.length === 1 ? 'file' : 'files'}`;
   const statLabel = `+${summary.additions} -${summary.deletions}`;
-  const header = `Changed ${countLabel} (${statLabel})`;
-  const actions = width >= 62 ? ' · /diff to review · /undo to revert' : width >= 44 ? ' · /diff · /undo' : '';
+  const header = `${vi ? 'Đã sửa' : 'Changed'} ${countLabel} (${statLabel})`;
+  const actions =
+    width >= 62
+      ? vi
+        ? ' · /diff để xem · /undo để hoàn tác'
+        : ' · /diff to review · /undo to revert'
+      : width >= 44
+        ? ' · /diff · /undo'
+        : '';
   if (width < 52) return truncateText(`${header}${actions}`, Math.max(1, width));
   const maxShown = summary.files.length <= 3 ? summary.files.length : 2;
   const listed = summary.files.slice(0, maxShown).map(file => compactPath(file, 26));
   const extra = summary.files.length - listed.length;
-  const filePart = extra > 0 ? `${listed.join(', ')} +${extra} more` : listed.join(', ');
+  const filePart = extra > 0 ? `${listed.join(', ')} +${extra} ${vi ? 'tệp nữa' : 'more'}` : listed.join(', ');
   const full = `${header}: ${filePart}${actions}`;
   if (Bun.stringWidth(full) <= width) return full;
   return truncateText(`${header}${actions}`, Math.max(1, width));

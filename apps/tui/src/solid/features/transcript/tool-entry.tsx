@@ -3,6 +3,7 @@ import {createEffect, createMemo, createSignal, onCleanup, useContext} from 'sol
 import type {JSX} from '@opentui/solid';
 import {isFileChangeTool, type ToolCall, type ToolResult} from '@cosmew/contracts';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {Box, CodeBlock, ResultLine, Text, TextLine, emphasizeDigits, safeText, stringCells, wrapRuns} from '../../ui';
 import {statusRoles, textRoles} from '../../ui/design';
 import {useUiTheme} from '../../ui/ui-theme';
@@ -90,7 +91,7 @@ export function SummaryLine({
   const {color} = useTheme();
   const ui = useUiTheme();
   const clean = safeText(text);
-  const split = /^(.*?)( · \d+ failed)$/.exec(clean);
+  const split = /^(.*?)( · \d+ (?:failed|thất bại))$/.exec(clean);
   const main = split ? split[1]! : clean;
   const failed = split ? split[2]! : '';
   const hasMatch = Boolean(searchQuery && textMatchesQuery(clean, searchQuery));
@@ -134,6 +135,8 @@ interface ToolEntryProps {
 /** One tool, as `⏺ Name(argument)` with `  ⎿  ` result lines (Update/Write with their diff). */
 export function ToolEntry(props: ToolEntryProps) {
   const ui = useUiTheme();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const {color} = useTheme();
   const navigation = useContext(ActivityNavigation);
   const view = createMemo(() => {
@@ -154,8 +157,8 @@ export function ToolEntry(props: ToolEntryProps) {
       searchQuery,
     } = props;
 
-    const display = toolDisplay(call, result, streaming, expanded, streamed);
-    const detail = expanded ? toolDetailSections(call, result, streaming, streamed) : undefined;
+    const display = toolDisplay(call, result, streaming, expanded, streamed, language());
+    const detail = expanded ? toolDetailSections(call, result, streaming, streamed, language()) : undefined;
     const bodyLines = detail ? detail.outputLines : display.lines;
     const outputId = `${activityId}:output`;
     const {head, tail, missing} = expanded
@@ -169,7 +172,7 @@ export function ToolEntry(props: ToolEntryProps) {
     const paren = display.title.indexOf('(');
     const name = paren < 0 ? display.title : display.title.slice(0, paren);
     const argument = paren < 0 ? '' : display.title.slice(paren);
-    const plain = fileChange || display.title.startsWith('Answered');
+    const plain = fileChange || display.title.startsWith(tr('Answered', 'Đã trả lời'));
     const title = (
       <Text wrap="wrap">
         {focusedId === activityId ? '› ' : ''}
@@ -191,7 +194,7 @@ export function ToolEntry(props: ToolEntryProps) {
           line={safeText(line)}
           searchQuery={searchQuery}
           color={
-            failed && (display.status === 'denied' || !shell || line.startsWith('Error:'))
+            failed && (display.status === 'denied' || !shell || line.startsWith(tr('Error:', 'Lỗi:')))
               ? color(statusRoles.error)
               : plain
                 ? undefined
@@ -211,10 +214,10 @@ export function ToolEntry(props: ToolEntryProps) {
         <Text color={color(textRoles.hint.token)}>
           {focusedId === outputId ? '› ' : ''}
           {fullOutput
-            ? '(click to hide full output)'
+            ? tr('(click to hide full output)', '(nhấp để ẩn đầu ra đầy đủ)')
             : missing
-              ? `… +${missing} lines${navigation ? ' (click for full output)' : ''}`
-              : '(click for full diff)'}
+              ? `… +${missing} ${tr('lines', 'dòng')}${navigation ? tr(' (click for full output)', ' (nhấp để xem hết)') : ''}`
+              : tr('(click for full diff)', '(nhấp để xem toàn bộ diff)')}
         </Text>
       );
       return navigation ? (
@@ -241,7 +244,7 @@ export function ToolEntry(props: ToolEntryProps) {
                 <CodeBlock code={detail.command} language="bash" label={false} width={innerWidth} />
               ) : (
                 <Text wrap="wrap">
-                  <Text color={color(textRoles.meta.token)}>Command: </Text>
+                  <Text color={color(textRoles.meta.token)}>{tr('Command: ', 'Lệnh: ')}</Text>
                   <Text color={ui.color('command')}>
                     {renderMatched(safeText(detail.command), searchQuery, ui.color('accent'))}
                   </Text>
@@ -250,7 +253,7 @@ export function ToolEntry(props: ToolEntryProps) {
             ) : null}
             {detail?.cwd ? (
               <Text wrap="wrap">
-                <Text color={color(textRoles.meta.token)}>Cwd: </Text>
+                <Text color={color(textRoles.meta.token)}>{tr('Cwd: ', 'Thư mục: ')}</Text>
                 <Text color={ui.color('path')}>
                   {renderMatched(safeText(detail.cwd), searchQuery, ui.color('accent'))}
                 </Text>
@@ -416,6 +419,8 @@ export function TranscriptTools(props: {
 }) {
   const navigation = useContext(ActivityNavigation);
   const toggleKey = useContext(TranscriptToggleKey);
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const source = createMemo(() => ({item: props.item, block: props.block}), undefined, {
     equals: (a, b) => {
       const same = <T,>(left: readonly T[] = [], right: readonly T[] = []) =>
@@ -469,18 +474,20 @@ export function TranscriptTools(props: {
       : undefined;
     const standaloneHint = (isFocused: boolean, expanded: boolean) => {
       if (!isFocused || !keyLabel || keyLabel === 'unbound') return undefined;
-      if (short) return expanded ? '(collapse)' : `(${keyLabel})`;
-      return `(${keyLabel} to ${expanded ? 'collapse' : 'expand'})`;
+      if (short) return expanded ? tr('(collapse)', '(thu gọn)') : `(${keyLabel})`;
+      return `(${keyLabel} ${expanded ? tr('to collapse', 'để thu gọn') : tr('to expand', 'để mở rộng')})`;
     };
     const collapseHintFor = (isFocused: boolean) => {
       if (navigation) {
-        if (short) return navigation.compactCollapseHint ?? '(collapse)';
+        if (short) return navigation.compactCollapseHint ?? tr('(collapse)', '(thu gọn)');
         if (isFocused)
           return (
             navigation.focusedCollapseHint ??
-            (keyLabel && keyLabel !== 'unbound' ? `(${keyLabel} to collapse)` : '(click to collapse)')
+            (keyLabel && keyLabel !== 'unbound'
+              ? tr(`(${keyLabel} to collapse)`, `(${keyLabel} để thu gọn)`)
+              : tr('(click to collapse)', '(nhấp để thu gọn)'))
           );
-        return navigation.collapseHint ?? '(click to collapse)';
+        return navigation.collapseHint ?? tr('(click to collapse)', '(nhấp để thu gọn)');
       }
       return standaloneHint(isFocused, true);
     };
@@ -490,6 +497,7 @@ export function TranscriptTools(props: {
       calls,
       results,
       live: !!item.streaming,
+      language: language(),
       isolated: callId => expandTools || isUserShell(callId) || (!navigation && expandedIds.has(toolId(callId))),
     });
     const tool = (callId: string, expanded: boolean, standalone: boolean) => {

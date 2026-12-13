@@ -1,6 +1,6 @@
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session                                                                                                 ✕ Esc
-  [All Sessions (2)]  Active Chat (0)   + New Chat
+  [All Sessions (2)]  Active Chat (0)   Running (0)   + New Chat
   Tab/Shift+Tab switch · Click any tab
   2 sessions · fixture · sample-model
   ╭───────────────────────────────────────────────────╮ ┌────────────────────────────────────────────────────────────┐

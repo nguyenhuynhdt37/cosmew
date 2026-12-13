@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {createEffect, createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
 import {SLASH_COMMANDS, type SlashCommandDef} from '@cosmew/sdk';
+import {helpVietnamese, vietnameseCommandDescriptions, vietnameseCommandTitles} from '../../../core/features/help/copy';
 import {type KeyContext} from '../../../core/hooks/keymap/defaults';
 import {keyLabel, type Keymap} from '../../../core/hooks/keymap/keymap';
 import {displayChord, isPrintable, parseChord} from '../../../core/hooks/keymap/keystroke';
@@ -8,6 +9,7 @@ import {keymapStore} from '../../../core/hooks/keymap/store';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {
   applyCursorEditKey,
   Box,
@@ -22,6 +24,7 @@ import {
   SearchBox,
   sliceCursorWindow,
   snapCursor,
+  stringCells,
   StudioMetaGrid,
   StudioSection,
   Text,
@@ -96,6 +99,13 @@ function shortcutForCommand(keymap: Keymap, item: SlashCommandDef): string | und
 
 const ALL_CATEGORY = 'All';
 
+const foldVietnamese = (text: string): string =>
+  text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Mark}/gu, '')
+    .replace(/đ/g, 'd');
+
 const commands = SLASH_COMMANDS.filter(
   item =>
     !item.unavailable &&
@@ -107,6 +117,17 @@ const commands = SLASH_COMMANDS.filter(
   names: [item.command, ...item.aliases].map(name => name.slice(1).toLowerCase()),
   title: item.title.toLowerCase(),
   search: [item.command, ...item.aliases, item.title, item.description, item.category].join(' ').toLowerCase(),
+  searchVi: foldVietnamese(
+    [
+      item.command,
+      ...item.aliases,
+      item.title,
+      item.description,
+      vietnameseCommandTitles[item.command],
+      vietnameseCommandDescriptions[item.command],
+      helpVietnamese(item.category),
+    ].join(' '),
+  ),
 }));
 
 const categories: readonly string[] = [
@@ -121,6 +142,15 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
   const terminal = useTerminalSize();
   const enabled = useInputEnabled();
   const ui = useUiTheme();
+  const {language} = useUiLanguage();
+  const vietnamese = () => language() === 'vi';
+  const tr = useTranslateText();
+  const categoryLabel = (value: string) =>
+    vietnamese() ? (value === ALL_CATEGORY ? 'Tất cả' : helpVietnamese(value)) : value;
+  const title = (item: SlashCommandDef) =>
+    vietnamese() ? (vietnameseCommandTitles[item.command] ?? item.title) : item.title;
+  const description = (item: SlashCommandDef) =>
+    vietnamese() ? (vietnameseCommandDescriptions[item.command] ?? item.description) : item.description;
   const [edit, setEdit] = createSignal<CursorEditState>({text: '', cursor: 0});
   const [category, setCategory] = createSignal<string>(ALL_CATEGORY);
   const [cursor, setCursor] = createSignal(0);
@@ -164,9 +194,10 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
 
   const matches = createMemo(() => {
     const activeCategory = category();
+    const localized = vietnamese();
     const pool =
       activeCategory === ALL_CATEGORY ? commands : commands.filter(entry => entry.item.category === activeCategory);
-    const text = query().trim().toLowerCase();
+    const text = localized ? foldVietnamese(query().trim()) : query().trim().toLowerCase();
     const busyWeight = (entry: (typeof commands)[number]) => (props.busy && !entry.item.duringRequest ? 1 : 0);
     if (!text) {
       if (!props.busy) return pool;
@@ -174,13 +205,14 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
     }
     const tokens = text.split(/\s+/);
     const prefix = text.replace(/^\//, '');
-    const rank = ({names, title}: (typeof commands)[number]) => {
+    const rank = ({names, title: englishTitle, item}: (typeof commands)[number]) => {
       if (names.includes(prefix)) return 0;
       if (names.some(name => name.startsWith(prefix))) return 1;
-      return title.startsWith(text) ? 2 : 3;
+      const label = localized ? foldVietnamese(title(item)) : englishTitle;
+      return label.startsWith(text) ? 2 : 3;
     };
     return pool
-      .filter(({search}) => tokens.every(token => search.includes(token)))
+      .filter(({search, searchVi}) => tokens.every(token => (localized ? searchVi : search).includes(token)))
       .map(command => ({command, score: rank(command), busy: busyWeight(command)}))
       .sort((a, b) => a.busy - b.busy || a.score - b.score)
       .map(({command}) => command);
@@ -197,7 +229,7 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
     let lines = 1;
     let used = 0;
     for (const cat of categories) {
-      const w = cat.length + 2;
+      const w = stringCells(categoryLabel(cat)) + 2;
       if (used > 0 && used + 1 + w > limit) {
         lines++;
         used = w;
@@ -228,7 +260,12 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
 
   const activateCommand = (entry: (typeof commands)[number]) => {
     if (props.busy && !entry.item.duringRequest) {
-      setNotice(`${entry.item.command} is unavailable while busy — wait or press Esc to cancel the turn.`);
+      setNotice(
+        tr(
+          `${entry.item.command} is unavailable while busy — wait or press Esc to cancel the turn.`,
+          `Chưa thể chạy ${entry.item.command}. Hãy chờ hoặc nhấn Esc để hủy lượt hiện tại.`,
+        ),
+      );
       return;
     }
     setNotice('');
@@ -242,7 +279,7 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
     return [
       {
         id: `run:${entry.item.command}`,
-        label: `▶ Run ${entry.item.command}`,
+        label: `${tr('▶ Run', '▶ Chạy')} ${entry.item.command}`,
         hint: 'Enter',
         tone: 'accent',
         disabled,
@@ -327,7 +364,7 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
   const categoryPills = createMemo<ActionPill[]>(() =>
     categories.map(cat => ({
       id: `cat:${cat}`,
-      label: cat,
+      label: categoryLabel(cat),
       active: category() === cat,
       onTrigger: () => {
         selectCategory(cat);
@@ -336,7 +373,7 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
     })),
   );
 
-  const placeholder = 'Search commands…';
+  const placeholder = () => tr('Search commands…', 'Tìm lệnh…');
   const searchCells = () => Math.max(4, compact() ? size.width - 6 : size.width - 10);
   const renderedQuery = () => {
     const current = edit();
@@ -345,7 +382,10 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
 
   const renderCommandList = () => (
     <Box flexDirection="column" minWidth={0}>
-      <Show when={visible().length} fallback={<Text color={ui.color('dim')}> No matches</Text>}>
+      <Show
+        when={visible().length}
+        fallback={<Text color={ui.color('dim')}>{tr(' No matches', ' Không tìm thấy lệnh')}</Text>}
+      >
         <For each={visible()}>
           {(entry, offset) => {
             const {item} = entry;
@@ -381,7 +421,7 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
                         {item.command}
                       </Text>
                       <Text color={disabled() ? ui.color('dim') : undefined} dimColor={disabled()}>
-                        {'  ' + item.title}
+                        {'  ' + title(item)}
                       </Text>
                     </Text>
                   </Box>
@@ -401,12 +441,14 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
                     when={disabled()}
                     fallback={
                       <>
-                        <Text color={ui.color('accent')}>{`[${item.category}]`}</Text>
-                        <Text color={ui.color('dim')}>{'  ' + item.description}</Text>
+                        <Text color={ui.color('accent')}>{`[${categoryLabel(item.category)}]`}</Text>
+                        <Text color={ui.color('dim')}>{'  ' + description(item)}</Text>
                       </>
                     }
                   >
-                    <Text color={ui.color('dim')}>{`(busy — wait or Esc turn)  [${item.category}]`}</Text>
+                    <Text
+                      color={ui.color('dim')}
+                    >{`${tr('(busy — wait or Esc turn)', '(đang bận · chờ hoặc nhấn Esc)')}  [${categoryLabel(item.category)}]`}</Text>
                   </Show>
                 </Text>
               </Box>
@@ -415,7 +457,9 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
         </For>
       </Show>
       <Show when={matches().length > visible().length}>
-        <Text color={ui.color('dim')}>{`  ${start() + 1}–${start() + visible().length} of ${matches().length}`}</Text>
+        <Text
+          color={ui.color('dim')}
+        >{`  ${start() + 1}–${start() + visible().length}${tr(' of ', '/')}${matches().length}`}</Text>
       </Show>
     </Box>
   );
@@ -423,30 +467,39 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
   const footerItems = createMemo<readonly FooterActionItem[]>(() => {
     if (split() && focus.detailFocused()) {
       return [
-        {id: 'nav', keys: '↑/↓', label: 'action'},
-        {id: 'run', keys: 'Enter', label: 'run'},
-        {id: 'back', keys: 'Alt+←/Esc', label: 'back to list', onTrigger: () => focus.focusMaster()},
+        {id: 'nav', keys: '↑/↓', label: tr('action', 'chọn thao tác')},
+        {id: 'run', keys: 'Enter', label: tr('run', 'chạy')},
+        {
+          id: 'back',
+          keys: 'Alt+←/Esc',
+          label: tr('back to list', 'về danh sách'),
+          onTrigger: () => focus.focusMaster(),
+        },
       ];
     }
     const escItem: FooterActionItem = query()
-      ? {id: 'clear', keys: 'Esc', label: 'clear', onTrigger: clearQuery}
+      ? {id: 'clear', keys: 'Esc', label: tr('clear', 'xóa'), onTrigger: clearQuery}
       : category() !== ALL_CATEGORY
-        ? {id: 'all', keys: 'Esc', label: 'all', onTrigger: () => selectCategory(ALL_CATEGORY)}
-        : {id: 'close', keys: 'Esc', label: 'close', onTrigger: props.onClose};
+        ? {id: 'all', keys: 'Esc', label: tr('all', 'tất cả'), onTrigger: () => selectCategory(ALL_CATEGORY)}
+        : {id: 'close', keys: 'Esc', label: tr('close', 'đóng'), onTrigger: props.onClose};
     if (size.width < 52) {
-      return [{id: 'move', keys: '↑/↓', label: 'move'}, {id: 'run', keys: 'Enter', label: 'run'}, escItem];
+      return [
+        {id: 'move', keys: '↑/↓', label: tr('move', 'di chuyển')},
+        {id: 'run', keys: 'Enter', label: tr('run', 'chạy')},
+        escItem,
+      ];
     }
     return [
-      {id: 'move', keys: '↑/↓', label: 'move'},
-      {id: 'category', keys: 'Tab', label: 'category', onTrigger: () => stepCategory(1)},
-      {id: 'run', keys: 'Enter', label: 'run'},
+      {id: 'move', keys: '↑/↓', label: tr('move', 'di chuyển')},
+      {id: 'category', keys: 'Tab', label: tr('category', 'nhóm'), onTrigger: () => stepCategory(1)},
+      {id: 'run', keys: 'Enter', label: tr('run', 'chạy')},
       escItem,
     ];
   });
 
   return (
     <Dialog
-      title="Command Palette"
+      title={tr('Command Palette', 'Bảng lệnh')}
       width={size.width}
       onClose={props.onClose}
       message={notice() || undefined}
@@ -467,11 +520,16 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
             when={!compact()}
             fallback={
               <Text wrap="truncate-end" color={query() ? undefined : ui.color('dim')}>
-                {query() ? `⌕ ${renderedQuery()}` : `⌕ ▏${placeholder}`}
+                {query() ? `⌕ ${renderedQuery()}` : `⌕ ▏${placeholder()}`}
               </Text>
             }
           >
-            <SearchBox value={renderedQuery()} placeholder={`▏${placeholder}`} focused={false} width={size.width - 4} />
+            <SearchBox
+              value={renderedQuery()}
+              placeholder={`▏${placeholder()}`}
+              focused={false}
+              width={size.width - 4}
+            />
             <PillBar compact items={categoryPills()} isActive={enabled()} />
           </Show>
         </Box>
@@ -499,7 +557,10 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
                 when={selectedEntry()}
                 fallback={
                   <TextLine color={ui.color('dim')}>
-                    No matching commands. Clear search or switch category to browse.
+                    {tr(
+                      'No matching commands. Clear search or switch category to browse.',
+                      'Không tìm thấy lệnh. Hãy xóa từ khóa hoặc chọn nhóm khác.',
+                    )}
                   </TextLine>
                 }
               >
@@ -511,37 +572,43 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
                     const current = item();
                     const list: StudioMetaRow[] = [
                       {
-                        label: 'Command',
+                        label: tr('Command', 'Lệnh'),
                         value: current.command,
                         tone: disabled() ? 'foregroundMuted' : 'accent',
                       },
-                      {label: 'Category', value: current.category, tone: 'info'},
+                      {label: tr('Category', 'Nhóm'), value: categoryLabel(current.category), tone: 'info'},
                     ];
                     const badge = shortcut();
-                    if (badge) list.push({label: 'Shortcut', value: badge});
+                    if (badge) list.push({label: tr('Shortcut', 'Phím tắt'), value: badge});
                     if (current.aliases.length > 0) {
-                      list.push({label: 'Aliases', value: current.aliases.join(', ')});
+                      list.push({label: tr('Aliases', 'Tên khác'), value: current.aliases.join(', ')});
                     }
                     if (current.arguments) {
                       list.push({
-                        label: 'Arguments',
-                        value: current.arguments === 'required' ? 'required (opens picker or prompt)' : 'optional',
+                        label: tr('Arguments', 'Tham số'),
+                        value:
+                          current.arguments === 'required'
+                            ? tr('required (opens picker or prompt)', 'bắt buộc (mở hộp chọn hoặc nhập)')
+                            : tr('optional', 'tùy chọn'),
                       });
                     }
                     list.push({
-                      label: 'Availability',
+                      label: tr('Availability', 'Trạng thái'),
                       value: disabled()
-                        ? 'Blocked while streaming'
+                        ? tr('Blocked while streaming', 'Đợi phản hồi hoàn tất')
                         : props.busy
-                          ? 'Available during active turn'
-                          : 'Available',
+                          ? tr('Available during active turn', 'Có thể dùng trong lượt hiện tại')
+                          : tr('Available', 'Có thể dùng'),
                       tone: disabled() ? 'warning' : 'success',
                     });
                     return list;
                   });
                   const busyLines = createMemo(() =>
                     wrapText(
-                      'Unavailable while busy — wait for the turn to finish or press Esc to cancel.',
+                      tr(
+                        'Unavailable while busy — wait for the turn to finish or press Esc to cancel.',
+                        'Hãy chờ lượt hiện tại hoàn tất hoặc nhấn Esc để hủy.',
+                      ),
                       Math.max(16, detailWidth - 2),
                     ).slice(0, tight() ? 1 : 3),
                   );
@@ -560,7 +627,7 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
                     const budget = maxDescLines();
                     if (budget <= 0) return [];
                     return wrapText(
-                      safeText(item().description || 'No description.'),
+                      safeText(description(item()) || tr('No description.', 'Chưa có mô tả.')),
                       Math.max(16, detailWidth - 2),
                     ).slice(0, budget);
                   });
@@ -574,10 +641,10 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
                     >
                       <Text bold wrap="truncate-end">
                         <Text color={ui.color(disabled() ? 'dim' : 'command')}>{item().command}</Text>
-                        <Text color={disabled() ? ui.color('dim') : undefined}>{`  ${safeText(item().title)}`}</Text>
+                        <Text color={disabled() ? ui.color('dim') : undefined}>{`  ${safeText(title(item()))}`}</Text>
                       </Text>
                       <StudioSection
-                        title="Command details"
+                        title={tr('Command details', 'Chi tiết lệnh')}
                         width={detailWidth}
                         divider={!tight()}
                         marginTop={tight() ? 0 : 1}
@@ -585,7 +652,11 @@ export function CommandPaletteDialog(props: CommandPaletteDialogProps) {
                         <StudioMetaGrid width={detailWidth} rows={metaRows()} />
                       </StudioSection>
                       <Show when={descLines().length > 0}>
-                        <StudioSection title="Description" width={detailWidth} marginTop={tight() ? 0 : 1}>
+                        <StudioSection
+                          title={tr('Description', 'Mô tả')}
+                          width={detailWidth}
+                          marginTop={tight() ? 0 : 1}
+                        >
                           <For each={descLines()}>{line => <TextLine>{line}</TextLine>}</For>
                         </StudioSection>
                       </Show>

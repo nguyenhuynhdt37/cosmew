@@ -1,19 +1,24 @@
+import {englishMcpText, type McpTranslate} from '../../../core/features/mcp-manager/copy';
 import type {McpManagedServer} from '@cosmew/sdk';
 import {describeMcpProblem} from '../../../core/features/mcp-manager/diagnose';
 import type {OpenDialogErrorLine} from '../../ui';
 import {shortPath} from './import';
 import {
   estimateToolTokens,
-  MCP_AUTH_LABELS,
-  MCP_OAUTH_ISSUE_DESCRIPTIONS,
+  mcpAuthLabel,
+  mcpOauthIssueDescription,
   mcpStatusBadge,
   serverStatus,
   type ServerStatusKind,
 } from './presentation';
 
 /** Concise one-line status summary for dialog subtitles or detail strips. */
-export function formatMcpOverviewSummary(servers: readonly McpManagedServer[], staged: readonly string[] = []): string {
-  if (!servers.length) return 'No servers configured';
+export function formatMcpOverviewSummary(
+  servers: readonly McpManagedServer[],
+  staged: readonly string[] = [],
+  tr: McpTranslate = englishMcpText,
+): string {
+  if (!servers.length) return tr('No servers configured', 'Chưa cấu hình máy chủ nào');
   const counts: Record<ServerStatusKind, number> = {
     connected: 0,
     auth: 0,
@@ -25,18 +30,19 @@ export function formatMcpOverviewSummary(servers: readonly McpManagedServer[], s
   let ready = 0;
   for (const server of servers) {
     if (!server.enabled && staged.includes(server.name)) ready++;
-    else counts[serverStatus(server).kind]++;
+    else counts[serverStatus(server, tr).kind]++;
   }
   const parts = [
-    counts.connected ? `${counts.connected} connected` : '',
-    ready ? `${ready} ready` : '',
-    counts.auth ? `${counts.auth} sign-in` : '',
-    counts.failed ? `${counts.failed} failed` : '',
-    counts.connecting ? `${counts.connecting} connecting` : '',
-    counts.disabled ? `${counts.disabled} disabled` : '',
-    counts.stopped ? `${counts.stopped} stopped` : '',
+    counts.connected ? tr(`${counts.connected} connected`, `${counts.connected} đã kết nối`) : '',
+    ready ? tr(`${ready} ready`, `${ready} sẵn sàng`) : '',
+    counts.auth ? tr(`${counts.auth} sign-in`, `${counts.auth} cần đăng nhập`) : '',
+    counts.failed ? tr(`${counts.failed} failed`, `${counts.failed} lỗi`) : '',
+    counts.connecting ? tr(`${counts.connecting} connecting`, `${counts.connecting} đang kết nối`) : '',
+    counts.disabled ? tr(`${counts.disabled} disabled`, `${counts.disabled} đã tắt`) : '',
+    counts.stopped ? tr(`${counts.stopped} stopped`, `${counts.stopped} đã dừng`) : '',
   ].filter(Boolean);
-  return `${servers.length} ${servers.length === 1 ? 'server' : 'servers'}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+  const noun = tr(servers.length === 1 ? 'server' : 'servers', 'máy chủ');
+  return `${servers.length} ${noun}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
 }
 
 /** Structured diagnostic lines for OpenDialogErrorDetails when inspecting a failed or misconfigured server. */
@@ -44,10 +50,11 @@ export function buildServerErrorLines(
   server: McpManagedServer,
   configPath: string,
   opts?: {notice?: string; noticeTone?: 'info' | 'success' | 'error'; progress?: string},
+  tr: McpTranslate = englishMcpText,
 ): {summary: string; lines: OpenDialogErrorLine[]} {
-  const problem = describeMcpProblem(server);
-  const badge = mcpStatusBadge(server);
-  const summary = problem?.title ?? server.diagnostic ?? 'MCP connection failed';
+  const problem = describeMcpProblem(server, tr);
+  const badge = mcpStatusBadge(server, false, tr);
+  const summary = problem?.title ?? server.diagnostic ?? tr('MCP connection failed', 'Kết nối MCP thất bại');
   const lines: OpenDialogErrorLine[] = [];
 
   if (opts?.progress) {
@@ -65,36 +72,51 @@ export function buildServerErrorLines(
     lines.push({text: problem.explanation});
   }
   if (server.diagnostic && server.diagnostic !== summary) {
-    lines.push({text: `Diagnostic: ${server.diagnostic}`, tone: 'warning'});
+    lines.push({text: tr(`Diagnostic: ${server.diagnostic}`, `Chẩn đoán: ${server.diagnostic}`), tone: 'warning'});
   }
   if (server.auth.issue) {
-    const issueDesc = MCP_OAUTH_ISSUE_DESCRIPTIONS[server.auth.issue];
+    const issueDesc = mcpOauthIssueDescription(server.auth.issue, tr);
     if (issueDesc) lines.push({text: issueDesc, tone: 'warning'});
   }
 
   lines.push({text: ''});
-  lines.push({text: `Status: ${badge.text}`, tone: badge.tone});
+  lines.push({text: tr(`Status: ${badge.text}`, `Trạng thái: ${badge.text}`), tone: badge.tone});
   lines.push({
-    text: `Transport: ${server.transport === 'http' ? 'Online service (HTTP)' : 'Local tool (stdio)'}`,
+    text: tr(
+      `Transport: ${server.transport === 'http' ? 'Online service (HTTP)' : 'Local tool (stdio)'}`,
+      `Giao thức: ${server.transport === 'http' ? 'Dịch vụ trực tuyến (HTTP)' : 'Công cụ cục bộ (stdio)'}`,
+    ),
   });
   lines.push({
-    text: `Source: ${server.source === 'plugin' ? 'Plugin MCP' : server.source}`,
+    text: tr(
+      `Source: ${server.source === 'plugin' ? 'Plugin MCP' : server.source}`,
+      `Nguồn: ${server.source === 'plugin' ? 'Plugin MCP' : server.source}`,
+    ),
   });
   if (server.endpoint) {
-    lines.push({text: `${server.transport === 'http' ? 'Endpoint' : 'Command'}: ${server.endpoint}`});
+    lines.push({
+      text: `${server.transport === 'http' ? tr('Endpoint', 'Điểm cuối') : tr('Command', 'Lệnh')}: ${server.endpoint}`,
+    });
   }
   if (server.installation.packageName) {
     const pkg = `${server.installation.packageName}${server.installation.version ? `@${server.installation.version}` : ''}`;
-    lines.push({text: `Package: ${pkg}`});
+    lines.push({text: tr(`Package: ${pkg}`, `Gói: ${pkg}`)});
   }
   if (server.transport === 'http') {
-    lines.push({text: `Account: ${MCP_AUTH_LABELS[server.auth.state]}`});
+    lines.push({
+      text: `${tr('Account', 'Tài khoản')}: ${mcpAuthLabel(server.auth.state, tr)}`,
+    });
   }
   if (server.tools.length > 0) {
-    lines.push({text: `Tools: ${server.toolCount} loaded (~${estimateToolTokens(server)} tokens)`});
+    lines.push({
+      text: tr(
+        `Tools: ${server.toolCount} loaded (~${estimateToolTokens(server)} tokens)`,
+        `Công cụ: đã nạp ${server.toolCount} (~${estimateToolTokens(server)} token)`,
+      ),
+    });
   }
   if (configPath) {
-    lines.push({text: `Config: ${shortPath(configPath)}`});
+    lines.push({text: tr(`Config: ${shortPath(configPath)}`, `Cấu hình: ${shortPath(configPath)}`)});
   }
 
   return {summary, lines};

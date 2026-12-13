@@ -1,6 +1,6 @@
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
-  [All(0)] Active(0) + New
+  [All(0)] Active(0) Running(0) + New
   Start a new chat with Ctrl+N or
   click + New Chat to begin a
   conversation in this workspace.

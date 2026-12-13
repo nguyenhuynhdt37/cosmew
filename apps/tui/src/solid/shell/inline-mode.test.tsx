@@ -232,6 +232,35 @@ describe('FullscreenContextHeader', () => {
     }
   });
 
+  test('shows the per-kind task split when wide and it adds up, otherwise the plain count', async () => {
+    const render = async (width: number, breakdown: {agents: number; shells: number; servers: number}) => {
+      const view = await renderSolid(
+        () => (
+          <FullscreenContextHeader
+            workspace="/repo/cosmew"
+            diffFiles={0}
+            diffAdditions={0}
+            diffDeletions={0}
+            diffOpen={false}
+            runningTasks={3}
+            taskBreakdown={breakdown}
+            displayMode="fullscreen"
+            width={width}
+            onAction={() => {}}
+          />
+        ),
+        {width, rows: 3},
+      );
+      const line = view.frame().split('\n')[0]!;
+      await view.unmount();
+      return line;
+    };
+    expect(await render(120, {agents: 1, shells: 1, servers: 1})).toContain('1 agent · 1 shell · 1 dev server');
+    expect(await render(80, {agents: 1, shells: 1, servers: 1})).toContain('3 tasks');
+    // A split that does not add up to the running count (legacy shells) falls back to the count.
+    expect(await render(120, {agents: 1, shells: 0, servers: 0})).toContain('3 tasks');
+  });
+
   test('stays single-line and bounded at 40 columns', async () => {
     const view = await renderSolid(
       () => (

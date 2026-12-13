@@ -5,6 +5,7 @@ import {wrapStyledText} from './wrap-styled-text';
 import {createContext, createEffect, createMemo, splitProps, useContext} from 'solid-js';
 import {extend} from '@opentui/solid';
 import type {BoxProps as NativeBoxProps, TextProps as NativeTextProps, JSX} from '@opentui/solid';
+import {useTheme} from '../contexts/theme';
 
 class CosmewText extends TextRenderable {
   private composingFrame = false;
@@ -97,6 +98,7 @@ export interface TextProps extends Omit<NativeTextProps, 'children'> {
 const InlineText = createContext(false);
 export function Text(props: TextProps) {
   const inline = useContext(InlineText);
+  const theme = inline ? undefined : useTheme();
   const [local, rest] = splitProps(props, [
     'children',
     'color',
@@ -300,7 +302,7 @@ export function Text(props: TextProps) {
         <cosmew_text
           {...rest}
           ref={configure}
-          fg={local.color}
+          fg={local.color ?? rest.fg ?? rest.style?.fg ?? theme?.color('foreground')}
           bg={local.backgroundColor}
           attributes={attributes()}
           wrapMode={rest.wrapMode ?? (local.wrap?.startsWith('truncate') ? 'none' : 'word')}

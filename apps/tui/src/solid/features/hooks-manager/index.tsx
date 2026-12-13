@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {englishHookText, hookManagerMessage, type HookText, hookScopeLabel, hookTemplateCopy} from './copy';
+import {useTranslateText} from '../../contexts/ui-language';
 import {createEffect, createMemo, createSignal, Match, onCleanup, onMount, Show, Switch} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {
@@ -81,32 +83,40 @@ function toMainTab(tab?: HooksStudioTab): HooksMainTab {
   return 'Configured';
 }
 
-function progressTextForAction(action: HookManagementAction): string {
+function progressTextForAction(action: HookManagementAction, t: HookText = englishHookText): string {
   switch (action.type) {
     case 'add':
-      return `Saving ${action.event} hook to ${action.scope}…`;
+      return t(
+        `Saving ${action.event} hook to ${action.scope}…`,
+        `Đang lưu hook ${action.event} vào cài đặt ${hookScopeLabel(action.scope, t)}…`,
+      );
     case 'edit':
-      return `Updating ${action.event} hook…`;
+      return t(`Updating ${action.event} hook…`, `Đang cập nhật hook ${action.event}…`);
     case 'remove':
-      return 'Removing hook…';
+      return t('Removing hook…', 'Đang xóa hook…');
     case 'enable':
-      return 'Enabling hook…';
+      return t('Enabling hook…', 'Đang bật hook…');
     case 'disable':
-      return 'Disabling hook…';
+      return t('Disabling hook…', 'Đang tắt hook…');
     case 'import':
-      return `Importing ${action.items.length} ${action.items.length === 1 ? 'hook' : 'hooks'} to ${action.scope}…`;
+      return t(
+        `Importing ${action.items.length} ${action.items.length === 1 ? 'hook' : 'hooks'} to ${action.scope}…`,
+        `Đang nhập ${action.items.length} hook vào cài đặt ${hookScopeLabel(action.scope, t)}…`,
+      );
     case 'test':
-      return action.live ? 'Running sandboxed live test…' : 'Running dry-run test…';
+      return action.live
+        ? t('Running sandboxed live test…', 'Đang chạy thử trong sandbox…')
+        : t('Running dry-run test…', 'Đang chạy thử mô phỏng…');
     case 'templates':
-      return 'Loading hook templates…';
+      return t('Loading hook templates…', 'Đang tải các mẫu hook…');
     case 'parse-snippet':
-      return 'Parsing JSON snippet…';
+      return t('Parsing JSON snippet…', 'Đang phân tích JSON…');
     case 'import-scan':
-      return 'Scanning hook sources…';
+      return t('Scanning hook sources…', 'Đang quét nguồn hook…');
     case 'validate':
-      return 'Validating hook…';
+      return t('Validating hook…', 'Đang kiểm tra hook…');
     case 'snapshot':
-      return 'Refreshing hooks…';
+      return t('Refreshing hooks…', 'Đang làm mới hook…');
   }
 }
 
@@ -123,6 +133,7 @@ function looksLikeHooksJson(raw: string): boolean {
  * Space toggle, Enter action/install pickers, Ctrl+A Add Sheet (Builder / Paste JSON), and Esc back-stack.
  */
 export function HooksManagerDialog(props: HooksManagerDialogProps) {
+  const t = useTranslateText();
   const client = useClient();
   const overlay = useOverlay();
   const task = useDialogTask();
@@ -312,7 +323,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
   const refreshSnapshot = () => {
     if (task.busy() || typeof client.hooksManager !== 'function') return;
     setMessage('');
-    setProgress('Refreshing hooks…');
+    setProgress(t('Refreshing hooks…', 'Đang làm mới hook…'));
     void task.run(async () => {
       try {
         const latest = await client.hooksManager();
@@ -320,7 +331,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
         if (latest.supported) {
           setSnapshot(latest);
           setNoticeTone('info');
-          setMessage('Hooks refreshed.');
+          setMessage(t('Hooks refreshed.', 'Đã làm mới hook.'));
         }
       } catch (error) {
         if (mounted) {
@@ -339,7 +350,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
   ) => {
     if (task.busy() || typeof client.manageHooks !== 'function') return;
     setMessage('');
-    setProgress(progressTextForAction(action));
+    setProgress(progressTextForAction(action, t));
     const operation = new AbortController();
     activeMutationController = operation;
     void task.run(async signal => {
@@ -350,29 +361,40 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
         if (!mounted) return;
         if (operation.signal.aborted) {
           setNoticeTone('info');
-          setMessage('Cancelled.');
+          setMessage(t('Cancelled.', 'Đã hủy.'));
           return;
         }
         if (result.snapshot?.supported) setSnapshot(result.snapshot);
         if (result.ok) {
           setNoticeTone('success');
+          const message = hookManagerMessage(result.message ?? t('Saved.', 'Đã lưu.'), t);
           const scopeNotice =
             (action.type === 'add' || action.type === 'import' || action.type === 'edit') &&
             (action.scope === 'local' || action.scope === 'project')
-              ? ' Approve its SHA-256 hash in /permissions to activate.'
+              ? t(
+                  ' Approve its SHA-256 hash in /permissions to activate.',
+                  message.includes('/permissions') ? '' : ' Duyệt mã băm SHA-256 trong /permissions để kích hoạt.',
+                )
               : '';
-          setMessage(`${safeText(result.message ?? 'Saved.')}${scopeNotice}`);
+          setMessage(`${safeText(message)}${scopeNotice}`);
           setTemplatesLoaded(false);
           runBackgroundImportScan(includeWorkspaceImport());
           onSuccess?.(result);
         } else {
           setNoticeTone('error');
-          setMessage(safeText(result.message ?? result.problems?.[0] ?? 'Hook update failed.'));
+          setMessage(
+            safeText(
+              hookManagerMessage(
+                result.message ?? result.problems?.[0] ?? t('Hook update failed.', 'Không cập nhật được hook.'),
+                t,
+              ),
+            ),
+          );
         }
       } catch (error) {
         if (mounted) {
           setNoticeTone('error');
-          setMessage(operation.signal.aborted ? 'Cancelled.' : describeDialogError(error));
+          setMessage(operation.signal.aborted ? t('Cancelled.', 'Đã hủy.') : describeDialogError(error));
         }
       } finally {
         signal.removeEventListener('abort', abort);
@@ -423,7 +445,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       } catch (error) {
         if (mounted) {
           setNoticeTone('error');
-          setMessage(operation.signal.aborted ? 'Cancelled.' : describeDialogError(error));
+          setMessage(operation.signal.aborted ? t('Cancelled.', 'Đã hủy.') : describeDialogError(error));
         }
       } finally {
         signal.removeEventListener('abort', abort);
@@ -436,7 +458,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
   const runValidateHook = (hook: ManagedHookView) => {
     if (task.busy() || typeof client.manageHooks !== 'function') return;
     setMessage('');
-    setProgress('Validating hook…');
+    setProgress(t('Validating hook…', 'Đang kiểm tra hook…'));
     const operation = new AbortController();
     activeMutationController = operation;
     void task.run(async signal => {
@@ -448,8 +470,11 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
         if (res.snapshot?.supported) setSnapshot(res.snapshot);
         pushFrame({
           kind: 'validate',
-          title: `Validate · ${hook.event}${hook.matcher ? ` · ${safeText(hook.matcher)}` : ''}`,
-          subtitle: formatHookScope(hook),
+          title: t(
+            `Validate · ${hook.event}${hook.matcher ? ` · ${safeText(hook.matcher)}` : ''}`,
+            `Kiểm tra · ${hook.event}${hook.matcher ? ` · ${safeText(hook.matcher)}` : ''}`,
+          ),
+          subtitle: formatHookScope(hook, t),
           ok: res.ok,
           message: res.message,
           issues: res.issues ?? [],
@@ -457,7 +482,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       } catch (error) {
         if (mounted) {
           setNoticeTone('error');
-          setMessage(operation.signal.aborted ? 'Cancelled.' : describeDialogError(error));
+          setMessage(operation.signal.aborted ? t('Cancelled.', 'Đã hủy.') : describeDialogError(error));
         }
       } finally {
         signal.removeEventListener('abort', abort);
@@ -469,7 +494,10 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
 
   const runParseSnippet = async (text: string): Promise<{candidates: HookImportCandidate[]; problems: string[]}> => {
     if (typeof client.manageHooks !== 'function') {
-      return {candidates: [], problems: ['Hook management is not supported on this backend.']};
+      return {
+        candidates: [],
+        problems: [t('Hook management is not supported on this backend.', 'Backend này không hỗ trợ quản lý hook.')],
+      };
     }
     let parsed: {candidates: HookImportCandidate[]; problems: string[]} = {candidates: [], problems: []};
     const operation = new AbortController();
@@ -483,12 +511,14 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
         if (result.snapshot?.supported) setSnapshot(result.snapshot);
         parsed = {
           candidates: result.candidates ?? [],
-          problems: result.problems ?? (result.ok ? [] : [result.message ?? 'Could not parse snippet.']),
+          problems:
+            result.problems ??
+            (result.ok ? [] : [result.message ?? t('Could not parse snippet.', 'Không phân tích được đoạn JSON.')]),
         };
       } catch (error) {
         parsed = {
           candidates: [],
-          problems: [operation.signal.aborted ? 'Cancelled.' : describeDialogError(error)],
+          problems: [operation.signal.aborted ? t('Cancelled.', 'Đã hủy.') : describeDialogError(error)],
         };
       } finally {
         signal.removeEventListener('abort', abort);
@@ -518,10 +548,10 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       0,
     );
     return [
-      {id: 'Configured', label: 'Hooks', compactLabel: 'Hooks', count: configuredCount},
-      {id: 'Templates', label: 'Templates', compactLabel: 'Tmpl', count: templateCount},
-      {id: 'Import', label: 'Import', compactLabel: 'Import', count: newImportCount},
-      {id: 'Events', label: 'Events', compactLabel: 'Events', count: HOOK_EVENTS.length},
+      {id: 'Configured', label: t('Hooks', 'Hook'), compactLabel: t('Hooks', 'Hook'), count: configuredCount},
+      {id: 'Templates', label: t('Templates', 'Mẫu'), compactLabel: t('Tmpl', 'Mẫu'), count: templateCount},
+      {id: 'Import', label: t('Import', 'Nhập'), compactLabel: t('Import', 'Nhập'), count: newImportCount},
+      {id: 'Events', label: t('Events', 'Sự kiện'), compactLabel: t('Events', 'Sự kiện'), count: HOOK_EVENTS.length},
     ];
   });
 
@@ -545,7 +575,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       close: () => {
         if (activeMutationController) {
           activeMutationController.abort();
-          setProgress('Cancelling…');
+          setProgress(t('Cancelling…', 'Đang hủy…'));
         }
       },
     },
@@ -630,7 +660,12 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       props.onOpenPermissions();
     } else {
       setNoticeTone('warning');
-      setMessage('Run /permissions to review and approve repository settings SHA-256 trust.');
+      setMessage(
+        t(
+          'Run /permissions to review and approve repository settings SHA-256 trust.',
+          'Dùng /permissions để xem và duyệt mã băm SHA-256 của cài đặt kho mã.',
+        ),
+      );
     }
   };
 
@@ -639,7 +674,12 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       props.onOpenPlugins();
     } else {
       setNoticeTone('info');
-      setMessage('Run /plugin to manage plugin hooks and SHA-256 trust.');
+      setMessage(
+        t(
+          'Run /plugin to manage plugin hooks and SHA-256 trust.',
+          'Dùng /plugin để quản lý hook của plugin và duyệt mã băm SHA-256.',
+        ),
+      );
     }
   };
 
@@ -680,16 +720,22 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
       case 'confirm-remove':
         return (
           <OpenDialogConfirm
-            title="Remove Hook"
-            subtitle={formatHookScope(frame.hook)}
-            message={`Remove ${frame.hook.event}${frame.hook.matcher ? ` (${safeText(frame.hook.matcher)})` : ''} from ${frame.hook.scope} settings?`}
-            details={[`Command: ${safeText(frame.hook.command)}`, `Scope: ${formatHookScope(frame.hook)}`]}
-            confirmLabel="Remove"
-            cancelLabel="Cancel"
+            title={t('Remove Hook', 'Xóa hook')}
+            subtitle={formatHookScope(frame.hook, t)}
+            message={t(
+              `Remove ${frame.hook.event}${frame.hook.matcher ? ` (${safeText(frame.hook.matcher)})` : ''} from ${frame.hook.scope} settings?`,
+              `Xóa hook ${frame.hook.event}${frame.hook.matcher ? ` (${safeText(frame.hook.matcher)})` : ''} khỏi cài đặt ${hookScopeLabel(frame.hook.scope, t)}?`,
+            )}
+            details={[
+              t(`Command: ${safeText(frame.hook.command)}`, `Lệnh: ${safeText(frame.hook.command)}`),
+              t(`Scope: ${formatHookScope(frame.hook, t)}`, `Phạm vi: ${formatHookScope(frame.hook, t)}`),
+            ]}
+            confirmLabel={t('Remove', 'Xóa')}
+            cancelLabel={t('Cancel', 'Hủy')}
             confirmTone="error"
             defaultFocus="cancel"
             busy={task.busy()}
-            busyText="Removing hook…"
+            busyText={t('Removing hook…', 'Đang xóa hook…')}
             width={size.width}
             embedded={props.embedded}
             isActive={!task.busy()}
@@ -754,7 +800,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
                   event: tpl.event,
                   matcher: tpl.matcher,
                   definition: tpl.definition,
-                  sourceLabel: `template "${tpl.name}"`,
+                  sourceLabel: t(`template "${tpl.name}"`, `mẫu "${hookTemplateCopy(tpl, t).name}"`),
                 },
               });
             }}
@@ -858,11 +904,14 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
             when={loadError()}
             fallback={
               <OpenDialogSelect
-                title="Hooks"
+                title={t('Hooks', 'Hook')}
                 options={[]}
                 loading={!unsupported()}
-                loadingText="Loading hooks…"
-                emptyText="Hook management is not supported by this backend."
+                loadingText={t('Loading hooks…', 'Đang tải hook…')}
+                emptyText={t(
+                  'Hook management is not supported by this backend.',
+                  'Backend này không hỗ trợ quản lý hook.',
+                )}
                 filterable={false}
                 width={size.width}
                 embedded={props.embedded}
@@ -872,27 +921,30 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
           >
             {err => (
               <OpenDialogSelect
-                title="Hooks"
+                title={t('Hooks', 'Hook')}
                 options={[
                   {
                     id: 'retry',
                     value: 'retry',
-                    title: 'Retry loading hooks',
-                    description: 'Re-fetch lifecycle hooks snapshot from backend',
-                    footer: 'Retry',
+                    title: t('Retry loading hooks', 'Thử tải hook lại'),
+                    description: t(
+                      'Re-fetch lifecycle hooks snapshot from backend',
+                      'Tải lại trạng thái hook vòng đời từ backend',
+                    ),
+                    footer: t('Retry', 'Thử lại'),
                     footerTone: 'accent',
                   },
                 ]}
                 loading={initialLoading()}
-                loadingText="Loading hooks…"
+                loadingText={t('Loading hooks…', 'Đang tải hook…')}
                 notice={{text: err(), tone: 'error'}}
                 filterable={false}
-                selectLabel="retry"
+                selectLabel={t('retry', 'thử lại')}
                 keybinds={[
                   {
                     id: 'retry',
                     chord: 'ctrl+r',
-                    title: 'retry',
+                    title: t('retry', 'thử lại'),
                     onTrigger: () => loadInitialSnapshot(),
                   },
                 ]}
@@ -1013,7 +1065,7 @@ export function HooksManagerDialog(props: HooksManagerDialogProps) {
                       pushFrame({
                         kind: 'builder',
                         mode: 'add',
-                        preset: {scope: 'user', event: ev, sourceLabel: `event ${ev}`},
+                        preset: {scope: 'user', event: ev, sourceLabel: t(`event ${ev}`, `sự kiện ${ev}`)},
                       })
                     }
                     onOpenAdd={() => pushFrame({kind: 'add-choice'})}

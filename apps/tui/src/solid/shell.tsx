@@ -804,6 +804,7 @@ export function SolidShell(props: SolidShellProps) {
                   diffDeletions={headerDiffSummary().deletions}
                   diffOpen={diffOpen()}
                   runningTasks={Math.max(composer.tasks.length, composer.backgroundShells)}
+                  taskBreakdown={composer.taskBreakdown}
                   displayMode={display.displayMode()}
                   width={terminal().columns}
                   onAction={handleHeaderAction}

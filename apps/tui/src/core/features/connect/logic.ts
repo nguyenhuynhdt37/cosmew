@@ -172,6 +172,7 @@ export function connectionChoices(
   integrations: Integration[],
   accounts: Account[],
   activeAccountId?: string | null,
+  vi = false,
 ): PickerItem[] {
   const integration = integrations.find(i => (i.providerIds ?? [i.provider.id]).includes(state.providerId!));
   const nameOf = (id: string) =>
@@ -204,9 +205,10 @@ export function connectionChoices(
             : item.provider.source === 'config'
               ? 'Custom'
               : 'Other';
-        const linkedText = linked.length > 1 ? `Connected (${linked.length})` : 'Connected';
+        const connectedLabel = vi ? 'Đã kết nối' : 'Connected';
+        const linkedText = linked.length > 1 ? `${connectedLabel} (${linked.length})` : connectedLabel;
         const modelCountText = item.modelsDev
-          ? `${item.modelsDev.modelCount} model${item.modelsDev.modelCount === 1 ? '' : 's'}`
+          ? `${item.modelsDev.modelCount} ${vi ? 'mô hình' : item.modelsDev.modelCount === 1 ? 'model' : 'models'}`
           : undefined;
         const description = connected
           ? modelCountText
@@ -219,7 +221,14 @@ export function connectionChoices(
           description,
           descriptionTone: connected ? 'success' : 'dim',
           keywords: `${item.provider.id} ${item.provider.baseURL} ${item.providerIds?.join(' ') ?? ''} ${item.methods.map(m => m.name).join(' ')} ${connected ? 'connected' : ''}`,
-          group,
+          group: vi
+            ? {
+                'More providers (models.dev)': 'Nhà cung cấp khác (models.dev)',
+                Popular: 'Phổ biến',
+                Custom: 'Tùy chỉnh',
+                Other: 'Khác',
+              }[group]
+            : group,
         };
         if (group === 'Popular') popularItems.push(pickerItem);
         else if (item.modelsDev) catalogItems.push(pickerItem);
@@ -228,10 +237,12 @@ export function connectionChoices(
       }
       customItems.push({
         id: '__custom',
-        label: 'Custom provider (OpenAI-compatible)',
-        description: 'Add OpenAI chat/responses or Anthropic endpoint',
+        label: vi ? 'Nhà cung cấp tùy chỉnh (tương thích OpenAI)' : 'Custom provider (OpenAI-compatible)',
+        description: vi
+          ? 'Thêm điểm cuối OpenAI Chat/Responses hoặc Anthropic'
+          : 'Add OpenAI chat/responses or Anthropic endpoint',
         keywords: 'custom openai anthropic gateway endpoint litellm 9router vllm local',
-        group: 'Custom',
+        group: vi ? 'Tùy chỉnh' : 'Custom',
       });
       return [...popularItems, ...catalogItems, ...otherItems, ...customItems];
     }
@@ -240,37 +251,45 @@ export function connectionChoices(
       const account = state.accountId ? accounts.find(a => a.id === state.accountId) : undefined;
       const methods = (integration?.methods ?? [])
         .filter(m => !account || !m.providerId || m.providerId === account.providerId)
-        .map<PickerItem>(m => ({
-          id: m.id,
-          label: m.name,
-          description: m.available === false ? (m.diagnostic ?? 'Unavailable') : m.description,
-          disabled: m.available === false,
-        }));
+        .map<PickerItem>(m => {
+          const translated = vi && Object.hasOwn(AUTH_METHOD_VI, m.name) ? AUTH_METHOD_VI[m.name] : undefined;
+          return {
+            id: m.id,
+            label: translated?.label ?? m.name,
+            description:
+              m.available === false
+                ? (m.diagnostic ?? (vi ? 'Không khả dụng' : 'Unavailable'))
+                : (translated?.description ?? m.description),
+            disabled: m.available === false,
+          };
+        });
       const items: PickerItem[] = [...methods];
       if (!state.accountId && integration) {
         const linked = connectedAccountsForIntegration(integration, accounts);
         if (linked.length > 0) {
           items.push({
             id: '__manage-accounts',
-            label: `Manage connected accounts (${linked.length})`,
-            description: 'Rename, reconnect, or sign out',
-            group: 'Manage',
+            label: `${vi ? 'Quản lý tài khoản đã kết nối' : 'Manage connected accounts'} (${linked.length})`,
+            description: vi ? 'Đổi tên, kết nối lại hoặc đăng xuất' : 'Rename, reconnect, or sign out',
+            group: vi ? 'Quản lý' : 'Manage',
           });
         }
         if (integration.provider.source === 'config') {
           if (CUSTOM_PROTOCOL_OPTIONS.some(option => option.id === integration.provider.protocol)) {
             items.push({
               id: '__edit-custom',
-              label: 'Edit custom provider',
+              label: vi ? 'Sửa nhà cung cấp tùy chỉnh' : 'Edit custom provider',
               description: integration.provider.baseURL,
-              group: 'Custom provider',
+              group: vi ? 'Nhà cung cấp tùy chỉnh' : 'Custom provider',
             });
           }
           items.push({
             id: '__remove-custom',
-            label: 'Remove custom provider',
-            description: 'Delete from ~/.cosmew/config.toml and sign out',
-            group: 'Custom provider',
+            label: vi ? 'Xóa nhà cung cấp tùy chỉnh' : 'Remove custom provider',
+            description: vi
+              ? 'Xóa khỏi ~/.cosmew/config.toml và đăng xuất'
+              : 'Delete from ~/.cosmew/config.toml and sign out',
+            group: vi ? 'Nhà cung cấp tùy chỉnh' : 'Custom provider',
           });
         }
       }
@@ -289,20 +308,24 @@ export function connectionChoices(
       return [
         {
           id: 'api-key',
-          label: 'API key (OS keyring)',
-          description: 'Paste or type key; stored only in the OS keyring',
+          label: vi ? 'Khóa API (kho khóa hệ điều hành)' : 'API key (OS keyring)',
+          description: vi
+            ? 'Dán hoặc nhập khóa. Khóa chỉ được lưu trong kho khóa hệ điều hành.'
+            : 'Paste or type key; stored only in the OS keyring',
           current: state.custom.authChoice === 'api-key',
         },
         {
           id: 'env',
-          label: 'Environment variable',
-          description: 'Reference an env var name (never writes the secret)',
+          label: vi ? 'Biến môi trường' : 'Environment variable',
+          description: vi ? 'Chỉ lưu tên biến môi trường' : 'Reference an env var name (never writes the secret)',
           current: state.custom.authChoice === 'env',
         },
         {
           id: 'none',
-          label: 'No authentication',
-          description: 'Public or local loopback gateway without auth',
+          label: vi ? 'Không xác thực' : 'No authentication',
+          description: vi
+            ? 'Cổng công khai hoặc cổng cục bộ không yêu cầu xác thực'
+            : 'Public or local loopback gateway without auth',
           current: state.custom.authChoice === 'none',
         },
       ];
@@ -311,27 +334,36 @@ export function connectionChoices(
       return [
         {
           id: 'fetch',
-          label: `Fetch models from GET ${state.custom.baseURL || '{base}'}/models`,
-          description: 'Non-billable model discovery',
+          label: `${vi ? 'Tải danh sách mô hình qua GET' : 'Fetch models from GET'} ${state.custom.baseURL || '{base}'}/models`,
+          description: vi ? 'Tìm mô hình không phát sinh phí' : 'Non-billable model discovery',
         },
         {
           id: 'manual',
-          label: 'Enter model IDs manually',
-          description: 'Specify one or more comma-separated model IDs',
+          label: vi ? 'Nhập ID mô hình thủ công' : 'Enter model IDs manually',
+          description: vi
+            ? 'Nhập một hoặc nhiều ID mô hình, cách nhau bằng dấu phẩy'
+            : 'Specify one or more comma-separated model IDs',
         },
       ];
 
     case 'confirm-remove-provider':
       return [
-        {id: 'cancel', label: 'Cancel'},
-        {id: 'confirm', label: `Remove ${state.providerLabel ?? state.providerId ?? 'custom provider'}`},
+        {id: 'cancel', label: vi ? 'Hủy' : 'Cancel'},
+        {
+          id: 'confirm',
+          label: `${vi ? 'Xóa' : 'Remove'} ${state.providerLabel ?? state.providerId ?? (vi ? 'nhà cung cấp tùy chỉnh' : 'custom provider')}`,
+        },
       ];
 
     case 'done':
       return [
-        {id: 'models', label: 'Choose model', description: 'Open /model picker'},
-        {id: 'providers', label: 'Connect another provider'},
-        {id: 'close', label: 'Done'},
+        {
+          id: 'models',
+          label: vi ? 'Chọn mô hình' : 'Choose model',
+          description: vi ? 'Mở bộ chọn /model' : 'Open /model picker',
+        },
+        {id: 'providers', label: vi ? 'Kết nối nhà cung cấp khác' : 'Connect another provider'},
+        {id: 'close', label: vi ? 'Xong' : 'Done'},
       ];
 
     case 'accounts':
@@ -344,7 +376,7 @@ export function connectionChoices(
           id: a.id,
           current: a.id === activeAccountId,
           label: a.alias,
-          description: `${nameOf(a.providerId)} · ${a.status === 'logged-out' ? 'Signed out' : a.status}`,
+          description: `${nameOf(a.providerId)} · ${a.status === 'logged-out' ? (vi ? 'Đã đăng xuất' : 'Signed out') : a.status}`,
         }));
 
     case 'actions': {
@@ -353,24 +385,43 @@ export function connectionChoices(
       return [
         {
           id: 'use',
-          label: 'Use this account / Choose model',
-          description: loggedOut ? 'Sign in or reconnect first' : 'Select this account and choose a model',
+          label: vi ? 'Dùng tài khoản này / Chọn mô hình' : 'Use this account / Choose model',
+          description: loggedOut
+            ? vi
+              ? 'Hãy đăng nhập hoặc kết nối lại trước'
+              : 'Sign in or reconnect first'
+            : vi
+              ? 'Dùng tài khoản này rồi chọn mô hình'
+              : 'Select this account and choose a model',
           disabled: loggedOut,
         },
-        {id: 'rename', label: 'Rename account'},
-        {id: 'reconnect', label: 'Reconnect / replace credential'},
-        {id: 'add', label: 'Add another account'},
-        {id: 'logout', label: 'Sign out · delete local credential'},
-        {id: 'remove', label: 'Remove account and local credential'},
+        {id: 'rename', label: vi ? 'Đổi tên tài khoản' : 'Rename account'},
+        {id: 'reconnect', label: vi ? 'Kết nối lại / Thay thông tin xác thực' : 'Reconnect / replace credential'},
+        {id: 'add', label: vi ? 'Thêm tài khoản khác' : 'Add another account'},
+        {
+          id: 'logout',
+          label: vi ? 'Đăng xuất và xóa thông tin xác thực trên máy' : 'Sign out · delete local credential',
+        },
+        {
+          id: 'remove',
+          label: vi ? 'Xóa tài khoản và thông tin xác thực trên máy' : 'Remove account and local credential',
+        },
       ];
     }
 
     case 'confirm':
       return [
-        {id: 'cancel', label: 'Cancel'},
+        {id: 'cancel', label: vi ? 'Hủy' : 'Cancel'},
         {
           id: 'confirm',
-          label: state.pendingAction === 'remove' ? 'Remove account' : 'Sign out',
+          label:
+            state.pendingAction === 'remove'
+              ? vi
+                ? 'Xóa tài khoản'
+                : 'Remove account'
+              : vi
+                ? 'Đăng xuất'
+                : 'Sign out',
         },
       ];
 
@@ -378,6 +429,44 @@ export function connectionChoices(
       return [];
   }
 }
+
+/** Built-in labels from the provider registry. Provider-supplied copy stays as received. */
+const AUTH_METHOD_VI: Readonly<Record<string, {label: string; description: string}>> = {
+  'Sign in with ChatGPT': {
+    label: 'Đăng nhập bằng ChatGPT',
+    description:
+      'Đăng nhập trong trình duyệt. Cosmew chạy tác nhân và công cụ. Token được lưu trong kho khóa hệ điều hành.',
+  },
+  'No authentication': {
+    label: 'Không xác thực',
+    description: 'Dùng với điểm cuối công khai hoặc cục bộ được khai báo rõ ràng.',
+  },
+  'Token command': {
+    label: 'Lệnh lấy token',
+    description: 'Token Bearer lấy từ lệnh trong cấu hình máy. Cosmew không lưu token.',
+  },
+  'AWS Credentials (IAM / SigV4)': {
+    label: 'Thông tin xác thực AWS (IAM / SigV4)',
+    description:
+      'Ký yêu cầu Bedrock bằng AWS SigV4 với AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY hoặc ~/.aws/credentials.',
+  },
+  'Google Cloud ADC / Service Account': {
+    label: 'Google Cloud ADC / Tài khoản dịch vụ',
+    description: 'Lấy token OAuth2 Bearer từ GOOGLE_APPLICATION_CREDENTIALS, credential_file hoặc gcloud ADC.',
+  },
+  'API key': {
+    label: 'Khóa API',
+    description: 'Lưu an toàn trong kho khóa của hệ điều hành.',
+  },
+  'Environment variable': {
+    label: 'Biến môi trường',
+    description: 'Dùng biến môi trường có sẵn.',
+  },
+  'OpenRouter OAuth (PKCE)': {
+    label: 'OpenRouter OAuth (PKCE)',
+    description: 'Cấp quyền trong trình duyệt rồi dán mã dùng một lần. Sử dụng tín dụng API OpenRouter.',
+  },
+};
 
 const SUBSCRIPTION_HINTS = (name: string): Record<string, string> => ({
   AUTH: `${name} sign-in could not be verified. Try signing in again.`,

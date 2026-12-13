@@ -3,6 +3,7 @@ import {createEffect, createMemo, createSignal, onCleanup, type Accessor} from '
 import type {PluginImportCandidate, PluginImportMarketplaceCandidate, PluginImportSource} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {safeText, type OpenDialogSelectOption} from '../../ui';
+import {englishPluginText, type PluginTranslate} from '../../../core/features/plugins/presentation';
 
 /** Keep scanned paths legible on narrow terminals while preserving the tail segments. */
 export function shortImportPath(path: string): string {
@@ -112,40 +113,63 @@ export type PluginImportEntry =
   | {kind: 'candidate'; key: string; source: PluginImportSource; candidate: PluginImportCandidate}
   | {kind: 'marketplace'; key: string; source: PluginImportSource; marketplace: PluginImportMarketplaceCandidate};
 
-export function buildImportDetailLines(entry: PluginImportEntry): readonly string[] {
+export function buildImportDetailLines(
+  entry: PluginImportEntry,
+  translate: PluginTranslate = englishPluginText,
+): readonly string[] {
   if (entry.kind === 'candidate') {
     const c = entry.candidate;
     const desc = safeText(c.description || c.origin || c.name);
     const metaParts = [
-      `From ${safeText(entry.source.label)}`,
+      translate(`From ${safeText(entry.source.label)}`, `Từ ${safeText(entry.source.label)}`),
       shortImportPath(c.sourcePath),
       c.version ? `v${safeText(c.version)}` : '',
       c.format ? `[${c.format}]` : '',
     ].filter(Boolean);
     const securityLine = c.alreadyInstalled
-      ? 'Already installed in Cosmew · Press Enter to open Plugin Actions.'
+      ? translate(
+          'Already installed in Cosmew · Press Enter to open Plugin Actions.',
+          'Đã cài trong Cosmew. Nhấn Enter để mở thao tác plugin.',
+        )
       : c.hasExecutables
-        ? 'SHA-256 security: imported executables stay paused (untrusted) until you explicitly approve.'
-        : 'Press Enter to import 1-click into Cosmew (executables always require SHA-256 approval).';
+        ? translate(
+            'SHA-256 security: imported executables stay paused (untrusted) until you explicitly approve.',
+            'Mã nhập vào có thể thực thi vẫn tạm dừng cho đến khi bạn phê duyệt mã SHA-256.',
+          )
+        : translate(
+            'Press Enter to import 1-click into Cosmew (executables always require SHA-256 approval).',
+            'Nhấn Enter để nhập vào Cosmew. Mã có thể thực thi luôn cần phê duyệt SHA-256.',
+          );
     return [desc, metaParts.join(' · '), securityLine];
   }
   const m = entry.marketplace;
   return [
-    `Marketplace catalog discovered in ${safeText(entry.source.label)}`,
-    `Source: ${safeText(m.source)}`,
+    translate(
+      `Marketplace catalog discovered in ${safeText(entry.source.label)}`,
+      `Tìm thấy kho plugin trong ${safeText(entry.source.label)}`,
+    ),
+    translate(`Source: ${safeText(m.source)}`, `Nguồn: ${safeText(m.source)}`),
     m.alreadyRegistered
-      ? 'Already registered · Press Enter to browse its catalog.'
-      : 'Press Enter to register this marketplace in Cosmew.',
+      ? translate(
+          'Already registered · Press Enter to browse its catalog.',
+          'Đã đăng ký. Nhấn Enter để duyệt danh mục.',
+        )
+      : translate(
+          'Press Enter to register this marketplace in Cosmew.',
+          'Nhấn Enter để đăng ký kho plugin này trong Cosmew.',
+        ),
   ];
 }
 
 export function buildPluginImportOptions(opts: {
   sources: readonly PluginImportSource[];
   importingKey?: string | null;
+  translate?: PluginTranslate;
 }): {
   options: OpenDialogSelectOption<string>[];
   byKey: Map<string, PluginImportEntry>;
 } {
+  const translate = opts.translate ?? englishPluginText;
   const byKey = new Map<string, PluginImportEntry>();
   const options: OpenDialogSelectOption<string>[] = [];
 
@@ -160,12 +184,12 @@ export function buildPluginImportOptions(opts: {
       const versionPrefix = candidate.version ? `v${safeText(candidate.version)} · ` : '';
       const descBody = safeText(candidate.description || candidate.origin || shortImportPath(candidate.sourcePath));
       const footer = importing
-        ? 'Importing …'
+        ? translate('Importing …', 'Đang nhập…')
         : candidate.alreadyInstalled
-          ? 'Already installed'
+          ? translate('Already installed', 'Đã cài')
           : candidate.hasExecutables
-            ? 'Available · SHA-256'
-            : 'Available';
+            ? translate('Available · SHA-256', 'Có thể nhập · SHA-256')
+            : translate('Available', 'Có thể nhập');
       const footerTone = importing
         ? 'accent'
         : candidate.alreadyInstalled
@@ -194,7 +218,7 @@ export function buildPluginImportOptions(opts: {
         ]
           .filter(Boolean)
           .join(' '),
-        detail: buildImportDetailLines(entry),
+        detail: buildImportDetailLines(entry, translate),
       });
     }
 
@@ -206,14 +230,18 @@ export function buildPluginImportOptions(opts: {
       options.push({
         id: `import:mkt:${key}`,
         value: key,
-        title: `Marketplace: ${marketplace.name}`,
+        title: translate(`Marketplace: ${marketplace.name}`, `Kho plugin: ${marketplace.name}`),
         description: safeText(marketplace.source),
         category,
-        footer: importing ? 'Registering …' : marketplace.alreadyRegistered ? 'Already installed' : 'Available',
+        footer: importing
+          ? translate('Registering …', 'Đang đăng ký…')
+          : marketplace.alreadyRegistered
+            ? translate('Already installed', 'Đã cài')
+            : translate('Available', 'Có thể nhập'),
         footerTone: importing ? 'accent' : marketplace.alreadyRegistered ? 'success' : undefined,
         current: marketplace.alreadyRegistered,
         searchText: `${marketplace.name} ${marketplace.source} marketplace ${source.label}`,
-        detail: buildImportDetailLines(entry),
+        detail: buildImportDetailLines(entry, translate),
       });
     }
   }

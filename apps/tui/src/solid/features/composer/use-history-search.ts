@@ -1,6 +1,7 @@
 import {createMemo, createSignal} from 'solid-js';
 import {isSyntheticSystemNotification} from '@cosmew/contracts';
 import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
+import {useTranslateText} from '../../contexts/ui-language';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
 import type {CosmewClient} from '../../contexts/client';
 import {edit, verticalMove} from '../../../core/features/composer/logic';
@@ -47,6 +48,7 @@ export interface HistorySearchOptions {
 }
 
 export function useHistorySearch(options: HistorySearchOptions) {
+  const tr = useTranslateText();
   const {client} = options;
   const history = useHistory(options.initialHistory ?? sessionHistory(client));
   let navigation: {index: number; draft: PasteState} | null = null;
@@ -86,7 +88,8 @@ export function useHistorySearch(options: HistorySearchOptions) {
             setSearchState({...searchRef, entries, selected: 0});
         })
         .catch(() => {
-          if (options.isMounted() && request === historyRequest) options.report('Prompt history unavailable.');
+          if (options.isMounted() && request === historyRequest)
+            options.report(tr('Prompt history unavailable.', 'Không tải được lịch sử lời nhắc.'));
         });
       return [];
     }
@@ -236,11 +239,21 @@ export function useHistorySearch(options: HistorySearchOptions) {
             options.changeDraft(nextState, false);
           } else {
             if (waiting.some(text => text.startsWith('!')))
-              options.report('Queued shell commands stay queued while other input is present.');
+              options.report(
+                tr(
+                  'Queued shell commands stay queued while other input is present.',
+                  'Lệnh shell vẫn nằm trong hàng chờ khi ô nhập có nội dung khác.',
+                ),
+              );
             options.rerender();
           }
         } catch {
-          options.report('Queued input could not be retracted; draft kept.');
+          options.report(
+            tr(
+              'Queued input could not be retracted; draft kept.',
+              'Không rút lại được nội dung đang chờ. Bản nháp vẫn được giữ.',
+            ),
+          );
         }
       })();
       return;

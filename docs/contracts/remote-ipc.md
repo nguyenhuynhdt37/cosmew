@@ -43,6 +43,8 @@ and typed notification events. A connected UI starts focused and reports transit
 focus. Its optional background callback runs when the host has no focused UI. Notification
 events are transient and use backend-generated IDs. [ADR 0150](../adr/0150-desktop-notifications.md)
 
+SDK contract 1.115 adds optional `userPreferences.uiLanguage` (`en` or `vi`) to the existing snapshot and `updateUserPreferences` request. An absent value lets the TUI display English. The `language` onboarding checkpoint uses `completeOnboardingStep`. The IPC protocol stays at version 6. [ADR 0197](../adr/0197-tui-display-language.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 6` (`packages/sdk/src/remote/protocol.ts`).

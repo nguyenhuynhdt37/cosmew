@@ -5,6 +5,8 @@ import {useWorkspaceReportClient} from '../../hooks/workspace-report';
 import {callClient, isRemoteClient} from '../../hooks/client-call';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useOverlay} from '../../contexts/overlay';
+import {useUiLanguage} from '../../contexts/ui-language';
+import {LanguageDialog} from '../language';
 import {ThemesDialog} from '../themes';
 import {SandboxDialog} from '../sandbox';
 import {batch, createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX} from 'solid-js';
@@ -68,6 +70,7 @@ import {
   type SettingsTab,
 } from '../../../core/features/settings/logic';
 import {SettingsFields, UsageOverview} from './overview';
+import {useSettingsCopy} from './copy';
 export {configurationRows, SETTINGS_SECTIONS, settingsRows, clampStep} from '../../../core/features/settings/logic';
 export interface SettingsDialogProps extends DialogProps {
   onNavigate?: (action: ConfigurationAction) => void;
@@ -106,6 +109,9 @@ export function SettingsDialog(input: SettingsDialogProps) {
         },
       });
   const router = useOverlay();
+  const {language} = useUiLanguage();
+  const copy = useSettingsCopy();
+  const vietnamese = () => language() === 'vi';
   const inputEnabled = useInputEnabled();
   const theme = useTheme();
   const engine = theme.engine;
@@ -258,6 +264,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     revision();
     return untrustedSettingsSummary(client);
   });
+  const untrustedScopes = () => untrusted().scopes.map(copy).join(', ');
   useKeybindings(
     {
       Select: {
@@ -275,7 +282,10 @@ export function SettingsDialog(input: SettingsDialogProps) {
     const appearance = activeAppearance();
     return tab() === 'Config'
       ? SETTINGS_SECTIONS.flatMap(section =>
-          configurationRows(client, section, appearance, theme.mode, currentOverrides).map(row => ({...row, section})),
+          configurationRows(client, section, appearance, theme.mode, currentOverrides, language()).map(row => ({
+            ...row,
+            section,
+          })),
         )
       : [];
   });
@@ -285,14 +295,15 @@ export function SettingsDialog(input: SettingsDialogProps) {
   );
   const formatRowScope = (row: ConfigurationRow & {section: SettingsSection}) => {
     if (row.section === 'Appearance') {
-      if (scope() === 'project') return 'This session (session override)';
-      if (row.source === 'workspace') return 'Global (shadowed by session override)';
-      return 'Global';
+      if (scope() === 'project') return copy('This session (session override)');
+      if (row.source === 'workspace') return copy('Global (shadowed by session override)');
+      return copy('Global');
     }
-    if (row.source === 'session override') return 'This session (session override)';
-    if (row.scope === 'session' || row.source === 'session' || row.source === 'session only') return 'This session';
-    if (row.scope === 'readonly') return 'Read-only';
-    return 'Global';
+    if (row.source === 'session override') return copy('This session (session override)');
+    if (row.scope === 'session' || row.source === 'session' || row.source === 'session only')
+      return copy('This session');
+    if (row.scope === 'readonly') return copy('Read-only');
+    return copy('Global');
   };
   const fields = createMemo(() => {
     revision();
@@ -365,7 +376,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
       return true;
     }
     if (input.isStreaming && action !== 'sandbox' && !action.startsWith('appearance-')) {
-      setInlineMessage({text: 'Wait for the active turn before changing agent settings.', tone: 'warning'});
+      setInlineMessage({text: copy('Wait for the active turn before changing agent settings.'), tone: 'warning'});
       return true;
     }
     if (action === 'editor-mode') {
@@ -468,11 +479,15 @@ export function SettingsDialog(input: SettingsDialogProps) {
     const row = rows()[index];
     if (!row) return;
     if (row.disabled) {
-      setInlineMessage({text: row.disabled, tone: 'warning'});
+      setInlineMessage({text: copy(row.disabled), tone: 'warning'});
       return;
     }
     const action = row.action;
     if (!action) return;
+    if (action === 'ui-language') {
+      router.push('language', () => <LanguageDialog width={size.width} onClose={() => router.close()} />);
+      return;
+    }
     if (isInlineValueAction(action, activeAppearance())) {
       applyInline(row, 1);
       return;
@@ -480,7 +495,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     void task.run(async () => {
       setInlineMessage(undefined);
       if (input.isStreaming && action !== 'sandbox' && action !== 'keybindings' && !action.startsWith('appearance-')) {
-        setInlineMessage({text: 'Wait for the active turn before changing agent settings.', tone: 'warning'});
+        setInlineMessage({text: copy('Wait for the active turn before changing agent settings.'), tone: 'warning'});
         return;
       }
       if (action === 'sandbox') {
@@ -495,9 +510,33 @@ export function SettingsDialog(input: SettingsDialogProps) {
       refresh();
     });
   };
-  const statusMessage = () =>
-    inlineMessage() ?? (task.message() ? {text: task.message(), tone: 'warning' as const} : undefined);
+  const persistenceNotice = createMemo(() => {
+    revision();
+    return client.appearanceNotices().map(copy).join(' ');
+  });
+  const statusMessage = () => {
+    const notice = task.message() || persistenceNotice();
+    return inlineMessage() ?? (notice ? {text: notice, tone: 'warning' as const} : undefined);
+  };
   const muted = () => color('foregroundMuted');
+  const rowValue = (row: ConfigurationRow) => {
+    if (vietnamese() && row.label === 'Untrusted repository settings') {
+      return `${untrusted().count} đang chờ duyệt · Enter mở /permissions`;
+    }
+    // These values come directly from the user or provider and may equal an interface label.
+    if (
+      ['Workspace', 'Active directory', 'Provider', 'Account', 'Default model', 'Active session'].includes(row.label)
+    ) {
+      return row.value;
+    }
+    return copy(row.value);
+  };
+  const rowDescription = (row: ConfigurationRow) => {
+    if (vietnamese() && row.label === 'Untrusted repository settings') {
+      return `Đang bỏ qua ${untrustedScopes()} chưa được tin cậy. Nhấn Enter để xem trong /permissions.`;
+    }
+    return row.description ? copy(row.description) : rowValue(row);
+  };
   const valueTone = (row: ReturnType<typeof rows>[number]): 'warning' | 'success' | 'dim' | 'command' => {
     if (row.label === 'Untrusted repository settings') return 'warning';
     if (row.action === 'sandbox') return row.value === 'Enabled' ? 'success' : 'warning';
@@ -513,10 +552,10 @@ export function SettingsDialog(input: SettingsDialogProps) {
     return 'info';
   };
   const describeControl = (row: ReturnType<typeof rows>[number]): {label: string; tone?: StudioOverviewTone} => {
-    if (row.disabled) return {label: 'Unavailable', tone: 'warning'};
-    if (!row.action) return {label: 'Read-only', tone: 'foregroundMuted'};
-    if (isInlineValueAction(row.action, activeAppearance())) return {label: '←/→ or Enter to cycle'};
-    return {label: 'Enter to open'};
+    if (row.disabled) return {label: copy('Unavailable'), tone: 'warning'};
+    if (!row.action) return {label: copy('Read-only'), tone: 'foregroundMuted'};
+    if (isInlineValueAction(row.action, activeAppearance())) return {label: copy('←/→ or Enter to cycle')};
+    return {label: copy('Enter to open')};
   };
   const narrow = () => size.width < 64;
   const page = () => tab() + (details() ? '-details' : '');
@@ -532,21 +571,21 @@ export function SettingsDialog(input: SettingsDialogProps) {
       if (isInlineValueAction(row.action, activeAppearance())) {
         list.push({
           id: 'next',
-          label: `Change / Next value (${row.value})`,
+          label: vietnamese() ? `Đổi sang giá trị tiếp theo (${rowValue(row)})` : `Change / Next value (${row.value})`,
           tone: 'accent',
           hint: '→ or Enter',
           onTrigger: () => step(idx, 1),
         });
         list.push({
           id: 'prev',
-          label: 'Previous value',
+          label: copy('Previous value'),
           hint: '←',
           onTrigger: () => step(idx, -1),
         });
       } else {
         list.push({
           id: 'open',
-          label: `Open ${row.label}…`,
+          label: vietnamese() ? `Mở ${copy(row.label)}…` : `Open ${row.label}…`,
           tone: 'accent',
           hint: 'Enter',
           onTrigger: () => activate(idx),
@@ -556,7 +595,9 @@ export function SettingsDialog(input: SettingsDialogProps) {
     if (row.section === 'Appearance') {
       list.push({
         id: 'scope',
-        label: `Switch scope to ${scope() === 'global' ? 'project (session only)' : 'global'}`,
+        label: vietnamese()
+          ? `Đổi phạm vi sang ${scope() === 'global' ? 'dự án (chỉ phiên này)' : 'toàn cục'}`
+          : `Switch scope to ${scope() === 'global' ? 'project (session only)' : 'global'}`,
         hint: 'Ctrl+G',
         onTrigger: () => setScope(s => (s === 'global' ? 'project' : 'global')),
       });
@@ -571,9 +612,16 @@ export function SettingsDialog(input: SettingsDialogProps) {
 
   const studioTabs = createMemo<readonly StudioTabItem<SettingsTab>[]>(() => {
     const untrustedCount = untrusted().count;
+    const compactLabels: Record<SettingsTab, string> = {
+      Status: 'Hiện tại',
+      Config: 'Cấu hình',
+      Usage: 'Sử dụng',
+      Stats: 'Số liệu',
+    };
     return SETTINGS_TABS.map(id => ({
       id,
-      label: id,
+      label: copy(id),
+      ...(vietnamese() ? {compactLabel: compactLabels[id]} : {}),
       ...(id === 'Status' && untrustedCount > 0 ? {count: untrustedCount, attention: true} : {}),
     }));
   });
@@ -581,10 +629,11 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const configPickerItems = createMemo(() =>
     rows().map((row, index) => ({
       id: String(index),
-      label: row.label,
-      description: row.value,
+      label: copy(row.label),
+      description: rowValue(row),
       descriptionTone: valueTone(row),
-      group: row.section,
+      group: copy(row.section),
+      keywords: vietnamese() ? `${row.label} ${row.section}` : undefined,
       section: row.section,
     })),
   );
@@ -592,26 +641,26 @@ export function SettingsDialog(input: SettingsDialogProps) {
   const configEditFooterItems = createMemo<FooterActionItem[]>(() =>
     narrow()
       ? [
-          {id: 'move', keys: '↑/↓', label: 'move'},
-          {id: 'change', keys: '←/→', label: 'change'},
-          {id: 'search', keys: '/', label: 'search'},
+          {id: 'move', keys: '↑/↓', label: copy('move')},
+          {id: 'change', keys: '←/→', label: copy('change')},
+          {id: 'search', keys: '/', label: copy('search')},
         ]
       : [
-          {id: 'move', keys: '↑/↓', label: 'move'},
-          {id: 'change', keys: '←/→/Enter', label: 'change'},
+          {id: 'move', keys: '↑/↓', label: copy('move')},
+          {id: 'change', keys: '←/→/Enter', label: copy('change')},
           ...(configSplit()
             ? [
                 {
                   id: 'actions',
                   keys: 'Alt+→',
-                  label: 'actions',
+                  label: copy('actions'),
                   onTrigger: () => {
                     focus.focusDetail(0);
                   },
                 },
               ]
             : []),
-          {id: 'search', keys: '/', label: 'search'},
+          {id: 'search', keys: '/', label: copy('search')},
         ],
   );
 
@@ -619,7 +668,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     {
       id: 'pages',
       keys: narrow() ? 'Tab' : 'Tab/Shift+Tab',
-      label: 'pages',
+      label: copy('pages'),
       onTrigger: () => {
         switchTab(1);
       },
@@ -627,7 +676,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     {
       id: 'scope',
       keys: 'Ctrl+G',
-      label: narrow() ? 'scope' : 'appearance scope',
+      label: copy(narrow() ? 'scope' : 'appearance scope'),
       onTrigger: () => {
         setScope(s => (s === 'global' ? 'project' : 'global'));
       },
@@ -635,7 +684,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     {
       id: 'close',
       keys: 'Esc',
-      label: narrow() ? 'close' : 'to close',
+      label: copy(narrow() ? 'close' : 'to close'),
       onTrigger: () => {
         router.close();
       },
@@ -643,11 +692,11 @@ export function SettingsDialog(input: SettingsDialogProps) {
   ]);
 
   const configDetailFooterItems = createMemo<FooterActionItem[]>(() => [
-    {id: 'action', keys: '↑/↓', label: 'action'},
+    {id: 'action', keys: '↑/↓', label: copy('action')},
     {
       id: 'apply',
       keys: 'Enter',
-      label: 'apply',
+      label: copy('apply'),
       disabled: task.busy() || configActions().length === 0,
       onTrigger: () => {
         focus.invokeAction(focus.actionCursor());
@@ -656,7 +705,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     {
       id: 'back',
       keys: 'Alt+←/Esc',
-      label: 'back to list',
+      label: copy('back to list'),
       onTrigger: () => {
         focus.focusMaster();
       },
@@ -667,7 +716,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     {
       id: 'pages',
       keys: narrow() ? 'Tab' : 'Tab/Shift+Tab',
-      label: 'pages',
+      label: copy('pages'),
       onTrigger: () => {
         switchTab(1);
       },
@@ -675,7 +724,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     {
       id: 'close',
       keys: 'Esc',
-      label: 'to close',
+      label: copy('to close'),
       onTrigger: () => {
         router.close();
       },
@@ -686,7 +735,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     {
       id: 'details',
       keys: 'd',
-      label: details() ? 'summary' : 'details',
+      label: copy(details() ? 'summary' : 'details'),
       onTrigger: () => {
         setDetails(v => !v);
       },
@@ -696,7 +745,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
           {
             id: 'refresh-quota',
             keys: 'r',
-            label: 'refresh quota',
+            label: copy('refresh quota'),
             onTrigger: () => {
               refreshQuota();
             },
@@ -709,7 +758,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
     <DialogFrame
       width={size.width}
       ruleGlyph="▔"
-      header={{title: 'Settings'}}
+      header={{title: copy('Settings')}}
       onClose={() => router.close()}
       subject={
         <>
@@ -719,12 +768,12 @@ export function SettingsDialog(input: SettingsDialogProps) {
             onSelect={selectTab}
             width={Math.max(20, size.width - 2)}
             showHint={totalRows() >= 22 && !narrow()}
-            hint="Tab/Shift+Tab switch · Click any tab"
+            hint={copy('Tab/Shift+Tab switch · Click any tab')}
           />
           <Show when={tab() === 'Config'}>
             <Box justifyContent="space-between" columnGap={2}>
               <TextLine bold color={color('accent')} wrap="truncate-end">
-                {activeSection()}
+                {copy(activeSection())}
               </TextLine>
               <Box
                 flexShrink={1}
@@ -736,9 +785,11 @@ export function SettingsDialog(input: SettingsDialogProps) {
                 }}
               >
                 <TextLine color={muted()} wrap="truncate-end">
-                  {narrow()
-                    ? `Appearance scope: ${scope()}`
-                    : `Appearance scope: ${scope() === 'project' ? 'project (session only)' : hasShadowedAppearance() ? 'global (session override active)' : scope()}`}
+                  {vietnamese()
+                    ? `Phạm vi giao diện: ${scope() === 'project' ? 'dự án (chỉ phiên này)' : hasShadowedAppearance() ? 'toàn cục (phiên đang ghi đè)' : 'toàn cục'}`
+                    : narrow()
+                      ? `Appearance scope: ${scope()}`
+                      : `Appearance scope: ${scope() === 'project' ? 'project (session only)' : hasShadowedAppearance() ? 'global (session override active)' : scope()}`}
                 </TextLine>
               </Box>
             </Box>
@@ -753,7 +804,9 @@ export function SettingsDialog(input: SettingsDialogProps) {
               }}
             >
               <TextLine wrap="truncate-end" color={color('warning')}>
-                {`⚠ Untrusted ${untrusted().scopes.join(', ')} — press Enter to review in /permissions`}
+                {vietnamese()
+                  ? `⚠ Chưa tin cậy ${untrustedScopes()}. Nhấn Enter để xem trong /permissions`
+                  : `⚠ Untrusted ${untrusted().scopes.join(', ')} — press Enter to review in /permissions`}
               </TextLine>
             </Box>
           </Show>
@@ -822,7 +875,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
                     keepDescriptions
                     isActive={!isSplit || !focus.detailFocused()}
                     items={configPickerItems()}
-                    placeholder="Search settings…"
+                    placeholder={copy('Search settings…')}
                     visibleRows={room()}
                     cursor={cursor()}
                     onCursorChange={setCursor}
@@ -843,9 +896,13 @@ export function SettingsDialog(input: SettingsDialogProps) {
                     <Show when={untrusted().count > 0}>
                       <Box marginTop={sectionGap} flexDirection="column" minWidth={0}>
                         <StudioProblemCard
-                          title="Untrusted repository settings"
-                          explanation={`Untrusted ${untrusted().scopes.join(', ')} ignored until approved by SHA-256 hash.`}
-                          quickFixLabel="review in /permissions"
+                          title={copy('Untrusted repository settings')}
+                          explanation={
+                            vietnamese()
+                              ? `Đang bỏ qua ${untrustedScopes()} cho đến khi bạn duyệt mã băm SHA-256.`
+                              : `Untrusted ${untrusted().scopes.join(', ')} ignored until approved by SHA-256 hash.`
+                          }
+                          quickFixLabel={copy('review in /permissions')}
                           onQuickFix={() => {
                             if (!task.busy()) onNavigate('permissions');
                           }}
@@ -858,34 +915,36 @@ export function SettingsDialog(input: SettingsDialogProps) {
                   if (!row) {
                     return (
                       <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                        <TextLine color={muted()}>Select a setting to view details and adjust its value.</TextLine>
+                        <TextLine color={muted()}>
+                          {copy('Select a setting to view details and adjust its value.')}
+                        </TextLine>
                         {renderUntrustedCard()}
                       </Box>
                     );
                   }
                   const control = describeControl(row);
                   const detailRows: StudioMetaRow[] = [
-                    {label: 'Value', value: safeText(row.value), tone: metaValueTone(row)},
-                    {label: 'Section', value: row.section},
-                    {label: 'Scope', value: formatRowScope(row)},
-                    {label: 'Control', value: control.label, tone: control.tone},
+                    {label: copy('Value'), value: safeText(rowValue(row)), tone: metaValueTone(row)},
+                    {label: copy('Section'), value: copy(row.section)},
+                    {label: copy('Scope'), value: formatRowScope(row)},
+                    {label: copy('Control'), value: control.label, tone: control.tone},
                   ];
                   return (
                     <Box flexDirection="column" width={detailWidth} minWidth={0}>
                       <Text bold color={color('accent')} wrap="truncate-end">
-                        {safeText(row.label)}
+                        {safeText(copy(row.label))}
                       </Text>
-                      <StudioSection title="Setting details" width={detailWidth} divider marginTop={sectionGap}>
+                      <StudioSection title={copy('Setting details')} width={detailWidth} divider marginTop={sectionGap}>
                         <StudioMetaGrid width={detailWidth} rows={detailRows} />
                       </StudioSection>
-                      <StudioSection title="Description" width={detailWidth} marginTop={sectionGap}>
-                        <For each={wrapText(safeText(row.description ?? row.value), cardWidth)}>
+                      <StudioSection title={copy('Description')} width={detailWidth} marginTop={sectionGap}>
+                        <For each={wrapText(safeText(rowDescription(row)), cardWidth)}>
                           {line => <TextLine>{line}</TextLine>}
                         </For>
                         <Show when={row.disabled}>
                           {reason => (
                             <Box marginTop={sectionGap} minWidth={0}>
-                              <TextLine color={color('warning')}>{`⚠ ${safeText(reason())}`}</TextLine>
+                              <TextLine color={color('warning')}>{`⚠ ${safeText(copy(reason()))}`}</TextLine>
                             </Box>
                           )}
                         </Show>
@@ -917,7 +976,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
                     {
                       id: 'untrusted',
                       keys: 'Enter',
-                      label: 'review untrusted settings in /permissions',
+                      label: copy('review untrusted settings in /permissions'),
                       disabled: task.busy(),
                       onTrigger: () => {
                         onNavigate('permissions');
@@ -940,7 +999,7 @@ export function SettingsDialog(input: SettingsDialogProps) {
                   <Text bold color={color('accent')}>
                     {safeText(formatRowScope(row()))}
                   </Text>
-                  <Text color={muted()}>{` · ${safeText(row().description ?? row().value)}`}</Text>
+                  <Text color={muted()}>{` · ${safeText(rowDescription(row()))}`}</Text>
                 </Text>
               </Box>
             )}

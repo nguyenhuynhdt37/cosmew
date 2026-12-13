@@ -11,9 +11,9 @@ import {
   BreadcrumbBar,
   ClickableFooterBar,
   InspectorActions,
+  ListDetailStudio,
   ListPicker,
   MasterDetailPane,
-  Panel,
   StudioMetaGrid,
   StudioOverview,
   StudioProblemCard,
@@ -490,24 +490,22 @@ export function MemoryDialog(props: DialogProps) {
 
   const rootMessage = () => task.message() || (!client.memoryDirectory() ? 'Memories disabled.' : '');
 
-  const topTabs = () => (
-    <StudioTabs
-      tabs={studioTabs()}
-      selected={showLessons() ? 'lessons' : 'memories'}
-      onSelect={selectTopTab}
-      width={size.width}
-      hint="Tab/Shift+Tab switch · Click any tab"
-      isActive={!task.busy()}
-    />
-  );
+  const selectedTopTab = (): MemoryStudioTab => (showLessons() ? 'lessons' : 'memories');
+  const topTabs = () => ({
+    selected: selectedTopTab(),
+    onSelect: selectTopTab,
+    hint: 'Tab/Shift+Tab switch · Click any tab',
+    isActive: !task.busy(),
+  });
 
+  const hasOverview = () => entries().length > 0 || lessons().length > 0;
+  const overview = () => ({
+    total: `${entries().length} ${entries().length === 1 ? 'memory' : 'memories'}`,
+    segments: memoryOverviewSegments(),
+  });
   const overviewStrip = () => (
-    <Show when={entries().length > 0 || lessons().length > 0}>
-      <StudioOverview
-        total={`${entries().length} ${entries().length === 1 ? 'memory' : 'memories'}`}
-        segments={memoryOverviewSegments()}
-        width={size.width}
-      />
+    <Show when={hasOverview()}>
+      <StudioOverview {...overview()} width={size.width} />
     </Show>
   );
 
@@ -674,7 +672,7 @@ export function MemoryDialog(props: DialogProps) {
                 else setSelected(item.id);
               }}
             >
-              {topTabs()}
+              <StudioTabs tabs={studioTabs()} {...topTabs()} width={size.width} />
               {overviewStrip()}
               <Show when={!entries().length && client.memoryDirectory()}>
                 <TextLine>No saved memories yet.</TextLine>
@@ -683,173 +681,84 @@ export function MemoryDialog(props: DialogProps) {
             </PickerDialog>
           }
         >
-          <Panel
+          <ListDetailStudio
             title="Memory"
             width={size.width}
             onClose={() => router.close()}
-            footer={
-              <Box flexDirection="column" minWidth={0}>
-                <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
-                <ClickableFooterBar wrap items={mainFooterItems()} isActive={!task.busy()} />
-              </Box>
+            message={task.message()}
+            footer={mainFooterItems()}
+            footerActive={!task.busy()}
+            tabs={{items: studioTabs(), ...topTabs()}}
+            overview={hasOverview() ? overview() : undefined}
+            intro={
+              <Show when={!entries().length && client.memoryDirectory()}>
+                <TextLine>No saved memories yet.</TextLine>
+                <TextLine>Ask Cosmew to remember a detail.</TextLine>
+              </Show>
             }
           >
-            <Box
-              flexDirection="column"
-              width="100%"
-              minWidth={0}
-              flexGrow={fullScreen() ? 1 : undefined}
-              minHeight={fullScreen() ? 0 : undefined}
-            >
-              <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                {topTabs()}
-                {overviewStrip()}
-                <Show when={!entries().length && client.memoryDirectory()}>
-                  <TextLine>No saved memories yet.</TextLine>
-                  <TextLine>Ask Cosmew to remember a detail.</TextLine>
-                </Show>
-              </Box>
-              <MasterDetailPane
-                width={Math.max(20, size.width - 4)}
-                rows={effectiveRows()}
-                minSplitWidth={88}
-                masterRatio={0.46}
-                masterMin={40}
-                focus={focus}
-                actions={inspectorActions()}
-                master={() => (
-                  <ListPicker
-                    items={rootItems()}
-                    visibleRows={listVisibleRows()}
-                    isActive={!focus.detailFocused()}
-                    hint={false}
-                    onHighlight={item => setHighlightedId(item.id)}
-                    onSelect={item => {
-                      if (item.id === '__open') void task.run(() => client.openMemoryDirectory());
-                      else if (item.id === '__lessons') selectTopTab('lessons');
-                      else setSelected(item.id);
-                    }}
-                  />
-                )}
-                detail={detailWidth => {
-                  const id = resolvedHighlightId();
-                  const memoryDir = client.memoryDirectory();
-                  const showDivider = () => effectiveRows() >= 22;
-                  if (id === '__open') {
-                    return (
-                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                        <Show
-                          when={memoryDir}
-                          fallback={
-                            <StudioProblemCard
-                              title="Memories disabled"
-                              explanation="Enable persistent memory in settings to save notes across sessions."
-                              width={detailWidth}
-                            />
-                          }
-                        >
-                          {dir => (
-                            <>
-                              <Text bold color={theme.color('accent')}>
-                                Open memory folder
-                              </Text>
-                              <StudioSection
-                                title="Memory details"
-                                width={detailWidth}
-                                divider={showDivider()}
-                                marginTop={1}
-                              >
-                                <StudioMetaGrid
-                                  width={detailWidth}
-                                  rows={[
-                                    {label: 'Folder', value: dir()},
-                                    {label: 'Memories', value: `${entries().length} saved`, tone: 'info'},
-                                    {label: 'Lessons', value: `${lessons().length} learned`, tone: 'info'},
-                                  ]}
-                                />
-                              </StudioSection>
-                            </>
-                          )}
-                        </Show>
-                        <InspectorActions
-                          actions={inspectorActions()}
-                          focused={focus.detailFocused()}
-                          cursor={focus.actionCursor()}
-                          onInvoke={idx => focus.invokeAction(idx)}
-                        />
-                      </Box>
-                    );
-                  }
-                  if (id === '__lessons') {
-                    const maxPreview = effectiveRows() >= 32 ? 10 : 4;
-                    return (
-                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                        <Text bold color={theme.color('accent')}>
-                          Lessons
-                        </Text>
-                        <StudioSection title="Memory details" width={detailWidth} divider={showDivider()} marginTop={1}>
-                          <StudioMetaGrid
-                            width={detailWidth}
-                            rows={[
-                              {
-                                label: 'Lessons',
-                                value: `${lessons().length} learned in this workspace`,
-                                tone: lessons().length > 0 ? 'info' : 'foregroundMuted',
-                              },
-                              {
-                                label: 'Active',
-                                value: `${activeLessonCount()}`,
-                                tone: activeLessonCount() > 0 ? 'warning' : 'foregroundMuted',
-                              },
-                              ...(memoryDir ? [{label: 'Folder', value: memoryDir}] : []),
-                            ]}
-                          />
-                        </StudioSection>
-                        <Show when={lessons().length > 0}>
-                          <StudioSection title="Summary" width={detailWidth} marginTop={1}>
-                            <For each={lessons().slice(0, maxPreview)}>
-                              {l => <TextLine>{`• ${safeText(l.level)} · ${safeText(scope(l))}`}</TextLine>}
-                            </For>
-                          </StudioSection>
-                        </Show>
-                        <InspectorActions
-                          actions={inspectorActions()}
-                          focused={focus.detailFocused()}
-                          cursor={focus.actionCursor()}
-                          onInvoke={idx => focus.invokeAction(idx)}
-                        />
-                      </Box>
-                    );
-                  }
-                  const e = highlightedEntry();
-                  if (!e) {
-                    if (!memoryDir) {
-                      return (
-                        <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                          <StudioProblemCard
-                            title="Memories disabled"
-                            explanation="Enable persistent memory in settings to save notes across sessions."
-                            width={detailWidth}
-                          />
-                        </Box>
-                      );
-                    }
-                    return null;
-                  }
+            <MasterDetailPane
+              width={Math.max(20, size.width - 4)}
+              rows={effectiveRows()}
+              minSplitWidth={88}
+              masterRatio={0.46}
+              masterMin={40}
+              focus={focus}
+              actions={inspectorActions()}
+              master={() => (
+                <ListPicker
+                  items={rootItems()}
+                  visibleRows={listVisibleRows()}
+                  isActive={!focus.detailFocused()}
+                  hint={false}
+                  onHighlight={item => setHighlightedId(item.id)}
+                  onSelect={item => {
+                    if (item.id === '__open') void task.run(() => client.openMemoryDirectory());
+                    else if (item.id === '__lessons') selectTopTab('lessons');
+                    else setSelected(item.id);
+                  }}
+                />
+              )}
+              detail={detailWidth => {
+                const id = resolvedHighlightId();
+                const memoryDir = client.memoryDirectory();
+                const showDivider = () => effectiveRows() >= 22;
+                if (id === '__open') {
                   return (
                     <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                      <Show when={!memoryDir}>
-                        <Box marginBottom={1} minWidth={0}>
+                      <Show
+                        when={memoryDir}
+                        fallback={
                           <StudioProblemCard
                             title="Memories disabled"
                             explanation="Enable persistent memory in settings to save notes across sessions."
                             width={detailWidth}
                           />
-                        </Box>
+                        }
+                      >
+                        {dir => (
+                          <>
+                            <Text bold color={theme.color('accent')}>
+                              Open memory folder
+                            </Text>
+                            <StudioSection
+                              title="Memory details"
+                              width={detailWidth}
+                              divider={showDivider()}
+                              marginTop={1}
+                            >
+                              <StudioMetaGrid
+                                width={detailWidth}
+                                rows={[
+                                  {label: 'Folder', value: dir()},
+                                  {label: 'Memories', value: `${entries().length} saved`, tone: 'info'},
+                                  {label: 'Lessons', value: `${lessons().length} learned`, tone: 'info'},
+                                ]}
+                              />
+                            </StudioSection>
+                          </>
+                        )}
                       </Show>
-                      {renderMemoryInspectorBody(e, detailWidth, previewCache.get(e.name) ?? null, {
-                        emptyFallback: 'Select Read memory to view note content.',
-                      })}
                       <InspectorActions
                         actions={inspectorActions()}
                         focused={focus.detailFocused()}
@@ -858,10 +767,88 @@ export function MemoryDialog(props: DialogProps) {
                       />
                     </Box>
                   );
-                }}
-              />
-            </Box>
-          </Panel>
+                }
+                if (id === '__lessons') {
+                  const maxPreview = effectiveRows() >= 32 ? 10 : 4;
+                  return (
+                    <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                      <Text bold color={theme.color('accent')}>
+                        Lessons
+                      </Text>
+                      <StudioSection title="Memory details" width={detailWidth} divider={showDivider()} marginTop={1}>
+                        <StudioMetaGrid
+                          width={detailWidth}
+                          rows={[
+                            {
+                              label: 'Lessons',
+                              value: `${lessons().length} learned in this workspace`,
+                              tone: lessons().length > 0 ? 'info' : 'foregroundMuted',
+                            },
+                            {
+                              label: 'Active',
+                              value: `${activeLessonCount()}`,
+                              tone: activeLessonCount() > 0 ? 'warning' : 'foregroundMuted',
+                            },
+                            ...(memoryDir ? [{label: 'Folder', value: memoryDir}] : []),
+                          ]}
+                        />
+                      </StudioSection>
+                      <Show when={lessons().length > 0}>
+                        <StudioSection title="Summary" width={detailWidth} marginTop={1}>
+                          <For each={lessons().slice(0, maxPreview)}>
+                            {l => <TextLine>{`• ${safeText(l.level)} · ${safeText(scope(l))}`}</TextLine>}
+                          </For>
+                        </StudioSection>
+                      </Show>
+                      <InspectorActions
+                        actions={inspectorActions()}
+                        focused={focus.detailFocused()}
+                        cursor={focus.actionCursor()}
+                        onInvoke={idx => focus.invokeAction(idx)}
+                      />
+                    </Box>
+                  );
+                }
+                const e = highlightedEntry();
+                if (!e) {
+                  if (!memoryDir) {
+                    return (
+                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                        <StudioProblemCard
+                          title="Memories disabled"
+                          explanation="Enable persistent memory in settings to save notes across sessions."
+                          width={detailWidth}
+                        />
+                      </Box>
+                    );
+                  }
+                  return null;
+                }
+                return (
+                  <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                    <Show when={!memoryDir}>
+                      <Box marginBottom={1} minWidth={0}>
+                        <StudioProblemCard
+                          title="Memories disabled"
+                          explanation="Enable persistent memory in settings to save notes across sessions."
+                          width={detailWidth}
+                        />
+                      </Box>
+                    </Show>
+                    {renderMemoryInspectorBody(e, detailWidth, previewCache.get(e.name) ?? null, {
+                      emptyFallback: 'Select Read memory to view note content.',
+                    })}
+                    <InspectorActions
+                      actions={inspectorActions()}
+                      focused={focus.detailFocused()}
+                      cursor={focus.actionCursor()}
+                      onInvoke={idx => focus.invokeAction(idx)}
+                    />
+                  </Box>
+                );
+              }}
+            />
+          </ListDetailStudio>
         </Show>
       }
     >
@@ -938,61 +925,44 @@ export function MemoryDialog(props: DialogProps) {
                 </PickerDialog>
               }
             >
-              <Panel
+              <ListDetailStudio
                 title={`Lesson · ${lessonTitle(current())}`}
                 width={size.width}
                 onClose={backToLessons}
-                footer={
-                  <Box flexDirection="column" minWidth={0}>
-                    <Show when={task.message()}>
-                      {msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}
-                    </Show>
-                    <ClickableFooterBar
-                      items={[
-                        {id: 'nav', keys: '↑/↓', label: 'move'},
-                        {id: 'select', keys: 'Enter', label: 'select'},
-                        {id: 'back', keys: 'Esc', label: 'back', onTrigger: backToLessons},
-                      ]}
-                    />
-                  </Box>
-                }
+                message={task.message()}
+                wrapFooter={false}
+                footer={[
+                  {id: 'nav', keys: '↑/↓', label: 'move'},
+                  {id: 'select', keys: 'Enter', label: 'select'},
+                  {id: 'back', keys: 'Esc', label: 'back', onTrigger: backToLessons},
+                ]}
+                intro={<BreadcrumbBar backLabel="Lessons" current={lessonTitle(current())} onBack={backToLessons} />}
               >
-                <Box
-                  flexDirection="column"
-                  width="100%"
-                  minWidth={0}
-                  flexGrow={fullScreen() ? 1 : undefined}
-                  minHeight={fullScreen() ? 0 : undefined}
-                >
-                  <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                    <BreadcrumbBar backLabel="Lessons" current={lessonTitle(current())} onBack={backToLessons} />
-                  </Box>
-                  <MasterDetailPane
-                    width={Math.max(20, size.width - 4)}
-                    rows={effectiveRows()}
-                    minSplitWidth={88}
-                    masterRatio={0.44}
-                    masterMin={38}
-                    arrowFocus={false}
-                    master={() => (
-                      <ListPicker
-                        items={actionItems()}
-                        filterable={false}
-                        initialCursor={0}
-                        visibleRows={listVisibleRows()}
-                        hint={false}
-                        onCancel={backToLessons}
-                        onSelect={handleLessonAction}
-                      />
-                    )}
-                    detail={detailWidth => (
-                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                        {renderLessonInspectorBody(current(), detailWidth, effectiveRows() >= 32 ? 10 : 6)}
-                      </Box>
-                    )}
-                  />
-                </Box>
-              </Panel>
+                <MasterDetailPane
+                  width={Math.max(20, size.width - 4)}
+                  rows={effectiveRows()}
+                  minSplitWidth={88}
+                  masterRatio={0.44}
+                  masterMin={38}
+                  arrowFocus={false}
+                  master={() => (
+                    <ListPicker
+                      items={actionItems()}
+                      filterable={false}
+                      initialCursor={0}
+                      visibleRows={listVisibleRows()}
+                      hint={false}
+                      onCancel={backToLessons}
+                      onSelect={handleLessonAction}
+                    />
+                  )}
+                  detail={detailWidth => (
+                    <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                      {renderLessonInspectorBody(current(), detailWidth, effectiveRows() >= 32 ? 10 : 6)}
+                    </Box>
+                  )}
+                />
+              </ListDetailStudio>
             </Show>
           );
         }}
@@ -1011,85 +981,63 @@ export function MemoryDialog(props: DialogProps) {
               onCancel={() => selectTopTab('memories')}
               onSelect={item => (item.id === '__back' ? selectTopTab('memories') : setLessonId(item.id))}
             >
-              {topTabs()}
+              <StudioTabs tabs={studioTabs()} {...topTabs()} width={size.width} />
               {overviewStrip()}
             </PickerDialog>
           }
         >
-          <Panel
+          <ListDetailStudio
             title="Lessons"
             width={size.width}
             onClose={() => selectTopTab('memories')}
-            footer={
-              <Box flexDirection="column" minWidth={0}>
-                <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
-                <ClickableFooterBar wrap items={lessonsFooterItems()} isActive={!task.busy()} />
-              </Box>
+            message={task.message()}
+            footer={lessonsFooterItems()}
+            footerActive={!task.busy()}
+            tabs={{items: studioTabs(), ...topTabs()}}
+            overview={hasOverview() ? overview() : undefined}
+            intro={
+              <Show when={!lessons().length}>
+                <TextLine color={theme.color('foregroundMuted')}>No lessons learned in this workspace.</TextLine>
+              </Show>
             }
           >
-            <Box
-              flexDirection="column"
-              width="100%"
-              minWidth={0}
-              flexGrow={fullScreen() ? 1 : undefined}
-              minHeight={fullScreen() ? 0 : undefined}
-            >
-              <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                {topTabs()}
-                {overviewStrip()}
-                <Show when={!lessons().length}>
-                  <TextLine color={theme.color('foregroundMuted')}>No lessons learned in this workspace.</TextLine>
-                </Show>
-              </Box>
-              <MasterDetailPane
-                width={Math.max(20, size.width - 4)}
-                rows={effectiveRows()}
-                minSplitWidth={88}
-                masterRatio={0.44}
-                masterMin={38}
-                focus={lessonsFocus}
-                actions={lessonInspectorActions()}
-                master={() => (
-                  <ListPicker
-                    items={lessonItems()}
-                    visibleRows={listVisibleRows()}
-                    isActive={!lessonsFocus.detailFocused()}
-                    hint={false}
-                    onHighlight={item => setHighlightedLessonId(item.id)}
-                    onCancel={() => selectTopTab('memories')}
-                    onSelect={item => {
-                      if (item.id === '__back') selectTopTab('memories');
-                      else {
-                        task.setMessage('');
-                        setLessonId(item.id);
-                      }
-                    }}
-                  />
-                )}
-                detail={detailWidth => {
-                  const id = resolvedLessonHighlightId();
-                  const current = highlightedLesson();
-                  if (id === '__back' || !current) {
-                    return (
-                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                        <Text bold color={theme.color('accent')}>
-                          Back to memories
-                        </Text>
-                        <TextLine color={theme.color('foregroundMuted')}>
-                          {`${entries().length} saved ${entries().length === 1 ? 'memory' : 'memories'} in this workspace`}
-                        </TextLine>
-                        <InspectorActions
-                          actions={lessonInspectorActions()}
-                          focused={lessonsFocus.detailFocused()}
-                          cursor={lessonsFocus.actionCursor()}
-                          onInvoke={idx => lessonsFocus.invokeAction(idx)}
-                        />
-                      </Box>
-                    );
-                  }
+            <MasterDetailPane
+              width={Math.max(20, size.width - 4)}
+              rows={effectiveRows()}
+              minSplitWidth={88}
+              masterRatio={0.44}
+              masterMin={38}
+              focus={lessonsFocus}
+              actions={lessonInspectorActions()}
+              master={() => (
+                <ListPicker
+                  items={lessonItems()}
+                  visibleRows={listVisibleRows()}
+                  isActive={!lessonsFocus.detailFocused()}
+                  hint={false}
+                  onHighlight={item => setHighlightedLessonId(item.id)}
+                  onCancel={() => selectTopTab('memories')}
+                  onSelect={item => {
+                    if (item.id === '__back') selectTopTab('memories');
+                    else {
+                      task.setMessage('');
+                      setLessonId(item.id);
+                    }
+                  }}
+                />
+              )}
+              detail={detailWidth => {
+                const id = resolvedLessonHighlightId();
+                const current = highlightedLesson();
+                if (id === '__back' || !current) {
                   return (
                     <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                      {renderLessonInspectorBody(current, detailWidth)}
+                      <Text bold color={theme.color('accent')}>
+                        Back to memories
+                      </Text>
+                      <TextLine color={theme.color('foregroundMuted')}>
+                        {`${entries().length} saved ${entries().length === 1 ? 'memory' : 'memories'} in this workspace`}
+                      </TextLine>
                       <InspectorActions
                         actions={lessonInspectorActions()}
                         focused={lessonsFocus.detailFocused()}
@@ -1098,10 +1046,21 @@ export function MemoryDialog(props: DialogProps) {
                       />
                     </Box>
                   );
-                }}
-              />
-            </Box>
-          </Panel>
+                }
+                return (
+                  <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                    {renderLessonInspectorBody(current, detailWidth)}
+                    <InspectorActions
+                      actions={lessonInspectorActions()}
+                      focused={lessonsFocus.detailFocused()}
+                      cursor={lessonsFocus.actionCursor()}
+                      onInvoke={idx => lessonsFocus.invokeAction(idx)}
+                    />
+                  </Box>
+                );
+              }}
+            />
+          </ListDetailStudio>
         </Show>
       </Match>
       <Match when={detail() !== null}>
@@ -1204,69 +1163,52 @@ export function MemoryDialog(props: DialogProps) {
                 </PickerDialog>
               }
             >
-              <Panel
+              <ListDetailStudio
                 title="Delete memory?"
                 width={size.width}
                 onClose={cancelMemoryDelete}
-                footer={
-                  <Box flexDirection="column" minWidth={0}>
-                    <Show when={task.message()}>
-                      {msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}
-                    </Show>
-                    <ClickableFooterBar
-                      items={[
-                        {id: 'nav', keys: '↑/↓', label: 'move'},
-                        {id: 'select', keys: 'Enter', label: 'confirm'},
-                        {id: 'back', keys: 'Esc', label: 'back', onTrigger: cancelMemoryDelete},
-                      ]}
-                    />
-                  </Box>
-                }
+                message={task.message()}
+                wrapFooter={false}
+                footer={[
+                  {id: 'nav', keys: '↑/↓', label: 'move'},
+                  {id: 'select', keys: 'Enter', label: 'confirm'},
+                  {id: 'back', keys: 'Esc', label: 'back', onTrigger: cancelMemoryDelete},
+                ]}
+                intro={<BreadcrumbBar backLabel="Memories" current={e().name} onBack={backToMemoriesFromDelete} />}
               >
-                <Box
-                  flexDirection="column"
-                  width="100%"
-                  minWidth={0}
-                  flexGrow={fullScreen() ? 1 : undefined}
-                  minHeight={fullScreen() ? 0 : undefined}
-                >
-                  <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                    <BreadcrumbBar backLabel="Memories" current={e().name} onBack={backToMemoriesFromDelete} />
-                  </Box>
-                  <MasterDetailPane
-                    width={Math.max(20, size.width - 4)}
-                    rows={effectiveRows()}
-                    minSplitWidth={88}
-                    masterRatio={0.44}
-                    masterMin={38}
-                    arrowFocus={false}
-                    master={() => (
-                      <Box flexDirection="column" minWidth={0}>
-                        <TextLine
-                          color={theme.color('warning')}
-                        >{`${e().name} · ${e().type} · ${memoryUsage(e())}`}</TextLine>
-                        <ListPicker
-                          items={deleteItems()}
-                          filterable={false}
-                          initialCursor={0}
-                          visibleRows={Math.min(listVisibleRows(), 4)}
-                          hint={false}
-                          onCancel={cancelMemoryDelete}
-                          onSelect={handleDeleteSelect}
-                        />
-                      </Box>
-                    )}
-                    detail={detailWidth => (
-                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                        {renderMemoryInspectorBody(e(), detailWidth, previewText(), {
-                          maxLines: effectiveRows() >= 32 ? 12 : 8,
-                          prefixBar: true,
-                        })}
-                      </Box>
-                    )}
-                  />
-                </Box>
-              </Panel>
+                <MasterDetailPane
+                  width={Math.max(20, size.width - 4)}
+                  rows={effectiveRows()}
+                  minSplitWidth={88}
+                  masterRatio={0.44}
+                  masterMin={38}
+                  arrowFocus={false}
+                  master={() => (
+                    <Box flexDirection="column" minWidth={0}>
+                      <TextLine
+                        color={theme.color('warning')}
+                      >{`${e().name} · ${e().type} · ${memoryUsage(e())}`}</TextLine>
+                      <ListPicker
+                        items={deleteItems()}
+                        filterable={false}
+                        initialCursor={0}
+                        visibleRows={Math.min(listVisibleRows(), 4)}
+                        hint={false}
+                        onCancel={cancelMemoryDelete}
+                        onSelect={handleDeleteSelect}
+                      />
+                    </Box>
+                  )}
+                  detail={detailWidth => (
+                    <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                      {renderMemoryInspectorBody(e(), detailWidth, previewText(), {
+                        maxLines: effectiveRows() >= 32 ? 12 : 8,
+                        prefixBar: true,
+                      })}
+                    </Box>
+                  )}
+                />
+              </ListDetailStudio>
             </Show>
           );
         }}
@@ -1304,64 +1246,47 @@ export function MemoryDialog(props: DialogProps) {
                 </PickerDialog>
               }
             >
-              <Panel
+              <ListDetailStudio
                 title={e().name}
                 width={size.width}
                 onClose={backToMemories}
-                footer={
-                  <Box flexDirection="column" minWidth={0}>
-                    <Show when={task.message()}>
-                      {msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}
-                    </Show>
-                    <ClickableFooterBar
-                      items={[
-                        {id: 'nav', keys: '↑/↓', label: 'move'},
-                        {id: 'select', keys: 'Enter', label: 'select'},
-                        {id: 'back', keys: 'Esc', label: 'back', onTrigger: backToMemories},
-                      ]}
-                    />
-                  </Box>
-                }
+                message={task.message()}
+                wrapFooter={false}
+                footer={[
+                  {id: 'nav', keys: '↑/↓', label: 'move'},
+                  {id: 'select', keys: 'Enter', label: 'select'},
+                  {id: 'back', keys: 'Esc', label: 'back', onTrigger: backToMemories},
+                ]}
+                intro={<BreadcrumbBar backLabel="Memories" current={e().name} onBack={backToMemories} />}
               >
-                <Box
-                  flexDirection="column"
-                  width="100%"
-                  minWidth={0}
-                  flexGrow={fullScreen() ? 1 : undefined}
-                  minHeight={fullScreen() ? 0 : undefined}
-                >
-                  <Box flexDirection="column" width="100%" minWidth={0} flexShrink={0}>
-                    <BreadcrumbBar backLabel="Memories" current={e().name} onBack={backToMemories} />
-                  </Box>
-                  <MasterDetailPane
-                    width={Math.max(20, size.width - 4)}
-                    rows={effectiveRows()}
-                    minSplitWidth={88}
-                    masterRatio={0.44}
-                    masterMin={38}
-                    arrowFocus={false}
-                    master={() => (
-                      <ListPicker
-                        items={actionItems()}
-                        filterable={false}
-                        initialCursor={0}
-                        visibleRows={listVisibleRows()}
-                        hint={false}
-                        onCancel={backToMemories}
-                        onSelect={handleMemoryAction}
-                      />
-                    )}
-                    detail={detailWidth => (
-                      <Box flexDirection="column" width={detailWidth} minWidth={0}>
-                        {renderMemoryInspectorBody(e(), detailWidth, previewCache.get(e().name) ?? null, {
-                          maxLines: effectiveRows() >= 32 ? 12 : 8,
-                          emptyFallback: 'Select Read memory to view note content.',
-                        })}
-                      </Box>
-                    )}
-                  />
-                </Box>
-              </Panel>
+                <MasterDetailPane
+                  width={Math.max(20, size.width - 4)}
+                  rows={effectiveRows()}
+                  minSplitWidth={88}
+                  masterRatio={0.44}
+                  masterMin={38}
+                  arrowFocus={false}
+                  master={() => (
+                    <ListPicker
+                      items={actionItems()}
+                      filterable={false}
+                      initialCursor={0}
+                      visibleRows={listVisibleRows()}
+                      hint={false}
+                      onCancel={backToMemories}
+                      onSelect={handleMemoryAction}
+                    />
+                  )}
+                  detail={detailWidth => (
+                    <Box flexDirection="column" width={detailWidth} minWidth={0}>
+                      {renderMemoryInspectorBody(e(), detailWidth, previewCache.get(e().name) ?? null, {
+                        maxLines: effectiveRows() >= 32 ? 12 : 8,
+                        emptyFallback: 'Select Read memory to view note content.',
+                      })}
+                    </Box>
+                  )}
+                />
+              </ListDetailStudio>
             </Show>
           );
         }}

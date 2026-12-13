@@ -3,6 +3,7 @@ import {createEffect, createMemo, For, onCleanup, Show, untrack, useContext} fro
 import type {Renderable} from '@opentui/core';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
 import {Box, Markdown, ResultLine, Spinner, Text, TextLine, graphemes, safeText, stringCells, turnVerb} from '../../ui';
 import {statusRoles, textRoles} from '../../ui/design';
 import {ScrollCoordinates} from './windowed-rows';
@@ -75,6 +76,8 @@ interface Entry {
 
 export function TranscriptItem(props: TranscriptItemProps) {
   const ui = useUiTheme();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const {color} = useTheme();
   const terminal = useTerminalSize();
   const navigation = useContext(ActivityNavigation);
@@ -200,7 +203,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
           return (
             <ResultLine width={width()}>
               <Text wrap="wrap">
-                <Text color={ui.color('accent')}>{'Match: '}</Text>
+                <Text color={ui.color('accent')}>{tr('Match: ', 'Kết quả: ')}</Text>
                 {snippet().before}
                 <Text inverse color={ui.color('accent')}>
                   {snippet().hit}
@@ -287,21 +290,27 @@ export function TranscriptItem(props: TranscriptItemProps) {
                   return navigation.focusedCollapseHint
                     ? ` ${navigation.focusedCollapseHint}`
                     : key !== 'unbound'
-                      ? ` (${key} to collapse)`
-                      : ' (click to collapse)';
+                      ? tr(` (${key} to collapse)`, ` (${key} để thu gọn)`)
+                      : tr(' (click to collapse)', ' (nhấp để thu gọn)');
                 }
-                return navigation.collapseHint ? ` ${navigation.collapseHint}` : ' (click to collapse)';
+                return navigation.collapseHint
+                  ? ` ${navigation.collapseHint}`
+                  : tr(' (click to collapse)', ' (nhấp để thu gọn)');
               }
               return ` ${navigation.expandHint}`;
             }
             if (isFocused() && key !== 'unbound') {
-              return open() ? ` (${key} to collapse)` : ` (${key} to expand)`;
+              return open()
+                ? tr(` (${key} to collapse)`, ` (${key} để thu gọn)`)
+                : tr(` (${key} to expand)`, ` (${key} để mở rộng)`);
             }
             return '';
           };
           const title = () => (
             <Text italic color={ui.color('thinking')}>
-              {isFocused() ? '› ' : ''}✻ Thinking… {open() ? '▾' : '▸'}
+              {isFocused() ? '› ' : ''}
+              {tr('✻ Thinking… ', '✻ Đang suy nghĩ… ')}
+              {open() ? '▾' : '▸'}
               {hintText()}
             </Text>
           );
@@ -365,7 +374,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
               <Show when={entry().kind === 'hook'}>
                 <ResultLine width={width()}>
                   <Text color={ui.color('dim')}>
-                    {paintMatched(`${(block() as {name: string}).name} says: ${text()}`)}
+                    {paintMatched(`${(block() as {name: string}).name}${tr(' says: ', ' báo: ')}${text()}`)}
                   </Text>
                 </ResultLine>
               </Show>
@@ -405,7 +414,12 @@ export function TranscriptItem(props: TranscriptItemProps) {
               </Show>
               <Show when={entry().kind === 'hook-count'}>
                 <ResultLine width={width()}>
-                  <Text color={ui.color('dim')}>{`${presentation().postHooks} PostToolUse hooks ran`}</Text>
+                  <Text color={ui.color('dim')}>
+                    {tr(
+                      `${presentation().postHooks} PostToolUse hooks ran`,
+                      `Đã chạy ${presentation().postHooks} hook PostToolUse`,
+                    )}
+                  </Text>
                 </ResultLine>
               </Show>
               <Show when={entry().kind === 'memory'}>
@@ -418,8 +432,11 @@ export function TranscriptItem(props: TranscriptItemProps) {
                 <ResultLine width={width()}>
                   <Text color={ui.color('dim')}>
                     {width() >= 58
-                      ? 'Interrupted · What should Cosmew do instead? (Type to redirect, or /undo to revert)'
-                      : 'Interrupted · What should Cosmew do instead?'}
+                      ? tr(
+                          'Interrupted · What should Cosmew do instead? (Type to redirect, or /undo to revert)',
+                          'Đã dừng · Cosmew nên làm gì tiếp? (Nhập chỉ dẫn hoặc dùng /undo để hoàn tác)',
+                        )
+                      : tr('Interrupted · What should Cosmew do instead?', 'Đã dừng · Cosmew nên làm gì tiếp?')}
                   </Text>
                 </ResultLine>
               </Show>
@@ -524,7 +541,7 @@ export function TranscriptItem(props: TranscriptItemProps) {
                       {changes => (
                         <Text wrap="truncate-end" color={ui.color('dim')}>
                           <Text color={ui.color('accent')}>{'Δ '}</Text>
-                          {formatTurnFileChanges(changes(), Math.max(1, width() - 2))}
+                          {formatTurnFileChanges(changes(), Math.max(1, width() - 2), language())}
                         </Text>
                       )}
                     </Show>
@@ -532,10 +549,12 @@ export function TranscriptItem(props: TranscriptItemProps) {
                 })()}
               </Show>
               <Show when={entry().kind === 'done'}>
-                <Text
-                  color={ui.color('dim')}
-                  wrap="wrap"
-                >{`✻ ${turnVerb(item().startedAt ?? item().id).past} for ${formatTurnDuration(item().durationMs!)} · done ${formatTime()(item().finishedAt!)}`}</Text>
+                <Text color={ui.color('dim')} wrap="wrap">
+                  {tr(
+                    `✻ ${turnVerb(item().startedAt ?? item().id).past} for ${formatTurnDuration(item().durationMs!)} · done ${formatTime()(item().finishedAt!)}`,
+                    `✻ Hoàn tất sau ${formatTurnDuration(item().durationMs!)} · lúc ${formatTime()(item().finishedAt!)}`,
+                  )}
+                </Text>
               </Show>
             </Box>
           );

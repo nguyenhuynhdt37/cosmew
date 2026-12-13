@@ -4,6 +4,7 @@ import {useClient} from '../../contexts/client';
 import {createKeybindings, useBindingLabel} from '../../contexts/keymap';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {ThemePreviewScope, useTheme} from '../../contexts/theme';
+import {useUiText} from '../../contexts/ui-language';
 import {useOverlay} from '../../contexts/overlay';
 import {
   Box,
@@ -37,11 +38,77 @@ const THEME_APPEARANCE_KEYS = [
 
 /** Browsing themes changes only the nested preview scope. Enter alone commits to ThemeEngine. */
 export function ThemesDialog(
-  props: DialogProps & {scope?: 'global' | 'project'; onboardingStep?: string; onOnboardingSelect?: () => void},
+  props: DialogProps & {
+    scope?: 'global' | 'project';
+    onboardingStep?: string;
+    onboardingNotice?: string;
+    onOnboardingSelect?: () => void;
+    onOnboardingBack?: () => void;
+  },
 ) {
   const theme = useTheme();
   const {engine, color} = theme;
   const client = useClient();
+  const copy = useUiText(
+    {
+      title: 'Theme',
+      choose: 'Choose a theme',
+      preview: 'Preview the terminal colors.',
+      later: 'To change this later, run /theme',
+      onboardingSelect: 'select · s skip (Auto)',
+      onboardingBack: 'select · s skip (Auto) · Esc back',
+      onboardingBackCompact: 'select · s skip · Esc back',
+      auto: 'Auto',
+      dark: 'Dark',
+      light: 'Light',
+      settingsScope: 'Scope: session override (applies to this project only).',
+      shadowWarning: '⚠ Session override is active and shadows global theme settings.',
+      off: 'Off',
+      on: 'On',
+      codeColors: 'Code colors',
+      noColor: 'No color',
+      colors: (count: string) => `${count} colors`,
+      savedDay: 'Saved Day theme · Tab to choose Night · Esc done',
+      savedNight: 'Saved Night theme · Tab to choose Day · Esc done',
+      dayTheme: 'Day theme',
+      nightTheme: 'Night theme',
+      active: ' (active)',
+      style: 'Choose the text style that looks best with your terminal',
+      single: 'Single theme',
+      sync: 'Sync with system',
+      help: 'Single / Day / Night · ↑/↓ preview · Enter select · Esc cancel',
+      compactHelp: 'select · Esc cancel',
+    },
+    {
+      title: 'Giao diện',
+      choose: 'Chọn giao diện',
+      preview: 'Xem trước màu trên terminal.',
+      later: 'Để đổi sau, chạy /theme',
+      onboardingSelect: 'chọn · s bỏ qua (Tự động)',
+      onboardingBack: 'chọn · s bỏ qua (Tự động) · Esc quay lại',
+      onboardingBackCompact: 'chọn · s bỏ qua · Esc quay lại',
+      auto: 'Tự động',
+      dark: 'Tối',
+      light: 'Sáng',
+      settingsScope: 'Phạm vi: thiết lập riêng cho dự án này.',
+      shadowWarning: '⚠ Thiết lập riêng của phiên đang được ưu tiên hơn giao diện mặc định.',
+      off: 'Tắt',
+      on: 'Bật',
+      codeColors: 'Màu cú pháp',
+      noColor: 'Không màu',
+      colors: (count: string) => `${count} màu`,
+      savedDay: 'Đã lưu giao diện ban ngày · Tab chọn ban đêm · Esc xong',
+      savedNight: 'Đã lưu giao diện ban đêm · Tab chọn ban ngày · Esc xong',
+      dayTheme: 'Giao diện ban ngày',
+      nightTheme: 'Giao diện ban đêm',
+      active: ' (đang dùng)',
+      style: 'Chọn kiểu hiển thị hợp với terminal của bạn',
+      single: 'Một giao diện',
+      sync: 'Theo hệ thống',
+      help: 'Một / Ngày / Đêm · ↑/↓ xem trước · Enter chọn · Esc hủy',
+      compactHelp: 'chọn · Esc hủy',
+    },
+  );
   const ui = useUiTheme();
   const router = useOverlay();
   const task = useDialogTask();
@@ -90,13 +157,17 @@ export function ThemesDialog(
       ),
   );
   const items = createMemo(() => {
-    const values = themes().map(item => ({id: item.id, label: item.name, current: item.id === slotTheme(tab())}));
+    const values = themes().map(item => ({
+      id: item.id,
+      label: item.id === 'auto' || item.id === 'dark' || item.id === 'light' ? copy()[item.id] : item.name,
+      current: item.id === slotTheme(tab()),
+    }));
     return onboarding || tight() || tab() !== 'single'
       ? values
       : [
           {
             id: SYNTAX_OPTION,
-            label: `Code colors ${appearance().syntaxHighlighting ? 'On' : 'Off'}`,
+            label: `${copy().codeColors} ${appearance().syntaxHighlighting ? copy().on : copy().off}`,
             labelTone: appearance().syntaxHighlighting ? ('success' as const) : ('dim' as const),
           },
           ...values,
@@ -104,12 +175,13 @@ export function ThemesDialog(
   });
   const sessionOverrideWarning = createMemo(() => {
     if (onboarding) return '';
-    if (props.scope === 'project') return 'Scope: session override (applies to this project only).';
+    if (props.scope === 'project') return copy().settingsScope;
     if (typeof client.appearanceSource !== 'function') return '';
     const shadowed = THEME_APPEARANCE_KEYS.some(key => client.appearanceSource(key) === 'workspace');
-    return shadowed ? '⚠ Session override is active and shadows global theme settings.' : '';
+    return shadowed ? copy().shadowWarning : '';
   });
   const bannerNotice = createMemo(() => {
+    if (props.onboardingNotice) return props.onboardingNotice;
     const clientNotices = typeof client.appearanceNotices === 'function' ? client.appearanceNotices().join(' ') : '';
     return [sessionOverrideWarning(), clientNotices].filter(Boolean).join(' · ');
   });
@@ -144,15 +216,15 @@ export function ThemesDialog(
   const capability = engine.colorCapability;
   const title = () =>
     tight()
-      ? `Theme · Code colors ${appearance().syntaxHighlighting ? 'On' : 'Off'} · ${capability === 'none' ? 'No color' : capability === 'truecolor' ? 'Truecolor' : `${capability} colors`}`
-      : 'Theme';
+      ? `${copy().title} · ${copy().codeColors} ${appearance().syntaxHighlighting ? copy().on : copy().off} · ${capability === 'none' ? copy().noColor : capability === 'truecolor' ? 'Truecolor' : copy().colors(capability)}`
+      : copy().title;
   const toggleCodeColors = (announce = false) =>
     void task.run(async signal => {
       const next = !appearance().syntaxHighlighting;
       await engine.updateAppearance({syntaxHighlighting: next}, props.scope);
       if (!signal.aborted) {
         const notices = client.appearanceNotices().join(' ');
-        task.setMessage(notices || (announce ? `Code colors: ${next ? 'On' : 'Off'}` : ''));
+        task.setMessage(notices || (announce ? `${copy().codeColors}: ${next ? copy().on : copy().off}` : ''));
       }
     });
   const select = (item: {id: string}) =>
@@ -176,10 +248,7 @@ export function ThemesDialog(
           return;
         }
         if (currentTab !== 'single') {
-          const confirmation =
-            currentTab === 'day'
-              ? 'Saved Day theme · Tab to choose Night · Esc done'
-              : 'Saved Night theme · Tab to choose Day · Esc done';
+          const confirmation = currentTab === 'day' ? copy().savedDay : copy().savedNight;
           task.setMessage(notices.length ? `${notices.join(' ')} · ${confirmation}` : confirmation);
           return;
         }
@@ -215,6 +284,7 @@ export function ThemesDialog(
             return true;
           }}
           hint={false}
+          onCancel={props.onOnboardingBack}
           onSelect={select}
         />
       )}
@@ -246,7 +316,7 @@ export function ThemesDialog(
       }}
     >
       <Text wrap="truncate-end" color={tab() === which ? ui.color('selected') : color('foregroundMuted')}>
-        {`${tab() === which ? '❯' : ' '} ${which === 'day' ? 'Day' : 'Night'} theme: ${engine.getTheme(slotTheme(which))?.name ?? slotTheme(which)}${(which === 'night') === systemDark ? ' (active)' : ''}`}
+        {`${tab() === which ? '❯' : ' '} ${which === 'day' ? copy().dayTheme : copy().nightTheme}: ${engine.getTheme(slotTheme(which))?.name ?? slotTheme(which)}${(which === 'night') === systemDark ? copy().active : ''}`}
       </Text>
     </Box>
   );
@@ -255,10 +325,10 @@ export function ThemesDialog(
       <LiveDialog rows={dialogRows()}>
         <DialogFrame
           width={size.width}
-          header={{title: 'Choose a theme', subtitle: props.onboardingStep}}
+          header={{title: copy().choose, subtitle: props.onboardingStep}}
           subject={
             <>
-              <TextLine>Preview the terminal colors.</TextLine>
+              <TextLine>{copy().preview}</TextLine>
               {picker()}
             </>
           }
@@ -268,8 +338,18 @@ export function ThemesDialog(
               <Show when={displayMessage()}>
                 <TextLine color={color('warning')}>{displayMessage()}</TextLine>
               </Show>
-              <KeyHint keys="" label="To change this later, run /theme" />
-              <KeyHint keys="Enter" label="select · s skip (Auto)" essential />
+              <KeyHint keys="" label={copy().later} />
+              <KeyHint
+                keys="Enter"
+                label={
+                  props.onOnboardingBack
+                    ? compact()
+                      ? copy().onboardingBackCompact
+                      : copy().onboardingBack
+                    : copy().onboardingSelect
+                }
+                essential
+              />
             </>
           }
         />
@@ -280,7 +360,7 @@ export function ThemesDialog(
       <Panel width={size.width} title={title()}>
         <Show when={!compact()}>
           <Box height={1} />
-          <TextLine bold>Choose the text style that looks best with your terminal</TextLine>
+          <TextLine bold>{copy().style}</TextLine>
           <Box height={1} />
         </Show>
         <Box flexDirection="row">
@@ -294,7 +374,7 @@ export function ThemesDialog(
             }}
           >
             <Text color={tab() === 'single' ? ui.color('selected') : color('foregroundMuted')}>
-              {tab() === 'single' ? '◉' : '○'} Single theme
+              {tab() === 'single' ? '◉' : '○'} {copy().single}
             </Text>
           </Box>
           <Text>{'  '}</Text>
@@ -309,7 +389,7 @@ export function ThemesDialog(
             }}
           >
             <Text color={tab() === 'single' ? color('foregroundMuted') : ui.color('selected')}>
-              {tab() === 'single' ? '○' : '◉'} Sync with system
+              {tab() === 'single' ? '○' : '◉'} {copy().sync}
             </Text>
           </Box>
         </Box>
@@ -349,11 +429,8 @@ export function ThemesDialog(
         <Show when={!tight()}>
           <Box height={1} />
         </Show>
-        <Show
-          when={tight()}
-          fallback={<KeyHint keys={tabKey()} label="Single / Day / Night · ↑/↓ preview · Enter select · Esc cancel" />}
-        >
-          <KeyHint keys="Enter" label={`select · Esc cancel${tabKey() ? ` · ${tabKey()} ↑/↓` : ''}`} />
+        <Show when={tight()} fallback={<KeyHint keys={tabKey()} label={copy().help} />}>
+          <KeyHint keys="Enter" label={`${copy().compactHelp}${tabKey() ? ` · ${tabKey()} ↑/↓` : ''}`} />
         </Show>
       </Panel>
     </LiveDialog>

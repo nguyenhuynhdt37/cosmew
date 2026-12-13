@@ -4,6 +4,7 @@ import type {JSX} from '@opentui/solid';
 import {useInputEnabled} from '../contexts/input-scope';
 import {createKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
+import {useTranslateText} from '../contexts/ui-language';
 import {useDialogFullScreen} from './dialog-layout';
 import {Box, Text} from './primitives';
 import {safeText, TextLine} from './text-line';
@@ -279,13 +280,16 @@ export function InspectorActions(props: {
   const theme = useTheme();
   const ui = useUiTheme();
   const enabled = useInputEnabled();
+  const tr = useTranslateText();
 
   return (
     <Show when={props.actions.length > 0}>
       <Box flexDirection="column" minWidth={0} marginTop={1}>
         <TextLine color={theme.color('foregroundMuted')}>
           {props.title ??
-            (props.arrowHint === false ? 'Actions (click or Alt+→):' : 'Actions (click or → then Enter):')}
+            (props.arrowHint === false
+              ? tr('Actions (click or Alt+→):', 'Thao tác (nhấp hoặc Alt+→):')
+              : tr('Actions (click or → then Enter):', 'Thao tác (nhấp hoặc nhấn → rồi Enter):'))}
         </TextLine>
         <For each={props.actions}>
           {(action, at) => {

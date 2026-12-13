@@ -3,7 +3,7 @@
   [All(1)] Running(0) Done(1)
   1 task · 1 done
   ❯ ✔ done · Run parser tests
-    shell · test-parser
+    Shell · test-parser
 
 
 

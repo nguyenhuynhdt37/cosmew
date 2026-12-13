@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import {createSignal, For, Show} from 'solid-js';
 import {Box, Rule, Text, TextLine, safeText, truncateText, useUiTheme} from '../../ui';
 import {useTerminalSize} from '../../hooks/use-terminal-size';
@@ -41,6 +42,7 @@ const oneLine = (text: string) => safeText(text).replace(/\s*\n\s*/g, ' ');
  * (stacked vertically below 56 columns), a rounded filter box, relative timestamps and the current history scope.
  */
 export function History(props: HistoryProps) {
+  const tr = useTranslateText();
   const terminal = useTerminalSize();
   const ui = useUiTheme();
   const total = () => Math.max(8, Math.floor(props.width ?? terminal().columns ?? 80));
@@ -63,15 +65,21 @@ export function History(props: HistoryProps) {
     (stacked()
       ? total() < 46
         ? '↑/↓ · ctrl+s · Enter · Esc'
-        : '↑/↓ · ctrl+s scope · Enter use · Esc cancel'
-      : '↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel');
+        : tr('↑/↓ · ctrl+s scope · Enter use · Esc cancel', '↑/↓ · ctrl+s phạm vi · Enter dùng · Esc hủy')
+      : tr(
+          '↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel',
+          '↑/↓ di chuyển · ctrl+s đổi phạm vi · Enter dùng · Esc hủy',
+        ));
   const rowWidth = () => (stacked() ? listWidth() : Math.max(1, listWidth() - 1));
 
   return (
     <Box flexDirection="column" width={total()} minWidth={0}>
       <Rule width={total()} glyph="▔" />
       <Box paddingLeft={1}>
-        <Text bold wrap="truncate-end">{`Search prompts · ${props.scope ?? 'everywhere'}`}</Text>
+        <Text
+          bold
+          wrap="truncate-end"
+        >{`${tr('Search prompts', 'Tìm lời nhắc')} · ${tr(props.scope ?? 'everywhere', props.scope === 'project' ? 'dự án' : 'mọi nơi')}`}</Text>
       </Box>
       <Box paddingLeft={1} flexDirection={stacked() ? 'column' : 'row'} minWidth={0}>
         <Box
@@ -86,7 +94,7 @@ export function History(props: HistoryProps) {
             when={props.matches.length > 0}
             fallback={
               <TextLine width={rowWidth()} color={ui.color('dim')}>
-                No match
+                {tr('No match', 'Không có kết quả')}
               </TextLine>
             }
           >
@@ -167,7 +175,7 @@ export function History(props: HistoryProps) {
             when={props.query}
             fallback={
               <Text color={ui.color('dim')} wrap="truncate-end">
-                Filter history…
+                {tr('Filter history…', 'Lọc lịch sử…')}
               </Text>
             }
           >

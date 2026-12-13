@@ -6,6 +6,7 @@ import {textRoles} from '../../ui/design';
 import {markPanelControl} from '../../ui/panel-controls';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText} from '../../contexts/ui-language';
 import {keyLabels} from '../../../core/hooks/keymap/keymap';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {safeText, stringCells} from '../../../core/ui/text-layout';
@@ -42,6 +43,7 @@ const singleLine = (text: string) => safeText(text).replace(/[\r\n]/g, ' ');
 /** The composer replacement in detailed mode; all hints use the live central keymap. */
 export function DetailedFooter(props: DetailedFooterProps) {
   const {color} = useTheme();
+  const tr = useTranslateText();
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
   const [keymap, setKeymap] = createSignal(keymapStore.get());
@@ -79,11 +81,6 @@ export function DetailedFooter(props: DetailedFooterProps) {
       ...resolvedKeys(),
     }),
   );
-  const gapWidth = createMemo(() => {
-    const {left, right} = footer();
-    if (!right) return 0;
-    return Math.max(left ? 1 : 0, props.width - 2 - stringCells(left) - stringCells(right));
-  });
   const hintColor = () => color(textRoles.hint.token);
   const trigger = (event: MouseEvent, callback: (() => void) | undefined) => {
     if (!callback || !enabled() || !isPrimaryClick(event)) return;
@@ -105,38 +102,60 @@ export function DetailedFooter(props: DetailedFooterProps) {
       if (index === 0 && props.status && text === props.status) {
         return {
           kind: 'status',
-          text,
+          text: tr(text, text === 'dialog waiting' ? 'đang chờ hộp thoại' : 'đang làm việc'),
           color: ui.color(text === 'dialog waiting' ? 'selected' : 'accent'),
         };
       }
       if (text === 'Showing detailed transcript' || text === 'Detailed transcript') {
-        return {kind: 'action', text};
+        return {kind: 'action', text: tr(text, 'Bản ghi chi tiết')};
       }
       if (text === `${toggle} to toggle` || text === `${toggle} back` || (toggle && text.startsWith(`${toggle} `))) {
-        return {kind: 'action', text, onClick: props.onToggleDetailed};
+        return {kind: 'action', text: tr(text, `${toggle} quay lại`), onClick: props.onToggleDetailed};
       }
       if (showAll && text.startsWith(`${showAll} to `)) {
-        return {kind: 'action', text, onClick: props.onToggleShowAll};
+        return {
+          kind: 'action',
+          text: tr(text, `${showAll} ${props.showingAll ? 'thu gọn' : 'xem hết'}`),
+          onClick: props.onToggleShowAll,
+        };
       }
       if (editor && text.startsWith(`${editor} to open in `)) {
-        return {kind: 'action', text, onClick: props.onOpenEditor};
+        return {
+          kind: 'action',
+          text: tr(text, `${editor} mở bằng ${singleLine(props.editorName ?? 'trình soạn thảo')}`),
+          onClick: props.onOpenEditor,
+        };
       }
       if (text === `${help} for shortcuts` || (help && text.startsWith(`${help} for `))) {
-        return {kind: 'action', text, onClick: props.onToggleHelp};
+        return {kind: 'action', text: tr(text, `${help} phím tắt`), onClick: props.onToggleHelp};
       }
       if (nextKey && prevKey && text.startsWith(navPrefix)) {
         return {
           kind: 'nav',
           nextText: nextKey,
           prevText: prevKey,
-          restText: text.slice(nextKey.length + 1 + prevKey.length),
+          restText: tr(text.slice(nextKey.length + 1 + prevKey.length), ' chuyển kết quả'),
         };
       }
       if (/\bsearch\b/i.test(text)) {
         return {kind: 'action', text, onClick: props.onOpenSearch};
       }
-      return {kind: 'action', text};
+      return {kind: 'action', text: tr(text, text.replace(/ to scroll$/, ' cuộn'))};
     });
+  });
+  const rightText = () => {
+    const {right} = footer();
+    if (props.rightStatus) return right;
+    return tr(right, right.replace(/^verbose(?= |$)/, 'chi tiết').replace(/^no matches(?= |$)/, 'không có kết quả'));
+  };
+  const gapWidth = createMemo(() => {
+    if (!rightText()) return 0;
+    const left = leftSegments()
+      .map(segment =>
+        segment.kind === 'nav' ? `${segment.nextText}/${segment.prevText}${segment.restText}` : segment.text,
+      )
+      .join(' · ');
+    return Math.max(left ? 1 : 0, props.width - 2 - stringCells(left) - stringCells(rightText()));
   });
 
   return (
@@ -222,7 +241,7 @@ export function DetailedFooter(props: DetailedFooterProps) {
                   : undefined
               }
             >
-              {right()}
+              {rightText()}
             </Text>
           )}
         </Show>

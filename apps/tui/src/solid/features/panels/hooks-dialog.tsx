@@ -1,4 +1,12 @@
 /** @jsxImportSource @opentui/solid */
+import {
+  englishHookText,
+  hookEventDescription,
+  type HookText,
+  hookPauseNotice,
+  hookScopeLabel,
+} from '../hooks-manager/copy';
+import {useTranslateText} from '../../contexts/ui-language';
 import {createEffect, createMemo, createSignal, Show} from 'solid-js';
 import {
   HOOK_EVENTS,
@@ -60,13 +68,13 @@ function hookConfigExampleLines(ev: HookEventName): readonly string[] {
   return [`{ "hooks": { "${ev}": [{`, '  "hooks": [{ "type": "command", "command": "echo hook" }]', '}] } }'];
 }
 
-function formatHookSource(hook: HookSummaryView): string {
+function formatHookSource(hook: HookSummaryView, t: HookText = englishHookText): string {
   if (hook.scope === 'plugin') {
     return hook.pluginId ? `plugin:${safeText(hook.pluginId)}` : 'plugin';
   }
-  if (hook.scope === 'user') return 'user (~/.cosmew/settings.json)';
-  if (hook.scope === 'project') return 'project (.cosmew/settings.json)';
-  return 'local (.cosmew/settings.local.json)';
+  if (hook.scope === 'user') return `${hookScopeLabel('user', t)} (~/.cosmew/settings.json)`;
+  if (hook.scope === 'project') return `${hookScopeLabel('project', t)} (.cosmew/settings.json)`;
+  return `${hookScopeLabel('local', t)} (.cosmew/settings.local.json)`;
 }
 
 function formatHookType(hook: HookSummaryView): string {
@@ -75,19 +83,21 @@ function formatHookType(hook: HookSummaryView): string {
   return tags.length > 0 ? `${base} (${tags.join(', ')})` : base;
 }
 
-function formatHandlerTargetLabel(handlerType?: HookHandlerType): string {
+function formatHandlerTargetLabel(handlerType?: HookHandlerType, t: HookText = englishHookText): string {
   if (handlerType === 'http') return 'URL';
-  if (handlerType === 'prompt') return 'Prompt';
-  if (handlerType === 'agent') return 'Agent prompt';
-  if (handlerType === 'mcp_tool') return 'MCP tool';
-  return 'Command';
+  if (handlerType === 'prompt') return t('Prompt', 'Lời nhắc');
+  if (handlerType === 'agent') return t('Agent prompt', 'Lời nhắc cho agent');
+  if (handlerType === 'mcp_tool') return t('MCP tool', 'Công cụ MCP');
+  return t('Command', 'Lệnh');
 }
 
-function formatSnapshotPauseNotice(snapshot: HooksSnapshot): string | undefined {
+function formatSnapshotPauseNotice(snapshot: HooksSnapshot, t: HookText = englishHookText): string | undefined {
   if (snapshot.enabled !== false) return undefined;
   const planPaused = Boolean(snapshot.disabledReason?.toLowerCase().includes('plan'));
-  if (snapshot.disabledReason) return safeText(snapshot.disabledReason);
-  return planPaused ? 'Paused in plan mode' : 'Hooks are disabled.';
+  if (snapshot.disabledReason) return safeText(hookPauseNotice(snapshot.disabledReason, t) ?? snapshot.disabledReason);
+  return planPaused
+    ? t('Paused in plan mode', 'Đang tạm dừng trong chế độ lập kế hoạch')
+    : t('Hooks are disabled.', 'Hook đã bị tắt.');
 }
 
 export interface HooksDialogProps extends DialogProps {
@@ -107,6 +117,7 @@ export function HooksDialog(props: HooksDialogProps) {
 
 /** Read-only 1-column OpenCode fallback when backend only exposes `client.hooks()` snapshot. */
 function LegacyHooksDialog(props: HooksDialogProps) {
+  const t = useTranslateText();
   const client = useClient();
   const overlay = useOverlay();
   const {revision} = useDialogRefresh();
@@ -151,8 +162,8 @@ function LegacyHooksDialog(props: HooksDialogProps) {
   const diagnostics = () => snapshot().diagnostics ?? [];
 
   const tabs = createMemo<readonly OpenDialogTabItem<LegacyHooksTab>[]>(() => [
-    {id: 'handlers', label: 'Hooks', compactLabel: 'Hooks', count: hooks().length},
-    {id: 'events', label: 'Events', compactLabel: 'Events', count: HOOK_EVENTS.length},
+    {id: 'handlers', label: t('Hooks', 'Hook'), compactLabel: t('Hooks', 'Hook'), count: hooks().length},
+    {id: 'events', label: t('Events', 'Sự kiện'), compactLabel: t('Events', 'Sự kiện'), count: HOOK_EVENTS.length},
   ]);
 
   const sortedHooks = createMemo(() => {
@@ -168,12 +179,12 @@ function LegacyHooksDialog(props: HooksDialogProps) {
     sortedHooks().map((hook, index) => {
       const paused = snapshot().enabled === false;
       const badge: {label: string; tone: UiThemeToken} = paused
-        ? {label: 'Paused ⚠', tone: 'warning'}
+        ? {label: t('Paused ⚠', 'Đang tạm dừng ⚠'), tone: 'warning'}
         : hook.scope === 'plugin'
           ? {label: 'Plugin', tone: 'accent'}
           : hook.enabled === false
-            ? {label: 'Disabled ○', tone: 'dim'}
-            : {label: 'Enabled ✓', tone: 'success'};
+            ? {label: t('Disabled ○', 'Đã tắt ○'), tone: 'dim'}
+            : {label: t('Enabled ✓', 'Đã bật ✓'), tone: 'success'};
       const title = hook.matcher ? `${hook.event} · ${safeText(hook.matcher)}` : hook.event;
       const cleanCmd = safeText(hook.command).replace(/\s+/g, ' ').trim();
       const desc = hook.handlerType && hook.handlerType !== 'command' ? `[${hook.handlerType}] ${cleanCmd}` : cleanCmd;
@@ -194,13 +205,18 @@ function LegacyHooksDialog(props: HooksDialogProps) {
     HOOK_EVENTS.map(ev => {
       const act = activeCounts()[ev] ?? 0;
       const inst = installedCounts()[ev] ?? 0;
-      const footer = act > 0 ? `${act} ${act === 1 ? 'hook' : 'hooks'}` : inst > 0 ? `${inst} untrusted ⚠` : '0 hooks';
+      const footer =
+        act > 0
+          ? t(`${act} ${act === 1 ? 'hook' : 'hooks'}`, `${act} hook`)
+          : inst > 0
+            ? t(`${inst} untrusted ⚠`, `${inst} chưa được tin cậy ⚠`)
+            : t('0 hooks', '0 hook');
       const footerTone: UiThemeToken = act > 0 ? 'success' : inst > 0 ? 'warning' : 'dim';
       return {
         id: ev,
         value: ev,
         title: ev,
-        description: HOOK_EVENT_DESCRIPTIONS[ev],
+        description: hookEventDescription(ev, t),
         footer,
         footerTone,
         searchText: `${ev} ${HOOK_EVENT_DESCRIPTIONS[ev]}`,
@@ -209,23 +225,32 @@ function LegacyHooksDialog(props: HooksDialogProps) {
   );
 
   const statusNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
-    const pausedText = formatSnapshotPauseNotice(snapshot());
+    const pausedText = formatSnapshotPauseNotice(snapshot(), t);
     if (pausedText) return {text: pausedText, tone: 'warning'};
     if (repoUntrusted() > 0 && pluginUntrusted() > 0) {
       return {
-        text: `${repoUntrusted()} untrusted repo & ${pluginUntrusted()} untrusted plugin hook(s) awaiting SHA-256 trust.`,
+        text: t(
+          `${repoUntrusted()} untrusted repo & ${pluginUntrusted()} untrusted plugin hook(s) awaiting SHA-256 trust.`,
+          `${repoUntrusted()} hook từ kho mã và ${pluginUntrusted()} hook từ plugin đang chờ duyệt mã băm SHA-256.`,
+        ),
         tone: 'warning',
       };
     }
     if (repoUntrusted() > 0) {
       return {
-        text: `${repoUntrusted()} untrusted repository hook${repoUntrusted() === 1 ? '' : 's'} — review in /permissions.`,
+        text: t(
+          `${repoUntrusted()} untrusted repository hook${repoUntrusted() === 1 ? '' : 's'} — review in /permissions.`,
+          `${repoUntrusted()} hook từ kho mã chưa được tin cậy. Xem trong /permissions.`,
+        ),
         tone: 'warning',
       };
     }
     if (pluginUntrusted() > 0) {
       return {
-        text: `${pluginUntrusted()} untrusted plugin hook${pluginUntrusted() === 1 ? '' : 's'} — review in /plugin.`,
+        text: t(
+          `${pluginUntrusted()} untrusted plugin hook${pluginUntrusted() === 1 ? '' : 's'} — review in /plugin.`,
+          `${pluginUntrusted()} hook từ plugin chưa được tin cậy. Xem trong /plugin.`,
+        ),
         tone: 'warning',
       };
     }
@@ -247,7 +272,7 @@ function LegacyHooksDialog(props: HooksDialogProps) {
       list.push({
         id: 'permissions',
         chord: 'ctrl+g',
-        title: 'permissions',
+        title: t('permissions', 'quyền'),
         tone: 'warning',
         onTrigger: () => props.onOpenPermissions?.(),
       });
@@ -256,7 +281,7 @@ function LegacyHooksDialog(props: HooksDialogProps) {
       list.push({
         id: 'plugins',
         chord: 'ctrl+b',
-        title: 'plugins',
+        title: t('plugins', 'plugin'),
         tone: 'warning',
         onTrigger: () => props.onOpenPlugins?.(),
       });
@@ -269,7 +294,7 @@ function LegacyHooksDialog(props: HooksDialogProps) {
     if (repoUntrusted() > 0 && props.onOpenPermissions) {
       actions.push({
         id: 'open-permissions',
-        title: 'Open /permissions',
+        title: t('Open /permissions', 'Mở /permissions'),
         keybind: 'ctrl+g',
         chord: 'ctrl+g',
         tone: 'warning',
@@ -279,7 +304,7 @@ function LegacyHooksDialog(props: HooksDialogProps) {
     if (props.onOpenPlugins && (pluginUntrusted() > 0 || (target.kind === 'hook' && target.hook.scope === 'plugin'))) {
       actions.push({
         id: 'open-plugins',
-        title: 'Open /plugin',
+        title: t('Open /plugin', 'Mở /plugin'),
         keybind: 'ctrl+b',
         chord: 'ctrl+b',
         tone: 'accent',
@@ -290,23 +315,39 @@ function LegacyHooksDialog(props: HooksDialogProps) {
     if (target.kind === 'hook') {
       const h = target.hook;
       const lines: OpenDialogErrorLine[] = [
-        {text: `Event:      ${h.event}`, tone: 'accent', bold: true},
-        {text: `Source:     ${formatHookSource(h)}`},
-        {text: `Type:       ${formatHookType(h)}`},
-        {text: `Matcher:    ${h.matcher ? safeText(h.matcher) : 'All targets (no matcher)'}`},
-        {text: `Timeout:    ${Math.max(1, Math.round(h.timeoutMs / 1000))}s`},
-        ...(h.statusMessage ? [{text: `Status msg: ${safeText(h.statusMessage)}`}] : []),
+        {text: t(`Event:      ${h.event}`, `Sự kiện:        ${h.event}`), tone: 'accent', bold: true},
+        {text: t(`Source:     ${formatHookSource(h)}`, `Nguồn:          ${formatHookSource(h, t)}`)},
+        {text: t(`Type:       ${formatHookType(h)}`, `Loại:           ${formatHookType(h)}`)},
+        {
+          text: t(
+            `Matcher:    ${h.matcher ? safeText(h.matcher) : 'All targets (no matcher)'}`,
+            `Quy tắc khớp:   ${h.matcher ? safeText(h.matcher) : 'mọi đối tượng'}`,
+          ),
+        },
+        {
+          text: t(
+            `Timeout:    ${Math.max(1, Math.round(h.timeoutMs / 1000))}s`,
+            `Thời hạn:       ${Math.max(1, Math.round(h.timeoutMs / 1000))} giây`,
+          ),
+        },
+        ...(h.statusMessage
+          ? [{text: t(`Status msg: ${safeText(h.statusMessage)}`, `Thông báo:      ${safeText(h.statusMessage)}`)}]
+          : []),
         {text: ''},
-        {text: `${formatHandlerTargetLabel(h.handlerType)}`, tone: 'accent', bold: true},
+        {text: `${formatHandlerTargetLabel(h.handlerType, t)}`, tone: 'accent', bold: true},
         {text: safeText(h.command)},
         {text: ''},
-        {text: HOOK_EVENT_DESCRIPTIONS[h.event]},
+        {text: hookEventDescription(h.event, t)},
       ];
       return (
         <OpenDialogErrorDetails
           title={`${h.event}${h.matcher ? ` · ${safeText(h.matcher)}` : ''}`}
           subtitle={formatHookSource(h)}
-          summary={snapshot().enabled === false ? 'Paused in plan mode' : 'Active hook (read-only view)'}
+          summary={
+            snapshot().enabled === false
+              ? t('Paused in plan mode', 'Đang tạm dừng trong chế độ lập kế hoạch')
+              : t('Active hook (read-only view)', 'Hook đang hoạt động (chỉ đọc)')
+          }
           summaryTone={snapshot().enabled === false ? 'warning' : 'success'}
           lines={lines}
           actions={actions}
@@ -322,19 +363,32 @@ function LegacyHooksDialog(props: HooksDialogProps) {
     const act = activeCounts()[ev] ?? 0;
     const inst = installedCounts()[ev] ?? 0;
     const lines: OpenDialogErrorLine[] = [
-      {text: HOOK_EVENT_DESCRIPTIONS[ev], tone: 'accent', bold: true},
+      {text: hookEventDescription(ev, t), tone: 'accent', bold: true},
       {
-        text: `Installed: ${inst} · Active: ${act} · Matcher: ${HOOK_MATCHER_EVENT_SET.has(ev) ? 'Supported' : 'None'} · ${HOOK_UNBLOCKABLE_EVENTS.has(ev) ? 'Observe-only' : 'Can block action'}`,
+        text: t(
+          `Installed: ${inst} · Active: ${act} · Matcher: ${HOOK_MATCHER_EVENT_SET.has(ev) ? 'Supported' : 'None'} · ${HOOK_UNBLOCKABLE_EVENTS.has(ev) ? 'Observe-only' : 'Can block action'}`,
+          `Đã cài: ${inst} · Hoạt động: ${act} · Quy tắc khớp: ${HOOK_MATCHER_EVENT_SET.has(ev) ? 'có hỗ trợ' : 'không có'} · ${HOOK_UNBLOCKABLE_EVENTS.has(ev) ? 'Chỉ quan sát' : 'Có thể chặn thao tác'}`,
+        ),
       },
       {text: ''},
-      {text: `Registered handlers (${attached.length})`, tone: 'accent', bold: true},
+      {
+        text: t(`Registered handlers (${attached.length})`, `Bộ xử lý đã đăng ký (${attached.length})`),
+        tone: 'accent',
+        bold: true,
+      },
     ];
     if (attached.length === 0) {
       lines.push({
         text:
           inst > 0
-            ? 'Installed hooks for this event are disabled or awaiting SHA-256 trust.'
-            : `No active handlers. Configure hooks.${ev} in ~/.cosmew/settings.json.`,
+            ? t(
+                'Installed hooks for this event are disabled or awaiting SHA-256 trust.',
+                'Hook đã cài cho sự kiện này đang tắt hoặc chờ duyệt mã băm SHA-256.',
+              )
+            : t(
+                `No active handlers. Configure hooks.${ev} in ~/.cosmew/settings.json.`,
+                `Chưa có bộ xử lý đang hoạt động. Cấu hình hooks.${ev} trong ~/.cosmew/settings.json.`,
+              ),
       });
     } else {
       for (const h of attached) {
@@ -343,22 +397,29 @@ function LegacyHooksDialog(props: HooksDialogProps) {
         });
       }
     }
-    lines.push({text: ''}, {text: 'Example configuration (~/.cosmew/settings.json)', tone: 'accent', bold: true});
+    lines.push(
+      {text: ''},
+      {
+        text: t('Example configuration (~/.cosmew/settings.json)', 'Cấu hình mẫu (~/.cosmew/settings.json)'),
+        tone: 'accent',
+        bold: true,
+      },
+    );
     for (const example of hookConfigExampleLines(ev)) {
       lines.push({text: example});
     }
     return (
       <OpenDialogErrorDetails
-        title={`Event · ${ev}`}
-        subtitle={`${act} active / ${inst} installed`}
+        title={t(`Event · ${ev}`, `Sự kiện · ${ev}`)}
+        subtitle={t(`${act} active / ${inst} installed`, `${act} hoạt động / ${inst} đã cài`)}
         summary={
           snapshot().enabled === false
-            ? 'Paused in plan mode'
+            ? t('Paused in plan mode', 'Đang tạm dừng trong chế độ lập kế hoạch')
             : act > 0
-              ? 'Active'
+              ? t('Active', 'Đang hoạt động')
               : inst > 0
                 ? 'Untrusted'
-                : 'Not configured'
+                : t('Not configured', 'Chưa cấu hình')
         }
         summaryTone={snapshot().enabled === false ? 'warning' : act > 0 ? 'success' : inst > 0 ? 'warning' : 'dim'}
         lines={lines}
@@ -379,12 +440,15 @@ function LegacyHooksDialog(props: HooksDialogProps) {
       when={snapshot().supported}
       fallback={
         <OpenDialogSelect
-          title="Hooks"
-          subtitle="Not implemented"
+          title={t('Hooks', 'Hook')}
+          subtitle={t('Not implemented', 'Chưa được hỗ trợ')}
           filterable={false}
           options={[]}
-          emptyText="No hooks configured. Hook execution is not supported by this backend."
-          detailLines={() => ['Hooks never grant tool permissions.']}
+          emptyText={t(
+            'No hooks configured. Hook execution is not supported by this backend.',
+            'Chưa có hook được cấu hình. Backend này không hỗ trợ chạy hook.',
+          )}
+          detailLines={() => [t('Hooks never grant tool permissions.', 'Hook không cấp quyền dùng công cụ.')]}
           width={size.width}
           embedded={props.embedded}
           onClose={closeDialog}
@@ -399,8 +463,11 @@ function LegacyHooksDialog(props: HooksDialogProps) {
             when={effectiveTab() === 'events'}
             fallback={
               <OpenDialogSelect<HookSummaryView, LegacyHooksTab>
-                title="Hooks"
-                placeholder="Search hooks by event, matcher, command, or scope…"
+                title={t('Hooks', 'Hook')}
+                placeholder={t(
+                  'Search hooks by event, matcher, command, or scope…',
+                  'Tìm hook theo sự kiện, quy tắc khớp, lệnh hoặc phạm vi…',
+                )}
                 options={hookOptions()}
                 query={queries().handlers}
                 onQueryChange={q => setTabQuery('handlers', q)}
@@ -417,19 +484,36 @@ function LegacyHooksDialog(props: HooksDialogProps) {
                     />
                   ) : undefined
                 }
-                emptyText="No active hooks configured. Configure in ~/.cosmew/settings.json or switch to Events."
-                noMatchText="No matching hooks. Press Esc to clear search."
+                emptyText={t(
+                  'No active hooks configured. Configure in ~/.cosmew/settings.json or switch to Events.',
+                  'Chưa có hook đang hoạt động. Cấu hình trong ~/.cosmew/settings.json hoặc mở thẻ Sự kiện.',
+                )}
+                noMatchText={t(
+                  'No matching hooks. Press Esc to clear search.',
+                  'Không tìm thấy hook phù hợp. Nhấn Esc để xóa bộ lọc.',
+                )}
                 notice={statusNotice()}
                 detailLines={active => {
                   const h = active?.value;
-                  if (!h) return ['Configure hooks in ~/.cosmew/settings.json or install a plugin.'];
+                  if (!h)
+                    return [
+                      t(
+                        'Configure hooks in ~/.cosmew/settings.json or install a plugin.',
+                        'Cấu hình hook trong ~/.cosmew/settings.json hoặc cài plugin.',
+                      ),
+                    ];
                   return [
-                    `${formatHandlerTargetLabel(h.handlerType)}: ${safeText(h.command)}`,
-                    `Matcher: ${h.matcher ? safeText(h.matcher) : 'all'} · Source: ${formatHookSource(h)} · ${formatHookType(h)} · ${Math.max(1, Math.round(h.timeoutMs / 1000))}s`,
-                    ...(h.statusMessage ? [`Status: ${safeText(h.statusMessage)}`] : []),
+                    `${formatHandlerTargetLabel(h.handlerType, t)}: ${safeText(h.command)}`,
+                    t(
+                      `Matcher: ${h.matcher ? safeText(h.matcher) : 'all'} · Source: ${formatHookSource(h)} · ${formatHookType(h)} · ${Math.max(1, Math.round(h.timeoutMs / 1000))}s`,
+                      `Quy tắc khớp: ${h.matcher ? safeText(h.matcher) : 'tất cả'} · Nguồn: ${formatHookSource(h, t)} · ${formatHookType(h)} · ${Math.max(1, Math.round(h.timeoutMs / 1000))} giây`,
+                    ),
+                    ...(h.statusMessage
+                      ? [t(`Status: ${safeText(h.statusMessage)}`, `Trạng thái: ${safeText(h.statusMessage)}`)]
+                      : []),
                   ];
                 }}
-                selectLabel={active => (active ? 'details' : undefined)}
+                selectLabel={active => (active ? t('details', 'chi tiết') : undefined)}
                 onSelect={opt => setDetailTarget({kind: 'hook', hook: opt.value})}
                 keybinds={sharedKeybinds() as readonly OpenDialogSelectKeybind<HookSummaryView>[]}
                 width={size.width}
@@ -439,8 +523,8 @@ function LegacyHooksDialog(props: HooksDialogProps) {
             }
           >
             <OpenDialogSelect<HookEventName, LegacyHooksTab>
-              title="Hook Events"
-              placeholder="Search 20 lifecycle hook events…"
+              title={t('Hook Events', 'Sự kiện của hook')}
+              placeholder={t('Search 20 lifecycle hook events…', 'Tìm trong 20 sự kiện vòng đời của hook…')}
               options={eventOptions()}
               query={queries().events}
               onQueryChange={q => setTabQuery('events', q)}
@@ -457,16 +541,28 @@ function LegacyHooksDialog(props: HooksDialogProps) {
                   />
                 ) : undefined
               }
-              noMatchText="No matching hook events. Press Esc to clear search."
+              noMatchText={t(
+                'No matching hook events. Press Esc to clear search.',
+                'Không tìm thấy sự kiện phù hợp. Nhấn Esc để xóa bộ lọc.',
+              )}
               notice={statusNotice()}
               detailLines={active => {
                 const ev = active?.value;
-                if (!ev) return ['Select one of the 20 lifecycle events to inspect its guide and handlers.'];
+                if (!ev)
+                  return [
+                    t(
+                      'Select one of the 20 lifecycle events to inspect its guide and handlers.',
+                      'Chọn một trong 20 sự kiện vòng đời để xem hướng dẫn và các bộ xử lý.',
+                    ),
+                  ];
                 const act = activeCounts()[ev] ?? 0;
                 const inst = installedCounts()[ev] ?? 0;
                 return [
-                  `${ev} — ${HOOK_EVENT_DESCRIPTIONS[ev]}`,
-                  `Matcher: ${HOOK_MATCHER_EVENT_SET.has(ev) ? 'Supported' : 'None'} · ${HOOK_UNBLOCKABLE_EVENTS.has(ev) ? 'Observe-only' : 'Can block action'} · Active: ${act} · Installed: ${inst}`,
+                  `${ev} — ${hookEventDescription(ev, t)}`,
+                  t(
+                    `Matcher: ${HOOK_MATCHER_EVENT_SET.has(ev) ? 'Supported' : 'None'} · ${HOOK_UNBLOCKABLE_EVENTS.has(ev) ? 'Observe-only' : 'Can block action'} · Active: ${act} · Installed: ${inst}`,
+                    `Quy tắc khớp: ${HOOK_MATCHER_EVENT_SET.has(ev) ? 'có hỗ trợ' : 'không có'} · ${HOOK_UNBLOCKABLE_EVENTS.has(ev) ? 'Chỉ quan sát' : 'Có thể chặn thao tác'} · Hoạt động: ${act} · Đã cài: ${inst}`,
+                  ),
                 ];
               }}
               selectLabel={active => (active ? 'inspect' : undefined)}

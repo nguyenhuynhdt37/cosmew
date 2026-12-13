@@ -6,6 +6,7 @@ import type {ThemeEngine} from '../theme/theme';
 import {ClientProvider, type CosmewClient} from './contexts/client';
 import {DisplayModeProvider, type SurfaceScreenMode} from './contexts/display-mode';
 import {ThemeProvider} from './contexts/theme';
+import {UiLanguageProvider} from './contexts/ui-language';
 import {KeymapProvider} from './contexts/keymap';
 import {OverlayProvider} from './contexts/overlay';
 import {TerminalSizeProvider} from './contexts/terminal-size';
@@ -84,17 +85,19 @@ export function SolidApp(props: SolidAppProps) {
     props.displayMode ?? (props.client.userPreferences?.().displayMode === 'inline' ? 'inline' : 'fullscreen');
   return (
     <ClientProvider client={props.client}>
-      <ThemeProvider engine={props.themeEngine}>
-        <TerminalSizeProvider>
-          <DisplayModeProvider initialMode={initialDisplayMode()} onSurfaceChange={props.onSurfaceChange}>
-            <KeymapProvider>
-              <OverlayProvider>
-                {props.children ?? (props.slots ? <SolidSlotShell {...props} /> : <SolidShell {...props} />)}
-              </OverlayProvider>
-            </KeymapProvider>
-          </DisplayModeProvider>
-        </TerminalSizeProvider>
-      </ThemeProvider>
+      <UiLanguageProvider client={props.client}>
+        <ThemeProvider engine={props.themeEngine}>
+          <TerminalSizeProvider>
+            <DisplayModeProvider initialMode={initialDisplayMode()} onSurfaceChange={props.onSurfaceChange}>
+              <KeymapProvider>
+                <OverlayProvider>
+                  {props.children ?? (props.slots ? <SolidSlotShell {...props} /> : <SolidShell {...props} />)}
+                </OverlayProvider>
+              </KeymapProvider>
+            </DisplayModeProvider>
+          </TerminalSizeProvider>
+        </ThemeProvider>
+      </UiLanguageProvider>
     </ClientProvider>
   );
 }

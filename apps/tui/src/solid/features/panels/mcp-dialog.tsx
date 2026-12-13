@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import {createMemo, createSignal, For, Show} from 'solid-js';
 import {useClient} from '../../contexts/client';
 import {useKeymap} from '../../contexts/keymap';
@@ -25,6 +26,7 @@ export function McpDialog(
 
 /** Read-only metadata: no endpoint, environment or header values cross the snapshot. */
 function LegacyMcpDialog(props: DialogProps & {embedded?: boolean}) {
+  const tr = useTranslateText();
   const client = useClient();
   const {revision} = useDialogRefresh();
   const theme = useTheme();
@@ -62,12 +64,12 @@ function LegacyMcpDialog(props: DialogProps & {embedded?: boolean}) {
     <>
       <Show when={!props.embedded}>
         <Text bold color={ui.color('rule')}>
-          MCP servers
+          {tr('MCP servers', 'Máy chủ MCP')}
         </Text>
       </Show>
-      <TextLine>{`${report().servers.length} servers`}</TextLine>
+      <TextLine>{tr(`${report().servers.length} servers`, `${report().servers.length} máy chủ`)}</TextLine>
       <Show when={report().servers.length === 0}>
-        <TextLine>No servers configured.</TextLine>
+        <TextLine>{tr('No servers configured.', 'Chưa cấu hình máy chủ nào.')}</TextLine>
       </Show>
       <Box
         flexDirection="column"
@@ -89,7 +91,7 @@ function LegacyMcpDialog(props: DialogProps & {embedded?: boolean}) {
               }}
             >
               <Show when={index() === 0 || servers()[first() + index() - 1]?.source !== server.source}>
-                <TextLine color={muted()}>{server.source || 'Unknown source'}</TextLine>
+                <TextLine color={muted()}>{server.source || tr('Unknown source', 'Chưa rõ nguồn')}</TextLine>
               </Show>
               <OptionList
                 width={size.width - 4}
@@ -107,16 +109,20 @@ function LegacyMcpDialog(props: DialogProps & {embedded?: boolean}) {
         </For>
       </Box>
       <Show when={detail() && selected() ? selected() : undefined}>
-        {sel => <TextLine color={muted()}>{`Source: ${sel().source}`}</TextLine>}
+        {sel => <TextLine color={muted()}>{tr(`Source: ${sel().source}`, `Nguồn: ${sel().source}`)}</TextLine>}
       </Show>
-      <TextLine color={muted()}>Project files are not started.</TextLine>
+      <TextLine color={muted()}>
+        {tr('Project files are not started.', 'Cosmew không khởi chạy máy chủ từ cấu hình dự án.')}
+      </TextLine>
       <Show when={!report().supported.stdioManagement}>
-        <TextLine color={muted()}>Stdio management: Not implemented</TextLine>
+        <TextLine color={muted()}>{tr('Stdio management: Not implemented', 'Quản lý stdio: chưa hỗ trợ')}</TextLine>
       </Show>
       <Show when={!report().supported.oauthManagement}>
-        <TextLine color={muted()}>OAuth management: Not implemented</TextLine>
+        <TextLine color={muted()}>{tr('OAuth management: Not implemented', 'Quản lý OAuth: chưa hỗ trợ')}</TextLine>
       </Show>
-      <TextLine color={muted()}>↑/↓ to navigate · Enter to view · Esc to close</TextLine>
+      <TextLine color={muted()}>
+        {tr('↑/↓ to navigate · Enter to view · Esc to close', '↑/↓ di chuyển · Enter xem · Esc đóng')}
+      </TextLine>
     </>
   );
 

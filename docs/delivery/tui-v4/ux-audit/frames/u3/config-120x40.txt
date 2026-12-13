@@ -16,7 +16,7 @@
    Active directory     /fixture                                 │  Description                                       │
    Shell                Runtime-selected shell                   │  Automatically summarize older turns before        │
    Notifications        ON                                       │  hitting the context limit                         │
-   Language             English interface                        │                                                    │
+   Language             English                                  │                                                    │
    Learn from mistakes  ON                                       │  Actions (click or Alt+→):                         │
    Terminal shortcuts   Defaults plus ~/.cosmew/keybindings.jso… │    Change / Next value (ON) (→ or Enter)           │
    Editor mode          normal                                   │    Previous value (←)                              │

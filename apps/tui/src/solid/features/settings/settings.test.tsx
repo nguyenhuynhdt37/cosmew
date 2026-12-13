@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
-import {expect, test} from 'bun:test';
+import {expect, spyOn, test} from 'bun:test';
 import {render, routed, key} from '../models/testing';
-import {settle} from '../../../solid/testing';
+import {settle, waitForFrame} from '../../../solid/testing';
 import {dialogFixture} from '../../../core/features/picker/test-fixture';
 import {SettingsDialog} from '.';
 const up = '\x1b[A',
@@ -69,6 +69,61 @@ test('Theme opens the native picker and Escape returns to Config', async () => {
   await key(view, esc);
   expect(view.frame()).toContain('Settings');
   expect(view.frame()).toContain('Config');
+});
+
+test('Language opens the compact picker, cancels cleanly and switches Config immediately', async () => {
+  const fixture = dialogFixture();
+  const view = await routed(() => <SettingsDialog />, fixture, {width: 40, rows: 15});
+  const openLanguage = async () => {
+    await key(view, '/');
+    await key(view, 'Language');
+    await key(view, enter);
+  };
+  try {
+    await openLanguage();
+    expect(view.frame()).toContain('Interface language');
+    expect(view.frame()).toContain('Tiếng Việt');
+    await key(view, down);
+    await key(view, esc);
+    expect(view.frame()).toContain('Settings');
+    expect(fixture.client.userPreferences().uiLanguage).toBeUndefined();
+
+    await openLanguage();
+    await key(view, down);
+    await key(view, enter);
+    expect(fixture.client.userPreferences().uiLanguage).toBe('vi');
+    expect(view.frame()).toContain('Cài đặt');
+
+    await openLanguage();
+    expect(view.frame()).toContain('Ngôn ngữ giao diện');
+    await key(view, up);
+    await key(view, enter);
+    expect(fixture.client.userPreferences().uiLanguage).toBe('en');
+    expect(view.frame()).toContain('Settings');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Config explains when a selected language can only apply to this session', async () => {
+  const fixture = dialogFixture();
+  const notices = spyOn(fixture.client, 'appearanceNotices').mockImplementation(() =>
+    fixture.client.userPreferences().uiLanguage === 'vi'
+      ? ['Could not save user settings; changes apply for this session only.']
+      : [],
+  );
+  const view = await routed(() => <SettingsDialog />, fixture, {width: 100, rows: 28});
+  try {
+    await key(view, '/');
+    await key(view, 'Language');
+    await key(view, enter);
+    await key(view, down);
+    await key(view, enter);
+    await waitForFrame(view, frame => frame.includes('Không lưu được cài đặt. Thay đổi chỉ áp dụng cho phiên này.'));
+  } finally {
+    await view.unmount();
+    notices.mockRestore();
+  }
 });
 
 test('Color Mode opens theme slots while sync is enabled and cycles when independent', async () => {

@@ -1,4 +1,6 @@
 /** @jsxImportSource @opentui/solid */
+import {englishHookText, type HookText} from './copy';
+import {useTranslateText} from '../../contexts/ui-language';
 import {createMemo} from 'solid-js';
 import type {
   HookEventName,
@@ -32,37 +34,63 @@ function buildImportDetailLines(
   row: ImportCandidateRow | undefined,
   sources: readonly HookImportSource[],
   includeWorkspace: boolean,
+  t: HookText = englishHookText,
 ): readonly string[] {
   if (!row) {
     const problems = sources.flatMap(src => src.problems.map(p => `${src.label}: ${p}`));
     const lines = [
-      'Scans hooks from Claude Code (~/.claude/settings.json), Codex (~/.codex/hooks.json), and Cursor.',
+      t(
+        'Scans hooks from Claude Code (~/.claude/settings.json), Codex (~/.codex/hooks.json), and Cursor.',
+        'Quét hook của Claude Code (~/.claude/settings.json), Codex (~/.codex/hooks.json) và Cursor.',
+      ),
       includeWorkspace
-        ? '⚠ Untrusted workspace scan enabled — verify every command before importing.'
-        : 'Press Ctrl+W to opt-in to scanning workspace .claude/settings.json (untrusted), or Ctrl+R to rescan.',
+        ? t(
+            '⚠ Untrusted workspace scan enabled — verify every command before importing.',
+            '⚠ Đang quét không gian làm việc chưa được tin cậy. Hãy kiểm tra từng lệnh trước khi nhập.',
+          )
+        : t(
+            'Press Ctrl+W to opt-in to scanning workspace .claude/settings.json (untrusted), or Ctrl+R to rescan.',
+            'Nhấn Ctrl+W để quét .claude/settings.json chưa được tin cậy, hoặc Ctrl+R để quét lại.',
+          ),
     ];
     if (problems.length > 0) lines.push(`⚠ ${safeText(problems[0]!)}`);
     return lines.slice(0, 3);
   }
 
   const c = row.candidate;
-  const preview = formatDefinitionSummary(c.definition);
+  const preview = formatDefinitionSummary(c.definition, t);
   const untrusted = isRowUntrusted(row);
   const lines: string[] = [
     `${preview.label}: ${safeText(preview.body)}`,
     [
-      `Source: ${safeText(row.source.label)} (${shortHookPath(row.source.path)})`,
-      `Matcher: ${c.matcher ? safeText(c.matcher) : 'all'}`,
-      c.alreadyConfigured ? 'Already configured' : 'New',
+      t(
+        `Source: ${safeText(row.source.label)} (${shortHookPath(row.source.path)})`,
+        `Nguồn: ${safeText(row.source.label)} (${shortHookPath(row.source.path)})`,
+      ),
+      t(
+        `Matcher: ${c.matcher ? safeText(c.matcher) : 'all'}`,
+        `Quy tắc khớp: ${c.matcher ? safeText(c.matcher) : 'tất cả'}`,
+      ),
+      c.alreadyConfigured ? t('Already configured', 'Đã cấu hình') : 'New',
       ...(c.flags.length ? [c.flags.join(', ')] : []),
     ].join(' · '),
   ];
   if (untrusted) {
-    lines.push('⚠ Untrusted workspace hook — verify carefully; Local scope keeps SHA-256 trust gate.');
+    lines.push(
+      t(
+        '⚠ Untrusted workspace hook — verify carefully; Local scope keeps SHA-256 trust gate.',
+        '⚠ Hook từ không gian làm việc chưa được tin cậy. Hãy kiểm tra kỹ. Phạm vi cục bộ vẫn yêu cầu duyệt mã băm SHA-256.',
+      ),
+    );
   } else if (row.source.problems.length > 0) {
     lines.push(`⚠ ${safeText(row.source.problems[0]!)}`);
   } else {
-    lines.push('Press Enter to pick User or Local scope and import immediately.');
+    lines.push(
+      t(
+        'Press Enter to pick User or Local scope and import immediately.',
+        'Nhấn Enter để chọn phạm vi người dùng hoặc cục bộ và nhập hook.',
+      ),
+    );
   }
   return lines.slice(0, 3);
 }
@@ -95,6 +123,7 @@ export interface ImportHooksViewProps<TTab extends string = string> {
 
 /** 1-column full-viewport Import Hooks browser discovering hooks from Claude Code / Codex / Cursor. */
 export function ImportHooksView<TTab extends string = string>(props: ImportHooksViewProps<TTab>) {
+  const t = useTranslateText();
   const flatRows = createMemo<readonly ImportCandidateRow[]>(() =>
     props.sources.flatMap(source => source.candidates.map(candidate => ({source, candidate}))),
   );
@@ -109,7 +138,7 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
       const untrusted = isRowUntrusted(row);
       const title = c.matcher ? `${c.event} · ${safeText(c.matcher)}` : c.event;
       const category = row.source.untrustedWorkspace
-        ? `${safeText(row.source.label)} ⚠ Untrusted`
+        ? t(`${safeText(row.source.label)} ⚠ Untrusted`, `${safeText(row.source.label)} ⚠ Chưa được tin cậy`)
         : safeText(row.source.label);
       return {
         id: c.id,
@@ -117,7 +146,11 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
         title,
         description: safeText(c.summary),
         category,
-        footer: untrusted ? 'Untrusted ⚠' : c.alreadyConfigured ? 'Configured ✓' : 'Ready',
+        footer: untrusted
+          ? t('Untrusted ⚠', 'Chưa được tin cậy ⚠')
+          : c.alreadyConfigured
+            ? t('Configured ✓', 'Đã cấu hình ✓')
+            : t('Ready', 'Sẵn sàng'),
         footerTone: untrusted ? 'warning' : c.alreadyConfigured ? 'dim' : 'success',
         searchText: [
           row.source.label,
@@ -128,7 +161,7 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
           c.origin,
           c.definition.type,
           ...c.flags,
-          untrusted ? 'untrusted workspace' : '',
+          untrusted ? t('untrusted workspace', 'không gian làm việc chưa được tin cậy') : '',
         ].join(' '),
       };
     }),
@@ -138,7 +171,10 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
     if (props.notice) return props.notice;
     if (props.includeWorkspace) {
       return {
-        text: 'Untrusted workspace scan enabled (.claude/settings.json) — review every command before importing.',
+        text: t(
+          'Untrusted workspace scan enabled (.claude/settings.json) — review every command before importing.',
+          'Đang quét .claude/settings.json chưa được tin cậy. Hãy kiểm tra từng lệnh trước khi nhập.',
+        ),
         tone: 'warning',
       };
     }
@@ -149,14 +185,14 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
     {
       id: 'add',
       chord: 'ctrl+a',
-      title: 'add',
+      title: t('add', 'thêm'),
       disabled: props.busy,
       onTrigger: () => props.onOpenAdd(),
     },
     {
       id: 'test',
       chord: 'ctrl+t',
-      title: 'test',
+      title: t('test', 'chạy thử'),
       disabled: active => props.busy || !active,
       onTrigger: active => {
         if (!active) return;
@@ -167,7 +203,7 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
     {
       id: 'import-all',
       chord: 'ctrl+i',
-      title: `import all (${trustedNewRows().length})`,
+      title: t(`import all (${trustedNewRows().length})`, `nhập tất cả (${trustedNewRows().length})`),
       tone: 'success',
       hidden: () => trustedNewRows().length === 0,
       disabled: props.busy,
@@ -183,7 +219,7 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
     {
       id: 'workspace',
       chord: 'ctrl+w',
-      title: props.includeWorkspace ? 'hide ws' : 'scan ws',
+      title: props.includeWorkspace ? t('hide ws', 'ẩn kho mã') : t('scan ws', 'quét kho mã'),
       tone: props.includeWorkspace ? 'warning' : undefined,
       disabled: props.busy,
       onTrigger: () => props.onToggleWorkspace(),
@@ -191,7 +227,7 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
     {
       id: 'refresh',
       chord: 'ctrl+r',
-      title: 'rescan',
+      title: t('rescan', 'quét lại'),
       disabled: props.busy,
       onTrigger: () => props.onRescan(),
     },
@@ -199,11 +235,17 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
 
   return (
     <OpenDialogSelect<ImportCandidateRow, TTab>
-      title="Import Hooks"
-      placeholder="Search discovered hooks from Claude Code, Codex, Cursor…"
+      title={t('Import Hooks', 'Nhập hook')}
+      placeholder={t(
+        'Search discovered hooks from Claude Code, Codex, Cursor…',
+        'Tìm hook phát hiện từ Claude Code, Codex, Cursor…',
+      )}
       options={options()}
       loading={props.loading && flatRows().length === 0}
-      loadingText="Scanning Claude Code, Codex, and Cursor hook configs…"
+      loadingText={t(
+        'Scanning Claude Code, Codex, and Cursor hook configs…',
+        'Đang quét cấu hình hook của Claude Code, Codex và Cursor…',
+      )}
       query={props.query}
       onQueryChange={props.onQueryChange}
       onRawPaste={props.onRawPaste}
@@ -221,10 +263,16 @@ export function ImportHooksView<TTab extends string = string>(props: ImportHooks
           />
         ) : undefined
       }
-      emptyText="No external hooks detected in Claude Code or Codex configs. Press Ctrl+W to opt-in to workspace scan, or Ctrl+R to rescan."
-      noMatchText="No matching import candidates. Press Esc to clear search."
+      emptyText={t(
+        'No external hooks detected in Claude Code or Codex configs. Press Ctrl+W to opt-in to workspace scan, or Ctrl+R to rescan.',
+        'Không tìm thấy hook bên ngoài trong cấu hình Claude Code hoặc Codex. Nhấn Ctrl+W để quét kho mã hoặc Ctrl+R để quét lại.',
+      )}
+      noMatchText={t(
+        'No matching import candidates. Press Esc to clear search.',
+        'Không tìm thấy hook phù hợp để nhập. Nhấn Esc để xóa bộ lọc.',
+      )}
       notice={effectiveNotice()}
-      detailLines={active => buildImportDetailLines(active?.value, props.sources, props.includeWorkspace)}
+      detailLines={active => buildImportDetailLines(active?.value, props.sources, props.includeWorkspace, t)}
       selectLabel={active => (active ? 'import' : undefined)}
       onSelect={opt => {
         if (!props.busy) props.onPickCandidate(opt.value);
@@ -258,28 +306,38 @@ export interface ImportCandidatePickerProps {
 
 /** Scope picker for importing a discovered external hook safely in 1 step. */
 export function ImportCandidatePicker(props: ImportCandidatePickerProps) {
+  const t = useTranslateText();
   const untrusted = () => isRowUntrusted(props.row);
 
   const options = createMemo<OpenDialogSelectOption<ImportScopeChoice>[]>(() => {
     const userOption: OpenDialogSelectOption<ImportScopeChoice> = {
       id: 'import-user',
       value: 'user',
-      title: 'Import to User (~/.cosmew/settings.json)',
-      category: 'Destination Scope',
+      title: t('Import to User (~/.cosmew/settings.json)', 'Nhập vào cài đặt người dùng (~/.cosmew/settings.json)'),
+      category: t('Destination Scope', 'Phạm vi lưu'),
       description: untrusted()
-        ? '⚠ Untrusted workspace command — verify carefully before activating in User scope'
-        : 'Personal settings — active immediately',
-      footer: untrusted() ? 'Verify ⚠' : 'Active now',
+        ? t(
+            '⚠ Untrusted workspace command — verify carefully before activating in User scope',
+            '⚠ Lệnh từ kho mã chưa được tin cậy. Hãy kiểm tra kỹ trước khi bật trong phạm vi người dùng.',
+          )
+        : t('Personal settings — active immediately', 'Cài đặt cá nhân · Có hiệu lực ngay'),
+      footer: untrusted() ? t('Verify ⚠', 'Cần kiểm tra ⚠') : t('Active now', 'Có hiệu lực ngay'),
       footerTone: untrusted() ? 'warning' : 'success',
       disabled: props.busy,
     };
     const localOption: OpenDialogSelectOption<ImportScopeChoice> = {
       id: 'import-local',
       value: 'local',
-      title: 'Import to Local (.cosmew/settings.local.json)',
-      category: 'Destination Scope',
-      description: 'Repository local — stays untrusted until approved in /permissions',
-      footer: 'SHA-256 trust',
+      title: t(
+        'Import to Local (.cosmew/settings.local.json)',
+        'Nhập vào cài đặt cục bộ (.cosmew/settings.local.json)',
+      ),
+      category: t('Destination Scope', 'Phạm vi lưu'),
+      description: t(
+        'Repository local — stays untrusted until approved in /permissions',
+        'Cài đặt cục bộ của kho mã · Chỉ được tin cậy sau khi duyệt trong /permissions',
+      ),
+      footer: t('SHA-256 trust', 'Cần duyệt mã băm SHA-256'),
       footerTone: 'warning',
       disabled: props.busy,
     };
@@ -290,20 +348,26 @@ export function ImportCandidatePicker(props: ImportCandidatePickerProps) {
       {
         id: 'dry-run',
         value: 'dry-run',
-        title: 'Dry-run Test before importing',
-        category: 'Options',
-        description: 'Validate matcher & schema safely without executing',
-        footer: 'Safe',
+        title: t('Dry-run Test before importing', 'Chạy thử mô phỏng trước khi nhập'),
+        category: t('Options', 'Tùy chọn'),
+        description: t(
+          'Validate matcher & schema safely without executing',
+          'Kiểm tra quy tắc khớp và cấu trúc mà không thực thi lệnh',
+        ),
+        footer: t('Safe', 'An toàn'),
         footerTone: 'path',
         disabled: props.busy,
       },
       {
         id: 'customize',
         value: 'customize',
-        title: 'Customize before saving',
-        category: 'Options',
-        description: 'Open Quick Hook Builder prefilled with this hook',
-        footer: 'Builder →',
+        title: t('Customize before saving', 'Tùy chỉnh trước khi lưu'),
+        category: t('Options', 'Tùy chọn'),
+        description: t(
+          'Open Quick Hook Builder prefilled with this hook',
+          'Mở trình tạo nhanh với cấu hình của hook này',
+        ),
+        footer: t('Builder →', 'Trình tạo →'),
         footerTone: 'accent',
         disabled: props.busy,
       },
@@ -330,7 +394,10 @@ export function ImportCandidatePicker(props: ImportCandidatePickerProps) {
 
   const title = () => {
     const c = props.row.candidate;
-    return `Import · ${c.event}${c.matcher ? ` · ${safeText(c.matcher)}` : ''}`;
+    return t(
+      `Import · ${c.event}${c.matcher ? ` · ${safeText(c.matcher)}` : ''}`,
+      `Nhập · ${c.event}${c.matcher ? ` · ${safeText(c.matcher)}` : ''}`,
+    );
   };
 
   return (
@@ -340,9 +407,9 @@ export function ImportCandidatePicker(props: ImportCandidatePickerProps) {
       filterable={false}
       options={options()}
       notice={props.notice}
-      detailLines={() => buildImportDetailLines(props.row, [props.row.source], untrusted())}
-      selectLabel="import"
-      closeLabel="esc back"
+      detailLines={() => buildImportDetailLines(props.row, [props.row.source], untrusted(), t)}
+      selectLabel={t('import', 'nhập')}
+      closeLabel={t('esc back', 'esc quay lại')}
       onSelect={handleSelect}
       width={props.width}
       embedded={props.embedded}

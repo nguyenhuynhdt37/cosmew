@@ -3,6 +3,7 @@ export type CommandOverlay =
   | 'context'
   | 'effort'
   | 'themes'
+  | 'language'
   | 'models'
   | 'sessions'
   | 'sandbox'
@@ -234,6 +235,16 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     aliases: ['/themes'],
     title: 'Theme Picker',
     description: 'Choose Auto, Dark, or Light',
+    category: 'Appearance',
+  },
+  {
+    command: '/language',
+    handler: 'overlay',
+    overlay: 'language',
+    duringRequest: true,
+    aliases: [],
+    title: 'Display Language',
+    description: 'Choose English or Tiếng Việt for the terminal interface',
     category: 'Appearance',
   },
   {

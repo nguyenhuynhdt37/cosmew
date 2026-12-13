@@ -1,6 +1,6 @@
 ────────────────────────────────────────
  Connect an account
- Step 2 of 4
+ Step 3 of 5
  ⌕ Search providers
  ❯ Skip for now
    Connect a provider later with /login

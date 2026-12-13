@@ -257,6 +257,12 @@ export function isDisplayMode(value: unknown): value is DisplayMode {
   return value === 'fullscreen' || value === 'inline';
 }
 
+export type UiLanguage = 'en' | 'vi';
+
+export function isUiLanguage(value: unknown): value is UiLanguage {
+  return value === 'en' || value === 'vi';
+}
+
 export const DEFAULT_USER_PREFERENCES = Object.freeze({
   autoCompact: true,
   autoFormat: true,
@@ -275,6 +281,7 @@ export interface UserPreferences {
   learnFromMistakes?: boolean;
   desktopNotifications: boolean;
   displayMode?: DisplayMode;
+  uiLanguage?: UiLanguage;
 }
 
 export interface UserPreferencesStore {

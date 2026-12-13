@@ -10,8 +10,15 @@ const views: Awaited<ReturnType<typeof renderSolid>>[] = [];
 afterEach(async () => {
   for (const view of views.splice(0)) await view.unmount();
 });
-async function renderGate(tree: () => JSX.Element, options: {fixture: ReturnType<typeof createClientFixture>}) {
-  const view = await renderSolid(tree, {client: options.fixture.client, width: 80, rows: 60});
+async function renderGate(
+  tree: () => JSX.Element,
+  options: {fixture: ReturnType<typeof createClientFixture>; width?: number; rows?: number},
+) {
+  const view = await renderSolid(tree, {
+    client: options.fixture.client,
+    width: options.width ?? 80,
+    rows: options.rows ?? 60,
+  });
   views.push(view);
   return {...view, lastFrame: view.frame, frames: [view.frame()]};
 }
@@ -30,6 +37,8 @@ import {nextStep, previousStep} from '../../../core/features/onboarding/logic';
 import {ESC} from '../../testing/solid-session';
 
 test('completed steps and an existing account determine the first missing step', () => {
+  expect(nextStep([], false, true)).toBe('language');
+  expect(nextStep(['language'], false, true)).toBe('theme');
   expect(nextStep([], false)).toBe('theme');
   expect(nextStep(['theme'], false)).toBe('auth');
   expect(nextStep([], true)).toBe('theme');
@@ -61,24 +70,26 @@ for (const width of [80, 40]) {
     const view = await renderGate(() => <Gate />, {fixture});
     const step = (v: typeof view, title: string, prompt: string) =>
       waitForFrame(v, frame => frame.includes(title) && frame.includes(prompt));
+    await step(view, 'Language / Ngôn ngữ', 'Tiếng Việt');
+    await view.press('\r');
     const theme = await step(view, 'Choose a theme', 'To change this later, run /theme');
     await view.press('\r');
     await step(view, 'Connect', 'Skip for now');
-    expect(completed).toEqual(['theme']);
+    expect(completed).toEqual(['language', 'theme']);
     await view.unmount();
 
     const resumed = await renderGate(() => <Gate />, {fixture});
     const auth = await step(resumed, 'Connect', '❯ Skip for now');
     await resumed.press('\r');
     const security = await step(resumed, 'Security notes:', 'Enter to continue · Esc back');
-    expect(completed).toEqual(['theme', 'auth']);
+    expect(completed).toEqual(['language', 'theme', 'auth']);
     expect(resumed.lastFrame()).toContain('Cosmew can make mistakes.');
     expect(resumed.lastFrame()).toContain('prompt injection');
     await resumed.press('\r');
     const trust = await step(resumed, 'Accessing workspace:', 'Enter confirm · Esc back');
     expect([theme, auth, security, trust].join('\n\n')).toMatchSnapshot();
     await resumed.unmount();
-    expect(completed).toEqual(['theme', 'auth', 'security']);
+    expect(completed).toEqual(['language', 'theme', 'auth', 'security']);
   });
 }
 
@@ -166,6 +177,8 @@ test('Esc navigates backward across onboarding steps and exits only from the fir
     return <StartupGate state={gate} width={80} />;
   }
   const view = await renderGate(() => <Gate />, {fixture});
+  await waitForFrame(view, frame => frame.includes('Language / Ngôn ngữ'));
+  await view.press('\r');
   await waitForFrame(view, frame => frame.includes('Choose a theme'));
 
   // Advance Step 1 -> Step 2 -> Step 3 -> Step 4
@@ -195,6 +208,95 @@ test('Esc navigates backward across onboarding steps and exits only from the fir
   await view.press(ESC);
   await waitForFrame(view, frame => frame.includes('Choose a theme'));
   expect(exits).toBe(0);
+
+  await view.press(ESC);
+  await waitForFrame(view, frame => frame.includes('Language / Ngôn ngữ'));
+  expect(exits).toBe(0);
+  await view.press(ESC);
+  expect(exits).toBe(1);
+});
+
+test('Tiếng Việt is applied before theme selection and restored on the next launch', async () => {
+  const completed: string[] = [];
+  const fixture = createClientFixture({
+    appearanceStore: {
+      read: defaultAppearance,
+      write() {},
+      onboardingState: () => ({completed, hasStoredTheme: false}),
+      completeOnboardingStep: id => {
+        completed.push(id);
+      },
+    },
+  });
+  function Gate() {
+    const state = useStartupGate({onReady() {}, onExit() {}});
+    return <StartupGate state={state} width={40} />;
+  }
+  const view = await renderGate(() => <Gate />, {fixture, width: 40, rows: 15});
+  await waitForFrame(view, frame => frame.includes('Language / Ngôn ngữ'));
+  await view.press('\x1b[B');
+  await view.press('\r');
+  const theme = await waitForFrame(view, frame => frame.includes('Chọn giao diện'));
+  expect(theme).toContain('Bước 2/5');
+  expect(theme).toContain('Tự động');
+  expect(fixture.client.userPreferences().uiLanguage).toBe('vi');
+  expect(completed).toEqual(['language']);
+  await view.unmount();
+
+  const resumed = await renderGate(() => <Gate />, {fixture, width: 40, rows: 15});
+  await waitForFrame(resumed, frame => frame.includes('Chọn giao diện'));
+  await resumed.press('\r');
+  const auth = await waitForFrame(resumed, frame => frame.includes('Tạm bỏ qua'));
+  expect(auth).toContain('Kết nối tài khoản');
+  expect(auth).toContain('Bước 3/5');
+  await resumed.press('\r');
+  await waitForFrame(resumed, frame => frame.includes('Lưu ý bảo mật'));
+  await resumed.press('\r');
+  const trust = await waitForFrame(resumed, frame => frame.includes('Truy cập thư mục làm việc'));
+  expect(trust).toContain('❯ Không, thoát');
+  expect(trust).toContain('Có, tôi tin cậy thư mục này');
+  expect(fixture.client.toolsEnabled()).toBe(false);
+
+  await resumed.press('\x1b[B');
+  expect(resumed.frame()).toContain('❯ Có, tôi tin cậy thư mục này');
+  await resumed.press(ESC);
+  await waitForFrame(resumed, frame => frame.includes('Lưu ý bảo mật'));
+  await resumed.press('\r');
+  await waitForFrame(resumed, frame => frame.includes('Truy cập thư mục làm việc'));
+  expect(resumed.frame()).toContain('❯ Không, thoát');
+  await resumed.press('\r');
+  expect(fixture.client.workspaceTrusted()).toBe(false);
+  expect(fixture.client.toolsEnabled()).toBe(false);
+});
+
+test('onboarding reports a session-only language choice and continues to theme selection', async () => {
+  const completed: string[] = [];
+  const fixture = createClientFixture({
+    appearanceStore: {
+      read: defaultAppearance,
+      write() {},
+      notices: () =>
+        fixture.client.userPreferences().uiLanguage === 'vi'
+          ? ['Could not save user settings; changes apply for this session only.']
+          : [],
+      onboardingState: () => ({completed, hasStoredTheme: false}),
+      completeOnboardingStep: id => {
+        completed.push(id);
+      },
+    },
+  });
+  function Gate() {
+    const state = useStartupGate({onReady() {}, onExit() {}});
+    return <StartupGate state={state} width={40} />;
+  }
+  const view = await renderGate(() => <Gate />, {fixture, width: 40, rows: 15});
+  await waitForFrame(view, frame => frame.includes('Tiếng Việt'));
+  await view.press('\x1b[B');
+  await view.press('\r');
+  const theme = await waitForFrame(view, frame => frame.includes('Chọn giao diện'));
+  expect(theme.replace(/\s+/g, ' ')).toContain('Không lưu được ngôn ngữ. Lựa chọn chỉ áp dụng trong phiên này.');
+  await view.press('\r');
+  await waitForFrame(view, frame => frame.includes('Kết nối tài khoản'));
 });
 
 function locateText(frame: string, needle: string): {col: number; row: number} {

@@ -5,6 +5,7 @@ import type {JSX} from '@opentui/solid';
 import type {PermissionPromptRequest} from '@cosmew/contracts';
 import {useClientEvents, useClientState} from '../../contexts/client';
 import {useOverlay} from '../../contexts/overlay';
+import {sessionOnlyLanguageNotice} from '../../contexts/ui-language';
 import {PermissionRequestDialog, PermissionRulesDialog} from '../permissions';
 import {QuestionRequestDialog} from '../question';
 import {PlanApprovalDialog} from '../plan-approval';
@@ -14,6 +15,7 @@ import {ConnectDialog} from '../connect';
 import {SettingsDialog} from '../settings';
 import {SandboxDialog} from '../sandbox';
 import {ThemesDialog} from '../themes';
+import {LanguageDialog} from '../language';
 import {HelpDialog} from '../help';
 import {SessionsDialog} from '../sessions';
 import {BackgroundTasksDialog} from '../background-tasks';
@@ -26,7 +28,7 @@ import {UndoDialog} from '../undo';
 import {Usage, useUsage} from '../usage';
 import type {SettingsSection} from '../../../core/features/settings/logic';
 
-const INLINE_ROUTES = new Set(['effort', 'context', 'undo', 'themes', 'theme']);
+const INLINE_ROUTES = new Set(['effort', 'context', 'undo', 'themes', 'theme', 'language']);
 
 function ContextDialog(props: {width: number}) {
   const overlay = useOverlay();
@@ -112,6 +114,17 @@ export function useFeatureDialogs(options: {
         return show(route, () => <EffortDialog width={options.width()} />);
       case 'themes':
         return show('theme', () => <ThemesDialog width={options.width()} />);
+      case 'language':
+        return show(route, () => (
+          <LanguageDialog
+            width={options.width()}
+            onClose={overlay.close}
+            onSelect={language => {
+              overlay.close();
+              if (client.appearanceNotices().length) options.notice(sessionOnlyLanguageNotice(language));
+            }}
+          />
+        ));
       case 'help':
         return show(route, () => (
           <HelpDialog

@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_USER_PREFERENCES,
   isDisplayMode,
+  isUiLanguage,
   type AppearanceStore,
   type EditorMode,
   type UserPreferences,
@@ -115,8 +116,9 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     this.load();
     const preferences: UserPreferences = {...DEFAULT_USER_PREFERENCES};
     if (!this.blocked && this.corrupt === undefined) {
+      if (isUiLanguage(this.raw.uiLanguage)) preferences.uiLanguage = this.raw.uiLanguage;
       const target = preferences as unknown as Record<string, unknown>;
-      for (const key of Object.keys(preferences) as (keyof UserPreferences)[]) {
+      for (const key of Object.keys(DEFAULT_USER_PREFERENCES) as (keyof UserPreferences)[]) {
         const value = this.raw[key];
         if (key === 'displayMode') {
           if (isDisplayMode(value)) preferences.displayMode = value;
@@ -137,6 +139,7 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
   writePreferences(patch: Partial<UserPreferences>): void {
     this.load();
     const changes: Partial<UserPreferences> = {...this.unsavedPreferences};
+    if (isUiLanguage(patch.uiLanguage)) changes.uiLanguage = patch.uiLanguage;
     const target = changes as unknown as Record<string, unknown>;
     for (const key of Object.keys(DEFAULT_USER_PREFERENCES) as (keyof UserPreferences)[]) {
       const value = patch[key];

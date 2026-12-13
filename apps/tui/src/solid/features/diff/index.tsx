@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import {useTranslateText} from '../../contexts/ui-language';
 import type {MouseEvent} from '@opentui/core';
 import {isRemoteClient} from '../../hooks/client-call';
 import {
@@ -67,6 +68,7 @@ export const NEW_FILE_PREVIEW_ROWS = 10;
 export const UPDATE_PREVIEW_ROWS = 40;
 /** The body under `⎿  Added 1 line, removed 1 line`: numbered rows with add/remove backgrounds. */
 export function ToolDiff(input: ToolDiffProps) {
+  const tr = useTranslateText();
   const props = mergeProps({expanded: false}, input);
   const {color} = useTheme();
   const ui = useUiTheme();
@@ -107,7 +109,7 @@ export function ToolDiff(input: ToolDiffProps) {
       ))}
       {!receipt().changes.length ? (
         <Truncate
-          text={props.result?.content ?? 'Proposed change · awaiting result'}
+          text={props.result?.content ?? tr('Proposed change · awaiting result', 'Thay đổi đề xuất · đang chờ kết quả')}
           maxLines={4}
           expanded={props.expanded}
           width={props.width}
@@ -117,6 +119,7 @@ export function ToolDiff(input: ToolDiffProps) {
   );
 }
 export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: WorkspaceDiffBase = 'uncommitted') {
+  const tr = useTranslateText();
   const client = useClient();
   let base: WorkspaceDiffBase = initialBase;
   let toolsEnabled = client.toolsEnabled();
@@ -128,13 +131,13 @@ export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: 
     try {
       if (!isRemoteClient(client)) return client.getWorkspaceDiff({base: base});
       if (remoteReport) return remoteReport;
-      throw new Error('Loading diff…');
+      throw new Error(tr('Loading diff…', 'Đang tải thay đổi…'));
     } catch {
       return {
         workspace: '',
         gitAvailable: false,
         state: 'error',
-        message: 'Workspace diff unavailable',
+        message: tr('Workspace diff unavailable', 'Không thể xem thay đổi trong thư mục'),
         files: [],
         totalAdditions: 0,
         totalDeletions: 0,
@@ -149,7 +152,9 @@ export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: 
     const sessionId = client.activeSession()?.id;
     pending = true;
     // Keep the inspected source/capabilities until its replacement is ready.
-    setReport(previous => (previous.files.length ? previous : {...previous, message: 'Loading diff…'}));
+    setReport(previous =>
+      previous.files.length ? previous : {...previous, message: tr('Loading diff…', 'Đang tải thay đổi…')},
+    );
     try {
       const next = await client.refreshWorkspaceDiff({base: nextBase});
       if (request !== generation || client.activeSession()?.id !== sessionId) return;
@@ -158,7 +163,8 @@ export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: 
       setError(undefined);
     } catch (cause) {
       if (request !== generation || client.activeSession()?.id !== sessionId) return;
-      const message = cause instanceof Error ? cause.message : 'Workspace diff refresh failed';
+      const message =
+        cause instanceof Error ? cause.message : tr('Workspace diff refresh failed', 'Không làm mới được thay đổi');
       setError(message);
       setReport({...read(), state: 'error', message, files: [], totalAdditions: 0, totalDeletions: 0});
     } finally {
@@ -249,6 +255,7 @@ export interface DiffProps {
 }
 /** Workspace /diff view; host owns clipboard and overlay lifecycle. */
 export function Diff(input: DiffProps) {
+  const tr = useTranslateText();
   const props = mergeProps({maxLines: 30, isActive: false, showHeader: true, showFooter: true}, input);
   const {color} = useTheme();
   const ui = useUiTheme();
@@ -394,10 +401,10 @@ export function Diff(input: DiffProps) {
               title={`/diff · ${layer()}`}
               extra={
                 <Text color={color('foregroundMuted')} wrap="truncate-end">
-                  {` ${files().length} files `}
+                  {` ${files().length} ${tr('files', 'tệp')} `}
                   <Text color={color('diffAdded')}>{`+${additions()}`}</Text>{' '}
                   <Text color={color('diffRemoved')}>{`-${deletions()}`}</Text>
-                  {props.report.truncated ? ' · bounded' : ''}
+                  {props.report.truncated ? tr(' · bounded', ' · đã giới hạn') : ''}
                 </Text>
               }
             />
@@ -429,8 +436,8 @@ export function Diff(input: DiffProps) {
                 <TextLine width={props.width}>
                   {props.report.message ??
                     (props.report.gitAvailable
-                      ? 'No changes in this view'
-                      : `Workspace diff unavailable (${props.report.state ?? 'unknown'})`)}
+                      ? tr('No changes in this view', 'Không có thay đổi trong mục này')
+                      : `${tr('Workspace diff unavailable', 'Không thể xem thay đổi trong thư mục')} (${props.report.state ?? 'unknown'})`)}
                 </TextLine>
               }
             >
@@ -454,7 +461,7 @@ export function Diff(input: DiffProps) {
                       language={diffLanguage(current().path)}
                     />
                     <Show when={!current().lines.length}>
-                      <Text>Empty or binary diff</Text>
+                      <Text>{tr('Empty or binary diff', 'Diff rỗng hoặc là tệp nhị phân')}</Text>
                     </Show>
                   </Box>
                 </>
@@ -513,7 +520,7 @@ export function Diff(input: DiffProps) {
                       language={diffLanguage(current().path)}
                     />
                     <Show when={!current().lines.length}>
-                      <Text>Empty or binary diff</Text>
+                      <Text>{tr('Empty or binary diff', 'Diff rỗng hoặc là tệp nhị phân')}</Text>
                     </Show>
                   </Box>
                 </>
@@ -603,6 +610,7 @@ function DiffDialogBody(props: {
 
 /** Full-width workspace diff dialog for narrow terminals (< 110 columns) and standalone wide views. */
 export function DiffDialog(props: DiffDialogProps) {
+  const tr = useTranslateText();
   const terminal = useTerminalSize();
   const parentRows = useDialogRows();
   const {color} = useTheme();
@@ -659,8 +667,8 @@ export function DiffDialog(props: DiffDialogProps) {
     void copyDiffText(
       text,
       props.onCopy,
-      () => props.onNotice?.('Copied diff to clipboard.'),
-      () => props.onNotice?.('Clipboard unavailable.'),
+      () => props.onNotice?.(tr('Copied diff to clipboard.', 'Đã sao chép thay đổi.')),
+      () => props.onNotice?.(tr('Clipboard unavailable.', 'Không thể dùng bảng nhớ tạm.')),
     );
   };
   const handleCopyCurrent = () => {
@@ -695,18 +703,18 @@ export function DiffDialog(props: DiffDialogProps) {
   const actionPills = createMemo<ActionPill[]>(() => [
     {
       id: 'copy',
-      label: 'Copy',
+      label: tr('Copy', 'Sao chép'),
       disabled: !hasSelectedFile(),
       onTrigger: handleCopyCurrent,
     },
     {
       id: 'refresh',
-      label: 'Refresh',
+      label: tr('Refresh', 'Làm mới'),
       onTrigger: handleRefresh,
     },
     {
       id: 'toggle-full',
-      label: expanded() ? 'Files' : 'Full',
+      label: expanded() ? tr('Files', 'Tệp') : tr('Full', 'Xem hết'),
       disabled: !expanded() && !hasSelectedFile(),
       onTrigger: toggleExpanded,
     },
@@ -721,25 +729,25 @@ export function DiffDialog(props: DiffDialogProps) {
       };
       if (width >= 54) {
         return [
-          {id: 'scroll', keys: '↑/↓/pgdn', label: 'scroll'},
-          {id: 'copy', keys: 'c', label: 'copy', disabled: !canCopy, onTrigger: handleCopyCurrent},
-          {id: 'refresh', keys: 'r', label: 'refresh', onTrigger: handleRefresh},
+          {id: 'scroll', keys: '↑/↓/pgdn', label: tr('scroll', 'cuộn')},
+          {id: 'copy', keys: 'c', label: tr('copy', 'sao chép'), disabled: !canCopy, onTrigger: handleCopyCurrent},
+          {id: 'refresh', keys: 'r', label: tr('refresh', 'làm mới'), onTrigger: handleRefresh},
           {id: 'source', label: 'ctrl+x b', onTrigger: () => changeBase(1)},
-          {id: 'files', keys: 'esc', label: 'files', onTrigger: backToFiles},
+          {id: 'files', keys: 'esc', label: tr('files', 'tệp'), onTrigger: backToFiles},
         ];
       }
       if (width >= 40) {
         return [
-          {id: 'scroll', keys: '↑/↓/pgdn', label: 'scroll'},
-          {id: 'copy', keys: 'c', label: 'copy', disabled: !canCopy, onTrigger: handleCopyCurrent},
+          {id: 'scroll', keys: '↑/↓/pgdn', label: tr('scroll', 'cuộn')},
+          {id: 'copy', keys: 'c', label: tr('copy', 'sao chép'), disabled: !canCopy, onTrigger: handleCopyCurrent},
           {id: 'refresh', label: 'r', onTrigger: handleRefresh},
-          {id: 'files', keys: 'esc', label: 'files', onTrigger: backToFiles},
+          {id: 'files', keys: 'esc', label: tr('files', 'tệp'), onTrigger: backToFiles},
         ];
       }
       return [
-        {id: 'scroll', keys: '↑/↓/pgdn', label: 'scroll'},
-        {id: 'copy', keys: 'c', label: 'copy', disabled: !canCopy, onTrigger: handleCopyCurrent},
-        {id: 'files', keys: 'esc', label: 'files', onTrigger: backToFiles},
+        {id: 'scroll', keys: '↑/↓/pgdn', label: tr('scroll', 'cuộn')},
+        {id: 'copy', keys: 'c', label: tr('copy', 'sao chép'), disabled: !canCopy, onTrigger: handleCopyCurrent},
+        {id: 'files', keys: 'esc', label: tr('files', 'tệp'), onTrigger: backToFiles},
       ];
     }
     const openFull = () => {
@@ -748,19 +756,19 @@ export function DiffDialog(props: DiffDialogProps) {
     };
     if (width >= 72) {
       return [
-        {id: 'files', keys: '↑/↓', label: 'files'},
-        {id: 'open', keys: 'enter', label: 'open', disabled: !canCopy, onTrigger: openFull},
-        {id: 'copy', keys: 'c', label: 'copy', disabled: !canCopy, onTrigger: handleCopyCurrent},
-        {id: 'refresh', keys: 'r', label: 'refresh', onTrigger: handleRefresh},
-        {id: 'source', keys: 'ctrl+x b', label: 'source', onTrigger: () => changeBase(1)},
-        {id: 'close', keys: 'esc', label: 'close', onTrigger: props.onClose},
+        {id: 'files', keys: '↑/↓', label: tr('files', 'tệp')},
+        {id: 'open', keys: 'enter', label: tr('open', 'mở'), disabled: !canCopy, onTrigger: openFull},
+        {id: 'copy', keys: 'c', label: tr('copy', 'sao chép'), disabled: !canCopy, onTrigger: handleCopyCurrent},
+        {id: 'refresh', keys: 'r', label: tr('refresh', 'làm mới'), onTrigger: handleRefresh},
+        {id: 'source', keys: 'ctrl+x b', label: tr('source', 'nguồn'), onTrigger: () => changeBase(1)},
+        {id: 'close', keys: 'esc', label: tr('close', 'đóng'), onTrigger: props.onClose},
       ];
     }
     if (width >= 50) {
       return [
-        {id: 'files', keys: '↑/↓', label: 'files'},
-        {id: 'open', keys: 'enter', label: 'open', disabled: !canCopy, onTrigger: openFull},
-        {id: 'copy', keys: 'c', label: 'copy', disabled: !canCopy, onTrigger: handleCopyCurrent},
+        {id: 'files', keys: '↑/↓', label: tr('files', 'tệp')},
+        {id: 'open', keys: 'enter', label: tr('open', 'mở'), disabled: !canCopy, onTrigger: openFull},
+        {id: 'copy', keys: 'c', label: tr('copy', 'sao chép'), disabled: !canCopy, onTrigger: handleCopyCurrent},
         {id: 'source', label: 'ctrl+x b', onTrigger: () => changeBase(1)},
         {id: 'close', label: 'esc', onTrigger: props.onClose},
       ];
@@ -768,7 +776,7 @@ export function DiffDialog(props: DiffDialogProps) {
     return [
       {id: 'files', label: '↑/↓'},
       {id: 'open', label: 'enter', disabled: !canCopy, onTrigger: openFull},
-      {id: 'copy', keys: 'c', label: 'copy', disabled: !canCopy, onTrigger: handleCopyCurrent},
+      {id: 'copy', keys: 'c', label: tr('copy', 'sao chép'), disabled: !canCopy, onTrigger: handleCopyCurrent},
       {id: 'source', label: 'ctrl+x b', onTrigger: () => changeBase(1)},
       {id: 'close', label: 'esc', onTrigger: props.onClose},
     ];
@@ -778,14 +786,14 @@ export function DiffDialog(props: DiffDialogProps) {
     <LiveDialog rows={dialogRows()}>
       <DialogFrame
         width={dialogWidth()}
-        header={{title: 'Diff'}}
+        header={{title: tr('Diff', 'Thay đổi')}}
         headerExtra={
           <Box columnGap={1} flexShrink={0}>
             <Text color={color('foregroundMuted')} wrap="truncate-end">
-              {`${diff.report().files.length} ${diff.report().files.length === 1 ? 'file' : 'files'} `}
+              {`${diff.report().files.length} ${tr(diff.report().files.length === 1 ? 'file' : 'files', 'tệp')} `}
               <Text color={color('diffAdded')}>{`+${diff.report().totalAdditions}`}</Text>{' '}
               <Text color={color('diffRemoved')}>{`-${diff.report().totalDeletions}`}</Text>
-              {diff.report().truncated ? ' · bounded' : ''}
+              {diff.report().truncated ? tr(' · bounded', ' · đã giới hạn') : ''}
             </Text>
             <Show when={props.onClose}>
               <Box

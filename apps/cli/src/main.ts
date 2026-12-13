@@ -730,7 +730,9 @@ async function chat(app: Application, options: Options, signal: AbortSignal, sin
           );
         } else if (
           parsedCommand?.definition?.command &&
-          ['/config', '/theme', '/permissions', '/resume', '/code-review'].includes(parsedCommand.definition.command)
+          ['/config', '/theme', '/language', '/permissions', '/resume', '/code-review'].includes(
+            parsedCommand.definition.command,
+          )
         ) {
           if (process.stdin.isTTY && process.stdout.isTTY) {
             const {runInteractiveTui} = await import('@cosmew/tui');

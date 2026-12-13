@@ -3,6 +3,7 @@ import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {
   FutrynError,
+  GLOBAL_WORKSPACE_ID,
   type Account,
   type CredentialVault,
   type GoalView,
@@ -381,7 +382,7 @@ export function startup(
   const assertSessionWorkspace = (id: string, workspace: string) => {
     const owner = conversations.workspace(id);
     if (owner === undefined) throw new FutrynError('NOT_FOUND');
-    if (owner === workspace) return;
+    if (owner === workspace || owner === GLOBAL_WORKSPACE_ID) return;
     const error = new FutrynError('POLICY');
     error.message =
       owner === null

@@ -22,6 +22,36 @@ const shiftTab = '\x1b[Z';
 const right = '\x1b[C';
 const left = '\x1b[D';
 
+test('Vietnamese onboarding localizes the authentication form and preserves the provider destination', async () => {
+  const fixture = dialogFixture({
+    listIntegrations: () => [
+      {
+        provider,
+        notice: '',
+        methods: [{id: 'api-key', name: 'API key', description: 'Store securely in the operating system keyring.'}],
+        modelsDev: {modelCount: 2, env: ['FIXTURE_API_KEY']},
+      },
+    ],
+  });
+  fixture.client.updateUserPreferences({uiLanguage: 'vi'});
+  const view = await routed(
+    () => <ConnectDialog initialProviderId={provider.id} onboardingStep="Bước 3/5" onOnboardingDone={() => {}} />,
+    fixture,
+    {width: 40, rows: 15},
+  );
+  try {
+    expect(view.lastFrame()).toContain(`Kết nối · ${provider.name}`);
+    expect(view.lastFrame()).toContain('Khóa API');
+    expect(view.lastFrame().replace(/\s+/g, '')).toContain(provider.baseURL);
+    expect(view.lastFrame()).toContain('$FIXTURE_API_KEY');
+    await key(view, enter);
+    expect(view.lastFrame()).toContain('Khóa API (kho khóa hệ điều hành)');
+    expect(view.lastFrame().replace(/\s+/g, '')).toContain(provider.baseURL);
+  } finally {
+    await view.unmount();
+  }
+});
+
 for (const [width, rows] of [
   [40, 15],
   [80, 24],

@@ -81,6 +81,18 @@ test('shell closes the palette before routing the selected command to the Theme 
   expect(theme).not.toContain('Command Palette');
 });
 
+test('Vietnamese palette finds a localized command from an unaccented query', async () => {
+  const {client} = dialogFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  const view = await renderSessionView(() => <SolidShell />, {client, width: 100, rows: 30});
+  await view.press(altK);
+  await show(view, 'Bảng lệnh');
+  await view.press('ngon ngu giao dien');
+  expect(await show(view, '❯ /language')).toContain('Ngôn ngữ giao diện');
+  await view.press('\r');
+  expect(await show(view, 'Tiếng Việt')).not.toContain('Bảng lệnh');
+});
+
 test('standalone palette matches aliases and metadata, ranks command prefixes, and supports keyboard and mouse', async () => {
   const picked: string[] = [];
   let closed = 0;

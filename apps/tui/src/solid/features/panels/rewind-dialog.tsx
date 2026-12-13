@@ -6,6 +6,7 @@ import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
+import {useTranslateText} from '../../contexts/ui-language';
 import {
   applyCursorEditKey,
   Box,
@@ -40,6 +41,7 @@ const SUMMARY_MAX_LENGTH = 4000;
 export function RewindDialog(
   props: DialogProps & {onCancel?: () => void; readClipboard?: () => Promise<string | undefined>},
 ) {
+  const tr = useTranslateText();
   const client = useClient();
   const router = useOverlay();
   const task = useDialogTask();
@@ -73,17 +75,17 @@ export function RewindDialog(
     return [
       {
         scope: 'both',
-        label: `Restore code and conversation${cp?.restorable ? '' : ' (unavailable: no code restore)'}`,
+        label: `${tr('Restore code and conversation', 'Khôi phục mã và cuộc trò chuyện')}${cp?.restorable ? '' : tr(' (unavailable: no code restore)', ' (không thể khôi phục mã)')}`,
         disabled: !cp?.restorable,
       },
-      {scope: 'conversation', label: 'Restore conversation only'},
+      {scope: 'conversation', label: tr('Restore conversation only', 'Chỉ khôi phục cuộc trò chuyện')},
       {
         scope: 'code',
-        label: `Restore code only${cp?.restorable ? '' : ' (unavailable: no code restore)'}`,
+        label: `${tr('Restore code only', 'Chỉ khôi phục mã')}${cp?.restorable ? '' : tr(' (unavailable: no code restore)', ' (không thể khôi phục mã)')}`,
         disabled: !cp?.restorable,
       },
-      {scope: 'summarize', label: 'Summarize from here'},
-      {scope: 'cancel', label: 'Never mind'},
+      {scope: 'summarize', label: tr('Summarize from here', 'Tóm tắt từ điểm này')},
+      {scope: 'cancel', label: tr('Never mind', 'Hủy')},
     ];
   });
 
@@ -159,7 +161,7 @@ export function RewindDialog(
       ? [
           {
             id: 'review',
-            label: 'Review restore options…',
+            label: tr('Review restore options…', 'Xem tùy chọn khôi phục…'),
             tone: 'accent',
             hint: 'Enter',
             onTrigger: activate,
@@ -273,7 +275,7 @@ export function RewindDialog(
         optionWidth < 56 && item.disabled
           ? item.scope === 'both'
             ? 'Code & chat (unavailable)'
-            : 'Code only (unavailable)'
+            : tr('Code only (unavailable)', 'Chỉ mã (không khả dụng)')
           : item.label,
       muted: item.disabled,
     }));
@@ -287,7 +289,7 @@ export function RewindDialog(
     return (
       <Box flexDirection="column" width={detailWidth} minWidth={0}>
         <Text bold color={theme.color('accent')} wrap="truncate-end">
-          Checkpoint details
+          {tr('Checkpoint details', 'Chi tiết mốc')}
         </Text>
         <Show when={row?.meta}>{meta => <TextLine color={muted()}>{safeText(meta())}</TextLine>}</Show>
         <Box marginTop={1} flexDirection="column" minWidth={0}>
@@ -298,8 +300,15 @@ export function RewindDialog(
             when={cp?.restorable}
             fallback={
               <>
-                <TextLine color={theme.color('warning')}>⚠ Code restore is unavailable for this checkpoint.</TextLine>
-                <TextLine color={muted()}>Conversation restore and summarize remain available.</TextLine>
+                <TextLine color={theme.color('warning')}>
+                  {tr('⚠ Code restore is unavailable for this checkpoint.', '⚠ Không thể khôi phục mã từ mốc này.')}
+                </TextLine>
+                <TextLine color={muted()}>
+                  {tr(
+                    'Conversation restore and summarize remain available.',
+                    'Vẫn có thể khôi phục hoặc tóm tắt cuộc trò chuyện.',
+                  )}
+                </TextLine>
               </>
             }
           >
@@ -318,7 +327,12 @@ export function RewindDialog(
           </Show>
         </Box>
         <Box marginTop={1} flexDirection="column" minWidth={0}>
-          <TextLine color={muted()}>Shell, MCP and subagent changes are not restored.</TextLine>
+          <TextLine color={muted()}>
+            {tr(
+              'Shell, MCP and subagent changes are not restored.',
+              'Thao tác của shell, MCP và tác nhân phụ không được khôi phục.',
+            )}
+          </TextLine>
         </Box>
       </Box>
     );
@@ -327,8 +341,13 @@ export function RewindDialog(
   return (
     <Switch
       fallback={
-        <Panel width={size.width} title="Rewind">
-          <TextLine>Restore the code and/or conversation to the point before…</TextLine>
+        <Panel width={size.width} title={tr('Rewind', 'Quay lại mốc')}>
+          <TextLine>
+            {tr(
+              'Restore the code and/or conversation to the point before…',
+              'Khôi phục mã hoặc cuộc trò chuyện về trước mốc…',
+            )}
+          </TextLine>
           <Switch
             fallback={
               <MasterDetailPane
@@ -378,7 +397,7 @@ export function RewindDialog(
                         width={masterWidth}
                         cursor={at() === max() ? 0 : -1}
                         isActive={!focus.detailFocused()}
-                        items={[{id: 'current', label: 'Current state', numbered: false}]}
+                        items={[{id: 'current', label: tr('Current state', 'Trạng thái hiện tại'), numbered: false}]}
                       />
                     </Box>
                   </Box>
@@ -389,10 +408,13 @@ export function RewindDialog(
                     return (
                       <Box flexDirection="column" width={detailWidth} minWidth={0}>
                         <Text bold color={theme.color('accent')}>
-                          Current state
+                          {tr('Current state', 'Trạng thái hiện tại')}
                         </Text>
                         <TextLine color={muted()}>
-                          Keep working from the latest conversation and workspace state.
+                          {tr(
+                            'Keep working from the latest conversation and workspace state.',
+                            'Tiếp tục từ trạng thái hiện tại của cuộc trò chuyện và thư mục.',
+                          )}
                         </TextLine>
                       </Box>
                     );
@@ -409,14 +431,19 @@ export function RewindDialog(
                       </Box>
                       <Show when={(currentRow()?.fileLines.length ?? 0) > 0}>
                         <Box marginTop={1} flexDirection="column" minWidth={0}>
-                          <TextLine color={muted()}>Files changed:</TextLine>
+                          <TextLine color={muted()}>{tr('Files changed:', 'Tệp đã sửa:')}</TextLine>
                           <For each={(currentRow()?.fileLines ?? []).slice(0, 6)}>
                             {line => <TextLine color={muted()}>{safeText(line)}</TextLine>}
                           </For>
                         </Box>
                       </Show>
                       <Box marginTop={1} flexDirection="column" minWidth={0}>
-                        <TextLine color={muted()}>Shell, MCP and subagent changes are not restored.</TextLine>
+                        <TextLine color={muted()}>
+                          {tr(
+                            'Shell, MCP and subagent changes are not restored.',
+                            'Thao tác của shell, MCP và tác nhân phụ không được khôi phục.',
+                          )}
+                        </TextLine>
                       </Box>
                       <InspectorActions
                         actions={inspectorActions()}
@@ -433,13 +460,23 @@ export function RewindDialog(
             <Match when={summaryFocus()}>
               <BreadcrumbBar
                 backLabel="Checkpoints"
-                current="Restore options"
+                current={tr('Restore options', 'Tùy chọn khôi phục')}
                 onBack={backToCheckpoints}
                 isActive={!task.busy()}
                 compact={size.width < 52}
               />
-              <TextLine>Summarize from this checkpoint onward into a new conversation.</TextLine>
-              <TextLine color={muted()}>Optional focus (leave blank for a general handoff):</TextLine>
+              <TextLine>
+                {tr(
+                  'Summarize from this checkpoint onward into a new conversation.',
+                  'Tóm tắt từ mốc này vào cuộc trò chuyện mới.',
+                )}
+              </TextLine>
+              <TextLine color={muted()}>
+                {tr(
+                  'Optional focus (leave blank for a general handoff):',
+                  'Trọng tâm tùy chọn (để trống để tóm tắt chung):',
+                )}
+              </TextLine>
               <TextLine wrap="truncate-end">
                 {sliceCursorWindow(instructions(), instructionsCursor(), Math.max(4, size.width - 4))}
               </TextLine>
@@ -447,26 +484,28 @@ export function RewindDialog(
           </Switch>
           <Show when={task.message()}>{msg => <TextLine color={theme.color('warning')}>{msg()}</TextLine>}</Show>
           <Show when={task.busy()}>
-            <TextLine color={muted()}>{summaryFocus() ? 'Summarizing…' : 'Restoring…'}</TextLine>
+            <TextLine color={muted()}>
+              {summaryFocus() ? tr('Summarizing…', 'Đang tóm tắt…') : tr('Restoring…', 'Đang khôi phục…')}
+            </TextLine>
           </Show>
           <KeyHint
             keys={canMainSplit() && focus.detailFocused() ? '↑/↓' : 'Enter'}
             label={
               summaryFocus()
-                ? 'summarize · Esc back'
+                ? tr('summarize · Esc back', 'tóm tắt · Esc quay lại')
                 : canMainSplit() && focus.detailFocused()
-                  ? 'action · Enter apply · ←/Esc back to list'
-                  : 'review restore options · Esc cancel'
+                  ? tr('action · Enter apply · ←/Esc back to list', 'thao tác · Enter áp dụng · ←/Esc về danh sách')
+                  : tr('review restore options · Esc cancel', 'xem tùy chọn khôi phục · Esc hủy')
             }
           />
         </Panel>
       }
     >
       <Match when={canConfirmSplit()}>
-        <Panel width={size.width} title="Rewind · Restore options">
+        <Panel width={size.width} title={tr('Rewind · Restore options', 'Quay lại mốc · tùy chọn khôi phục')}>
           <BreadcrumbBar
             backLabel="Checkpoints"
-            current="Restore options"
+            current={tr('Restore options', 'Tùy chọn khôi phục')}
             onBack={backToCheckpoints}
             isActive={!task.busy()}
             compact={size.width < 52}
@@ -490,8 +529,18 @@ export function RewindDialog(
                 />
                 <Show when={summaryFocus()}>
                   <Box marginTop={1} flexDirection="column" minWidth={0}>
-                    <TextLine>Summarize from this checkpoint onward into a new conversation.</TextLine>
-                    <TextLine color={muted()}>Optional focus (leave blank for a general handoff):</TextLine>
+                    <TextLine>
+                      {tr(
+                        'Summarize from this checkpoint onward into a new conversation.',
+                        'Tóm tắt từ mốc này vào cuộc trò chuyện mới.',
+                      )}
+                    </TextLine>
+                    <TextLine color={muted()}>
+                      {tr(
+                        'Optional focus (leave blank for a general handoff):',
+                        'Trọng tâm tùy chọn (để trống để tóm tắt chung):',
+                      )}
+                    </TextLine>
                     <TextLine wrap="truncate-end">
                       {sliceCursorWindow(instructions(), instructionsCursor(), Math.max(4, masterWidth - 2))}
                     </TextLine>
@@ -509,9 +558,14 @@ export function RewindDialog(
             )}
           </Show>
           <Show when={task.busy()}>
-            <TextLine color={muted()}>{summaryFocus() ? 'Summarizing…' : 'Restoring…'}</TextLine>
+            <TextLine color={muted()}>
+              {summaryFocus() ? tr('Summarizing…', 'Đang tóm tắt…') : tr('Restoring…', 'Đang khôi phục…')}
+            </TextLine>
           </Show>
-          <KeyHint keys="Enter" label={summaryFocus() ? 'summarize · Esc back' : 'select · Esc back'} />
+          <KeyHint
+            keys="Enter"
+            label={summaryFocus() ? tr('summarize · Esc back', 'tóm tắt · Esc quay lại') : 'select · Esc back'}
+          />
         </Panel>
       </Match>
       <Match when={confirm() && !summaryFocus()}>
@@ -522,7 +576,7 @@ export function RewindDialog(
             <>
               <BreadcrumbBar
                 backLabel="Checkpoints"
-                current="Restore options"
+                current={tr('Restore options', 'Tùy chọn khôi phục')}
                 onBack={backToCheckpoints}
                 isActive={!task.busy()}
                 compact={size.width < 52}
@@ -548,7 +602,12 @@ export function RewindDialog(
                   )}
                 </For>
               )}
-              <TextLine color={muted()}>Shell, MCP and subagent changes are not restored.</TextLine>
+              <TextLine color={muted()}>
+                {tr(
+                  'Shell, MCP and subagent changes are not restored.',
+                  'Thao tác của shell, MCP và tác nhân phụ không được khôi phục.',
+                )}
+              </TextLine>
             </DialogBody>
           }
           options={

@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {openPrivateDatabase, SqliteSettings, importLegacyAppearance} from '@cosmew/persistence';
 import {parseSettings} from '@cosmew/security';
 import {defaultAppearance} from '@cosmew/contracts';
+import type {UiLanguage} from '@cosmew/sdk';
 import {FileAppearanceStore} from '../../apps/cli/src/bootstrap/user-settings';
 import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 const roots: string[] = [];
@@ -204,6 +205,23 @@ test('user preferences default for existing settings and round-trip independentl
     desktopNotifications: false,
     displayMode: 'inline',
   });
+});
+
+test('UI language persists in user settings and ignores unsupported values', () => {
+  const f = fixture();
+  const other = {theme: 'light', permissions: {deny: ['Read(secret)']}};
+  writeFileSync(f.path, JSON.stringify({...other, uiLanguage: 'unsupported'}));
+  const store = new FileAppearanceStore({stateDirectory: f.directory});
+  const {client} = createClientFixture({userPreferencesStore: store});
+
+  expect(client.userPreferences().uiLanguage).toBeUndefined();
+  expect(client.updateUserPreferences({uiLanguage: 'vi'}).uiLanguage).toBe('vi');
+  expect(client.updateUserPreferences({uiLanguage: 'xx' as UiLanguage}).uiLanguage).toBe('vi');
+  expect(new FileAppearanceStore({stateDirectory: f.directory}).readPreferences().uiLanguage).toBe('vi');
+  expect(JSON.parse(readFileSync(f.path, 'utf8'))).toEqual({...other, uiLanguage: 'vi'});
+
+  client.updateUserPreferences({uiLanguage: 'en'});
+  expect(new FileAppearanceStore({stateDirectory: f.directory}).readPreferences().uiLanguage).toBe('en');
 });
 
 test('editor mode defaults, cycles live and persists independently of appearance and permissions', () => {

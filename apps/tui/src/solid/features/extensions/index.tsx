@@ -19,6 +19,7 @@ import {useDialogSize, type DialogProps} from '../../ui/picker-dialog';
 import {AgentsDialog} from '../agents';
 import {HooksDialog, McpDialog, PluginsDialog} from '../panels';
 import {SkillsDialog} from '../skills';
+import {useUiText} from '../../contexts/ui-language';
 
 export const EXTENSION_TABS = ['MCP', 'Plugins', 'Hooks', 'Skills', 'Agents'] as const;
 export type ExtensionTab = (typeof EXTENSION_TABS)[number];
@@ -43,6 +44,15 @@ export interface ExtensionsDialogProps extends DialogProps {
 /** Unified tabbed Extensions Hub integrating MCP, Plugins, Hooks, Skills, and Agents. */
 export function ExtensionsDialog(props: ExtensionsDialogProps) {
   const theme = useTheme();
+  const title = useUiText('Extensions', 'Tiện ích mở rộng');
+  const skillSaveError = useUiText('Could not save skill visibility.', 'Không lưu được chế độ hiển thị kỹ năng.');
+  const hubTabs = useUiText(HUB_TABS, [
+    {id: 'MCP', label: 'MCP', compactLabel: 'MCP'},
+    {id: 'Plugins', label: 'Plugin', compactLabel: 'Plug'},
+    {id: 'Hooks', label: 'Hook', compactLabel: 'Hook'},
+    {id: 'Skills', label: 'Kỹ năng', compactLabel: 'Kỹ năng'},
+    {id: 'Agents', label: 'Tác nhân', compactLabel: 'Tác nhân'},
+  ]);
   const overlay = useOverlay();
   const size = useDialogSize(props);
   const availableRows = useDialogRows();
@@ -81,7 +91,7 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
       if (!mounted) return;
       if (!ok) {
         setPendingTab(next);
-        setSkillsFlushError('Could not save skill visibility.');
+        setSkillsFlushError(skillSaveError());
         return;
       }
       setPendingTab(undefined);
@@ -136,7 +146,7 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
       const ok = await flushSkillsBeforeLeave();
       if (!mounted) return;
       if (!ok) {
-        setSkillsFlushError('Could not save skill visibility.');
+        setSkillsFlushError(skillSaveError());
         return;
       }
       setSkillsFlushError('');
@@ -249,13 +259,13 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
             fallback={
               <>
                 <OpenDialogHeader
-                  title="Extensions"
+                  title={title()}
                   width={size.width}
                   isActive={!subflowLocked() && !flushingSkills()}
                   onClose={() => void closeHub()}
                 />
                 <OpenDialogTabs
-                  tabs={HUB_TABS}
+                  tabs={hubTabs()}
                   selected={tab()}
                   onSelect={next => void selectTab(next)}
                   width={innerWidth()}
@@ -270,7 +280,7 @@ export function ExtensionsDialog(props: ExtensionsDialogProps) {
               onClose={() => void closeHub()}
               left={
                 <OpenDialogTabs
-                  tabs={HUB_TABS}
+                  tabs={hubTabs()}
                   selected={tab()}
                   onSelect={next => void selectTab(next)}
                   width={Math.max(16, innerWidth() - 6)}

@@ -1,6 +1,6 @@
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Resume session
-  [All(2)] Active(0) + New
+  [All(2)] Active(0) Running(0) + New
   2 sessions · fixture · sample-model
   ⌕ Filter sessions…
   ❯ Fix parser validation

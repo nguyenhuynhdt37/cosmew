@@ -105,13 +105,18 @@ const LINES: readonly Line[] = [
   {column: 2, fixed: '/keybindings to customize'},
 ];
 /** Shortcut table of `?` and `/help`, column-major. Lines of unbound or unimplemented keys are left out. */
-export function shortcutColumns(keymap: Keymap, capabilities: HelpCapabilities): string[][] {
+export function shortcutColumns(
+  keymap: Keymap,
+  capabilities: HelpCapabilities,
+  translate: (label: string) => string = label => label,
+): string[][] {
   const columns: string[][] = [[], [], []];
   for (const line of LINES) {
     if (line.needs && !capabilities[line.needs]) continue;
     if (capabilities.vim && line.fixed?.startsWith('esc esc')) continue;
     if (line.fixed) {
-      const label = capabilities.vim && line.column === 0 ? `Insert ${line.fixed}` : line.fixed;
+      const fixed = translate(line.fixed);
+      const label = capabilities.vim && line.column === 0 ? `${translate('Insert')} ${fixed}` : fixed;
       columns[line.column]!.push(label);
       continue;
     }
@@ -122,7 +127,7 @@ export function shortcutColumns(keymap: Keymap, capabilities: HelpCapabilities):
     let label = parsed.ok ? displayChord(parsed.value) : chord;
     label = line.alias?.[label] ?? label;
     if (capabilities.mac) label = label.replace(/\balt\+/g, 'opt+');
-    columns[line.column]!.push(`${label} ${line.text}`);
+    columns[line.column]!.push(`${label} ${translate(line.text ?? '')}`);
   }
   if (capabilities.vim) {
     const label = (token: string) => {
@@ -155,7 +160,7 @@ export function shortcutColumns(keymap: Keymap, capabilities: HelpCapabilities):
     ] as const;
     groups.forEach(([tokens, description], index) => {
       const keys = tokens.map(label).filter(Boolean);
-      if (keys.length) columns[index % columns.length]!.push(`${keys.join(' ')} ${description}`);
+      if (keys.length) columns[index % columns.length]!.push(`${keys.join(' ')} ${translate(description)}`);
     });
   }
   return columns;

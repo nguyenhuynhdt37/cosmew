@@ -6,6 +6,7 @@ import {readClipboardText} from '../../clipboard';
 import {useInputEnabled} from '../contexts/input-scope';
 import {createKeybindings} from '../contexts/keymap';
 import {useTheme} from '../contexts/theme';
+import {useTranslateText} from '../contexts/ui-language';
 import {
   OpenDialogFooter,
   OpenDialogHeader,
@@ -83,6 +84,8 @@ function matchPromptChord(
 
 /** Full-viewport prompt dialog modeled after OpenCode's DialogPrompt with immediate typing, paste, masking, and inline validation. */
 export function OpenDialogPrompt(props: OpenDialogPromptProps) {
+  const tr = useTranslateText();
+  const busyText = () => props.busyText ?? tr('Working…', 'Đang xử lý…');
   const theme = useTheme();
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false && !props.busy);
@@ -306,12 +309,12 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
 
   const primaryFooter = (): OpenDialogFooterAction[] =>
     props.busy
-      ? [{id: 'busy', title: props.busyText ?? 'Working…', disabled: true}]
+      ? [{id: 'busy', title: busyText(), disabled: true}]
       : [
-          {id: 'cancel', title: 'cancel', keybind: 'esc', onTrigger: props.onCancel},
+          {id: 'cancel', title: tr('cancel', 'hủy'), keybind: 'esc', onTrigger: props.onCancel},
           {
             id: 'submit',
-            title: (props.submitLabel ?? 'submit').toLowerCase(),
+            title: (props.submitLabel ?? tr('submit', 'gửi')).toLowerCase(),
             keybind: 'enter',
             tone: 'accent',
             onTrigger: submit,
@@ -326,7 +329,7 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
         <OpenDialogHeader
           title={props.title}
           subtitle={props.subtitle}
-          closeLabel="esc back"
+          closeLabel={tr('esc back', 'esc quay lại')}
           width={props.width}
           isActive={!props.busy}
           onClose={props.onCancel}
@@ -377,7 +380,7 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
                 fallback={
                   <Text color={theme.color('foregroundMuted')} wrap="truncate-end">
                     <Text color={ui.color('accent')}>{'▏'}</Text>
-                    {safeText(props.placeholder ?? 'Type or paste value…')}
+                    {safeText(props.placeholder ?? tr('Type or paste value…', 'Nhập hoặc dán giá trị…'))}
                   </Text>
                 }
               >
@@ -389,7 +392,10 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
           >
             <Show when={renderedMultiline().hiddenAbove > 0}>
               <Text color={theme.color('foregroundMuted')}>
-                {`… ${renderedMultiline().hiddenAbove} line${renderedMultiline().hiddenAbove === 1 ? '' : 's'} above`}
+                {tr(
+                  `… ${renderedMultiline().hiddenAbove} line${renderedMultiline().hiddenAbove === 1 ? '' : 's'} above`,
+                  `… còn ${renderedMultiline().hiddenAbove} dòng phía trên`,
+                )}
               </Text>
             </Show>
             <For each={renderedMultiline().preview}>
@@ -400,7 +406,12 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
               )}
             </For>
             <Show when={renderedMultiline().hiddenBelow > 0}>
-              <Text color={theme.color('foregroundMuted')}>{`… +${renderedMultiline().hiddenBelow} more lines`}</Text>
+              <Text color={theme.color('foregroundMuted')}>
+                {tr(
+                  `… +${renderedMultiline().hiddenBelow} more lines`,
+                  `… còn ${renderedMultiline().hiddenBelow} dòng phía dưới`,
+                )}
+              </Text>
             </Show>
           </Show>
         </Box>
@@ -414,7 +425,7 @@ export function OpenDialogPrompt(props: OpenDialogPromptProps) {
         </Show>
 
         <Show when={props.busy}>
-          <Text color={ui.color('accent')}>{`… ${safeText(props.busyText ?? 'Working…')}`}</Text>
+          <Text color={ui.color('accent')}>{`… ${safeText(busyText())}`}</Text>
         </Show>
       </Box>
     </OpenDialogLayout>

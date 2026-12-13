@@ -3,6 +3,7 @@ import {createEffect, createMemo, createSignal, Match, Switch} from 'solid-js';
 import {SKILL_VISIBILITIES, type SkillMetadata, type SkillVisibility} from '@cosmew/contracts';
 import {useClient} from '../../contexts/client';
 import {useOverlay} from '../../contexts/overlay';
+import {useTranslateText, useUiText} from '../../contexts/ui-language';
 import {
   OpenDialogConfirm,
   OpenDialogErrorDetails,
@@ -73,6 +74,29 @@ export interface SkillsDialogProps extends DialogProps {
 export function SkillsDialog(props: SkillsDialogProps) {
   const client = useClient();
   const overlay = useOverlay();
+  const tr = useTranslateText();
+  const groupLabels = useUiText(GROUP_LABELS, {project: 'Dự án', user: 'Cá nhân', system: 'Tích hợp'});
+  const visibilityLabels = useUiText(VISIBILITY_LABELS, {
+    on: 'Đã bật',
+    'name-only': 'Chỉ hiện tên',
+    'user-invocable-only': 'Chỉ người dùng gọi',
+    off: 'Đã tắt',
+  });
+  const visibilityBadges = useUiText(VISIBILITY_BADGES, {
+    on: 'Đã bật ✓',
+    'name-only': 'Chỉ hiện tên',
+    'user-invocable-only': 'Chỉ gọi tay',
+    off: 'Đã tắt ○',
+  });
+  const visibilityGuides = useUiText(VISIBILITY_GUIDES, {
+    on: 'Hiển thị cho bạn và tự động nạp khi phù hợp.',
+    'name-only': 'Tiết kiệm ngữ cảnh. Cosmew chỉ thấy tên và sẽ yêu cầu nội dung khi cần.',
+    'user-invocable-only': 'Chỉ chạy khi bạn gọi bằng /skill.',
+    off: 'Ẩn khỏi gợi ý lệnh và ngữ cảnh của AI.',
+  });
+  const noDescription = () => tr('No description provided.', 'Chưa có mô tả.');
+  const saveFailure = () =>
+    tr('Could not save skill visibility changes.', 'Không lưu được thay đổi chế độ hiển thị kỹ năng.');
   const {revision} = useDialogRefresh();
   const size = useDialogSize(props);
 
@@ -138,10 +162,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
   const sourceTabs = createMemo<readonly OpenDialogTabItem<SkillSourceTab>[]>(() => {
     const counts = sourceCounts();
     return [
-      {id: 'all', label: 'All', count: counts.all},
-      {id: 'project', label: 'Project', compactLabel: 'Proj', count: counts.project},
-      {id: 'user', label: 'Personal', compactLabel: 'User', count: counts.user},
-      {id: 'system', label: 'Built-in', compactLabel: 'Sys', count: counts.system},
+      {id: 'all', label: tr('All', 'Tất cả'), count: counts.all},
+      {id: 'project', label: groupLabels().project, compactLabel: tr('Proj', 'Dự án'), count: counts.project},
+      {id: 'user', label: groupLabels().user, compactLabel: tr('User', 'Cá nhân'), count: counts.user},
+      {id: 'system', label: groupLabels().system, compactLabel: tr('Sys', 'Tích hợp'), count: counts.system},
     ];
   });
 
@@ -166,11 +190,13 @@ export function SkillsDialog(props: SkillsDialogProps) {
         restrictedCount++;
       }
     }
-    const parts = [`${allSkills.length} ${allSkills.length === 1 ? 'skill' : 'skills'}`];
-    if (enabledCount > 0) parts.push(`${enabledCount} enabled`);
-    if (restrictedCount > 0) parts.push(`${restrictedCount} restricted`);
-    if (offCount > 0) parts.push(`${offCount} disabled`);
-    parts.push(`~${totalActiveTokens} active tokens`);
+    const parts = [
+      tr(`${allSkills.length} ${allSkills.length === 1 ? 'skill' : 'skills'}`, `${allSkills.length} kỹ năng`),
+    ];
+    if (enabledCount > 0) parts.push(tr(`${enabledCount} enabled`, `${enabledCount} đã bật`));
+    if (restrictedCount > 0) parts.push(tr(`${restrictedCount} restricted`, `${restrictedCount} bị giới hạn`));
+    if (offCount > 0) parts.push(tr(`${offCount} disabled`, `${offCount} đã tắt`));
+    parts.push(tr(`~${totalActiveTokens} active tokens`, `~${totalActiveTokens} token đang dùng`));
     return {
       totalCount: allSkills.length,
       text: parts.join(' · '),
@@ -230,17 +256,18 @@ export function SkillsDialog(props: SkillsDialogProps) {
         ? currentChanges[skill.name]!
         : (skill.visibility ?? (skill.disableModelInvocation ? 'user-invocable-only' : 'on'));
       const skillTokens = estimates.get(skill) ?? 0;
-      const lockedSuffix = skill.disableModelInvocation ? ' · locked' : '';
+      const lockedSuffix = skill.disableModelInvocation ? tr(' · locked', ' · đã khóa') : '';
       const tokenSuffix = compactFooter ? '' : ` · ~${skillTokens}t`;
+      const searchLabels = `${GROUP_LABELS[skill.source]} ${skill.shortPath} ${VISIBILITY_LABELS[visibility]}`;
       return {
         id: skill.name,
         value: skill,
         title: skill.name,
         description: skill.description,
-        category: showGroup ? GROUP_LABELS[skill.source] : undefined,
-        footer: `${VISIBILITY_BADGES[visibility]}${lockedSuffix}${tokenSuffix}`,
+        category: showGroup ? groupLabels()[skill.source] : undefined,
+        footer: `${visibilityBadges()[visibility]}${lockedSuffix}${tokenSuffix}`,
         footerTone: visibilityTone(visibility),
-        searchText: `/${skill.name} ${skill.source} ${GROUP_LABELS[skill.source]} ${skill.shortPath} ${VISIBILITY_LABELS[visibility]}`,
+        searchText: `/${skill.name} ${skill.source} ${searchLabels}${tr('', ` ${groupLabels()[skill.source]} ${visibilityLabels()[visibility]}`)}`,
       };
     });
   });
@@ -295,10 +322,10 @@ export function SkillsDialog(props: SkillsDialogProps) {
           closeDialog();
         }
       } else {
-        setLocalSaveError('Could not save skill visibility changes.');
+        setLocalSaveError(saveFailure());
       }
     } catch {
-      setLocalSaveError('Could not save skill visibility changes.');
+      setLocalSaveError(saveFailure());
     } finally {
       setSaving(false);
     }
@@ -321,7 +348,7 @@ export function SkillsDialog(props: SkillsDialogProps) {
     {
       id: 'sort-tokens',
       chord: 'ctrl+s',
-      title: sortByTokens() ? 'sort name' : 'sort tokens',
+      title: sortByTokens() ? tr('sort name', 'xếp theo tên') : tr('sort tokens', 'xếp theo token'),
       keybindLabel: 'ctrl+s',
       placement: 'secondary',
       onTrigger: () => setSortByTokens(value => !value),
@@ -330,11 +357,16 @@ export function SkillsDialog(props: SkillsDialogProps) {
 
   const statusNotice = createMemo<OpenDialogStatusNotice | undefined>(() => {
     if (saving()) {
-      return {text: 'Saving skill visibility changes…', tone: 'info', busy: true};
+      return {
+        text: tr('Saving skill visibility changes…', 'Đang lưu chế độ hiển thị kỹ năng…'),
+        tone: 'info',
+        busy: true,
+      };
     }
     const firstDiag = diagnostics()[0];
     if (firstDiag) {
-      const extra = diagnostics().length > 1 ? ` (+${diagnostics().length - 1} more)` : '';
+      const others = diagnostics().length - 1;
+      const extra = others > 0 ? tr(` (+${others} more)`, ` (+${others} mục khác)`) : '';
       return {
         text: `⚠ ${safeText(firstDiag.code)}${firstDiag.path ? ` · ${safeText(firstDiag.path)}` : ''}${extra}`,
         tone: firstDiag.tone,
@@ -349,28 +381,34 @@ export function SkillsDialog(props: SkillsDialogProps) {
       return [
         overviewSummary().totalCount > 0
           ? overviewSummary().text
-          : 'Add .cosmew/skills/<name>/SKILL.md or ~/.cosmew/skills/<name>/SKILL.md to create a reusable skill.',
+          : tr(
+              'Add .cosmew/skills/<name>/SKILL.md or ~/.cosmew/skills/<name>/SKILL.md to create a reusable skill.',
+              'Tạo .cosmew/skills/<name>/SKILL.md hoặc ~/.cosmew/skills/<name>/SKILL.md để thêm kỹ năng.',
+            ),
       ];
     }
     const vis = currentVisibility(skill);
     const guide = skill.disableModelInvocation
-      ? `${VISIBILITY_GUIDES[vis]} Locked by skill author (disableModelInvocation).`
-      : VISIBILITY_GUIDES[vis];
-    const meta = `/${skill.name} · ${GROUP_LABELS[skill.source]} · ~${tokens(skill)} tokens · ${skill.shortPath}`;
+      ? `${visibilityGuides()[vis]} ${tr('Locked by skill author (disableModelInvocation).', 'Tác giả kỹ năng đã khóa (disableModelInvocation).')}`
+      : visibilityGuides()[vis];
+    const meta = `/${skill.name} · ${groupLabels()[skill.source]} · ~${tokens(skill)} ${tr('tokens', 'token')} · ${skill.shortPath}`;
     return [guide, meta, overviewSummary().text];
   };
 
   const emptyText = () => {
     const tab = sourceTab();
     if (tab === 'all' || overviewSummary().totalCount === 0) {
-      return 'No skills available. Add .cosmew/skills/<name>/SKILL.md to create one.';
+      return tr(
+        'No skills available. Add .cosmew/skills/<name>/SKILL.md to create one.',
+        'Chưa có kỹ năng. Tạo .cosmew/skills/<name>/SKILL.md để thêm kỹ năng.',
+      );
     }
-    return `No ${GROUP_LABELS[tab]} skills.`;
+    return tr(`No ${groupLabels()[tab]} skills.`, `Chưa có kỹ năng trong mục ${groupLabels()[tab]}.`);
   };
 
   const closeLabel = () => {
-    if (searchQuery().length > 0) return 'esc clear';
-    if (props.onFlush && Object.keys(changes()).length > 0) return 'esc save';
+    if (searchQuery().length > 0) return tr('esc clear', 'esc xóa tìm kiếm');
+    if (props.onFlush && Object.keys(changes()).length > 0) return tr('esc save', 'esc lưu');
     return 'esc';
   };
 
@@ -378,9 +416,9 @@ export function SkillsDialog(props: SkillsDialogProps) {
     <Switch
       fallback={
         <OpenDialogSelect
-          title="Skills"
+          title={tr('Skills', 'Kỹ năng')}
           searchInTitle
-          placeholder="Search skills…"
+          placeholder={tr('Search skills…', 'Tìm kỹ năng…')}
           options={options()}
           tabs={props.embedded ? undefined : sourceTabs()}
           selectedTab={props.embedded ? undefined : sourceTab()}
@@ -397,13 +435,15 @@ export function SkillsDialog(props: SkillsDialogProps) {
             ) : undefined
           }
           emptyText={emptyText()}
-          noMatchText="No matching skills"
+          noMatchText={tr('No matching skills', 'Không tìm thấy kỹ năng phù hợp')}
           notice={statusNotice()}
           detailLines={detailLines}
           spaceMode="whenEmpty"
-          spaceLabel={active => (active?.value.disableModelInvocation ? undefined : 'toggle')}
+          spaceLabel={active => (active?.value.disableModelInvocation ? undefined : tr('toggle', 'đổi chế độ'))}
           onSpace={opt => cycleVisibility(opt.value)}
-          selectLabel={active => (active?.value.disableModelInvocation ? 'details' : 'visibility')}
+          selectLabel={active =>
+            active?.value.disableModelInvocation ? tr('details', 'chi tiết') : tr('visibility', 'hiển thị')
+          }
           onSelect={opt => {
             if (opt.value.disableModelInvocation) {
               setDetailTargetName(opt.value.name);
@@ -423,15 +463,20 @@ export function SkillsDialog(props: SkillsDialogProps) {
     >
       <Match when={Boolean(saveError())}>
         <OpenDialogConfirm
-          title="Could not save skills"
+          title={tr('Could not save skills', 'Không lưu được kỹ năng')}
           message={saveError()}
-          details={['Retry saving skill visibility overrides or discard unsaved changes to close.']}
-          confirmLabel="Retry save"
-          cancelLabel="Discard changes & close"
+          details={[
+            tr(
+              'Retry saving skill visibility overrides or discard unsaved changes to close.',
+              'Thử lưu lại chế độ hiển thị hoặc bỏ thay đổi chưa lưu để đóng.',
+            ),
+          ]}
+          confirmLabel={tr('Retry save', 'Thử lưu lại')}
+          cancelLabel={tr('Discard changes & close', 'Bỏ thay đổi và đóng')}
           confirmTone="accent"
           defaultFocus="confirm"
           busy={saving()}
-          busyText="Saving skill changes…"
+          busyText={tr('Saving skill changes…', 'Đang lưu thay đổi kỹ năng…')}
           width={size.width}
           embedded={props.embedded}
           onConfirm={() => void flushChanges(Boolean(props.saveError))}
@@ -446,8 +491,8 @@ export function SkillsDialog(props: SkillsDialogProps) {
             SKILL_VISIBILITIES.map(mode => ({
               id: mode,
               value: mode,
-              title: VISIBILITY_LABELS[mode],
-              description: VISIBILITY_GUIDES[mode],
+              title: visibilityLabels()[mode],
+              description: visibilityGuides()[mode],
               current: current() === mode,
               footer: mode === 'on' ? '✓' : mode === 'off' ? '○' : undefined,
               footerTone: visibilityTone(mode),
@@ -455,17 +500,14 @@ export function SkillsDialog(props: SkillsDialogProps) {
           );
           return (
             <OpenDialogSelect
-              title={`Visibility · /${skill().name}`}
-              subtitle={`${GROUP_LABELS[skill().source]} · ~${tokens(skill())} tokens`}
+              title={`${tr('Visibility', 'Hiển thị')} · /${skill().name}`}
+              subtitle={`${groupLabels()[skill().source]} · ~${tokens(skill())} ${tr('tokens', 'token')}`}
               filterable={false}
               current={current()}
               options={modeOptions()}
-              selectLabel="apply"
-              closeLabel="esc back"
-              detailLines={() => [
-                `/${skill().name} · ${skill().shortPath}`,
-                skill().description || 'No description provided.',
-              ]}
+              selectLabel={tr('apply', 'áp dụng')}
+              closeLabel={tr('esc back', 'esc quay lại')}
+              detailLines={() => [`/${skill().name} · ${skill().shortPath}`, skill().description || noDescription()]}
               onSelect={opt => {
                 setVisibility(skill(), opt.value);
                 setVisibilityTargetName(undefined);
@@ -483,27 +525,27 @@ export function SkillsDialog(props: SkillsDialogProps) {
           const vis = () => currentVisibility(skill());
           const lines = createMemo<OpenDialogErrorLine[]>(() => {
             const list: OpenDialogErrorLine[] = [
-              {text: `Skill: /${skill().name}`, bold: true},
+              {text: `${tr('Skill', 'Kỹ năng')}: /${skill().name}`, bold: true},
               {
-                text: `Visibility: ${VISIBILITY_LABELS[vis()]}${skill().disableModelInvocation ? ' (locked by skill author)' : ''}`,
+                text: `${tr('Visibility', 'Hiển thị')}: ${visibilityLabels()[vis()]}${skill().disableModelInvocation ? tr(' (locked by skill author)', ' (tác giả đã khóa)') : ''}`,
                 tone: visibilityTone(vis()),
               },
-              {text: `Source: ${GROUP_LABELS[skill().source]}`},
-              {text: `Token budget: ~${tokens(skill())} tokens`},
+              {text: `${tr('Source', 'Nguồn')}: ${groupLabels()[skill().source]}`},
+              {text: `${tr('Token budget', 'Ngân sách token')}: ~${tokens(skill())} ${tr('tokens', 'token')}`},
               {
-                text: `Model call: ${skill().disableModelInvocation ? 'User only (disableModelInvocation)' : 'Allowed'}`,
+                text: `${tr('Model call', 'Mô hình gọi kỹ năng')}: ${skill().disableModelInvocation ? tr('User only (disableModelInvocation)', 'Chỉ người dùng được gọi (disableModelInvocation)') : tr('Allowed', 'Được phép')}`,
               },
-              {text: `File path: ${skill().shortPath}`},
+              {text: `${tr('File path', 'Đường dẫn')}: ${skill().shortPath}`},
               {text: ''},
-              {text: 'Description', bold: true},
-              {text: skill().description || 'No description provided.'},
+              {text: tr('Description', 'Mô tả'), bold: true},
+              {text: skill().description || noDescription()},
               {text: ''},
-              {text: 'Visibility behavior', bold: true},
-              {text: VISIBILITY_GUIDES[vis()]},
+              {text: tr('Visibility behavior', 'Cách hiển thị'), bold: true},
+              {text: visibilityGuides()[vis()]},
             ];
             const diags = diagnosticsForSkill(skill());
             if (diags.length > 0) {
-              list.push({text: ''}, {text: 'Diagnostics', bold: true});
+              list.push({text: ''}, {text: tr('Diagnostics', 'Chẩn đoán'), bold: true});
               for (const d of diags) {
                 list.push({
                   text: `⚠ ${d.code}${d.path ? ` · ${d.path}` : ''}`,
@@ -515,13 +557,13 @@ export function SkillsDialog(props: SkillsDialogProps) {
           });
           return (
             <OpenDialogErrorDetails
-              title={`Skill · /${skill().name}`}
-              subtitle={`${GROUP_LABELS[skill().source]} · ~${tokens(skill())} tokens`}
+              title={`${tr('Skill', 'Kỹ năng')} · /${skill().name}`}
+              subtitle={`${groupLabels()[skill().source]} · ~${tokens(skill())} ${tr('tokens', 'token')}`}
               lines={lines()}
               actions={[
                 {
                   id: 'back',
-                  title: 'back to skills',
+                  title: tr('back to skills', 'về danh sách kỹ năng'),
                   keybind: 'enter',
                   onTrigger: () => setDetailTargetName(undefined),
                 },

@@ -16,7 +16,7 @@ import {StartupGate, useStartupGate} from '../features/startup-gate';
 import {QuestionDialog} from '../features/question';
 import {HelpDialog} from '../features/help';
 import {RewindDialog} from '../features/panels';
-import {Markdown, Spinner, Diff, ListPicker, Notices} from '../ui';
+import {Box, Markdown, Spinner, Diff, ListPicker, Notices, Text} from '../ui';
 
 const hex = (color: {toInts(): number[]}) =>
   '#' +
@@ -60,6 +60,29 @@ async function frame(engine: ThemeEngine, content: () => JSX.Element, client = c
     },
   };
 }
+
+test.each(['light', 'github-light'])(
+  '%s paints unstyled picker headings and notice text with its foreground',
+  async id => {
+    const theme = new ThemeEngine({env: {FORCE_COLOR: '3'}});
+    await theme.setTheme(id);
+    const tokens = theme.getActiveTokens();
+    const painted = await frame(theme, () => (
+      <Box flexDirection="column" backgroundColor={tokens.background}>
+        <ListPicker heading="Available actions" items={[{id: 'one', label: 'First action'}]} onSelect={() => {}} />
+        <Notices notices={[{id: 'done', text: 'Task completed', severity: 'success'}]} />
+        <Text color={tokens.info}>
+          Message with <Text bold>emphasis</Text>
+        </Text>
+      </Box>
+    ));
+    painted.paint('Available actions', tokens.background, 'bg');
+    painted.paint('Available actions', tokens.foreground);
+    painted.paint('Task completed', tokens.foreground);
+    painted.paint('✓', tokens.success);
+    painted.paint('Message with emphasis', tokens.info);
+  },
+);
 
 for (const mode of ['dark', 'light'] as const) {
   test(`${mode} composer retains measured rule, mode, shell and selection roles`, async () => {

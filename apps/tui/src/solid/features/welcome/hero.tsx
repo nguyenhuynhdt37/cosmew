@@ -17,6 +17,7 @@ import {
 import {cosmewMascotWidth} from '../../../theme/cosmew-mascot';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useTheme} from '../../contexts/theme';
+import {useUiLanguage, useTranslateText} from '../../contexts/ui-language';
 import {Box, safeText, Text, useUiTheme} from '../../ui';
 import {CosmewMascot} from '../../ui/cosmew-mascot';
 import type {WelcomeUpdateHint} from '../../../core/features/welcome/types';
@@ -44,27 +45,27 @@ export interface WelcomeHeroProps {
 }
 
 const quickStart = [
-  ['/model', 'Switch model & effort'],
-  ['/resume', 'Continue a session'],
-  ['/view', 'Switch Inline / Fullscreen'],
-  ['/sandbox', 'Toggle OS sandbox'],
-  ['@file', 'Attach file context'],
-  ['Shift+Tab', 'Cycle permission mode'],
+  ['/model', 'Switch model & effort', 'Đổi mô hình và mức suy luận'],
+  ['/resume', 'Continue a session', 'Tiếp tục phiên'],
+  ['/view', 'Switch Inline / Fullscreen', 'Đổi chế độ hiển thị'],
+  ['/sandbox', 'Toggle OS sandbox', 'Bật/tắt sandbox'],
+  ['@file', 'Attach file context', 'Đính kèm tệp'],
+  ['Shift+Tab', 'Cycle permission mode', 'Đổi chế độ quyền'],
 ] as const;
 
 const headerShortcuts = [
-  ['/help', 'All commands & guides'],
-  ['/config', 'Settings & appearance'],
-  ['/usage', 'Context & session cost'],
+  ['/help', 'All commands & guides', 'Lệnh và hướng dẫn'],
+  ['/config', 'Settings & appearance', 'Cài đặt và giao diện'],
+  ['/usage', 'Context & session cost', 'Ngữ cảnh và chi phí'],
 ] as const;
 
 const exploreCommands = [
-  ['/diff', 'Review workspace changes'],
-  ['/mcp', 'Manage MCP servers'],
-  ['/skills', 'Browse installed skills'],
-  ['/memory', 'Project & user memories'],
-  ['/theme', 'Switch color theme'],
-  ['/tasks', 'Background tasks & agents'],
+  ['/diff', 'Review workspace changes', 'Xem thay đổi trong dự án'],
+  ['/mcp', 'Manage MCP servers', 'Quản lý máy chủ MCP'],
+  ['/skills', 'Browse installed skills', 'Xem kỹ năng đã cài'],
+  ['/memory', 'Project & user memories', 'Bộ nhớ dự án và người dùng'],
+  ['/theme', 'Switch color theme', 'Đổi chủ đề màu'],
+  ['/tasks', 'Background tasks & agents', 'Tác vụ nền và tác nhân'],
 ] as const;
 
 const wordmarkWidth = Bun.stringWidth(COSMEW_WORDMARK[0]);
@@ -82,7 +83,9 @@ function HeroField(props: {
   trailingSuffix?: {label: string; color?: string; onClick?: (event: MouseEvent) => void};
 }) {
   const ui = useUiTheme();
-  const valueWidth = () => Math.max(1, props.width - labelWidth);
+  const {language} = useUiLanguage();
+  const fieldWidth = () => (language() === 'vi' ? 10 : labelWidth);
+  const valueWidth = () => Math.max(1, props.width - fieldWidth());
   const trailingSuffix = () =>
     props.trailingSuffix ? fitCellWidth(` · ${props.trailingSuffix.label}`, Math.floor(valueWidth() / 2)) : '';
   const suffix = () => {
@@ -95,7 +98,7 @@ function HeroField(props: {
     fitCellWidth(props.value, valueWidth() - Bun.stringWidth(suffix()) - Bun.stringWidth(trailingSuffix()));
   return (
     <Box height={1} width={props.width} flexShrink={0} onMouseDown={props.onClick}>
-      <Text width={labelWidth} color={ui.color('dim')}>
+      <Text width={fieldWidth()} color={ui.color('dim')}>
         {props.label}
       </Text>
       <Box height={1} width={valueWidth()} flexDirection="row" flexWrap="no-wrap" overflow="hidden" flexShrink={0}>
@@ -136,6 +139,8 @@ function HeroField(props: {
  */
 export function WelcomeHero(props: WelcomeHeroProps) {
   const theme = useTheme();
+  const {language} = useUiLanguage();
+  const tr = useTranslateText();
   const ui = useUiTheme();
   const inputEnabled = useInputEnabled();
   const rows = () => props.availableRows ?? 24;
@@ -148,7 +153,8 @@ export function WelcomeHero(props: WelcomeHeroProps) {
   const mode = () => heroLayout(props.width, rows());
   const full = () => mode() === 'full';
   const viewMode = () => props.displayMode ?? (props.inline ? 'inline' : 'fullscreen');
-  const viewLabel = () => (viewMode() === 'inline' ? 'Inline (scrollback)' : 'Fullscreen');
+  const viewLabel = () =>
+    viewMode() === 'inline' ? tr('Inline (scrollback)', 'Trong terminal') : tr('Fullscreen', 'Toàn màn hình');
   const padX = () => (props.width >= 12 ? 2 : props.width >= 6 ? 1 : 0);
   const panelWidth = () => Math.max(1, props.width - padX() * 2);
   const innerWidth = () => panelWidth();
@@ -186,10 +192,21 @@ export function WelcomeHero(props: WelcomeHeroProps) {
     return !!active && active.status !== 'logged-out';
   };
   const model = () => props.status.selection?.modelId;
-  const action = () => (!connected() ? '/login to connect an account' : !model() ? '/model to choose a model' : '');
-  const readiness = () => (!connected() ? '○ No account connected' : !model() ? '○ Select a model' : '● Ready');
+  const action = () =>
+    !connected()
+      ? tr('/login to connect an account', '/login để kết nối tài khoản')
+      : !model()
+        ? tr('/model to choose a model', '/model để chọn mô hình')
+        : '';
+  const readiness = () =>
+    !connected()
+      ? tr('○ No account connected', '○ Chưa kết nối tài khoản')
+      : !model()
+        ? tr('○ Select a model', '○ Chọn mô hình')
+        : tr('● Ready', '● Sẵn sàng');
   const readyColor = () => ui.color(action() ? 'warning' : 'success');
-  const permissions = () => permissionModeBadge(props.status.permissionMode, !!props.status.sandbox?.enabled);
+  const permissions = () =>
+    permissionModeBadge(props.status.permissionMode, !!props.status.sandbox?.enabled, language());
   const sideRecent = createMemo(() => (threeCol() ? (props.recentSessions?.slice(0, quickStart.length) ?? []) : []));
   const recent = createMemo(() =>
     !threeCol() && full() && rows() >= 24 ? (props.recentSessions?.slice(0, 3) ?? []) : [],
@@ -248,28 +265,30 @@ export function WelcomeHero(props: WelcomeHeroProps) {
     <>
       <HeroField
         width={width()}
-        label="Model"
-        value={model() ?? 'No model selected'}
+        label={tr('Model', 'Mô hình')}
+        value={model() ?? tr('No model selected', 'Chưa chọn mô hình')}
         bold={Boolean(model())}
         color={theme.color('foreground')}
         onClick={props.onCommand ? event => triggerAction(event, '/model', props.onCommand) : undefined}
         suffix={
           props.status.reasoningEffort ? {label: props.status.reasoningEffort, color: ui.color('thinking')} : undefined
         }
-        trailingSuffix={props.status.fastMode ? {label: '⚡ fast', color: ui.color('warning')} : undefined}
+        trailingSuffix={
+          props.status.fastMode ? {label: tr('⚡ fast', '⚡ nhanh'), color: ui.color('warning')} : undefined
+        }
       />
       <Show when={full()}>
         <HeroField
           width={width()}
-          label="Account"
-          value={connected() ? (account()?.alias ?? '') : 'No account connected'}
+          label={tr('Account', 'Tài khoản')}
+          value={connected() ? (account()?.alias ?? '') : tr('No account connected', 'Chưa kết nối tài khoản')}
           color={connected() ? theme.color('foreground') : ui.color('warning')}
           onClick={props.onCommand ? event => triggerAction(event, '/login', props.onCommand) : undefined}
         />
       </Show>
       <HeroField
         width={width()}
-        label="Mode"
+        label={tr('Mode', 'Chế độ')}
         value={permissions().label}
         color={ui.color(permissions().role)}
         onClick={props.onCycleMode ? event => triggerAction(event, 'mode', () => props.onCycleMode?.()) : undefined}
@@ -281,7 +300,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
       />
       <HeroField
         width={width()}
-        label="View"
+        label={tr('View', 'Hiển thị')}
         value={viewLabel()}
         color={ui.color('dim')}
         onClick={props.onCommand ? event => triggerAction(event, '/view', props.onCommand) : undefined}
@@ -289,8 +308,13 @@ export function WelcomeHero(props: WelcomeHeroProps) {
       <Show when={full()}>
         <HeroField
           width={width()}
-          label="Tools"
-          value={formatExtensionsSummary(props.skillCount ?? 0, props.mcpConnected ?? 0, props.mcpTotal ?? 0)}
+          label={tr('Tools', 'Công cụ')}
+          value={formatExtensionsSummary(
+            props.skillCount ?? 0,
+            props.mcpConnected ?? 0,
+            props.mcpTotal ?? 0,
+            language(),
+          )}
           color={ui.color('dim')}
           onClick={
             props.onCommand
@@ -301,8 +325,8 @@ export function WelcomeHero(props: WelcomeHeroProps) {
       </Show>
       <HeroField
         width={width()}
-        label="Path"
-        value={welcomePath(props.status.workspace, width() - labelWidth)}
+        label={tr('Path', 'Thư mục')}
+        value={welcomePath(props.status.workspace, width() - (language() === 'vi' ? 10 : labelWidth))}
         color={ui.color('path')}
       />
     </>
@@ -368,7 +392,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                     {fitCellWidth(`◈ ${workspaceName()}`, headerAsideWidth())}
                   </Text>
                   <For each={headerShortcuts}>
-                    {([key, description]) => (
+                    {([key, en, vi]) => (
                       <Box
                         width={headerAsideWidth()}
                         height={1}
@@ -379,7 +403,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                           {key}
                         </Text>
                         <Text width={Math.max(1, headerAsideWidth() - 9)} color={ui.color('dim')}>
-                          {fitCellWidth(description, Math.max(1, headerAsideWidth() - 9))}
+                          {fitCellWidth(tr(en, vi), Math.max(1, headerAsideWidth() - 9))}
                         </Text>
                       </Box>
                     )}
@@ -471,7 +495,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
             <Box height={1 + quickStart.length} flexShrink={0}>
               <Box width={leftWidth()} flexDirection="column" flexShrink={0}>
                 <Text height={1} bold color={ui.color('accent')}>
-                  WORKSPACE
+                  {tr('WORKSPACE', 'THƯ MỤC LÀM VIỆC')}
                 </Text>
                 {workspace(leftWidth)}
               </Box>
@@ -486,10 +510,10 @@ export function WelcomeHero(props: WelcomeHeroProps) {
               </Box>
               <Box width={rightWidth()} flexDirection="column" flexShrink={0}>
                 <Text height={1} bold color={ui.color('accent')}>
-                  QUICK START
+                  {tr('QUICK START', 'BẮT ĐẦU NHANH')}
                 </Text>
                 <For each={quickStart}>
-                  {([key, description]) => (
+                  {([key, en, vi]) => (
                     <Box
                       width={rightWidth()}
                       height={1}
@@ -500,7 +524,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                         {key}
                       </Text>
                       <Text width={rightWidth() - 10} color={ui.color('dim')}>
-                        {fitCellWidth(description, rightWidth() - 10)}
+                        {fitCellWidth(tr(en, vi), rightWidth() - 10)}
                       </Text>
                     </Box>
                   )}
@@ -522,10 +546,10 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                     fallback={
                       <>
                         <Text height={1} bold color={ui.color('accent')}>
-                          MORE COMMANDS
+                          {tr('MORE COMMANDS', 'LỆNH KHÁC')}
                         </Text>
                         <For each={exploreCommands}>
-                          {([key, description]) => (
+                          {([key, en, vi]) => (
                             <Box
                               width={thirdWidth()}
                               height={1}
@@ -536,7 +560,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                                 {key}
                               </Text>
                               <Text width={Math.max(1, thirdWidth() - 10)} color={ui.color('dim')}>
-                                {fitCellWidth(description, Math.max(1, thirdWidth() - 10))}
+                                {fitCellWidth(tr(en, vi), Math.max(1, thirdWidth() - 10))}
                               </Text>
                             </Box>
                           )}
@@ -546,7 +570,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                   >
                     <Box height={1} width={thirdWidth()} justifyContent="space-between" flexShrink={0}>
                       <Text bold color={ui.color('accent')}>
-                        RECENT SESSIONS
+                        {tr('RECENT SESSIONS', 'PHIÊN GẦN ĐÂY')}
                       </Text>
                       <Text
                         color={ui.color('command')}
@@ -557,9 +581,13 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                     </Box>
                     <For each={sideRecent()}>
                       {session => {
-                        const age = formatRelativeAge(session.updatedAt ?? '');
-                        const detail = fitCellWidth([age, `${session.messageCount}m`].filter(Boolean).join(' · '), 20);
-                        const titleWidth = () => Math.max(1, thirdWidth() - 3 - Bun.stringWidth(detail));
+                        const age = () => formatRelativeAge(session.updatedAt ?? '', undefined, language());
+                        const detail = () =>
+                          fitCellWidth(
+                            [age(), `${session.messageCount}${tr('m', 'tn')}`].filter(Boolean).join(' · '),
+                            20,
+                          );
+                        const titleWidth = () => Math.max(1, thirdWidth() - 3 - Bun.stringWidth(detail()));
                         return (
                           <Box
                             width={thirdWidth()}
@@ -574,7 +602,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                               {fitCellWidth(session.title || session.id, titleWidth())}
                             </Text>
                             <Text marginLeft={1} color={ui.color('dim')}>
-                              {detail}
+                              {detail()}
                             </Text>
                           </Box>
                         );
@@ -589,7 +617,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
             {rule()}
             <Box height={1} justifyContent="space-between" flexShrink={0}>
               <Text bold color={ui.color('accent')}>
-                RECENT SESSIONS
+                {tr('RECENT SESSIONS', 'PHIÊN GẦN ĐÂY')}
               </Text>
               <Text color={ui.color('command')} onMouseDown={event => triggerAction(event, '/resume', props.onCommand)}>
                 /resume
@@ -597,9 +625,10 @@ export function WelcomeHero(props: WelcomeHeroProps) {
             </Box>
             <For each={recent()}>
               {session => {
-                const age = formatRelativeAge(session.updatedAt ?? '');
-                const detail = fitCellWidth([age, `${session.messageCount}m`].filter(Boolean).join(' · '), 24);
-                const titleWidth = () => Math.max(1, innerWidth() - 3 - Bun.stringWidth(detail));
+                const age = () => formatRelativeAge(session.updatedAt ?? '', undefined, language());
+                const detail = () =>
+                  fitCellWidth([age(), `${session.messageCount}${tr('m', 'tn')}`].filter(Boolean).join(' · '), 24);
+                const titleWidth = () => Math.max(1, innerWidth() - 3 - Bun.stringWidth(detail()));
                 return (
                   <Box
                     height={1}
@@ -613,7 +642,7 @@ export function WelcomeHero(props: WelcomeHeroProps) {
                       {fitCellWidth(session.title || session.id, titleWidth())}
                     </Text>
                     <Text marginLeft={1} color={ui.color('dim')}>
-                      {detail}
+                      {detail()}
                     </Text>
                   </Box>
                 );

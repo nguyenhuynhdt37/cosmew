@@ -5,6 +5,7 @@ import {lookup} from '../../../core/hooks/keymap/keymap';
 import {keymapStore} from '../../../core/hooks/keymap/store';
 import {type Keystroke} from '../../../core/hooks/keymap/keystroke';
 import {insertText} from '../../../core/features/composer/logic';
+import {useTranslateText} from '../../contexts/ui-language';
 import {callClient} from '../../../client-call';
 import {graphemes} from '../../../input/text';
 import {useInputEnabled} from '../../contexts/input-scope';
@@ -39,6 +40,7 @@ export interface ComposerKeysOptions {
 }
 
 export function useComposerKeys(deps: ComposerKeysOptions) {
+  const tr = useTranslateText();
   const {
     options,
     client,
@@ -187,10 +189,10 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
             try {
               await options.onCommand!('/model');
             } catch {
-              report('Model picker failed; draft kept.');
+              report(tr('Model picker failed; draft kept.', 'Không mở được bộ chọn mô hình. Bản nháp vẫn được giữ.'));
             }
           })();
-        } else report('Not implemented: model picker is not connected.');
+        } else report(tr('Not implemented: model picker is not connected.', 'Phiên này chưa hỗ trợ bộ chọn mô hình.'));
       }),
       'chat:fastMode': guarded(() => void controls.toggleFastMode()),
       'chat:thinkingToggle': guarded(() => void controls.toggleThinking()),
@@ -205,9 +207,13 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
         void (async () => {
           try {
             const moved = await callClient(client, 'backgroundCurrentTask');
-            report(moved ? 'Task moved to background.' : 'No foreground task can be moved to background.');
+            report(
+              moved
+                ? tr('Task moved to background.', 'Đã chuyển tác vụ sang chạy nền.')
+                : tr('No foreground task can be moved to background.', 'Không có tác vụ nào để chuyển sang chạy nền.'),
+            );
           } catch {
-            report('Task could not be moved to background.');
+            report(tr('Task could not be moved to background.', 'Không chuyển được tác vụ sang chạy nền.'));
           }
         })();
       }),

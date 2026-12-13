@@ -9,10 +9,36 @@ import {toolDetailSections, toolDisplay, reduceTranscript} from '../../../core/f
 import {Transcript, TranscriptItem} from './index';
 import {ThemeEngine} from '../../../theme/theme';
 import {renderSolid} from '../../testing/render-solid';
+import {createClientFixture} from '../../../core/testing/client-fixture';
 import {RGBA} from '@opentui/core';
 
 const result = (name: string, content: string): ToolResult => ({callId: 'x', name, status: 'ok', content});
 const call = (name: string, input: unknown): ToolCall => ({id: 'x', name, input});
+
+test('Vietnamese transcript translates tool chrome while preserving the command, path, and stdout', async () => {
+  const {client} = createClientFixture();
+  client.updateUserPreferences({uiLanguage: 'vi'});
+  const shell = call('exec_command', {cmd: 'printf Done', workdir: '/fixture/build'});
+  const receipt = {...result(shell.name, 'Done'), exitCode: 0};
+  const view = await renderSolid(
+    () => (
+      <TranscriptItem
+        width={80}
+        detailed
+        item={{id: 'vi', role: 'assistant', content: '', toolCalls: [shell], toolResults: [receipt]}}
+      />
+    ),
+    {client, width: 80, rows: 20},
+  );
+  try {
+    expect(view.frame()).toContain('Lệnh: printf Done');
+    expect(view.frame()).toContain('Thư mục: /fixture/build');
+    expect(view.frame()).toContain('Mã thoát 0');
+    expect(view.frame()).toMatch(/Đầu ra:\s*\n[^\n]*\bDone\b/);
+  } finally {
+    await view.unmount();
+  }
+});
 for (const [name, input, title] of [
   ['read', {path: 'a'}, 'Read(a)'],
   ['glob', {pattern: '*.ts'}, 'Search(pattern: "*.ts", path: ".")'],

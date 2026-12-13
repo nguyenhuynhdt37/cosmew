@@ -2,7 +2,7 @@ import {CosmewError, PERMISSION_MODES, type PermissionMode} from '@cosmew/contra
 import type {DisplayMode} from '@cosmew/sdk';
 import {callClient} from '../../../client-call';
 import {themeSelection} from '../../../theme/theme';
-import type {CommandAction} from './types';
+import {commandTranslator, type CommandAction} from './types';
 
 const activeUpdates = new WeakSet<object>();
 
@@ -22,10 +22,17 @@ export const configHandlers = {
   },
   overlay: async ({host, def, args, typed}) => {
     const {client} = host;
+    const tr = commandTranslator(host);
     if (def.overlay === 'mcp' && args) {
       const sub = args.trim().toLowerCase();
       if (['installed', 'browse', 'add', 'import'].includes(sub)) host.open('mcp', sub);
-      else host.notice('Usage: /mcp [installed|browse|add|import] · or run cosmew mcp --help for CLI subcommands.');
+      else
+        host.notice(
+          tr(
+            'Usage: /mcp [installed|browse|add|import] · or run cosmew mcp --help for CLI subcommands.',
+            'Cách dùng: /mcp [installed|browse|add|import] · xem các lệnh CLI bằng cosmew mcp --help.',
+          ),
+        );
       return;
     }
     if (def.overlay === 'hooks' && args) {
@@ -33,7 +40,12 @@ export const configHandlers = {
       if (['configured', 'templates', 'browse', 'search', 'add', 'import', 'events'].includes(sub)) {
         host.open('hooks', sub);
       } else {
-        host.notice('Usage: /hooks [configured|templates|browse|search|add|import|events]');
+        host.notice(
+          tr(
+            'Usage: /hooks [configured|templates|browse|search|add|import|events]',
+            'Cách dùng: /hooks [configured|templates|browse|search|add|import|events]',
+          ),
+        );
       }
       return;
     }
@@ -42,7 +54,12 @@ export const configHandlers = {
       if (['mcp', 'plugins', 'plugin', 'hooks', 'hook', 'skills', 'skill', 'agents', 'agent'].includes(sub)) {
         host.open('extensions', sub);
       } else {
-        host.notice('Usage: /extensions [mcp|plugins|hooks|skills|agents]');
+        host.notice(
+          tr(
+            'Usage: /extensions [mcp|plugins|hooks|skills|agents]',
+            'Cách dùng: /extensions [mcp|plugins|hooks|skills|agents]',
+          ),
+        );
       }
       return;
     }

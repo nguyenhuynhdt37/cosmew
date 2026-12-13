@@ -1,6 +1,7 @@
 import {createEffect, createSignal} from 'solid-js';
 import {CosmewError} from '@cosmew/contracts';
 import type {CosmewClient as SdkClient} from '@cosmew/sdk';
+import {useTranslateText} from '../../contexts/ui-language';
 import {callClient} from '../../hooks/client-call';
 import type {CosmewClient} from '../../contexts/client';
 import type {Key} from '../../core/key';
@@ -27,6 +28,7 @@ export interface ImageAttachmentOptions {
 }
 
 export function useImageAttachments(options: ImageAttachmentOptions) {
+  const tr = useTranslateText();
   const {client} = options;
   const [selectedImage, setSelectedImage] = createSignal<number | null>(null);
   let attaching = false;
@@ -50,7 +52,9 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
   const ownsImagePaste = (owner: string) => {
     if (!options.isMounted()) return false;
     if (owner === imagePasteOwner()) return true;
-    options.report('Image paste cancelled because the session changed.');
+    options.report(
+      tr('Image paste cancelled because the session changed.', 'Đã hủy thao tác dán ảnh vì phiên đã thay đổi.'),
+    );
     return false;
   };
 
@@ -84,7 +88,10 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
       } catch (error) {
         if (!ownsImagePaste(owner)) return;
         const code = error instanceof CosmewError ? error.code : 'ERROR';
-        notice = `Image drop failed [${code}]; pasted text kept.`;
+        notice = tr(
+          `Image drop failed [${code}]; pasted text kept.`,
+          `Không đính kèm được ảnh thả vào [${code}]. Văn bản đã dán vẫn được giữ.`,
+        );
       } finally {
         attaching = false;
       }
@@ -93,19 +100,29 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
         options.pasteText(remaining);
       }
       if (attached)
-        notice = `Attached ${attached} ${attached === 1 ? 'image' : 'images'}.${notice ? ` ${notice}` : ''}`;
+        notice = tr(
+          `Attached ${attached} ${attached === 1 ? 'image' : 'images'}.${notice ? ` ${notice}` : ''}`,
+          `Đã đính kèm ${attached} ảnh.${notice ? ` ${notice}` : ''}`,
+        );
       if (notice) options.report(notice);
     })();
   };
 
   const pasteClipboardImage = () => {
     if (!options.onPasteImage && !options.onReadClipboardImage) {
-      options.flashSlot('Not implemented: image clipboard is unavailable on this host');
+      options.flashSlot(
+        tr(
+          'Not implemented: image clipboard is unavailable on this host',
+          'Máy chủ này chưa hỗ trợ ảnh từ bộ nhớ tạm.',
+        ),
+      );
       return;
     }
     if (attaching) return;
     if (options.busy()) {
-      options.report('Wait for the active turn before attaching an image.');
+      options.report(
+        tr('Wait for the active turn before attaching an image.', 'Chờ lượt hiện tại kết thúc rồi đính kèm ảnh.'),
+      );
       return;
     }
     attaching = true;
@@ -120,7 +137,12 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
           options.rerender();
         }
       } catch (error) {
-        options.report(`Image paste failed [${error instanceof CosmewError ? error.code : 'ERROR'}]; draft kept.`);
+        options.report(
+          tr(
+            `Image paste failed [${error instanceof CosmewError ? error.code : 'ERROR'}]; draft kept.`,
+            `Không dán được ảnh [${error instanceof CosmewError ? error.code : 'ERROR'}]. Bản nháp vẫn được giữ.`,
+          ),
+        );
       } finally {
         attaching = false;
       }
@@ -144,7 +166,7 @@ export function useImageAttachments(options: ImageAttachmentOptions) {
         if (image)
           void callClient(client, 'removeImageAttachment', image.id)
             .then(() => options.rerender())
-            .catch(() => options.report('Image could not be removed.'));
+            .catch(() => options.report(tr('Image could not be removed.', 'Không xóa được ảnh đính kèm.')));
         setSelectedImage(images.length > 1 ? Math.min(safeIndex, images.length - 2) : null);
         options.rerender();
         return true;
