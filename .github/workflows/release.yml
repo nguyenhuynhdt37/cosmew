@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*.*.*'
   workflow_dispatch:
@@ -35,6 +37,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      skip: ${{ steps.meta.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,6 +52,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
@@ -69,7 +73,7 @@ jobs:
             exit 1
           fi
 
-          if [[ "$EVENT_NAME" == "push" ]]; then
+          if [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
             TAG_NAME="${GITHUB_REF_NAME}"
             TAG_VER="${TAG_NAME#v}"
             if [[ ! "$TAG_VER" =~ $SEMVER_RE ]]; then
@@ -95,11 +99,28 @@ jobs:
             echo "version=$VER" >> "$GITHUB_OUTPUT"
             echo "tag=v$VER" >> "$GITHUB_OUTPUT"
           fi
+
+          # A push (main branch or tag) publishes automatically. The `cosmew` wrapper package is
+          # published last, so once this version is visible on npm the release is complete and
+          # there is nothing left to do; this keeps ordinary main pushes (no version bump) green.
+          # workflow_dispatch always runs, and a half-published version (wrapper missing) reruns.
+          SKIP=false
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            RELEASE_VER=$(grep -E '^version=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -H 'cache-control: no-cache' "https://registry.npmjs.org/cosmew/${RELEASE_VER}?t=$(date +%s)" || true)
+            if [[ "$CODE" == "200" ]]; then
+              echo "cosmew@${RELEASE_VER} is already on npm; nothing to release."
+              SKIP=true
+            fi
+          fi
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
       - name: Require a CHANGELOG.md entry for this version
+        if: steps.meta.outputs.skip != 'true'
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: bun scripts/release-notes.ts "$VERSION" > /dev/null
       - name: Quality gate (typecheck, lint, test)
+        if: steps.meta.outputs.skip != 'true'
         run: |
           bun run typecheck
           bun run lint
@@ -108,6 +129,7 @@ jobs:
   build:
     name: Build binary (${{ matrix.target }})
     needs: verify
+    if: needs.verify.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -153,6 +175,7 @@ jobs:
   release:
     name: Stage npm, GitHub Release & Publish
     needs: [verify, build]
+    if: needs.verify.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -252,7 +275,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.verify.outputs.tag }}
-          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
           TARGET_SHA: ${{ github.sha }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
@@ -298,7 +321,7 @@ jobs:
             if (( ${#missing[@]} )); then
               gh release upload "$TAG" "${missing[@]}"
             fi
-          elif [[ "$EVENT_NAME" == "push" ]] || gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+          elif [[ "$REF_TYPE" == "tag" ]] || gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
             write_notes
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "Cosmew $TAG" \
