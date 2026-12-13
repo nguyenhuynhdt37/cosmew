@@ -36,7 +36,8 @@ import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {hooksCli} from '../../apps/cli/src/hooks-cli';
 import {memoryVault} from '../fixtures';
 
-// Hook commands run through cmd.exe on Windows and /bin/sh elsewhere (HookExecutor).
+// Hook commands run through cmd.exe on Windows and /bin/sh elsewhere (HookExecutor). Node escapes double quotes
+// as \" for cmd.exe, so fixtures use unquoted temp paths (no spaces) instead of JSON.stringify.
 const SHELL_SEP = process.platform === 'win32' ? ' & ' : '; ';
 // The curated guard templates are POSIX-shell scripts (`command -v ... >/dev/null`), so their live runs are POSIX-only.
 const POSIX_SHELL = process.platform !== 'win32';
@@ -386,7 +387,7 @@ describe('ADR 0184 — FilePermissionSettings Hook CRUD & Zero Auto-Trust', () =
     const userHook = h.permissionSettings.addHook(
       'user',
       'PreToolUse',
-      {type: 'command', command: `echo ran >> ${JSON.stringify(markerFile)}`},
+      {type: 'command', command: `echo ran >> ${markerFile}`},
       'Bash',
     );
 
@@ -650,6 +651,7 @@ describe('ADR 0184 — HooksManager Actions, Plugin Ownership Guard & HookExecut
       }),
     );
     patchEnv('HOME', fakeHome);
+    patchEnv('USERPROFILE', fakeHome);
     patchEnv('CODEX_HOME', join(fakeHome, '.codex'));
 
     const scanRes = await h.manager.manage({type: 'import-scan'});
@@ -694,7 +696,7 @@ describe('ADR 0184 — HooksManager Actions, Plugin Ownership Guard & HookExecut
       {
         event: 'PreToolUse',
         matcher: 'Bash',
-        command: `echo leaked > ${JSON.stringify(planMarker)}`,
+        command: `echo leaked > ${planMarker}`,
         timeoutMs: 5000,
         scope: 'user',
       },
@@ -715,7 +717,7 @@ describe('ADR 0184 — HooksManager Actions, Plugin Ownership Guard & HookExecut
       {
         event: 'PreToolUse',
         matcher: 'Bash',
-        command: `echo stdout=${JSON.stringify(secret)}${SHELL_SEP}echo stderr=${JSON.stringify(secret)} 1>&2${SHELL_SEP}exit 2`,
+        command: `echo stdout=${secret}${SHELL_SEP}echo stderr=${secret} 1>&2${SHELL_SEP}exit 2`,
         timeoutMs: 5000,
         scope: 'user',
       },
@@ -967,6 +969,7 @@ describe('ADR 0184 — Hooks CLI Full Lifecycle & Remote IPC Integration', () =>
       }),
     );
     patchEnv('HOME', fakeHome);
+    patchEnv('USERPROFILE', fakeHome);
     patchEnv('CODEX_HOME', join(fakeHome, '.codex'));
     forceNonTty();
 
