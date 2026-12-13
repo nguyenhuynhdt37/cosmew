@@ -1,0 +1,21 @@
+---
+title: 'Bảo mật và độ tin cậy'
+description: 'Hiểu cách Cosmew duyệt cấu hình dự án, quản lý thông tin xác thực và kiểm tra công cụ.'
+---
+
+Cấu hình dự án được áp dụng ngay nếu siết quyền. Các thay đổi nới quyền như cho phép một mẫu lệnh shell hoặc thêm thư mục cần được duyệt theo mã SHA-256 của đúng nội dung tệp. Khi tệp thay đổi, bạn phải duyệt lại. Chỉ dẫn trong dự án, nội dung tải từ web và kết quả MCP đều là dữ liệu chưa được tin cậy khi đưa vào ngữ cảnh mô hình.
+
+```text
+/permissions
+/sandbox
+/hooks configured
+```
+
+- Lưu thông tin xác thực trong kho bí mật của hệ điều hành hoặc tham chiếu **tên** biến môi trường. Cosmew che các bí mật đã đăng ký khi ghi nhật ký và trả kết quả công cụ.
+- Cosmew kiểm tra quyền ghi trước khi đối chiếu nội dung. Sửa tệp có tên thuộc nhóm bí mật cần được duyệt riêng trong `default` hoặc `acceptEdits`. Chế độ plan chặn sửa.
+- Cosmew không khởi chạy máy chủ MCP do kho mã khai báo. Hook và máy chủ MCP của plugin chỉ hoạt động khi nội dung đã được duyệt theo mã băm. Hook chưa tin cậy chỉ được kiểm tra cấu trúc hoặc chạy mô phỏng.
+- Công cụ HTTP và kết nối do Cosmew quản lý kiểm tra đích đến và chuyển hướng. Xem [MCP](../mcp-and-subagents/) để biết phạm vi theo từng máy chủ.
+
+:::caution
+Giữ token ngoài lời nhắc, đối số dòng lệnh và tệp trong kho mã. Cosmew có thể che bí mật đã biết, nhưng không nhận ra mọi dạng mã hóa, biến đổi hoặc giá trị lạ.
+:::

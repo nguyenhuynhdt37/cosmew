@@ -1,5 +1,5 @@
 ---
-title: Model, Provider & Keyring
+title: Nhà cung cấp và xác thực
 description: Kết nối trực tiếp tới API các model, khai báo custom gateway trong config.toml, quản lý đa tài khoản và bảo vệ key bằng OS keyring.
 ---
 
@@ -9,7 +9,7 @@ Cosmew không bao giờ gọi hay bọc các CLI coding agent bên ngoài. Mọi
 
 Qua lệnh `/login` trong TUI hoặc `cosmew providers add` trên terminal, Cosmew hỗ trợ:
 
-- Preset tích hợp sẵn cho **OpenAI** (Responses & Chat Completions, hỗ trợ Fast Mode cho dòng `gpt-5+` / `gpt-7+`), **Anthropic** (Messages, Fast Mode cho Claude 4+), **Google Gemini** (gồm dòng **Gemini 4** với mức suy luận `xhigh` / `max`), **xAI** (giao thức `responses`), **OpenRouter**, **Amazon Bedrock** (hỗ trợ `/inference-profiles` cross-region & application), **Google Vertex AI** (gồm Fast Mode cho `vertex-anthropic`), **Azure OpenAI / AI Foundry** (mặc định API version `2025-04-01-preview`, hỗ trợ cả `chat` và `responses`), **DeepSeek** và **Ollama** chạy cục bộ (`http://127.0.0.1:11434/v1`).
+- Các kết nối có sẵn và giao thức có thể cấu hình cho **OpenAI** (Responses & Chat Completions, chế độ nhanh trên mô hình tương thích), **Anthropic** (Messages, Fast Mode cho Claude 4+), **Google Gemini** (gồm dòng **Gemini 4** với mức suy luận `xhigh` / `max`), **xAI** (giao thức `responses`), **OpenRouter**, **Amazon Bedrock** (hỗ trợ `/inference-profiles` cross-region & application), **Google Vertex AI** (gồm Fast Mode cho `vertex-anthropic`), **Azure OpenAI / AI Foundry** (mặc định API version `2025-04-01-preview`, hỗ trợ cả `chat` và `responses`), **DeepSeek** và **Ollama** chạy cục bộ (`http://127.0.0.1:11434/v1`).
 - Danh mục **More providers (models.dev)** ngay trong `/login`, hiển thị số lượng model, địa chỉ API đích và biến môi trường gợi ý trước khi bạn nhập key.
 - Mọi gateway tương thích **OpenAI Chat/Responses, Anthropic Messages hoặc Gemini** lưu trong file cấp người dùng `~/.cosmew/config.toml` dưới mục `[model_providers.<id>]`.
 - Chuẩn hoá phân loại lỗi tràn ngữ cảnh `CONTEXT_LIMIT` xuyên suốt các adapter và tự làm mới thông tin xác thực một lần có kiểm soát (OAuth / Google ADC) khi gặp HTTP `401`.
@@ -17,7 +17,7 @@ Qua lệnh `/login` trong TUI hoặc `cosmew providers add` trên terminal, Cosm
 ## Đính kèm PDF nguyên bản & Mức suy luận
 
 - **Đính kèm `application/pdf` nguyên bản:** Cả tin nhắn người dùng và kết quả công cụ đều hỗ trợ tệp PDF nguyên bản (`application/pdf`, tối đa 8 tệp đính kèm mỗi tin nhắn, giới hạn giải mã **20 MiB**/tệp) trên các giao thức hỗ trợ. Byte đính kèm của người dùng chỉ tồn tại tạm thời trong request, không bao giờ bị ghi vào SQLite journal.
-- **Các mức suy luận (reasoning effort):** Hỗ trợ đầy đủ `none`, `minimal`, `low`, `medium`, `high`, `xhigh` và `max` qua lệnh `/effort` hoặc cấu hình `[model_providers.<id>]` (bao gồm `xhigh`/`max` cho dòng Gemini 4 và các model Claude/OpenAI tương thích).
+- **Các mức suy luận (reasoning effort):** Tùy mô hình, các mức có thể gồm `none`, `minimal`, `low`, `medium`, `high`, `xhigh` và `max` qua lệnh `/effort` hoặc cấu hình `[model_providers.<id>]` (bao gồm `xhigh`/`max` cho dòng Gemini 4 và các model Claude/OpenAI tương thích).
 
 ## Quy tắc an toàn thông tin xác thực
 
@@ -57,6 +57,12 @@ Các giá trị `--protocol` hợp lệ:
 
 > Lưu ý: Kiểm tra kết nối khi khởi động và lệnh `cosmew model doctor --generate` sẽ gửi một yêu cầu tạo văn bản nhỏ (có thể phát sinh chi phí token với nhà cung cấp). Việc lấy danh sách model (`GET /models`) tách biệt hoàn toàn với quyền gọi API sinh nội dung.
 
+## OAuth và kho khóa
+
+Khi nhà cung cấp hỗ trợ, `/login` có thể mở luồng đăng nhập trên trình duyệt. ChatGPT dùng OAuth để Cosmew gọi API trực tiếp. OpenRouter dùng OAuth cùng số dư API của OpenRouter. Azure, Bedrock và Vertex có tùy chọn xác thực riêng tùy cấu hình. Việc đăng nhập hoặc xem danh mục chưa xác nhận rằng tài khoản được phép tạo nội dung bằng một mô hình cụ thể.
+
+Trên macOS, Cosmew dùng Keychain. Trên Linux cần dịch vụ Secret Service. Trên Windows dùng kho thông tin xác thực của hệ điều hành. Nếu không dùng được kho khóa, hãy dùng tham chiếu biến môi trường.
+
 ## Đa tài khoản & cấu hình theo dự án
 
 Quản lý nhiều tài khoản song song mà không làm xáo trộn phiên đang mở:
@@ -85,3 +91,7 @@ model = "gpt-5-mini"
 ```
 
 Khai báo tường minh `[agents.<role>].model` luôn ưu tiên hơn `small_model`; nếu model phụ không khả dụng trên tài khoản hiện tại, không hỗ trợ mức reasoning effort yêu cầu, có cửa sổ nhỏ hơn lịch sử khi nén, hoặc gặp lỗi khi compaction / sinh tiêu đề, Cosmew tự động fallback êm về model chính của phiên mà không làm gián đoạn lượt chạy.
+
+:::note
+Cần kiểm chứng: tạo nội dung trực tiếp qua API có xác thực, quyền sử dụng mô hình theo tài khoản OAuth và hoạt động keyring trên các hệ điều hành.
+:::

@@ -1,0 +1,1310 @@
+[
+  {
+    "context": "Global",
+    "action": "app:interrupt",
+    "keys": ["ctrl+c"],
+    "description": "Interrupt the turn, clear the input, press twice to exit"
+  },
+  {
+    "context": "Global",
+    "action": "app:exit",
+    "keys": ["ctrl+d"],
+    "description": "Exit on an empty input (twice); delete the character after the cursor"
+  },
+  {
+    "context": "Global",
+    "action": "app:toggleTodos",
+    "keys": ["ctrl+t"],
+    "description": "Show or hide the todo checklist"
+  },
+  {
+    "context": "Global",
+    "action": "app:toggleTranscript",
+    "keys": ["ctrl+o"],
+    "description": "Detailed transcript"
+  },
+  {
+    "context": "Global",
+    "action": "app:commandPalette",
+    "keys": ["alt+k", "ctrl+x p"],
+    "description": "Open command palette"
+  },
+  {
+    "context": "Global",
+    "action": "app:toggleDisplayMode",
+    "keys": ["alt+v"],
+    "description": "Switch between Fullscreen and Inline display modes"
+  },
+  {
+    "context": "Global",
+    "action": "app:toggleTextSelection",
+    "keys": ["ctrl+q"],
+    "description": "Toggle native text selection and mouse scrolling"
+  },
+  {
+    "context": "Global",
+    "action": "history:search",
+    "keys": ["ctrl+r"],
+    "description": "Search prompt history"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:escape",
+    "keys": ["escape"],
+    "description": "Leave Insert or Visual, or clear a pending command"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:enter",
+    "keys": ["enter"],
+    "description": "Submit the prompt or extend Visual down"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:ctrl+r",
+    "keys": ["ctrl+r"],
+    "description": "Redo, or search history when there is nothing to redo"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:?",
+    "keys": ["?"],
+    "description": "Show Vim shortcuts"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:/",
+    "keys": ["/"],
+    "description": "Search prompt history"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:h",
+    "keys": ["h", "left"],
+    "description": "Move left"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:j",
+    "keys": ["j", "down"],
+    "description": "Move down or next history entry"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:k",
+    "keys": ["k", "up"],
+    "description": "Move up or previous history entry"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:l",
+    "keys": ["l", "right"],
+    "description": "Move right"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:space",
+    "keys": ["space"],
+    "description": "Move right across lines"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:backspace",
+    "keys": ["backspace"],
+    "description": "Move left across lines"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:x",
+    "keys": ["x", "delete"],
+    "description": "Delete character"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:0",
+    "keys": ["0"],
+    "description": "Start of line or count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:w",
+    "keys": ["w"],
+    "description": "Next word"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:b",
+    "keys": ["b"],
+    "description": "Previous word"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:e",
+    "keys": ["e"],
+    "description": "End of word"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:W",
+    "keys": ["shift+w"],
+    "description": "Next whitespace-delimited word"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:B",
+    "keys": ["shift+b"],
+    "description": "Previous whitespace-delimited word or braces object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:E",
+    "keys": ["shift+e"],
+    "description": "End of whitespace-delimited word"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:^",
+    "keys": ["^"],
+    "description": "First nonblank character"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:$",
+    "keys": ["$"],
+    "description": "End of line"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:g",
+    "keys": ["g"],
+    "description": "Prefix for gg (first line), gj and gk (wrapped rows)"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:G",
+    "keys": ["shift+g"],
+    "description": "Last line or counted line"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:%",
+    "keys": ["%"],
+    "description": "Matching bracket"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:f",
+    "keys": ["f"],
+    "description": "Find character forward"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:F",
+    "keys": ["shift+f"],
+    "description": "Find character backward"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:t",
+    "keys": ["t"],
+    "description": "Move before character forward"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:T",
+    "keys": ["shift+t"],
+    "description": "Move before character backward"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:;",
+    "keys": [";"],
+    "description": "Repeat character find"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:,",
+    "keys": [","],
+    "description": "Reverse character find"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:d",
+    "keys": ["d"],
+    "description": "Delete with motion, object or dd"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:c",
+    "keys": ["c"],
+    "description": "Change with motion, object or cc"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:y",
+    "keys": ["y"],
+    "description": "Yank with motion, object or yy"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:X",
+    "keys": ["shift+x"],
+    "description": "Delete before cursor or delete selected lines"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:D",
+    "keys": ["shift+d"],
+    "description": "Delete to line end"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:C",
+    "keys": ["shift+c"],
+    "description": "Change to line end"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:Y",
+    "keys": ["shift+y"],
+    "description": "Yank line"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:s",
+    "keys": ["s"],
+    "description": "Substitute character"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:S",
+    "keys": ["shift+s"],
+    "description": "Change line"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:R",
+    "keys": ["shift+r"],
+    "description": "Change selected lines"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:p",
+    "keys": ["p"],
+    "description": "Put after cursor or replace selection"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:P",
+    "keys": ["shift+p"],
+    "description": "Put before cursor or replace selection"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:u",
+    "keys": ["u"],
+    "description": "Undo or lowercase selection"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:U",
+    "keys": ["shift+u"],
+    "description": "Uppercase selection"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:.",
+    "keys": ["."],
+    "description": "Repeat last change"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:i",
+    "keys": ["i"],
+    "description": "Insert at cursor or select inner object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:a",
+    "keys": ["a"],
+    "description": "Append or select around object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:I",
+    "keys": ["shift+i"],
+    "description": "Insert at first nonblank"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:A",
+    "keys": ["shift+a"],
+    "description": "Append at line end"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:o",
+    "keys": ["o"],
+    "description": "Open below or swap selection ends"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:O",
+    "keys": ["shift+o"],
+    "description": "Open above"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:r",
+    "keys": ["r"],
+    "description": "Replace character"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:~",
+    "keys": ["~"],
+    "description": "Toggle case"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:J",
+    "keys": ["shift+j"],
+    "description": "Join lines"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:v",
+    "keys": ["v"],
+    "description": "Characterwise Visual"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:V",
+    "keys": ["shift+v"],
+    "description": "Linewise Visual"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:>",
+    "keys": [">"],
+    "description": "Indent with >> or Visual"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:<",
+    "keys": ["<"],
+    "description": "Outdent with << or Visual"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:\"",
+    "keys": ["\""],
+    "description": "Double-quoted object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:'",
+    "keys": ["'"],
+    "description": "Single-quoted object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:`",
+    "keys": ["`"],
+    "description": "Backtick object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:(",
+    "keys": ["("],
+    "description": "Parentheses object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:)",
+    "keys": [")"],
+    "description": "Parentheses object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:[",
+    "keys": ["["],
+    "description": "Brackets object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:]",
+    "keys": ["]"],
+    "description": "Brackets object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:{",
+    "keys": ["{"],
+    "description": "Braces object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:}",
+    "keys": ["}"],
+    "description": "Braces object"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:1",
+    "keys": ["1"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:2",
+    "keys": ["2"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:3",
+    "keys": ["3"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:4",
+    "keys": ["4"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:5",
+    "keys": ["5"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:6",
+    "keys": ["6"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:7",
+    "keys": ["7"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:8",
+    "keys": ["8"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Vim",
+    "action": "vim:9",
+    "keys": ["9"],
+    "description": "Count digit"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:cancel",
+    "keys": ["escape"],
+    "description": "Interrupt the response / close the dialog"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:submit",
+    "keys": ["enter"],
+    "description": "Send (queues while a turn runs)"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:queueSubmit",
+    "keys": ["ctrl+x enter"],
+    "description": "Queue the message for after the turn"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:sendNow",
+    "keys": ["ctrl+enter", "ctrl+x ctrl+s"],
+    "description": "Send queued messages now"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:newline",
+    "keys": ["ctrl+j", "alt+enter", "shift+enter"],
+    "description": "Insert a newline"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:cycleMode",
+    "keys": ["shift+tab"],
+    "description": "Cycle the permission mode"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:modelPicker",
+    "keys": ["alt+p"],
+    "description": "Switch model"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:fastMode",
+    "keys": ["alt+o"],
+    "description": "Toggle fast mode"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:thinkingToggle",
+    "keys": ["alt+t"],
+    "description": "Toggle extended thinking"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:clearInput",
+    "keys": ["ctrl+l"],
+    "description": "Redraw the screen (keeps the input)"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:undo",
+    "keys": ["ctrl+_", "ctrl+shift+-"],
+    "description": "Undo the last edit"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:externalEditor",
+    "keys": ["ctrl+g", "ctrl+x ctrl+e"],
+    "description": "Edit the input in $VISUAL / $EDITOR"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:stash",
+    "keys": ["ctrl+s"],
+    "description": "Stash the prompt / restore it from an empty input"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:imagePaste",
+    "keys": ["ctrl+v"],
+    "description": "Paste an image"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:suspend",
+    "keys": ["ctrl+z"],
+    "description": "Suspend (fg to return)"
+  },
+  {
+    "context": "Chat",
+    "action": "chat:killAgents",
+    "keys": ["ctrl+x ctrl+k"],
+    "description": "Stop all background subagents (press twice)"
+  },
+  {
+    "context": "Chat",
+    "action": "task:background",
+    "keys": ["ctrl+b", "ctrl+x ctrl+b"],
+    "description": "Move the running command or agent to the background"
+  },
+  {
+    "context": "Chat",
+    "action": "history:previous",
+    "keys": ["up", "ctrl+p"],
+    "description": "Move up a line, then to the previous prompt"
+  },
+  {
+    "context": "Chat",
+    "action": "history:next",
+    "keys": ["down", "ctrl+n"],
+    "description": "Move down a line, then to the next prompt"
+  },
+  {
+    "context": "Autocomplete",
+    "action": "autocomplete:accept",
+    "keys": ["tab"],
+    "description": "Accept the suggestion"
+  },
+  {
+    "context": "Autocomplete",
+    "action": "autocomplete:dismiss",
+    "keys": ["escape"],
+    "description": "Close the suggestions"
+  },
+  {
+    "context": "Autocomplete",
+    "action": "autocomplete:previous",
+    "keys": ["up", "ctrl+p"],
+    "description": "Previous suggestion"
+  },
+  {
+    "context": "Autocomplete",
+    "action": "autocomplete:next",
+    "keys": ["down", "ctrl+n"],
+    "description": "Next suggestion"
+  },
+  {
+    "context": "Confirmation",
+    "action": "confirm:yes",
+    "keys": ["enter"],
+    "description": "Accept the highlighted choice"
+  },
+  {
+    "context": "Confirmation",
+    "action": "confirm:no",
+    "keys": ["escape"],
+    "description": "Decline / cancel"
+  },
+  {
+    "context": "Confirmation",
+    "action": "confirm:previous",
+    "keys": ["up", "ctrl+p"],
+    "description": "Previous choice"
+  },
+  {
+    "context": "Confirmation",
+    "action": "confirm:next",
+    "keys": ["down", "ctrl+n"],
+    "description": "Next choice"
+  },
+  {
+    "context": "Confirmation",
+    "action": "confirm:toggle",
+    "keys": ["space"],
+    "description": "Toggle the highlighted choice"
+  },
+  {
+    "context": "Confirmation",
+    "action": "confirm:amend",
+    "keys": ["tab"],
+    "description": "Open or close the comment field"
+  },
+  {
+    "context": "Confirmation",
+    "action": "confirm:cycleMode",
+    "keys": ["shift+tab"],
+    "description": "Allow for the rest of the session"
+  },
+  {
+    "context": "Select",
+    "action": "select:next",
+    "keys": ["down", "j", "ctrl+n"],
+    "description": "Next item"
+  },
+  {
+    "context": "Select",
+    "action": "select:previous",
+    "keys": ["up", "k", "ctrl+p"],
+    "description": "Previous item"
+  },
+  {
+    "context": "Select",
+    "action": "select:pageUp",
+    "keys": ["pageup"],
+    "description": "Page up"
+  },
+  {
+    "context": "Select",
+    "action": "select:pageDown",
+    "keys": ["pagedown"],
+    "description": "Page down"
+  },
+  {
+    "context": "Select",
+    "action": "select:first",
+    "keys": ["home"],
+    "description": "First item"
+  },
+  {
+    "context": "Select",
+    "action": "select:last",
+    "keys": ["end"],
+    "description": "Last item"
+  },
+  {
+    "context": "Select",
+    "action": "select:accept",
+    "keys": ["enter"],
+    "description": "Choose the highlighted item"
+  },
+  {
+    "context": "Select",
+    "action": "select:cancel",
+    "keys": ["escape"],
+    "description": "Cancel"
+  },
+  {
+    "context": "Tabs",
+    "action": "tabs:next",
+    "keys": ["tab", "right"],
+    "description": "Next tab"
+  },
+  {
+    "context": "Tabs",
+    "action": "tabs:previous",
+    "keys": ["shift+tab", "left"],
+    "description": "Previous tab"
+  },
+  {
+    "context": "Tabs",
+    "action": "tabs:focusContent",
+    "keys": ["down"],
+    "description": "Move focus from the tab row to the content"
+  },
+  {
+    "context": "Tabs",
+    "action": "tabs:focusTabs",
+    "keys": ["up"],
+    "description": "Move focus from the content to the tab row"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:toggleShowAll",
+    "keys": ["ctrl+e"],
+    "description": "Show all / collapse"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:search",
+    "keys": ["/"],
+    "description": "search"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:nextMatch",
+    "keys": ["n"],
+    "description": "cycle matches"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:previousMatch",
+    "keys": ["shift+n"],
+    "description": "cycle matches"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:halfPageUp",
+    "keys": ["ctrl+u"],
+    "description": "move half a page"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:halfPageDown",
+    "keys": ["ctrl+d"],
+    "description": "move half a page"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:fullPageUp",
+    "keys": ["ctrl+b", "b"],
+    "description": "move a page"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:fullPageDown",
+    "keys": ["ctrl+f", "space"],
+    "description": "move a page"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:lineUp",
+    "keys": ["ctrl+p", "k", "up"],
+    "description": "scroll"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:lineDown",
+    "keys": ["ctrl+n", "j", "down"],
+    "description": "scroll"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:top",
+    "keys": ["g", "home"],
+    "description": "go to top/bottom"
+  },
+  {
+    "context": "Transcript",
+    "action": "scroll:bottom",
+    "keys": ["shift+g", "end"],
+    "description": "go to top/bottom"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:exit",
+    "keys": ["q", "ctrl+c", "escape"],
+    "description": "Leave the transcript"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:previousPrompt",
+    "keys": ["{"],
+    "description": "jump between prompts"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:nextPrompt",
+    "keys": ["}"],
+    "description": "jump between prompts"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:dumpScrollback",
+    "keys": ["["],
+    "description": "print to scrollback"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:openEditor",
+    "keys": ["v"],
+    "description": "Open the transcript in $VISUAL / $EDITOR"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:focusPrevious",
+    "keys": ["alt+up"],
+    "description": "Focus the previous transcript item"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:focusNext",
+    "keys": ["alt+down"],
+    "description": "Focus the next transcript item"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:toggleItem",
+    "keys": ["alt+enter"],
+    "description": "Expand or collapse the focused transcript item"
+  },
+  {
+    "context": "Transcript",
+    "action": "transcript:help",
+    "keys": ["?"],
+    "description": "Show the transcript keys"
+  },
+  {
+    "context": "Scroll",
+    "action": "scroll:lineUp",
+    "keys": ["up"],
+    "description": "Scroll up a line"
+  },
+  {
+    "context": "Scroll",
+    "action": "scroll:lineDown",
+    "keys": ["down"],
+    "description": "Scroll down a line"
+  },
+  {
+    "context": "Scroll",
+    "action": "scroll:pageUp",
+    "keys": ["pageup"],
+    "description": "Scroll up half a screen"
+  },
+  {
+    "context": "Scroll",
+    "action": "scroll:pageDown",
+    "keys": ["pagedown"],
+    "description": "Scroll down half a screen"
+  },
+  {
+    "context": "Scroll",
+    "action": "scroll:top",
+    "keys": ["ctrl+home"],
+    "description": "Scroll to the top"
+  },
+  {
+    "context": "Scroll",
+    "action": "scroll:bottom",
+    "keys": ["ctrl+end"],
+    "description": "Scroll to the bottom and follow new output"
+  },
+  {
+    "context": "HistorySearch",
+    "action": "historySearch:previous",
+    "keys": ["up"],
+    "description": "Older match"
+  },
+  {
+    "context": "HistorySearch",
+    "action": "historySearch:next",
+    "keys": ["down"],
+    "description": "Newer match"
+  },
+  {
+    "context": "HistorySearch",
+    "action": "historySearch:accept",
+    "keys": ["enter", "tab"],
+    "description": "Put the match in the input"
+  },
+  {
+    "context": "HistorySearch",
+    "action": "historySearch:cancel",
+    "keys": ["escape"],
+    "description": "Cancel the search"
+  },
+  {
+    "context": "HistorySearch",
+    "action": "historySearch:scope",
+    "keys": ["ctrl+s"],
+    "description": "Change the search scope"
+  },
+  {
+    "context": "Settings",
+    "action": "settings:search",
+    "keys": ["/"],
+    "description": "Search the settings"
+  },
+  {
+    "context": "Settings",
+    "action": "settings:retry",
+    "keys": ["r"],
+    "description": "Retry loading"
+  },
+  {
+    "context": "Settings",
+    "action": "settings:toggle",
+    "keys": ["enter", "space"],
+    "description": "Change the highlighted value"
+  },
+  {
+    "context": "Settings",
+    "action": "settings:previous",
+    "keys": ["left"],
+    "description": "Previous value for the highlighted setting"
+  },
+  {
+    "context": "Settings",
+    "action": "settings:next",
+    "keys": ["right"],
+    "description": "Next value for the highlighted setting"
+  },
+  {
+    "context": "Settings",
+    "action": "settings:close",
+    "keys": ["escape"],
+    "description": "Close (changes are saved)"
+  },
+  {
+    "context": "ModelPicker",
+    "action": "modelPicker:decreaseEffort",
+    "keys": ["left"],
+    "description": "Lower the effort"
+  },
+  {
+    "context": "ModelPicker",
+    "action": "modelPicker:increaseEffort",
+    "keys": ["right"],
+    "description": "Raise the effort"
+  },
+  {
+    "context": "ModelPicker",
+    "action": "modelPicker:sessionOnly",
+    "keys": ["ctrl+s"],
+    "description": "Apply to this session only"
+  },
+  {
+    "context": "ModelPicker",
+    "action": "modelPicker:showAll",
+    "keys": ["alt+a"],
+    "description": "Toggle non-coding models"
+  },
+  {
+    "context": "EffortSlider",
+    "action": "effort:decrease",
+    "keys": ["left"],
+    "description": "Lower the effort"
+  },
+  {
+    "context": "EffortSlider",
+    "action": "effort:increase",
+    "keys": ["right"],
+    "description": "Raise the effort"
+  },
+  {
+    "context": "EffortSlider",
+    "action": "effort:confirm",
+    "keys": ["enter"],
+    "description": "Confirm"
+  },
+  {
+    "context": "EffortSlider",
+    "action": "effort:cancel",
+    "keys": ["escape"],
+    "description": "Cancel"
+  },
+  {
+    "context": "EffortSlider",
+    "action": "effort:sessionOnly",
+    "keys": ["s"],
+    "description": "Apply to this session only"
+  },
+  {
+    "context": "AgentCompose",
+    "action": "agentCompose:submit",
+    "keys": ["enter"],
+    "description": "Send the explicit child instruction"
+  },
+  {
+    "context": "AgentCompose",
+    "action": "agentCompose:cancel",
+    "keys": ["escape"],
+    "description": "Leave child compose mode and keep the draft"
+  },
+  {
+    "context": "AgentCompose",
+    "action": "agentCompose:delete",
+    "keys": ["backspace", "delete"],
+    "description": "Delete the last draft character"
+  },
+  {
+    "context": "AgentCompose",
+    "action": "agentCompose:navigation",
+    "keys": ["up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab"],
+    "description": "Keep navigation within child compose mode"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:messageAgent",
+    "keys": ["i"],
+    "description": "Message the selected agent"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:next",
+    "keys": ["right"],
+    "description": "Next item"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:previous",
+    "keys": ["left"],
+    "description": "Previous item"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:up",
+    "keys": ["up", "ctrl+p"],
+    "description": "Move up / leave the footer"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:down",
+    "keys": ["down", "ctrl+n"],
+    "description": "Move down"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:open",
+    "keys": ["enter"],
+    "description": "Open the item"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:clearSelection",
+    "keys": ["escape"],
+    "description": "Leave the footer"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:close",
+    "keys": ["x"],
+    "description": "Stop the selected task"
+  },
+  {
+    "context": "Footer",
+    "action": "footer:stop",
+    "keys": [],
+    "description": "Compatibility alias for footer:close"
+  },
+  {
+    "context": "MessageSelector",
+    "action": "rewind:previous",
+    "keys": ["up"],
+    "description": "Previous message"
+  },
+  {
+    "context": "MessageSelector",
+    "action": "rewind:next",
+    "keys": ["down"],
+    "description": "Next message"
+  },
+  {
+    "context": "MessageSelector",
+    "action": "rewind:first",
+    "keys": ["home"],
+    "description": "First message"
+  },
+  {
+    "context": "MessageSelector",
+    "action": "rewind:last",
+    "keys": ["end"],
+    "description": "Last message"
+  },
+  {
+    "context": "MessageSelector",
+    "action": "rewind:accept",
+    "keys": ["enter"],
+    "description": "Continue"
+  },
+  {
+    "context": "MessageSelector",
+    "action": "rewind:cancel",
+    "keys": ["escape"],
+    "description": "Cancel"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:all",
+    "keys": ["a"],
+    "description": "Show all layers"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:staged",
+    "keys": ["s"],
+    "description": "Show staged layer"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:unstaged",
+    "keys": ["u"],
+    "description": "Show unstaged layer"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:untracked",
+    "keys": ["n"],
+    "description": "Show new files"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:toggleGenerated",
+    "keys": ["t"],
+    "description": "Show/hide generated files"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:refresh",
+    "keys": ["r"],
+    "description": "Refresh diff"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:copy",
+    "keys": ["c"],
+    "description": "Copy selected diff"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:previousFile",
+    "keys": ["up", "k"],
+    "description": "Previous file"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:nextFile",
+    "keys": ["down", "j"],
+    "description": "Next file"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:previousSource",
+    "keys": ["left"],
+    "description": "Previous source"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:nextSource",
+    "keys": ["right"],
+    "description": "Next source"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:open",
+    "keys": ["enter"],
+    "description": "Open the file"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:back",
+    "keys": ["escape"],
+    "description": "Back to the list / close"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:pageUp",
+    "keys": ["pageup"],
+    "description": "Half page up"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:pageDown",
+    "keys": ["pagedown"],
+    "description": "Half page down"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:fullPageUp",
+    "keys": ["shift+space", "b"],
+    "description": "Full page up"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:fullPageDown",
+    "keys": ["space"],
+    "description": "Full page down"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:top",
+    "keys": ["g", "home"],
+    "description": "Top"
+  },
+  {
+    "context": "DiffDialog",
+    "action": "diff:bottom",
+    "keys": ["shift+g", "end"],
+    "description": "Bottom"
+  },
+  {
+    "context": "DiffPanel",
+    "action": "diff:focus",
+    "keys": ["tab"],
+    "description": "Focus the diff panel"
+  },
+  {
+    "context": "DiffPanel",
+    "action": "diff:blur",
+    "keys": ["escape"],
+    "description": "Return focus to the prompt"
+  },
+  {
+    "context": "DiffPanel",
+    "action": "app:cycleDiffBase",
+    "keys": ["ctrl+x b"],
+    "description": "Change the comparison base"
+  },
+  {
+    "context": "DiffPanel",
+    "action": "diff:changeBase",
+    "keys": [],
+    "description": "Compatibility alias for app:cycleDiffBase"
+  },
+  {
+    "context": "DiffPanel",
+    "action": "diff:scrollUp",
+    "keys": ["ctrl+up", "alt+up"],
+    "description": "Scroll the file list up"
+  },
+  {
+    "context": "DiffPanel",
+    "action": "diff:scrollDown",
+    "keys": ["ctrl+down", "alt+down"],
+    "description": "Scroll the file list down"
+  },
+  {
+    "context": "Help",
+    "action": "help:dismiss",
+    "keys": ["escape"],
+    "description": "Close the help"
+  }
+]

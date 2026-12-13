@@ -1,0 +1,98 @@
+---
+import commands from '../../data/commands.json';
+import type {Locale} from '../../lib/site-config';
+
+const {locale} = Astro.props as {locale: Locale};
+const vi = locale === 'vi';
+const categories = [...new Set(commands.map(command => command.category))];
+const groups: Record<string, string> = {
+  'Workspace & Security': 'Workspace và bảo mật',
+  Navigation: 'Điều hướng',
+  'Providers & Models': 'Nhà cung cấp và mô hình',
+  Appearance: 'Giao diện',
+  Sessions: 'Phiên làm việc',
+  General: 'Lệnh chung',
+};
+const translations: Record<string, string> = {
+  '/sandbox': 'Xem và thiết lập sandbox.',
+  '/usage': 'Xem số token và chi phí ước tính theo lượt hoặc phiên.',
+  '/context': 'Xem giới hạn ngữ cảnh và các phần chiếm dung lượng.',
+  '/effort': 'Chọn mức suy luận của mô hình.',
+  '/fast': 'Bật hoặc tắt chế độ nhanh khi mô hình hỗ trợ.',
+  '/theme': 'Chọn giao diện màu và đồng bộ sáng/tối.',
+  '/language': 'Chọn tiếng Anh hoặc tiếng Việt cho giao diện.',
+  '/view': 'Chuyển giữa Fullscreen và Inline.',
+  '/model': 'Tìm và chọn mô hình cho phiên.',
+  '/login': 'Kết nối tài khoản nhà cung cấp.',
+  '/logout': 'Đăng xuất và xóa thông tin xác thực cục bộ.',
+  '/doctor': 'Chẩn đoán kết nối và cấu hình.',
+  '/update': 'Kiểm tra hoặc cài bản cập nhật.',
+  '/extensions': 'Mở nơi quản lý các tiện ích mở rộng.',
+  '/mcp': 'Quản lý kết nối, công cụ và xác thực MCP.',
+  '/hooks': 'Quản lý hook, mẫu và chạy thử.',
+  '/add-dir': 'Xem hoặc thêm thư mục làm việc.',
+  '/reload-skills': 'Quét lại các thư mục kỹ năng.',
+  '/autocompact': 'Bật, tắt hoặc xem trạng thái tự nén.',
+  '/btw': 'Hỏi thêm một câu ngoài mạch trao đổi chính.',
+  '/rewind': 'Quay lại điểm lưu của hội thoại hoặc tệp.',
+  '/undo': 'Hoàn tác tin nhắn cuối và các sửa đổi được theo dõi.',
+  '/redo': 'Khôi phục lần hoàn tác gần nhất.',
+  '/plugin': 'Quản lý plugin và duyệt độ tin cậy.',
+  '/reload-plugins': 'Quét lại plugin và xác minh mã băm.',
+  '/loop': 'Lặp lại lời nhắc theo khoảng thời gian.',
+  '/schedule': 'Lên lịch gửi lời nhắc khi Cosmew đang chạy.',
+  '/goal': 'Tạo hoặc quản lý mục tiêu nhiều lượt.',
+  '/batch': 'Chia một tác vụ thành các phần có thể xử lý độc lập.',
+  '/setup-bedrock': 'Mở trình thiết lập Amazon Bedrock.',
+  '/setup-vertex': 'Mở trình thiết lập Google Vertex AI.',
+  '/memory': 'Xem bộ nhớ và bài học của dự án.',
+  '/tasks': 'Xem, kiểm tra và dừng tác vụ nền.',
+  '/agents': 'Mở trình quản lý trợ lý phụ.',
+  '/skills': 'Xem và quản lý kỹ năng được phát hiện.',
+  '/compact': 'Nén ngữ cảnh theo trọng tâm tùy chọn.',
+  '/resume': 'Mở lại phiên đã lưu.',
+  '/fork': 'Tách hội thoại thành một phiên riêng.',
+  '/permissions': 'Xem chế độ quyền, quy tắc và thư mục làm việc.',
+  '/backend': 'Xem thông tin backend của terminal.',
+  '/diff': 'Xem thay đổi Git trong workspace.',
+  '/config': 'Xem hoặc chỉnh thiết lập.',
+  '/status': 'Xem mô hình, tài khoản, quyền và trạng thái phiên.',
+  '/plan': 'Chuyển sang lập kế hoạch.',
+  '/code-review': 'Chuyển sang chế độ rà soát thay đổi.',
+  '/chat': 'Trở về chế độ trao đổi và triển khai.',
+  '/clear': 'Bắt đầu phiên mới.',
+  '/help': 'Xem trợ giúp về lệnh và phím tắt.',
+  '/init': 'Phân tích dự án để tạo tệp AGENTS.md.',
+  '/export': 'Xuất hội thoại.',
+  '/copy': 'Sao chép nội dung được chọn.',
+  '/rename': 'Đổi tên phiên hiện tại.',
+  '/keybindings': 'Mở tệp phím tắt của người dùng.',
+  '/exit': 'Thoát và khôi phục trạng thái terminal.',
+};
+---
+
+{
+  categories.map(category => (
+    <>
+      <h3>{vi ? groups[category] ?? category : category}</h3>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{vi ? 'Lệnh' : 'Command'}</th>
+            <th scope="col">{vi ? 'Tên khác' : 'Aliases'}</th>
+            <th scope="col">{vi ? 'Công dụng' : 'Purpose'}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {commands.filter(command => command.category === category).map(command => (
+            <tr>
+              <td><code>{command.command}</code></td>
+              <td>{command.aliases.length ? <code>{command.aliases.join(', ')}</code> : '—'}</td>
+              <td>{vi ? translations[command.command] ?? command.description : command.description.replace(' (~2× speed & usage on OpenAI, ChatGPT, and Anthropic)', ' on supported models')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  ))
+}

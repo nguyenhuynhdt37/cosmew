@@ -1,0 +1,27 @@
+---
+title: 'Giao diện terminal'
+description: 'Sử dụng Fullscreen, Inline, khung soạn thảo, các màn hình quản lý và ngôn ngữ giao diện.'
+---
+
+**Fullscreen** dùng màn hình thay thế của terminal, với hội thoại cuộn được và khung soạn thảo cố định. **Inline** giữ hội thoại trong lịch sử cuộn của terminal và tạm mở màn hình riêng khi dùng các Studio lớn. Chuyển giữa hai chế độ bằng `Alt+V` hoặc `/view`.
+
+```sh
+cosmew --inline
+cosmew --fullscreen
+COSMEW_DISPLAY_MODE=inline cosmew
+```
+
+Trong khung soạn thảo, dùng `/` để gọi lệnh, `@` để tham chiếu tệp được phép đọc và `$` để gọi kỹ năng. `/extensions` tập hợp các màn hình MCP, Plugin, Hook, Kỹ năng và Trợ lý.
+
+```text
+/config displayMode=inline
+/theme
+/extensions mcp
+/language
+```
+
+Dùng `/theme` để xem trước bảng màu hoặc đồng bộ chế độ sáng/tối. Trong mã nguồn hiện tại, `/language` và mục chung của `/config` cho phép chuyển giữa tiếng Anh và tiếng Việt ngay trong phiên, đồng thời lưu lựa chọn cho lần sau.
+
+:::note[Khả năng của terminal]
+Clipboard và bộ gõ phụ thuộc vào hệ điều hành và terminal. Cosmew có thể dùng OSC 52 khi terminal hỗ trợ. Hoạt động thực tế trên Windows/Linux vẫn cần kiểm chứng.
+:::

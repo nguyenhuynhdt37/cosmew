@@ -1,0 +1,26 @@
+---
+title: 'Kiến trúc'
+description: 'Xem phụ thuộc giữa các gói và cách Cosmew phân chia điều phối, bảo mật và lưu dữ liệu.'
+---
+
+CLI kết nối các thành phần. Core điều phối vòng lặp mô hình và công cụ qua các cổng có kiểu dữ liệu. Security quyết định phân quyền, Workspace quản lý truy cập hệ thống tệp và Persistence ghi dữ liệu bền vững. Các bộ chuyển đổi nhà cung cấp chuyển dữ liệu giữa giao thức mạng và Core.
+
+```text
+cli ──▶ tui ──▶ sdk
+ │
+ ├──▶ core, models, security, persistence, agents, mcp
+ └──▶ tools ──▶ security
+        ├─────▶ workspace
+        └─────▶ code-intel ──▶ workspace
+
+Các gói thực thi có thể phụ thuộc vào contracts.
+web đứng riêng, không phụ thuộc hoặc bị nhập bởi gói Cosmew khác.
+```
+
+```sh
+bun scripts/check-architecture.ts
+```
+
+:::note
+Chạy kiểm tra kiến trúc từ thư mục gốc của kho mã. Các gói dùng API công khai và giao tiếp qua cổng. Website được dựng độc lập bằng Astro và Starlight dưới dạng trang tĩnh.
+:::

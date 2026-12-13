@@ -1,0 +1,16 @@
+---
+title: 'Giao diện web cục bộ'
+description: 'Mở giao diện Cosmew trong trình duyệt trên cùng máy và quản lý quyền truy cập thư mục.'
+---
+
+Khởi động giao diện từ terminal, rồi mở URL Cosmew in ra trong trình duyệt trên cùng máy.
+
+```sh
+cosmew web --cd . --port 0 --permission-mode plan
+```
+
+Giao diện web dùng chung ứng dụng và quy tắc công cụ của Cosmew. Bạn có thể trò chuyện, đổi mô hình và chế độ, quản lý phiên, xem tác vụ, duyệt kế hoạch, trả lời câu hỏi, đính kèm tệp, nén ngữ cảnh và xem diff. Thư mục chưa được cấp quyền chỉ mở chế độ trò chuyện. Hãy cấp quyền ngay trong trình duyệt nếu muốn dùng công cụ workspace.
+
+:::caution
+Dịch vụ chỉ lắng nghe ở `127.0.0.1`, dùng token cục bộ và cookie phiên HttpOnly, đồng thời kiểm tra nguồn và yêu cầu thay đổi dữ liệu. Giữ riêng URL được in ra. Dịch vụ từ chối `bypassPermissions`.
+:::

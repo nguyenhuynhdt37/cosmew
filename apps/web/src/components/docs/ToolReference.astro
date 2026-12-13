@@ -1,0 +1,40 @@
+---
+import type {Locale} from '../../lib/site-config';
+import {TOOL_REFERENCE} from '../../lib/tool-reference';
+
+const {locale} = Astro.props as {locale: Locale};
+const vi = locale === 'vi';
+const policy = {
+  read: vi ? 'Quyền đọc; kiểm tra đường dẫn.' : 'Read policy and path checks.',
+  write: vi ? 'Quyền sửa; xác thực lại trước khi ghi.' : 'Write policy and revalidation.',
+  shell: vi ? 'Quy tắc Bash, phê duyệt và sandbox.' : 'Bash rules, approvals and sandbox.',
+  net: vi ? 'Quyền mạng; chế độ plan chặn.' : 'Network policy; blocked in plan.',
+  mcp: vi ? 'Quyền MCP; chế độ plan và trợ lý chỉ đọc bị chặn.' : 'MCP policy; blocked in plan and read-only agents.',
+  session: vi ? 'Theo trạng thái phiên và tính năng đang bật.' : 'Depends on session state and enabled features.',
+  interactive: vi ? 'Cần giao diện tương tác.' : 'Requires an interactive UI.',
+  agent: vi ? 'Kế thừa quyền, giới hạn và phạm vi của phiên cha.' : 'Inherits parent policy, scope and budgets.',
+  memory: vi ? 'Theo quyền bộ nhớ; plan chặn ghi và xóa.' : 'Memory policy; plan blocks writes and deletion.',
+  archive: vi ? 'Chỉ dữ liệu còn lưu và được phép đọc.' : 'Only retained output that is still authorized.',
+};
+---
+
+<table>
+  <thead>
+    <tr>
+      <th scope="col">{vi ? 'Công cụ' : 'Tool'}</th>
+      <th scope="col">{vi ? 'Tham số chính' : 'Key inputs'}</th>
+      <th scope="col">{vi ? 'Công dụng và quyền' : 'Purpose and permission'}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {
+      TOOL_REFERENCE.map(([name, args, key, en, vietnamese]) => (
+        <tr>
+          <th scope="row"><code>{name}</code></th>
+          <td><code>{args}</code></td>
+          <td>{vi ? vietnamese : en} {policy[key]}</td>
+        </tr>
+      ))
+    }
+  </tbody>
+</table>

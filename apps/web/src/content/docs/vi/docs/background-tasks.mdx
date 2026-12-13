@@ -1,0 +1,18 @@
+---
+title: 'Tác vụ nền và trợ lý phụ'
+description: 'Chạy lệnh shell dưới nền, kiểm tra kết quả và theo dõi các trợ lý phụ.'
+---
+
+Khi một lệnh shell hỗ trợ chạy nền đang thực thi, nhấn **Ctrl+B** để tiếp tục làm việc trong phiên. Dùng `/tasks` để xem kết quả đã thu hoặc dừng tác vụ. Trong mã nguồn hiện tại, **Trợ lý** và **Shell và máy chủ phát triển** có thẻ riêng.
+
+```text
+/tasks
+/agents
+/extensions agents
+```
+
+Mô hình dùng `agent` với `background: true` để giao việc độc lập và tiếp tục lượt chính. Khi trợ lý hoàn thành, phiên cha nhận thông báo đã lưu. Các công cụ `agent_message`, `agent_wait` và `agent_close` dùng để phối hợp. Trong màn hình kiểm tra, nhấn `Ctrl+O` để mở chi tiết, phím mũi tên để chuyển giữa các trợ lý và `i` để gửi chỉ dẫn.
+
+:::caution
+Trợ lý phụ kế thừa sandbox, quyền và ngân sách còn lại của phiên cha. Vai trò chỉ đọc không thể sửa tệp. Khi dùng worktree riêng, Cosmew có thể giữ lại thư mục có chỉnh sửa để bạn rà soát. Kết quả đã lưu không tự khởi động lại tiến trình.
+:::

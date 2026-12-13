@@ -1,0 +1,36 @@
+---
+import events from '../../data/hooks.json';
+import type {Locale} from '../../lib/site-config';
+
+const {locale} = Astro.props as {locale: Locale};
+const vi = locale === 'vi';
+const descriptions: Record<string, [string, string]> = {
+  PreToolUse: ['Before tool execution', 'Trước khi chạy công cụ'],
+  PostToolUse: ['After tool execution', 'Sau khi chạy công cụ'],
+  PostToolUseFailure: ['After a tool fails', 'Sau khi công cụ gặp lỗi'],
+  PostToolBatch: ['After a batch of tool calls resolves', 'Khi một nhóm lượt gọi công cụ đã xử lý xong'],
+  PermissionRequest: ['Before a permission prompt', 'Trước lời nhắc cấp quyền'],
+  Notification: ['When Cosmew emits a notification', 'Khi Cosmew gửi thông báo'],
+  Stop: ['Before a turn ends', 'Trước khi lượt kết thúc'],
+  SessionStart: ['On starting or resuming a session', 'Khi bắt đầu hoặc tiếp tục phiên'],
+  SessionEnd: ['Before a session ends', 'Trước khi phiên kết thúc'],
+  UserPromptSubmit: ['When a prompt is submitted', 'Khi người dùng gửi lời nhắc'],
+  PreCompact: ['Before compaction', 'Trước khi nén ngữ cảnh'],
+  PostCompact: ['After compaction', 'Sau khi nén ngữ cảnh'],
+  SubagentStart: ['When a child agent starts', 'Khi khởi chạy trợ lý phụ'],
+  SubagentStop: ['Before a child agent finishes its turn', 'Trước khi trợ lý phụ kết thúc lượt'],
+  Interrupt: ['When a turn is interrupted', 'Khi lượt đang chạy bị ngắt'],
+  ConfigChange: ['When configuration changes', 'Khi cấu hình thay đổi'],
+  WorktreeCreate: ['When an isolated worktree is created', 'Khi tạo worktree riêng'],
+  WorktreeRemove: ['When an isolated worktree is removed', 'Khi gỡ worktree riêng'],
+  PreModelRequest: ['Before a model request', 'Trước khi gửi yêu cầu đến mô hình'],
+  PostModelRequest: ['After a model request, including failures', 'Sau khi gửi yêu cầu đến mô hình, kể cả khi có lỗi'],
+};
+---
+
+<table>
+  <thead><tr><th scope="col">{vi ? 'Sự kiện' : 'Event'}</th><th scope="col">{vi ? 'Thời điểm' : 'When it runs'}</th></tr></thead>
+  <tbody>
+    {events.map(event => <tr><td><code>{event}</code></td><td>{descriptions[event]?.[vi ? 1 : 0]}</td></tr>)}
+  </tbody>
+</table>

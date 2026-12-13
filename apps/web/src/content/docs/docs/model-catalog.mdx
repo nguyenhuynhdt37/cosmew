@@ -1,0 +1,19 @@
+---
+title: 'Model catalog'
+description: 'Inspect model metadata, refresh discovery and add an account-specific model ID.'
+---
+
+Model discovery depends on your selected account and configured endpoint. `/model` can show cached and discovered entries. The optional Models.dev feed provides advisory limits, prices and capability metadata.
+
+```sh
+cosmew models list --offline
+cosmew models info MODEL_ID
+cosmew models add MODEL_ID
+cosmew models sync-metadata
+```
+
+If the account can use a model the catalog omits, add the provider's exact model ID. Check the model's ability to stream, invoke tools or accept attachments before choosing it for an automated job.
+
+:::note
+Public catalog visibility does not prove generation entitlement. `cosmew model doctor --generate` sends a potentially billable request.
+:::

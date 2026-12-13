@@ -1,5 +1,5 @@
 ---
-title: Phân quyền & Sandbox OS
+title: Phân quyền
 description: Hiểu rõ các chế độ quyền tương thích Claude Code, cơ chế kiểm duyệt SHA-256 cho cấu hình repository và cô lập macOS Seatbelt / Linux Bubblewrap.
 ---
 
@@ -9,12 +9,12 @@ Mọi lời gọi tool trong Cosmew — từ đọc file, vá code, chạy shell
 
 Xoay vòng nhanh bất cứ lúc nào bằng phím `Shift+Tab`, lệnh `/permissions` hoặc cờ `--permission-mode`:
 
-| Chế độ | Hành vi |
-| --- | --- |
-| `default` | Hỏi xác nhận trước khi sửa file và trước các lệnh shell chưa có rule cho phép. |
-| `acceptEdits` | Duyệt sẵn việc sửa file trong các thư mục làm việc tin cậy; lệnh shell vẫn hỏi quyền như bình thường. |
-| `plan` | Chế độ chỉ đọc tuyệt đối: từ chối mọi sửa đổi file, ghi memory, thực thi shell và truy cập mạng trước cả luật allow. |
-| `bypassPermissions` | Bỏ qua hộp thoại xác nhận thường nhật, nhưng vẫn giữ hiệu lực của luật `deny` và giới hạn sandbox. Chỉ bật được qua cờ khởi động tường minh `--dangerously-skip-permissions`. |
+| Chế độ              | Hành vi                                                                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `default`           | Hỏi xác nhận trước khi sửa file và trước các lệnh shell chưa có rule cho phép.                                                                                                                                     |
+| `acceptEdits`       | Duyệt sẵn việc sửa file trong các thư mục làm việc tin cậy; lệnh shell vẫn hỏi quyền như bình thường.                                                                                                              |
+| `plan`              | Chế độ chỉ đọc tuyệt đối: từ chối mọi sửa đổi file, ghi memory, thực thi shell và truy cập mạng trước cả luật allow.                                                                                               |
+| `bypassPermissions` | Bỏ qua hộp thoại xác nhận thường nhật, nhưng vẫn giữ hiệu lực của luật `deny` và giới hạn sandbox. Chọn khi khởi động bằng cấu hình đã tin cậy hoặc CLI. Phím đổi chế độ trong phiên không chuyển sang chế độ này. |
 
 Khi bảng hỏi duyệt xuất hiện, quyền cấp luôn gắn chặt với năng lực, đường dẫn đã chuẩn hoá, lệnh, thư mục hiện hành và trạng thái sandbox:
 
@@ -59,8 +59,14 @@ Khi được bật:
 
 ## Gia cố bảo mật & Bất biến tin cậy
 
-- **Policy-before-oracle (`edit`, `write`, `apply_patch`):** Kiểm tra chế độ (`plan`), luật `deny`, cổng `secret-file-write` và xác nhận người dùng hoàn tất *trước khi* đọc nội dung tệp đích để đối khớp `old_string`/hunk hay tính mã băm, ngăn rò rỉ nội dung hoặc hash oracle. Ràng buộc thư mục ghi được tái kiểm tra tường minh ở cả bước cấp quyền lẫn `revalidate`.
+- **Policy-before-oracle (`edit`, `write`, `apply_patch`):** Kiểm tra chế độ (`plan`), luật `deny`, cổng `secret-file-write` và xác nhận người dùng hoàn tất _trước khi_ đọc nội dung tệp đích để đối khớp `old_string`/hunk hay tính mã băm, ngăn rò rỉ nội dung hoặc hash oracle. Ràng buộc thư mục ghi được tái kiểm tra tường minh ở cả bước cấp quyền lẫn `revalidate`.
 - **Danh sách `known-safe` an toàn & Git tin cậy:** Các lệnh đọc đệ quy có khả năng chạm tệp nhạy cảm (`grep -r`, `rg` không giới hạn tệp hoặc dùng `--hidden`/`--no-ignore`, `git diff --no-index` với thư mục) cùng revspec/pathspec Git phức tạp (`:0:.env`, `refs/heads/main:.env`) luôn yêu cầu hỏi quyền. Mọi truy vấn Git đọc nội bộ và tạo worktree đều chạy với `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit` (cộng thêm `-c submodule.recurse=false -c protocol.allow=never` cho worktree).
 - **Bộ phân tích tar 2 pha & SRI fail-closed cho plugin:** Cài đặt plugin npm từ xa tự phân tích header `tar` (`ustar`/`pax`), từ chối tuyệt đối `symlink`, `hardlink`, device, FIFO, đường dẫn tuyệt đối và traversal (`..`), bắt buộc đối chiếu `dist.integrity` SRI khớp từng byte (fail-closed) và hoán đổi thư mục nguyên tử 2 bước. Hộp thoại nhạy cảm như `PluginTrustConfirmDialog` mặc định đặt tiêu điểm an toàn ở nút **Cancel** (`Keep Paused`).
-- **Chặn IP private trên HTTPS & MCP ghim URL:** Kết nối MCP và URL elicitation chặn các dải IP private, loopback, link-local và CGNAT trên cả `http:` lẫn `https:`, đồng thời quyền duyệt elicitation được ghim chặt vào đúng URL/origin đã duyệt.
+- **Bảo vệ kết nối MCP:** Cosmew kiểm tra và ghim địa chỉ công khai của các yêu cầu OAuth đi sang origin khác. Cosmew duyệt đề nghị mở URL theo đúng URL yêu cầu, với quy tắc riêng cho HTTPS công khai và HTTP loopback.
 - **Chặn chạy thử live hook chưa tin cậy (fail-closed):** Chạy thử trực tiếp (`cosmew hooks test --live` hoặc Live Test trong Hooks Studio) bị chặn đối với mọi hook từ repository hoặc plugin chưa có mã băm **SHA-256** được duyệt (chỉ cho phép kiểm tra cấu trúc / dry-run).
+
+## Ví dụ quy tắc
+
+```json
+{"permissions": {"deny": ["Read(./.env)"], "ask": ["Edit(./src/**)"], "allow": ["Bash(bun test:*)"]}}
+```

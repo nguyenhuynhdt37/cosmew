@@ -1,0 +1,22 @@
+---
+title: 'Memory'
+description: 'Review and manage user-scoped project notes and durable lessons.'
+---
+
+Open `/memory` to browse project notes and lessons. Cosmew stores notes under `~/.cosmew/projects/<workspace-hash>/memory/` by default and loads relevant notes as project context. These notes can save decisions across sessions.
+
+```text
+/memory
+Remember that this project uses Bun for local checks.
+```
+
+To disable project memories, set the user configuration or launch with `COSMEW_MEMORY=0`.
+
+```toml
+[memories]
+enabled = false
+```
+
+:::caution
+Review saved notes before relying on their contents and remove stale entries. Plan mode blocks memory mutations. A memory entry does not grant tool access, and child agents do not receive the parent's memory context.
+:::

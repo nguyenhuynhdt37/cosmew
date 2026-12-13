@@ -1,0 +1,326 @@
+[
+  {
+    "command": "/sandbox",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Configure sandbox Mode, Dependencies, Overrides and Config; /sandbox exclude \"<pattern>\" adds an exclusion"
+  },
+  {
+    "command": "/usage",
+    "aliases": ["/cost", "/stats"],
+    "category": "Navigation",
+    "description": "Per-turn and session usage with coverage and pricing provenance"
+  },
+  {
+    "command": "/context",
+    "aliases": [],
+    "category": "Navigation",
+    "description": "Model limits, output reserve, measured or estimated context"
+  },
+  {
+    "command": "/effort",
+    "aliases": [],
+    "category": "Providers & Models",
+    "description": "Set an effort advertised by the active provider/model"
+  },
+  {
+    "command": "/fast",
+    "aliases": [],
+    "category": "Providers & Models",
+    "description": "Toggle fast mode (~2× speed & usage on OpenAI, ChatGPT, and Anthropic)"
+  },
+  {
+    "command": "/theme",
+    "aliases": ["/themes"],
+    "category": "Appearance",
+    "description": "Choose Auto, Dark, or Light"
+  },
+  {
+    "command": "/language",
+    "aliases": [],
+    "category": "Appearance",
+    "description": "Choose English or Tiếng Việt for the terminal interface"
+  },
+  {
+    "command": "/view",
+    "aliases": ["/inline", "/fullscreen"],
+    "category": "Appearance",
+    "description": "Switch between Fullscreen workspace and Inline native terminal scrollback"
+  },
+  {
+    "command": "/model",
+    "aliases": ["/models"],
+    "category": "Providers & Models",
+    "description": "Search and select active model from discovered or cached provider catalog"
+  },
+  {
+    "command": "/login",
+    "aliases": ["/connect"],
+    "category": "Providers & Models",
+    "description": "Connect providers with supported browser/device sign-in, API keys or custom endpoints"
+  },
+  {
+    "command": "/logout",
+    "aliases": [],
+    "category": "Providers & Models",
+    "description": "Confirm sign-out of a named account and delete its local credential"
+  },
+  {
+    "command": "/doctor",
+    "aliases": ["/checkup"],
+    "category": "Providers & Models",
+    "description": "Validate active provider connectivity and runtime configuration"
+  },
+  {
+    "command": "/update",
+    "aliases": ["/upgrade"],
+    "category": "Providers & Models",
+    "description": "Check for or install a newer Cosmew release (/update [check|<version>])"
+  },
+  {
+    "command": "/extensions",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Manage MCP servers, plugins, hooks, skills, and agents in one tabbed hub (/extensions [mcp|plugins|hooks|skills|agents])"
+  },
+  {
+    "command": "/mcp",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Manage user MCP servers, tools, connections and authentication"
+  },
+  {
+    "command": "/hooks",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Manage lifecycle hooks, templates, imports, dry-run tests and trust status"
+  },
+  {
+    "command": "/add-dir",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "List or add an additional working directory for this session (--save persists to local settings)"
+  },
+  {
+    "command": "/reload-skills",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Rescan project, user and system skill directories without restarting"
+  },
+  {
+    "command": "/autocompact",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Toggle or set automatic context compaction (on|off|status)"
+  },
+  {
+    "command": "/btw",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Ask a quick side question using current context without modifying session history or running tools"
+  },
+  {
+    "command": "/rewind",
+    "aliases": ["/checkpoint"],
+    "category": "Sessions",
+    "description": "Restore conversation and/or tracked text edits from a checkpoint"
+  },
+  {
+    "command": "/undo",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Undo your last message and its file changes"
+  },
+  {
+    "command": "/redo",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Restore the message and files from your last undo"
+  },
+  {
+    "command": "/plugin",
+    "aliases": ["/plugins"],
+    "category": "Workspace & Security",
+    "description": "Manage user plugins (skills, commands, agents, hooks, MCP) and SHA-256 trust approvals"
+  },
+  {
+    "command": "/reload-plugins",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Rescan ~/.cosmew/plugins/, re-verify SHA-256 hashes, and refresh skills, agents, hooks and MCP"
+  },
+  {
+    "command": "/loop",
+    "aliases": ["/proactive"],
+    "category": "Sessions",
+    "description": "Repeat a prompt on an interval with iteration/cost caps; /loop list · /loop stop [id|all]"
+  },
+  {
+    "command": "/schedule",
+    "aliases": ["/routines"],
+    "category": "Sessions",
+    "description": "Run a prompt in-session every <dur> or once in <dur>; /schedule list · /schedule stop [id|all]"
+  },
+  {
+    "command": "/goal",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Run an autonomous multi-turn goal until verified; /goal [status|pause|resume|clear]"
+  },
+  {
+    "command": "/batch",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Fan out parallel subagent tasks (sep by ;; or --targets \"a,b\") with optional --isolation worktree"
+  },
+  {
+    "command": "/setup-bedrock",
+    "aliases": [],
+    "category": "Providers & Models",
+    "description": "Connect an AWS Bedrock provider account (SigV4 or Bedrock Bearer token)"
+  },
+  {
+    "command": "/setup-vertex",
+    "aliases": [],
+    "category": "Providers & Models",
+    "description": "Connect a Google Vertex AI provider account (ADC or Service Account)"
+  },
+  {
+    "command": "/memory",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "List, read or delete memories; /memory open opens the user memory folder"
+  },
+  {
+    "command": "/tasks",
+    "aliases": ["/bashes"],
+    "category": "Workspace & Security",
+    "description": "Show background shells and agents, inspect live output, or stop a running task"
+  },
+  {
+    "command": "/agents",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "List agent types (built-in and custom) and this session's subagents; view a transcript or stop one"
+  },
+  {
+    "command": "/skills",
+    "aliases": ["/skill"],
+    "category": "Workspace & Security",
+    "description": "Manage skill visibility and browse skills by source"
+  },
+  {
+    "command": "/compact",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Summarize older history with the current model to free context; optional text says what to preserve (idle only)"
+  },
+  {
+    "command": "/resume",
+    "aliases": ["/sessions", "/continue"],
+    "category": "Sessions",
+    "description": "Browse, search, resume, or delete saved conversation sessions"
+  },
+  {
+    "command": "/fork",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Copy committed conversation history into a new session without replaying tools"
+  },
+  {
+    "command": "/permissions",
+    "aliases": ["/perm", "/allowed-tools"],
+    "category": "Workspace & Security",
+    "description": "Manage allow, ask and deny rules; /permissions [default|acceptEdits|plan|bypassPermissions] changes the session mode"
+  },
+  {
+    "command": "/backend",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Shows who runs the agent loop and the project tools for the selected model"
+  },
+  {
+    "command": "/diff",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Inspect git working tree changes with syntax-colored unified diff hunks"
+  },
+  {
+    "command": "/config",
+    "aliases": ["/settings"],
+    "category": "Appearance",
+    "description": "Inspect effective coding-agent configuration and edit supported settings"
+  },
+  {
+    "command": "/status",
+    "aliases": [],
+    "category": "Navigation",
+    "description": "View active provider, account, model, session stats, and backend capabilities"
+  },
+  {
+    "command": "/plan",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Plan in Markdown (read-only); /plan <task>, /plan open ($EDITOR), or /plan show"
+  },
+  {
+    "command": "/code-review",
+    "aliases": ["/review"],
+    "category": "Workspace & Security",
+    "description": "Review the current diff for correctness, security and regressions"
+  },
+  {
+    "command": "/chat",
+    "aliases": ["/implement"],
+    "category": "Workspace & Security",
+    "description": "Return to chat; modifications still require the current permission policy"
+  },
+  {
+    "command": "/clear",
+    "aliases": ["/new", "/reset"],
+    "category": "Sessions",
+    "description": "Start a fresh conversation; previous sessions remain available via /resume"
+  },
+  {
+    "command": "/help",
+    "aliases": ["/?"],
+    "category": "Navigation",
+    "description": "Show all COSMEW keyboard shortcuts, slash commands, and navigation rules"
+  },
+  {
+    "command": "/init",
+    "aliases": [],
+    "category": "Workspace & Security",
+    "description": "Analyze the project and generate AGENTS.md"
+  },
+  {
+    "command": "/export",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Export the conversation as plain text"
+  },
+  {
+    "command": "/copy",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Copy a recent assistant response or select a code block or quote"
+  },
+  {
+    "command": "/rename",
+    "aliases": [],
+    "category": "Sessions",
+    "description": "Name the current session for /resume"
+  },
+  {
+    "command": "/keybindings",
+    "aliases": [],
+    "category": "Navigation",
+    "description": "Create or edit ~/.cosmew/keybindings.json in $VISUAL/$EDITOR; changes reload automatically"
+  },
+  {
+    "command": "/exit",
+    "aliases": ["/quit"],
+    "category": "Navigation",
+    "description": "Restore terminal state cleanly and exit the TUI"
+  }
+]

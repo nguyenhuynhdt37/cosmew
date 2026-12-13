@@ -1,0 +1,22 @@
+[
+  "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "PostToolBatch",
+  "PermissionRequest",
+  "Notification",
+  "Stop",
+  "SessionStart",
+  "SessionEnd",
+  "UserPromptSubmit",
+  "PreCompact",
+  "PostCompact",
+  "SubagentStart",
+  "SubagentStop",
+  "Interrupt",
+  "ConfigChange",
+  "WorktreeCreate",
+  "WorktreeRemove",
+  "PreModelRequest",
+  "PostModelRequest"
+]

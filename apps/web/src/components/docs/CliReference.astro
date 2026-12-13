@@ -1,0 +1,19 @@
+---
+import {Code} from '@astrojs/starlight/components';
+import help from '../../data/cli-help.json';
+import type {Locale} from '../../lib/site-config';
+
+const {locale} = Astro.props as {locale: Locale};
+const vi = locale === 'vi';
+---
+
+{
+  Object.entries(help).map(([name, output]) => (
+    <details open={name === 'main'}>
+      <summary>
+        {name === 'main' ? (vi ? 'Trợ giúp tổng quát' : 'Main help') : <code>{`cosmew ${name} --help`}</code>}
+      </summary>
+      <Code code={output} lang="text" />
+    </details>
+  ))
+}

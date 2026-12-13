@@ -1,0 +1,21 @@
+---
+title: 'Security & trust'
+description: 'Understand repository trust, credential storage, tool mediation and how to handle secrets.'
+---
+
+Project settings can restrict tools immediately. Changes that widen access, like allowing a shell pattern or adding a directory, require approval tied to the file's exact SHA-256 digest. Editing the file invalidates that approval. Repository instructions, web responses and MCP output are untrusted input to the model.
+
+```text
+/permissions
+/sandbox
+/hooks configured
+```
+
+- Store credentials in the OS keyring or reference environment variable **names**. Redaction covers registered secrets in tool results and audit logs.
+- Write checks run before content matching. A secret-named file inside a writable root needs a separate approval in `default` or `acceptEdits`. Plan mode blocks the edit.
+- Cosmew starts no repository MCP definitions. Installed plugins require exact-hash trust before their hooks or MCP servers are active. Untrusted hooks can only be structurally validated or dry-run.
+- HTTP fetches and managed connections validate destinations and redirects. See [MCP](../mcp-and-subagents/) for server-specific scope.
+
+:::caution
+Keep tokens out of prompt text, command arguments and repository files. Redaction helps with known credentials but cannot recognize every encoded, transformed or unknown secret.
+:::

@@ -1,0 +1,24 @@
+---
+import {
+  PUBLIC_CONTRACT_VERSION,
+  PUBLIC_IPC_PROTOCOL_VERSION,
+  PUBLIC_RELEASE_VERSION,
+  PUBLIC_SQLITE_SCHEMA_VERSION,
+  RELEASE_CONTRACT_VERSION,
+  type Locale,
+} from '../../lib/site-config';
+
+const {locale} = Astro.props as {locale: Locale};
+const vi = locale === 'vi';
+const versions = [
+  [vi ? 'Bản CLI đã phát hành' : 'Published CLI release', PUBLIC_RELEASE_VERSION],
+  [vi ? 'Hợp đồng sự kiện của bản đã phát hành' : 'Published event contract', RELEASE_CONTRACT_VERSION],
+  [vi ? 'Hợp đồng sự kiện trong mã nguồn hiện tại' : 'Current source event contract', PUBLIC_CONTRACT_VERSION],
+  [vi ? 'Lược đồ SQLite' : 'SQLite schema', PUBLIC_SQLITE_SCHEMA_VERSION],
+  [vi ? 'Giao thức IPC nội bộ' : 'Local IPC protocol', PUBLIC_IPC_PROTOCOL_VERSION],
+];
+---
+
+<dl>
+  {versions.map(([label, value]) => <><dt>{label}</dt><dd><code>{value}</code></dd></>)}
+</dl>

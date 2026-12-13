@@ -1,0 +1,32 @@
+---
+title: 'Keyboard shortcuts'
+description: 'Look up terminal key contexts, Vim commands and user keybinding overrides.'
+---
+
+import BindingReference from '@/components/docs/BindingReference.astro';
+
+Use `/help` for a quick summary and `/keybindings` to open or create your user file. In the composer, **Shift+Tab** cycles permissions, **Alt+V** toggles views and **Alt+K** opens the command palette.
+
+In `/config`, set **Editor mode** to **vim** to enable modal editing. Insert mode handles normal typing, while Escape leaves Insert mode and the Vim context handles motions and editing commands.
+
+```json
+{
+  "bindings": [
+    {
+      "context": "Chat",
+      "bindings": {
+        "ctrl+x ctrl+k": "chat:submit",
+        "enter": null
+      }
+    }
+  ]
+}
+```
+
+Save in `~/.cosmew/keybindings.json`. A chord separates strokes with spaces and expires after three seconds. `null` removes a binding. Cosmew reloads the user file when it changes.
+
+:::note
+The active dialog can take precedence over the composer. Check your terminal or multiplexer if it intercepts a key. Some Studios handle additional local keys and show them in their footer.
+:::
+
+<BindingReference locale="en" />

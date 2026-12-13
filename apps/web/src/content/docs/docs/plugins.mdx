@@ -1,0 +1,19 @@
+---
+title: 'Plugins & marketplaces'
+description: 'Browse plugins, manage user-level installs and review trust before enabling lifecycle code.'
+---
+
+`/plugin` opens Plugin Studio. Use `cosmew plugin` to manage installed plugins, and `cosmew plugin marketplace` for catalogs.
+
+```sh
+cosmew plugin list
+cosmew plugin recommended
+cosmew plugin marketplace list
+cosmew plugin doctor
+```
+
+Plugins can contribute skills, commands, agents, hooks and MCP. The CLI accepts supported local directories, repositories, marketplace entries and npm sources. Install and updates stage content before swapping it into user state. npm plugin packages require verified integrity. Use `cosmew plugin rollback ID` to restore a saved previous version where available.
+
+:::caution
+Inspect what the plugin registers before approving its exact SHA-256 hash. Hook and MCP activation requires approval, and changed contents need renewed trust. Repository directories are never automatically installed as plugins.
+:::

@@ -1,0 +1,27 @@
+---
+title: 'Terminal UI'
+description: 'Use Fullscreen and Inline views, the composer, Studios, themes and display language.'
+---
+
+**Fullscreen** uses the alternate screen with a scrolling transcript and a pinned composer. **Inline** keeps transcript history in terminal scrollback and opens large Studios in a temporary alternate screen. Use `Alt+V` or `/view` during a session.
+
+```sh
+cosmew --inline
+cosmew --fullscreen
+COSMEW_DISPLAY_MODE=inline cosmew
+```
+
+The composer uses `/` for commands, `@` for authorized file mentions and `$` for skills. `/extensions` opens MCP, Plugins, Hooks, Skills and Agents from one menu.
+
+```text
+/config displayMode=inline
+/theme
+/extensions mcp
+/language
+```
+
+Use `/theme` to preview palettes and configure Day/Night synchronization. In the current tree, `/language` or the General section in `/config` switches between English and Vietnamese immediately and saves the preference to user settings.
+
+:::note[Terminal support]
+Clipboard and IME behavior depend on your host and terminal. Clipboard can fall back to OSC 52 when available. Live Windows/Linux behavior needs verification.
+:::

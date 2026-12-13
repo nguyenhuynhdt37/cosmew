@@ -1,0 +1,65 @@
+---
+title: 'Configuration reference'
+description: 'Find Cosmew’s user, project and local settings, TOML tables and public environment variables.'
+---
+
+## Files and scopes
+
+| File                             | What it holds                                                      |
+| -------------------------------- | ------------------------------------------------------------------ |
+| `~/.cosmew/settings.json`        | User permissions, sandbox, hooks, theme and UI preferences.        |
+| `.cosmew/settings.json`          | Shared project permissions, sandbox and hooks, subject to trust.   |
+| `.cosmew/settings.local.json`    | Local project overrides, subject to the same trust checks.         |
+| `~/.cosmew/config.toml`          | User provider, routing, LSP, formatter, memory and agent settings. |
+| `~/.cosmew/mcp.json`             | User server definitions, under `mcpServers`.                       |
+| `~/.cosmew/keybindings.json`     | User contextual key mappings and chords.                           |
+| `~/.cosmew/provider-auth.sqlite` | Durable local state, including session and account metadata.       |
+
+Settings layers are local > project > user, subject to rule precedence and trust checks. `COSMEW_HOME` overrides the state root. The user keybindings path is resolved from the home directory separately.
+
+## settings.json
+
+| Keys                                                                                                                              | Purpose                                                          |
+| --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `permissions.allow`, `ask`, `deny`, `defaultMode`, `additionalDirectories`                                                        | Rules, starting mode and trusted working directories.            |
+| `sandbox.enabled`, `autoAllowBashIfSandboxed`, `excludedCommands`, `allowUnsandboxedCommands`, `network.allowedDomains`           | OS sandbox policy and proxy destinations.                        |
+| `hooks`                                                                                                                           | Matcher groups keyed by lifecycle event.                         |
+| `theme`, `themeMode`, `animations`, `reducedMotion`, `syntaxHighlighting`, `sidebar`, `syncWithSystem`, `lightTheme`, `darkTheme` | Appearance and motion.                                           |
+| `editorMode`, `displayMode`, `uiLanguage`, `verbose`, `autoCompact`, `autoFormat`, `showTurnDuration`, `desktopNotifications`     | User preferences. Language selection is a current-tree addition. |
+
+## config.toml
+
+| Table                            | Common keys                                                                                                                                                                                                                                              |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[model_providers.ID]`           | `name`, `base_url`, `wire_api`, `env_key`, `catalog`, `models`, `auth_mode`, `query_params`, `http_headers`, `env_http_headers`, `reasoning`. The `auth`, `aws`, `vertex` and `azure` subtables configure provider-specific authentication or endpoints. |
+| `[model_routing]`                | `small_model`, `compact`, `title`.                                                                                                                                                                                                                       |
+| `[agents]` / `[agents.ROLE]`     | `max_threads`, `max_depth`, `max_child_*` ceilings and role-level `model` or `reasoning_effort`.                                                                                                                                                         |
+| `[lsp.ID]`                       | `command`, `args`, `extensions`.                                                                                                                                                                                                                         |
+| `[memories]`                     | `enabled`, `auto_extract`, `max_unused_days`.                                                                                                                                                                                                            |
+| `[formatter]` / `[formatter.ID]` | `enabled`, per-formatter `command`, `args` and `extensions`.                                                                                                                                                                                             |
+
+```toml
+[model_providers.internal]
+name = "Internal gateway"
+base_url = "https://gateway.example.com/v1"
+wire_api = "chat"
+catalog = "manual"
+env_key = "GATEWAY_API_KEY"
+```
+
+## Environment
+
+| Variable                                                       | Effect                                                          |
+| -------------------------------------------------------------- | --------------------------------------------------------------- |
+| `COSMEW_HOME`                                                  | State directory override.                                       |
+| `COSMEW_DISPLAY_MODE`                                          | Startup display mode `inline` or `fullscreen`.                  |
+| `COSMEW_BACKEND_PROCESS=0`, `COSMEW_STANDALONE=1`              | In-process or standalone interactive launch controls.           |
+| `COSMEW_AUTO_COMPACT_PCT`, `COSMEW_AUTO_COMPACT_TOKEN_LIMIT`   | Fraction and token ceiling for compaction.                      |
+| `COSMEW_COMMAND_BACKEND=none`, `COSMEW_SANDBOX_HIDE_SECRETS=1` | Disable commands or hide project secrets in the native sandbox. |
+| `COSMEW_MEMORY=0`                                              | Disable project memory.                                         |
+| `COSMEW_EXEC_VERIFY_ACCOUNT=always`                            | Force headless account verification.                            |
+| `COSMEW_NO_UPDATE_CHECK=1`, `COSMEW_UPDATE_CHANNEL`            | Disable startup update checks or choose npm dist-tag.           |
+
+:::caution
+Put provider configuration in the user TOML. Reference credential environment variable names rather than putting tokens in TOML or JSON.
+:::

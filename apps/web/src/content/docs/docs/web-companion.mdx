@@ -1,0 +1,16 @@
+---
+title: 'Local Web Companion'
+description: 'Launch Cosmew’s interactive loopback browser interface and manage local workspace trust.'
+---
+
+Start the companion from a local terminal. Open the URL printed by Cosmew in a local browser.
+
+```sh
+cosmew web --cd . --port 0 --permission-mode plan
+```
+
+The companion shares the Cosmew application and tool policy. It supports chat, model and mode selection, session management, tasks, plan and question interactions, attachments, compaction and diffs. An untrusted folder starts in chat-only mode; grant folder access in the browser if you want workspace tools.
+
+:::caution
+The service binds to `127.0.0.1`, uses a local token and an HttpOnly session cookie, and validates origins and mutation requests. Keep its printed URL private and use it on the same machine. `bypassPermissions` is refused.
+:::

@@ -1,0 +1,28 @@
+---
+title: 'Phiên và lịch sử'
+description: 'Mở lại, đổi tên hoặc tách phiên và tra lịch sử theo dự án, chat chung hay công việc đang chạy.'
+---
+
+`/resume` mở danh sách hội thoại đã lưu. Chọn một phiên trong danh sách hoặc truyền mã phiên từ dòng lệnh.
+
+```sh
+cosmew resume SESSION_ID
+```
+
+```text
+/sessions
+/rename rà soát bộ phân tích
+/fork kiểm tra lần hai
+```
+
+`/rename` đổi tên phiên hiện tại. `/fork` tạo một hội thoại riêng dựa trên phiên đang mở. `/clear [tên]` bắt đầu hội thoại mới và giữ phiên trước trong lịch sử.
+
+## Mã nguồn hiện tại · Chưa phát hành
+
+Danh sách xếp dự án hiện tại lên đầu, tiếp theo là **Chat chung** (General chats), các dự án khác theo độ mới và lịch sử cũ chưa xác định được dự án. Để mở lại phiên gắn với một dự án khác, hãy chạy Cosmew trong thư mục của dự án đó. Chat chung dùng được từ mọi thư mục. Các lượt mới có thể sử dụng công cụ của thư mục hiện tại nếu bạn cấp quyền.
+
+Thẻ **Đang chạy** (Running) hiển thị các phiên có lượt đang thực thi hoặc tác vụ nền mà backend theo dõi được. Chọn một dòng để vào phiên. Trạng thái chờ duyệt của phiên khác có thể thiếu, và số tác vụ chỉ phản ánh những việc backend đang theo dõi được.
+
+:::note
+Tiếp tục phiên không kích hoạt lại các thao tác còn dở trước đó. Luồng nhiều dự án trong terminal thực tế vẫn cần kiểm chứng.
+:::

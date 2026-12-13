@@ -1,0 +1,20 @@
+---
+title: 'Models & effort'
+description: 'Choose a model, change its reasoning effort and understand fast mode and routing.'
+---
+
+Open `/model` to search models and connected accounts. Pick an account explicitly when multiple accounts provide similar IDs. `/effort` shows levels resolved for the selected model, and `/fast` controls fast mode when supported.
+
+```text
+/model
+/effort status
+/effort high
+/effort auto
+/fast
+```
+
+Levels vary by provider and model and may include `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. A different model can have different tool, attachment and context capabilities. The current implementation includes fast-mode request mappings for eligible Claude and OpenAI-family models. Check provider pricing and entitlement before enabling it.
+
+:::note
+Switching accounts may change the models and capabilities available. Use [provider routing](../providers-and-auth/) for compaction, titles or a read-only subagent role.
+:::

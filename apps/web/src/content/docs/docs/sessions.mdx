@@ -1,0 +1,28 @@
+---
+title: 'Sessions & history'
+description: 'Resume, rename or fork a local session and find project history, general chats and running turns.'
+---
+
+`/resume` opens saved conversations. Select a session from the list or pass its ID from the terminal.
+
+```sh
+cosmew resume SESSION_ID
+```
+
+```text
+/sessions
+/rename parser review
+/fork parser follow-up
+```
+
+`/rename` updates the current session label. `/fork` opens a separate conversation based on the current one. `/clear [name]` starts a fresh conversation. Starting a new session preserves the previous one in history.
+
+## Current tree · Unreleased
+
+The history picker shows the current project first, then **General chats**, other projects by recency, and legacy entries with unknown ownership. A project session stays bound to its original workspace. Open Cosmew from that directory to resume it. General chats are available across directories, and a later turn uses the current workspace's tools if you grant folder access.
+
+The **Running** tab includes sessions with an active turn or background work the backend can observe. Select a row to switch to it. Permission prompts from other sessions may not appear as waiting, and background counts are limited to observable sessions.
+
+:::note
+History records finished work and interrupted turns. Resuming a session does not rerun unfinished side effects. Multi-project behavior in a real PTY needs verification.
+:::

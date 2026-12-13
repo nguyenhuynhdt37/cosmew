@@ -1,0 +1,37 @@
+---
+import bindings from '../../data/bindings.json';
+import type {Locale} from '../../lib/site-config';
+
+const {locale} = Astro.props as {locale: Locale};
+const vi = locale === 'vi';
+const contexts = [...new Set(bindings.map(binding => binding.context))];
+---
+
+<h2>{vi ? 'Phím mặc định theo ngữ cảnh' : 'Defaults by context'}</h2>
+{
+  contexts.map(context => (
+    <details>
+      <summary><code>{context}</code></summary>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{vi ? 'Phím' : 'Keys'}</th>
+            <th scope="col">{vi ? 'Mã thao tác' : 'Action ID'}</th>
+            {!vi && <th scope="col">Description</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {bindings
+            .filter(binding => binding.context === context)
+            .map(binding => (
+              <tr>
+                <td><kbd>{binding.keys.join(' / ')}</kbd></td>
+                <td><code>{binding.action}</code></td>
+                {!vi && <td>{binding.description}</td>}
+              </tr>
+            ))}
+        </tbody>
+      </table>
+    </details>
+  ))
+}

@@ -1,5 +1,5 @@
 ---
-title: CLI Tự động, Plugin & Deploy
+title: Tự động hóa với cosmew exec
 description: Tự động hoá tác vụ với cosmew exec xuất JSONL, quản lý plugin và marketplace qua cosmew plugin, tự cập nhật xác thực SHA-256 và triển khai website này.
 ---
 
@@ -7,7 +7,7 @@ Bên cạnh giao diện terminal tương tác, Cosmew hỗ trợ chế độ ch�
 
 ## Tự động hoá không giao diện (`cosmew exec`)
 
-Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (`"1.115"`, xem qua `cosmew --version --json`):
+Thực thi một tác vụ đơn lẻ hoặc vòng lặp mục tiêu không cần tương tác, xuất luồng sự kiện JSONL có cấu trúc (`HeadlessEvent`, sắp theo `seq`) hoặc ghi tóm tắt cuối cùng ra file. Mỗi dòng JSONL phát ra trường `contractVersion` tuỳ theo chế độ chạy (`"1.85"` cho tác vụ một lượt mặc định, hoặc `"1.90"` khi chạy `--goal`), tách biệt với hằng số `CONTRACT_VERSION` hiện hành của hợp đồng SDK/runtime `@cosmew/contracts` (xem [hợp đồng và phiên bản](../contracts/) và `cosmew --version --json`):
 
 ```sh
 cosmew exec "Kiểm tra toàn bộ packages/security tìm lỗi symlink nhưng không sửa file." \
@@ -58,11 +58,11 @@ cosmew acp
 Quản lý và kiểm thử hook trên đầy đủ **20 sự kiện vòng đời** (gồm `ConfigChange` với `plugin_settings` và `Notification` với `auth_success`):
 
 ```sh
-cosmew hooks list [--all] [--json]
-cosmew hooks templates [QUERY] [--event EVENT] [--json]
-cosmew hooks add --event PreToolUse --command "..." [--matcher REGEX] [--scope user|local|project]
-cosmew hooks enable <id> | disable <id> | remove <id>
-cosmew hooks validate [id] [--json]
+cosmew hooks list --all --json
+cosmew hooks templates --event PreToolUse --json
+cosmew hooks add --event PreToolUse --command "printf ready" --scope user
+cosmew hooks enable HOOK_ID
+cosmew hooks validate --json
 cosmew hooks test <id> [--live] [--tool NAME] [--input-json JSON]
 cosmew hooks import [--from claude-code|codex|claude-project] [--yes]
 ```

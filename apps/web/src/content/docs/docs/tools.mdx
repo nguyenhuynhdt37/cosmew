@@ -1,0 +1,18 @@
+---
+title: 'Tool reference'
+description: 'Find every registered Cosmew tool, key arguments, availability and permission checks.'
+---
+
+import ToolReference from '@/components/docs/ToolReference.astro';
+
+Tool calls come from the model or a Cosmew feature. All pass through the dispatcher. The available subset depends on the active role, mode, account capabilities, workspace and enabled integrations.
+
+```text
+Read the main package manifest and identify its test script. Use read-only tools.
+```
+
+<ToolReference locale="en" />
+
+:::note
+`restore_checkpoint` is an internal dispatcher operation. Connected MCP tools have separate names such as `mcp__server__tool` and the same policy pipeline.
+:::

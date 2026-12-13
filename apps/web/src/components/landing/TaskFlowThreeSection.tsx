@@ -76,7 +76,7 @@ export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
   const t = TRANSLATIONS[locale];
   const sectionRef = useRef<HTMLDivElement>(null);
   const [activeStageIndex, setActiveStageIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [isInViewport, setIsInViewport] = useState(false);
   const [isTabVisible, setIsTabVisible] = useState(true);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);

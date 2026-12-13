@@ -1,0 +1,25 @@
+---
+title: 'Trợ lý tùy chỉnh'
+description: 'Định nghĩa trợ lý chuyên trách bằng Markdown và giới hạn công cụ, ngân sách.'
+---
+
+Gõ `/agents` để xem vai trò và lượt chạy. Cosmew có các vai trò như `explore`, `plan` và `worker`. Tạo tệp Markdown trong thư mục được hỗ trợ, ví dụ `.cosmew/agents/` của dự án hoặc `~/.cosmew/agents/` của người dùng.
+
+```md
+---
+name: docs-review
+description: Rà soát tài liệu còn thiếu sau thay đổi mã nguồn.
+---
+
+Rà soát thay đổi được giao. Nêu các trang bị ảnh hưởng và việc cần làm tiếp.
+```
+
+```text
+Nhờ docs-review rà soát tài liệu theo quyền chỉ đọc. Yêu cầu nêu đường dẫn tệp và phần còn thiếu.
+```
+
+Mô hình gọi `agent` với loại trợ lý, mô tả và yêu cầu cụ thể. Mục `[agents]` trong cấu hình người dùng kiểm soát số trợ lý chạy đồng thời, độ sâu lồng và giới hạn cho từng trợ lý. Bạn có thể thu hẹp nhóm công cụ hoặc định tuyến mô hình riêng cho vai trò chỉ đọc.
+
+:::note
+Định nghĩa trợ lý trong dự án là dữ liệu chưa tin cậy. Định nghĩa tùy chỉnh không thể cấp thêm công cụ hoặc nâng quyền của phiên cha.
+:::

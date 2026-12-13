@@ -1,0 +1,26 @@
+---
+import DefaultHead from '@astrojs/starlight/components/Head.astro';
+import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
+import interVietnamese from '@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2?url';
+
+const vi = Astro.locals.starlightRoute.lang === 'vi';
+---
+
+<DefaultHead />
+<link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin="anonymous" />
+{vi && <link rel="preload" href={interVietnamese} as="font" type="font/woff2" crossorigin="anonymous" />}
+<script>
+  if (new URLSearchParams(window.location.search).has('search')) {
+    const button = document.querySelector<HTMLButtonElement>('site-search button[data-open-modal]');
+    if (button?.disabled) {
+      const observer = new MutationObserver(() => {
+        if (button.disabled) return;
+        observer.disconnect();
+        button.click();
+      });
+      observer.observe(button, {attributes: true, attributeFilter: ['disabled']});
+    } else {
+      button?.click();
+    }
+  }
+</script>

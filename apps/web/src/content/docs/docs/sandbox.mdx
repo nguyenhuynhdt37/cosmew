@@ -1,0 +1,29 @@
+---
+title: 'Sandbox'
+description: 'Enable optional command isolation, configure network domains and understand host support.'
+---
+
+The command sandbox is **off by default**. Use `/sandbox` to inspect the host backend, change mode and review overrides.
+
+| Host    | Command sandbox                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------- |
+| macOS   | Seatbelt. Cleanup of detached descendants can be reported as unconfirmed.                         |
+| Linux   | Bubblewrap with user namespaces and a socat proxy bridge. Live use outside CI needs verification. |
+| Windows | Sandboxed commands are refused. The ordinary unsandboxed backend uses the permission policy.      |
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": false,
+    "allowUnsandboxedCommands": false,
+    "network": {"allowedDomains": ["registry.npmjs.org"]}
+  }
+}
+```
+
+With isolation enabled, writes are scoped to the workspace, trusted additional directories and private scratch space. Cosmew state and Git metadata stay protected. The sandbox masks host secrets and daemon sockets. Project secrets require separate read restrictions if you want to hide them. Outbound HTTP/CONNECT traffic uses a domain-filtering proxy, with loopback handled locally. New public destinations may require approval.
+
+:::caution
+Failed setup returns `SANDBOX_FAILED` or `SANDBOX_UNAVAILABLE`. An explicit `dangerouslyDisableSandbox` request needs a separate one-time or session approval when escape is allowed.
+:::

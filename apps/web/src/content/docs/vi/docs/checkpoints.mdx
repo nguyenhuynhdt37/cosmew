@@ -1,0 +1,19 @@
+---
+title: 'Điểm lưu, hoàn tác và quay lại'
+description: 'Khôi phục hội thoại hoặc các sửa đổi được theo dõi và hiểu giới hạn của điểm lưu.'
+---
+
+Dùng `/rewind` để xem các điểm lưu và chọn phần hội thoại hoặc trạng thái tệp cần khôi phục. `/undo` hoàn tác tin nhắn gần nhất và các chỉnh sửa liên quan. `/redo` có thể khôi phục tin nhắn đã hoàn tác cùng các thay đổi tệp còn phù hợp.
+
+```text
+/diff
+/rewind
+/undo
+/redo
+```
+
+Cosmew kiểm tra trạng thái tệp trước khi khôi phục. Nếu nội dung đã thay đổi bên ngoài Cosmew, hãy xem diff và xử lý xung đột trước. Những tệp được bảo vệ, chẳng hạn tệp có tên chứa dấu hiệu bí mật, có thể được đánh dấu không thể khôi phục.
+
+:::caution
+Dùng Git để lưu các sửa đổi khác và chuẩn bị cách hoàn tác đối với lệnh có tác dụng phụ. Điểm lưu không thể đảo ngược migration cơ sở dữ liệu hoặc thay đổi đã triển khai.
+:::

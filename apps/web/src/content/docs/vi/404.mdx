@@ -1,11 +1,11 @@
 ---
-title: '404'
+title: Không tìm thấy trang
 description: Không tìm thấy trang. Quay lại trang chủ hoặc tài liệu hướng dẫn Cosmew.
 template: splash
 editUrl: false
 pagefind: false
 hero:
-  title: '404'
+  title: Không tìm thấy trang
   tagline: Không tìm thấy trang bạn yêu cầu. Hãy kiểm tra lại đường dẫn, dùng thanh tìm kiếm phía trên hoặc chọn một mục bên dưới.
 ---
 
@@ -15,9 +15,15 @@ import {withBase} from '@/lib/site-config';
 export const base = import.meta.env.BASE_URL;
 
 <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 2rem;">
-  <LinkButton href={withBase('/vi/docs/getting-started/', base)} variant="primary" icon="right-arrow">Xem Cài đặt & Khởi chạy</LinkButton>
-  <LinkButton href={withBase('/vi/', base)} variant="secondary">Quay về Trang chủ</LinkButton>
-  <LinkButton href={withBase('/docs/getting-started/', base)} variant="minimal" icon="translate">English Documentation</LinkButton>
+  <LinkButton href={withBase('/vi/docs/getting-started/', base)} variant="primary" icon="right-arrow">
+    Xem Cài đặt & Khởi chạy
+  </LinkButton>
+  <LinkButton href={withBase('/vi/', base)} variant="secondary">
+    Quay về Trang chủ
+  </LinkButton>
+  <LinkButton href={withBase('/docs/getting-started/', base)} variant="minimal" icon="translate">
+    English Documentation
+  </LinkButton>
 </div>
 
 <CardGrid>

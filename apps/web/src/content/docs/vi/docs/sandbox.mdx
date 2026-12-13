@@ -1,0 +1,29 @@
+---
+title: 'Sandbox cô lập lệnh'
+description: 'Bật cô lập lệnh tùy chọn, cấu hình tên miền và tra hỗ trợ theo hệ điều hành.'
+---
+
+Sandbox lệnh **tắt mặc định**. Gõ `/sandbox` để xem backend của máy, đổi chế độ và kiểm tra các cấu hình ghi đè.
+
+| Hệ điều hành | Sandbox lệnh                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| macOS        | Seatbelt. Việc dọn tiến trình con đã tách riêng có thể được báo là chưa xác nhận.                |
+| Linux        | Bubblewrap, cần user namespace và cầu nối proxy socat. Chạy thực tế ngoài CI vẫn cần kiểm chứng. |
+| Windows      | Lệnh bị từ chối nếu yêu cầu sandbox. Backend thông thường chạy theo quy tắc cấp quyền.           |
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": false,
+    "allowUnsandboxedCommands": false,
+    "network": {"allowedDomains": ["registry.npmjs.org"]}
+  }
+}
+```
+
+Khi bật, lệnh chỉ được ghi trong workspace, các thư mục bổ sung đã duyệt và vùng tạm riêng. Dữ liệu Cosmew, siêu dữ liệu Git, bí mật của máy và socket daemon được bảo vệ. Muốn ẩn tệp bí mật trong dự án, hãy đặt thêm giới hạn đọc. Lưu lượng HTTP/CONNECT đi qua proxy lọc tên miền, còn loopback đi trực tiếp. Kết nối đến tên miền công khai mới có thể cần bạn duyệt.
+
+:::caution
+Lỗi thiết lập trả về `SANDBOX_FAILED` hoặc `SANDBOX_UNAVAILABLE`. Nếu cho phép ngoại lệ, yêu cầu `dangerouslyDisableSandbox` vẫn cần duyệt riêng cho lần này hoặc phiên này.
+:::

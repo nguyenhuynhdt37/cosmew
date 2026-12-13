@@ -1,0 +1,23 @@
+---
+import DefaultFooter from '@astrojs/starlight/components/Footer.astro';
+import {PUBLIC_RELEASE_VERSION, withBase} from '../../lib/site-config';
+
+const vi = Astro.locals.starlightRoute.lang === 'vi';
+const href = withBase(vi ? '/vi/docs/changelog/' : '/docs/changelog/', import.meta.env.BASE_URL);
+---
+
+<p class="verification">
+  {vi ? `Kiểm chứng lần gần nhất với v${PUBLIC_RELEASE_VERSION}` : `Last verified against v${PUBLIC_RELEASE_VERSION}`}.
+  <a href={href}>{vi ? 'Xem các thay đổi chưa phát hành' : 'See current-tree changes'}</a>.
+</p>
+<DefaultFooter />
+
+<style>
+  .verification {
+    margin-block-start: 2.5rem;
+    padding-block-start: 1rem;
+    border-block-start: 1px solid var(--sl-color-hairline-shade);
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+  }
+</style>

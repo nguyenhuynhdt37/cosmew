@@ -1,0 +1,25 @@
+---
+title: 'Settings'
+description: 'Navigate the Status, Config, Usage and Stats screens and change terminal preferences.'
+---
+
+`/config` opens **Settings**. Press **Tab** or **Shift+Tab** to switch among **Status**, **Config**, **Usage** and **Stats**. In Config, use ↑/↓ to navigate, ←/→ to change a value, Enter to select and `/` to filter. **Ctrl+G** toggles appearance scope where supported.
+
+| Config section      | Common controls                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| General             | Display language in current source, editor mode, display mode, verbose tool output and notifications |
+| Models & Providers  | Model, accounts and reasoning effort                                                                 |
+| Agent               | Mode, compaction and turn budgets                                                                    |
+| Terminal & Security | Sandbox, permissions and keybindings                                                                 |
+| Sessions            | History, context and status                                                                          |
+| Appearance          | Theme, color mode, animations, reduced motion, syntax highlighting and sidebar                       |
+
+```text
+/config displayMode=inline
+/config syntaxHighlighting=false
+/config sidebar=false
+```
+
+:::note
+Use [configuration reference](../configuration/) for persisted settings and file scopes. A change to appearance does not grant tool access.
+:::

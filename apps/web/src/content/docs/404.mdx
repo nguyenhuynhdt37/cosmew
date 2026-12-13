@@ -1,11 +1,11 @@
 ---
-title: '404'
+title: Page not found
 description: Page not found. Navigate back to Cosmew documentation or home.
 template: splash
 editUrl: false
 pagefind: false
 hero:
-  title: '404'
+  title: Page not found
   tagline: Page not found. Check the URL, use the search bar above, or jump back into the Cosmew documentation.
 ---
 
@@ -15,9 +15,15 @@ import {withBase} from '@/lib/site-config';
 export const base = import.meta.env.BASE_URL;
 
 <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 2rem;">
-  <LinkButton href={withBase('/docs/getting-started/', base)} variant="primary" icon="right-arrow">Read Getting Started</LinkButton>
-  <LinkButton href={withBase('/', base)} variant="secondary">Back to Home</LinkButton>
-  <LinkButton href={withBase('/vi/docs/getting-started/', base)} variant="minimal" icon="translate">Tài liệu Tiếng Việt</LinkButton>
+  <LinkButton href={withBase('/docs/getting-started/', base)} variant="primary" icon="right-arrow">
+    Read Getting Started
+  </LinkButton>
+  <LinkButton href={withBase('/', base)} variant="secondary">
+    Back to Home
+  </LinkButton>
+  <LinkButton href={withBase('/vi/docs/getting-started/', base)} variant="minimal" icon="translate">
+    Tài liệu Tiếng Việt
+  </LinkButton>
 </div>
 
 <CardGrid>

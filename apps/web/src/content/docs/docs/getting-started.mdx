@@ -1,5 +1,5 @@
 ---
-title: Getting Started
+title: Install
 description: Install Cosmew via npm, Bun, pnpm, or source, review folder trust, and run your first terminal coding session.
 ---
 
@@ -31,16 +31,44 @@ cosmew --help
 
 ### Run from source
 
-Running directly from source requires **Bun 1.4.4** and **Git**. No separate build step is needed:
+Running directly from source requires **Bun 1.4.4** and **Git**. Build the terminal views before launching:
 
 ```sh
 git clone https://github.com/nguyenhuynhdt37/cosmew.git
 cd cosmew
 bun install --frozen-lockfile --ignore-scripts
-bun run link:cli
+bun run build:tui
+bun run cosmew
 ```
 
-Bun registers `cosmew` inside its global bin directory (typically `~/.bun/bin`). Add that directory to your `PATH` if `cosmew` is not recognized, or run `bun run cosmew` directly inside the repository checkout.
+To register the CLI globally from the checkout, run `bun run link:cli`. Bun registers `cosmew` inside its global bin directory (typically `~/.bun/bin`). Add that directory to your `PATH` if `cosmew` is not recognized, or run `bun run cosmew` directly inside the repository checkout.
+
+## Supported platforms
+
+The `cosmew` package resolves the native executable through optional dependencies. The package launcher requires Node.js 18 or newer.
+
+| OS      | Architecture | Archive |
+| ------- | ------------ | ------- |
+| macOS   | arm64, x64   | tar.gz  |
+| Linux   | x64, arm64   | tar.gz  |
+| Windows | x64          | zip     |
+
+[Download binaries and SHA256SUMS.txt](https://github.com/nguyenhuynhdt37/cosmew/releases/latest).
+
+## Update or uninstall
+
+```sh
+cosmew update --check
+cosmew update
+```
+
+To uninstall the executable, use the same manager you installed it with. Keep the user state directory if you want to reuse sessions and settings.
+
+```sh
+npm uninstall -g cosmew
+bun remove -g cosmew
+pnpm remove -g cosmew
+```
 
 ## Open your first project
 
@@ -97,14 +125,18 @@ Inside an active session, toggle live with `/view` (`/inline`, `/fullscreen`) or
 
 ## Local storage overview
 
-| Path | Purpose |
-| --- | --- |
-| `~/.cosmew/config.toml` | User-defined model providers (`[model_providers.<id>]`) and `[model_routing]`. |
-| `~/.cosmew/settings.json` | User permissions, user hooks, sandbox defaults, appearance, `displayMode`, and update settings. |
-| `~/.cosmew/mcp.json` | User MCP server definitions (stdio and HTTP). |
-| `~/.cosmew/plugins/` | User-scoped plugins and marketplace cache (SHA-256 trust required for hooks/MCP). |
-| `~/.cosmew/provider-auth.sqlite` | Local account metadata, durable conversations, and tool evidence (**SQLite schema v17**, WAL). |
-| `.cosmew/settings.json` | Shared project overrides (widening rules and repo hooks require SHA-256 trust consent). |
-| `.cosmew/settings.local.json` | Local project overrides (gitignored, subject to trust checks). |
+| Path                             | Purpose                                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `~/.cosmew/config.toml`          | User-defined model providers (`[model_providers.<id>]`) and `[model_routing]`.                  |
+| `~/.cosmew/settings.json`        | User permissions, user hooks, sandbox defaults, appearance, `displayMode`, and update settings. |
+| `~/.cosmew/mcp.json`             | User MCP server definitions (stdio and HTTP).                                                   |
+| `~/.cosmew/plugins/`             | User-scoped plugins and marketplace cache (SHA-256 trust required for hooks/MCP).               |
+| `~/.cosmew/provider-auth.sqlite` | Local account metadata, durable conversations, and tool evidence (**SQLite schema v17**, WAL).  |
+| `.cosmew/settings.json`          | Shared project overrides (widening rules and repo hooks require SHA-256 trust consent).         |
+| `.cosmew/settings.local.json`    | Local project overrides (gitignored, subject to trust checks).                                  |
 
 Set `COSMEW_HOME` to override the user state directory.
+
+:::note
+A source checkout may include unreleased changes. Check the [release notes](../changelog/) before upgrading.
+:::

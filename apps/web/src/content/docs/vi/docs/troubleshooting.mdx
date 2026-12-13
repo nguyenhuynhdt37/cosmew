@@ -1,0 +1,26 @@
+---
+title: 'Khắc phục sự cố'
+description: 'Kiểm tra lỗi cài đặt, xác thực, phân quyền, sandbox và danh mục mô hình.'
+---
+
+Trước hết, lấy phiên bản CLI rồi chạy chẩn đoán cục bộ.
+
+```sh
+cosmew --version
+cosmew doctor
+cosmew model doctor
+```
+
+| Triệu chứng          | Cần kiểm tra                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| Không tìm thấy lệnh  | Mở terminal mới rồi kiểm tra thư mục thực thi toàn cục của trình quản lý gói trong PATH.            |
+| Thiếu gói chạy gốc   | Xem [nền tảng hỗ trợ](../getting-started/), bật nhóm phụ thuộc tùy chọn rồi cài lại.                |
+| Thao tác bị từ chối  | Xem `/permissions`, chế độ hiện tại, quyền truy cập thư mục và quy tắc từ chối.                     |
+| Sandbox lỗi          | Mở `/sandbox` để kiểm tra thành phần hệ điều hành. Lệnh bị từ chối nếu backend không khởi tạo được. |
+| Không thấy mô hình   | Kiểm tra tài khoản, làm mới danh mục hoặc thêm đúng mã mô hình.                                     |
+| Dòng phiên bị làm mờ | Mở Cosmew trong thư mục gốc của dự án chứa phiên.                                                   |
+| Không thấy thay đổi  | Xem `/diff` và kiểm tra workspace hoặc worktree đang dùng.                                          |
+
+:::note
+`cosmew model doctor --generate` gửi yêu cầu có thể mất phí. Khi báo lỗi, hãy gửi thông báo đã che bí mật, phiên bản CLI và hệ điều hành.
+:::

@@ -1,0 +1,25 @@
+---
+title: 'Custom agents'
+description: 'Define specialized child agents with Markdown and keep their tools and budgets scoped.'
+---
+
+Open `/agents` to inspect available roles and runs. Built-in roles include `explore`, `plan` and `worker`. Add a custom Markdown definition under a supported agents directory such as `.cosmew/agents/` for the project or `~/.cosmew/agents/` for your account.
+
+```md
+---
+name: docs-review
+description: Review changes for documentation gaps.
+---
+
+Review the requested change. Return affected pages and focused follow-up actions.
+```
+
+```text
+Delegate a read-only documentation review to docs-review. Ask for file paths and concrete gaps.
+```
+
+The model uses the `agent` tool with an agent type, description and prompt. User-level `[agents]` controls nesting, concurrent slots and per-child ceilings. A child can have a narrower tool set than its parent. Read-only work can use a role-specific model.
+
+:::note
+Project agent definitions are untrusted context. A custom definition cannot grant new tools or lift the parent's permissions.
+:::

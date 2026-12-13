@@ -1,0 +1,19 @@
+---
+title: 'Plugin và kho tiện ích'
+description: 'Tìm plugin, quản lý bản cài của người dùng và duyệt nguồn trước khi bật hook hoặc MCP.'
+---
+
+Gõ `/plugin` để mở Plugin Studio. Dùng `cosmew plugin` để quản lý plugin đã cài và `cosmew plugin marketplace` để quản lý kho.
+
+```sh
+cosmew plugin list
+cosmew plugin recommended
+cosmew plugin marketplace list
+cosmew plugin doctor
+```
+
+Plugin có thể bổ sung kỹ năng, lệnh, trợ lý, hook và MCP. CLI nhận thư mục cục bộ, kho mã, mục trong kho tiện ích và gói npm theo định dạng được hỗ trợ. Cosmew chuẩn bị nội dung cài đặt hoặc cập nhật trước khi thay thế bản đang dùng. Gói npm phải qua kiểm tra toàn vẹn. Dùng `cosmew plugin rollback ID` để quay về bản trước nếu Cosmew còn giữ bản đó.
+
+:::caution
+Kiểm tra những gì plugin sẽ đăng ký trước khi duyệt đúng mã SHA-256. Hook và MCP cần có xác nhận. Khi nội dung thay đổi, bạn phải duyệt lại. Cosmew không tự cài thư mục trong kho mã làm plugin.
+:::

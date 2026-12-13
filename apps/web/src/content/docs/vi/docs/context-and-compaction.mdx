@@ -1,0 +1,22 @@
+---
+title: 'Ngữ cảnh và nén lịch sử'
+description: 'Xem dung lượng ngữ cảnh, nén thủ công hoặc chỉnh ngưỡng tự động.'
+---
+
+`/context` cho biết dung lượng đã dùng, giới hạn mô hình, phần dành cho đầu ra và ngưỡng nén có hiệu lực. `/usage` cho biết số liệu sử dụng do nhà cung cấp báo hoặc Cosmew ước tính.
+
+```text
+/context
+/compact Giữ lại quyết định về API công khai và các bước kiểm tra còn lại.
+/autocompact status
+```
+
+Cosmew tự nén ở **80% cửa sổ khả dụng** theo mặc định. Mô hình tóm tắt phần hội thoại cũ, đồng thời giữ những yêu cầu gần đây, kế hoạch và bản ghi thay đổi tệp. Nhật ký phiên được giữ nguyên. Nếu yêu cầu tóm tắt thất bại, Cosmew có thể trích nội dung từ lịch sử để lập điểm lưu. Nếu mô hình định tuyến thiếu dung lượng, Cosmew quay về mô hình đang dùng của phiên.
+
+```sh
+COSMEW_AUTO_COMPACT_PCT=70 COSMEW_AUTO_COMPACT_TOKEN_LIMIT=96000 cosmew
+```
+
+:::note
+Ngưỡng phần trăm nằm trong khoảng 10–85%. Giới hạn token có thể hạ ngưỡng đó thêm. Dùng `/autocompact off` nếu chỉ muốn nén thủ công. Lệnh nén thủ công cần phiên đang rảnh.
+:::

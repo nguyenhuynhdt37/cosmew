@@ -1,0 +1,65 @@
+---
+title: 'Tệp và biến cấu hình'
+description: 'Tra các tệp người dùng, dự án và cục bộ, cùng mục TOML và biến môi trường.'
+---
+
+## Tệp và phạm vi
+
+| Tệp                              | Nội dung                                                                   |
+| -------------------------------- | -------------------------------------------------------------------------- |
+| `~/.cosmew/settings.json`        | Quyền mặc định, sandbox, hook, bảng màu và tùy chọn giao diện.             |
+| `.cosmew/settings.json`          | Quyền, sandbox và hook dùng chung của dự án, chịu kiểm tra độ tin cậy.     |
+| `.cosmew/settings.local.json`    | Ghi đè riêng của dự án, cũng chịu kiểm tra độ tin cậy.                     |
+| `~/.cosmew/config.toml`          | Nhà cung cấp, định tuyến, LSP, định dạng, bộ nhớ và trợ lý của người dùng. |
+| `~/.cosmew/mcp.json`             | Máy chủ do người dùng khai báo trong `mcpServers`.                         |
+| `~/.cosmew/keybindings.json`     | Phím tắt theo ngữ cảnh và chuỗi phím của người dùng.                       |
+| `~/.cosmew/provider-auth.sqlite` | Dữ liệu cục bộ, gồm thông tin tài khoản và phiên.                          |
+
+Thứ tự ưu tiên là cục bộ > dự án > người dùng, trong giới hạn của quy tắc và độ tin cậy. `COSMEW_HOME` đổi thư mục dữ liệu. Đường dẫn tệp phím tắt được xác định riêng theo thư mục nhà.
+
+## settings.json
+
+| Khóa                                                                                                                              | Công dụng                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `permissions.allow`, `ask`, `deny`, `defaultMode`, `additionalDirectories`                                                        | Quy tắc, chế độ khi mở phiên và thư mục làm việc đã duyệt.                  |
+| `sandbox.enabled`, `autoAllowBashIfSandboxed`, `excludedCommands`, `allowUnsandboxedCommands`, `network.allowedDomains`           | Quy tắc sandbox và tên miền được proxy cho qua.                             |
+| `hooks`                                                                                                                           | Nhóm điều kiện khớp và trình xử lý theo sự kiện vòng đời.                   |
+| `theme`, `themeMode`, `animations`, `reducedMotion`, `syntaxHighlighting`, `sidebar`, `syncWithSystem`, `lightTheme`, `darkTheme` | Giao diện và hoạt ảnh.                                                      |
+| `editorMode`, `displayMode`, `uiLanguage`, `verbose`, `autoCompact`, `autoFormat`, `showTurnDuration`, `desktopNotifications`     | Tùy chọn người dùng. Chọn ngôn ngữ là phần bổ sung trong mã nguồn hiện tại. |
+
+## config.toml
+
+| Mục                              | Khóa thường dùng                                                                                                                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `[model_providers.ID]`           | `name`, `base_url`, `wire_api`, `env_key`, `catalog`, `models`, `auth_mode`, `query_params`, `http_headers`, `env_http_headers`, `reasoning`. Các mục con `auth`, `aws`, `vertex` và `azure` cấu hình xác thực hoặc điểm cuối riêng. |
+| `[model_routing]`                | `small_model`, `compact`, `title`.                                                                                                                                                                                                   |
+| `[agents]` / `[agents.ROLE]`     | `max_threads`, `max_depth`, các giới hạn `max_child_*` và `model` hoặc `reasoning_effort` theo vai trò.                                                                                                                              |
+| `[lsp.ID]`                       | `command`, `args`, `extensions`.                                                                                                                                                                                                     |
+| `[memories]`                     | `enabled`, `auto_extract`, `max_unused_days`.                                                                                                                                                                                        |
+| `[formatter]` / `[formatter.ID]` | `enabled`, cùng `command`, `args` và `extensions` theo trình định dạng.                                                                                                                                                              |
+
+```toml
+[model_providers.internal]
+name = "Internal gateway"
+base_url = "https://gateway.example.com/v1"
+wire_api = "chat"
+catalog = "manual"
+env_key = "GATEWAY_API_KEY"
+```
+
+## Biến môi trường
+
+| Biến                                                           | Tác dụng                                                |
+| -------------------------------------------------------------- | ------------------------------------------------------- |
+| `COSMEW_HOME`                                                  | Đổi thư mục dữ liệu.                                    |
+| `COSMEW_DISPLAY_MODE`                                          | Chọn `inline` hoặc `fullscreen` khi khởi động.          |
+| `COSMEW_BACKEND_PROCESS=0`, `COSMEW_STANDALONE=1`              | Chạy backend cùng tiến trình hoặc gắn riêng với TUI.    |
+| `COSMEW_AUTO_COMPACT_PCT`, `COSMEW_AUTO_COMPACT_TOKEN_LIMIT`   | Chỉnh phần trăm và giới hạn token để nén ngữ cảnh.      |
+| `COSMEW_COMMAND_BACKEND=none`, `COSMEW_SANDBOX_HIDE_SECRETS=1` | Tắt chạy lệnh hoặc ẩn bí mật của dự án với sandbox gốc. |
+| `COSMEW_MEMORY=0`                                              | Tắt bộ nhớ dự án.                                       |
+| `COSMEW_EXEC_VERIFY_ACCOUNT=always`                            | Luôn xác minh tài khoản khi chạy headless.              |
+| `COSMEW_NO_UPDATE_CHECK=1`, `COSMEW_UPDATE_CHANNEL`            | Tắt kiểm tra cập nhật lúc mở hoặc đổi dist-tag npm.     |
+
+:::caution
+Khai báo nhà cung cấp trong TOML của người dùng. Tham chiếu tên biến môi trường chứa thông tin xác thực và giữ giá trị token ngoài TOML hoặc JSON.
+:::

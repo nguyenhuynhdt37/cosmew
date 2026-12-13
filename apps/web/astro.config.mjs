@@ -1,8 +1,26 @@
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {defineConfig} from 'astro/config';
 import react from '@astrojs/react';
 import starlight from '@astrojs/starlight';
 import tailwindcss from '@tailwindcss/vite';
 import {GITHUB_REPO_URL, getEnvSiteConfig} from './src/lib/site-config.ts';
+import {DOCS_SIDEBAR} from './src/lib/sidebar.ts';
+
+// Treat the repository changelog as build input, then let Astro render it as Markdown.
+const releaseNotes = {
+  name: 'cosmew-release-notes',
+  hooks: {
+    'astro:config:setup': async () => {
+      const source = new URL('../../CHANGELOG.md', import.meta.url);
+      const output = new URL('./.astro/release-notes.md', import.meta.url);
+      const markdown = (await readFile(source, 'utf8'))
+        .replace(/^# Changelog\s*/, '')
+        .replace(/\]\((docs\/[^)]+)\)/g, `](${GITHUB_REPO_URL}/blob/main/$1)`);
+      await mkdir(new URL('.', output), {recursive: true});
+      await writeFile(output, markdown);
+    },
+  },
+};
 
 const {site, base} = getEnvSiteConfig();
 
@@ -10,10 +28,12 @@ export default defineConfig({
   site,
   ...(base ? {base} : {}),
   output: 'static',
+  trailingSlash: 'always',
   vite: {
     plugins: [tailwindcss()],
   },
   integrations: [
+    releaseNotes,
     react(),
     starlight({
       title: {
@@ -45,50 +65,13 @@ export default defineConfig({
         },
       },
       customCss: ['./src/styles/starlight-custom.css'],
-      sidebar: [
-        {
-          label: 'Start Here',
-          translations: {vi: 'Bắt đầu'},
-          items: [
-            {
-              slug: 'docs/getting-started',
-              label: 'Getting Started',
-              translations: {vi: 'Cài đặt & Khởi chạy'},
-            },
-            {
-              slug: 'docs/commands-and-shortcuts',
-              label: 'Commands & Shortcuts',
-              translations: {vi: 'Lệnh & Phím tắt TUI'},
-            },
-          ],
-        },
-        {
-          label: 'Architecture & Guides',
-          translations: {vi: 'Kiến trúc & Hướng dẫn'},
-          items: [
-            {
-              slug: 'docs/providers-and-auth',
-              label: 'Models, Providers & Keyring',
-              translations: {vi: 'Model, Provider & Keyring'},
-            },
-            {
-              slug: 'docs/permissions-and-sandbox',
-              label: 'Permissions & OS Sandbox',
-              translations: {vi: 'Phân quyền & Sandbox OS'},
-            },
-            {
-              slug: 'docs/mcp-and-subagents',
-              label: 'MCP Manager & Subagents',
-              translations: {vi: 'MCP & Subagents'},
-            },
-            {
-              slug: 'docs/cli-and-automation',
-              label: 'Headless CLI, Updates & Deploy',
-              translations: {vi: 'CLI Tự động, Cập nhật & Deploy'},
-            },
-          ],
-        },
-      ],
+      sidebar: DOCS_SIDEBAR,
+      editLink: {baseUrl: `${GITHUB_REPO_URL}/edit/main/apps/web/`},
+      components: {
+        Head: './src/components/docs/Head.astro',
+        Footer: './src/components/docs/Footer.astro',
+      },
+      routeMiddleware: './src/docs-middleware.ts',
     }),
   ],
 });

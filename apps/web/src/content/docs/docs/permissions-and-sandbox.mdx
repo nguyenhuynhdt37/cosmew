@@ -1,5 +1,5 @@
 ---
-title: Permissions & OS Sandbox
+title: Permissions
 description: Understand Claude-compatible permission modes, SHA-256 trust checks for repository settings, and optional macOS Seatbelt / Linux Bubblewrap containment.
 ---
 
@@ -7,14 +7,14 @@ Every tool execution in Cosmew — file reads, patches, shell commands, LSP quer
 
 ## Permission modes
 
-Cycle between interactive modes at any time using `Shift+Tab`, `/permissions`, or `--permission-mode`:
+In the terminal, `Shift+Tab` cycles `default` → `acceptEdits` → `plan`. Use `/permissions` to inspect the effective mode and pass `--permission-mode` to select one at startup.
 
-| Mode | Behavior |
-| --- | --- |
-| `default` | Prompts before file mutations and before any shell command without a matching allow rule. |
-| `acceptEdits` | Auto-approves file edits within trusted working directories; shell commands still follow normal rules. |
-| `plan` | Strict read-only mode: denies file mutations, shell commands, memory writes, and network actions before allow rules. |
-| `bypassPermissions` | Skips interactive confirmation prompts while still enforcing explicit `deny` rules and sandbox limits. Available only via explicit `--dangerously-skip-permissions` startup flag. |
+| Mode                | Behavior                                                                                                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`           | Prompts before file mutations and before any shell command without a matching allow rule.                                                                                                                         |
+| `acceptEdits`       | Auto-approves file edits within trusted working directories; shell commands still follow normal rules.                                                                                                            |
+| `plan`              | Strict read-only mode: denies file mutations, shell commands, memory writes, and network actions before allow rules.                                                                                              |
+| `bypassPermissions` | Skips interactive confirmation prompts while still enforcing explicit `deny` rules and sandbox limits. Requires a startup selection through trusted settings or the CLI; the interactive cycle does not enter it. |
 
 When an approval dialog appears, grants bind tightly to capability, normalized target path, command, working directory, and sandbox state:
 
@@ -59,8 +59,14 @@ When enabled:
 
 ## Security hardening & trust invariants
 
-- **Policy-before-oracle (`edit`, `write`, `apply_patch`):** Mode (`plan`), `deny` rules, `secret-file-write` gates, and interactive user approval complete *before* reading destination file content for `old_string` / hunk matching or hash computation, preventing content/hash oracle leaks. Explicit writable-root checks run during both initial authorization and post-approval revalidation.
+- **Policy-before-oracle (`edit`, `write`, `apply_patch`):** Mode (`plan`), `deny` rules, `secret-file-write` gates, and interactive user approval complete _before_ reading destination file content for `old_string` / hunk matching or hash computation, preventing content/hash oracle leaks. Explicit writable-root checks run during both initial authorization and post-approval revalidation.
 - **Safe `known-safe` command allowlist & trusted Git:** Recursive content-reading commands that could touch sensitive files (`grep -r`, non-file-scoped or `--hidden`/`--no-ignore` `rg`, directory `git diff --no-index`) and complex Git revspec/pathspec targets (`:0:.env`, `refs/heads/main:.env`) always require approval. Internal repository Git reads and worktree operations run via trusted Git invocations with `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit` (plus `-c submodule.recurse=false -c protocol.allow=never` for worktrees).
 - **2-pass tar parser & fail-closed SRI for plugins:** Remote npm plugin installs parse `tar` headers (`ustar`/`pax`) internally, reject `symlink`, `hardlink`, device, FIFO, absolute, and traversal (`..`) entries, require a byte-verified `dist.integrity` SRI hash (fail-closed), and apply installs/updates/rollbacks via an atomic 2-step swap. Confirmation dialogs such as `PluginTrustConfirmDialog` default focus safely to **Cancel** (`Keep Paused`).
-- **HTTPS private-IP & URL-pinned MCP protection:** Outbound MCP HTTP/HTTPS connections and URL elicitations block private, loopback, link-local, and CGNAT IP ranges across both `http:` and `https:`, and elicitation approvals pin strictly to the approved URL/origin.
+- **MCP network boundaries:** Cosmew checks and pins a public address for cross-origin OAuth. Approvals for URL elicitation bind to the requested URL, with separate rules for public HTTPS and explicit loopback HTTP.
 - **Fail-closed live hook tests:** Live execution (`cosmew hooks test --live` or Hooks Studio Live Test) is blocked on any repository or plugin hook whose source does not have an approved matching **SHA-256** trust digest (only structural validation / dry-run is permitted).
+
+## Example rules
+
+```json
+{"permissions": {"deny": ["Read(./.env)"], "ask": ["Edit(./src/**)"], "allow": ["Bash(bun test:*)"]}}
+```

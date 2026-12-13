@@ -1,0 +1,21 @@
+---
+title: 'Hook vòng đời'
+description: 'Cấu hình hook, kiểm tra định nghĩa và tra cứu các sự kiện vòng đời được hỗ trợ.'
+---
+
+import HookReference from '@/components/docs/HookReference.astro';
+
+Dùng `/hooks` hoặc `/extensions hooks` để xem hook đã cấu hình và các mẫu có sẵn. Tùy sự kiện và độ tin cậy, trình xử lý có thể là `command`, `http`, `prompt`, `agent` hoặc `mcp_tool`. Hook `PermissionRequest` có thể từ chối hoặc bổ sung thông tin. Quyền vẫn do người dùng cấp.
+
+```sh
+cosmew hooks list
+cosmew hooks templates --event PreToolUse
+cosmew hooks validate
+cosmew hooks test HOOK_ID --tool edit
+```
+
+:::caution
+CLI quản lý hook ở phạm vi người dùng theo mặc định. Chạy mô phỏng kiểm tra cấu trúc. Chạy thử trực tiếp có thể thực thi công việc thật và cần duyệt nguồn nếu hook đến từ dự án hoặc plugin.
+:::
+
+<HookReference locale="vi" />

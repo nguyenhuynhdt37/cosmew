@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {CornerDownLeft, Plus, RotateCcw, Search, Shield, Square, Star, Terminal as TerminalIcon, X} from 'lucide-react';
-import {toast} from 'sonner';
+import {Toaster, toast} from 'sonner';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Card} from '@/components/ui/card';
@@ -635,11 +635,23 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
   }, [runtime.entries.length, runtime.pendingApproval?.id, runtime.detailsOpen, isStreaming]);
 
   useEffect(() => {
-    if (!isInView || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = window.setInterval(() => {
-      setMascotFrame(prev => (prev + 1) % DECODED_MASCOT_FRAMES.length);
-    }, COSMEW_MASCOT_FRAME_MS);
-    return () => window.clearInterval(timer);
+    if (!isInView) return;
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let timer: number | undefined;
+    const sync = () => {
+      window.clearInterval(timer);
+      if (!preference.matches) {
+        timer = window.setInterval(() => {
+          setMascotFrame(prev => (prev + 1) % DECODED_MASCOT_FRAMES.length);
+        }, COSMEW_MASCOT_FRAME_MS);
+      }
+    };
+    sync();
+    preference.addEventListener('change', sync);
+    return () => {
+      window.clearInterval(timer);
+      preference.removeEventListener('change', sync);
+    };
   }, [isInView]);
 
   useEffect(() => {
@@ -1180,6 +1192,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
                 variant="outline"
                 size="xs"
                 onClick={() => setThemeId(preset.id)}
+                aria-pressed={preset.id === themeId}
                 className={
                   preset.id === themeId
                     ? 'rounded-full border-(--tui-accent) bg-(--tui-elevated) px-3 text-(--tui-accent) shadow-none'
@@ -1219,7 +1232,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
             ))}
           </svg>
 
-          <div className="flex min-w-[240px] flex-1 flex-col gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:min-w-[240px]">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs font-bold tracking-[0.14em] text-(--tui-fg)">COSMEW</span>
               <Badge
@@ -1269,7 +1282,6 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs text-(--tui-muted)">
-              <span>{isVi ? 'Bàn làm việc yên tĩnh. Câu trả lời rõ ràng.' : 'Quiet desk. Clear answers.'}</span>
               <button
                 type="button"
                 data-testid="tui-sandbox-toggle"
@@ -1601,6 +1613,7 @@ export function TuiShowcaseSection({locale}: TuiShowcaseSectionProps) {
           </div>
         </div>
       </div>
+      <Toaster containerAriaLabel={isVi ? 'Thông báo mô phỏng' : 'Demo notifications'} />
     </Card>
   );
 }

@@ -1,0 +1,18 @@
+---
+title: 'Danh mục công cụ'
+description: 'Tra toàn bộ công cụ đã đăng ký, tham số chính, điều kiện xuất hiện và các bước cấp quyền.'
+---
+
+import ToolReference from '@/components/docs/ToolReference.astro';
+
+Mô hình hoặc một tính năng của Cosmew gửi yêu cầu qua bộ điều phối công cụ. Danh sách có thể thay đổi theo vai trò, chế độ, khả năng của tài khoản, workspace và các tích hợp đang bật.
+
+```text
+Đọc tệp khai báo gói chính và tìm lệnh kiểm thử. Chỉ dùng công cụ đọc.
+```
+
+<ToolReference locale="vi" />
+
+:::note
+`restore_checkpoint` là thao tác nội bộ. Công cụ MCP đã kết nối có tên dạng `mcp__server__tool` và cũng qua quy trình kiểm tra quyền.
+:::

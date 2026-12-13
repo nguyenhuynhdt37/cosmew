@@ -1,16 +1,16 @@
 ---
-title: Headless CLI, Plugins & Deploy
+title: Automate with cosmew exec
 description: Automate tasks with cosmew exec JSONL output, manage plugins and marketplaces with cosmew plugin, self-update safely, and deploy this website anywhere.
 ---
 
-Beyond the interactive terminal UI, Cosmew provides headless execution modes for scripts and CI pipelines, a user-scoped plugin/marketplace CLI, verified self-updates, and a static website distribution pipeline.
+Beyond the interactive terminal UI, Cosmew provides headless execution modes for scripts and CI pipelines, a user-scoped plugin/marketplace CLI, a self-updater, and a static website distribution pipeline.
 
 ## Headless automation (`cosmew exec`)
 
-Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs, or `"1.90"` for `--goal` runs), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (`"1.115"`, reported by `cosmew --version --json`):
+Run single tasks or goal loops non-interactively with structured JSONL event streaming (`HeadlessEvent`, ordered by `seq`) or a clean summary output file. Each JSONL event emits an envelope `contractVersion` matching the execution mode (`"1.85"` for single-turn runs, or `"1.90"` for `--goal` runs), distinct from the current `@cosmew/contracts` SDK/runtime `CONTRACT_VERSION` (see [contracts and versioning](../contracts/) and `cosmew --version --json`):
 
 ```sh
-cosmew exec "Audit packages/security for unhandled symlink edge cases without editing files." \
+cosmew exec "Summarize this repository’s public modules and suggest focused tests." \
   --cd /path/to/project \
   --permission-mode plan \
   --json \
@@ -20,7 +20,7 @@ cosmew exec "Audit packages/security for unhandled symlink edge cases without ed
 Key flags for unattended execution:
 
 - `--cd, -C <dir>` — Grants explicit working directory consent for the invocation.
-- `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` guarantees zero mutations).
+- `--permission-mode <default|acceptEdits|plan|bypassPermissions>` — Constrains available tools (`plan` blocks mutating tools and commands).
 - `--allowedTools` / `--disallowedTools` — Scopes permitted tool patterns for CI safety.
 - `--goal <objective>` — Runs bounded multi-step objective loops (with optional `--max-turns`, `--max-budget-usd`, and `--max-time`).
 
@@ -28,7 +28,7 @@ When attached to a TTY, interactive prompts prominently flag **`NO SANDBOX`** an
 
 ## Local Web Companion (`cosmew web`)
 
-Launch a zero-CDN, loopback-only browser interface directly wired to Cosmew's `ToolDispatcher` and durable SQLite v17 session engine:
+Launch a loopback-only browser interface directly wired to Cosmew's `ToolDispatcher` and durable SQLite v17 session engine:
 
 ```sh
 cosmew web --cd /path/to/project --permission-mode default
@@ -43,7 +43,7 @@ Security and interactive capabilities:
 
 ## ACP Control Plane (`cosmew acp`)
 
-Serve the **Agent Client Protocol** over stdio for Zed, VS Code, and external editor hosts:
+Serve the **Agent Client Protocol** over stdio for compatible editor hosts:
 
 ```sh
 cosmew acp
@@ -58,11 +58,11 @@ cosmew acp
 Manage and test lifecycle hooks across all **20 events** (including `ConfigChange` with `plugin_settings` and `Notification` with `auth_success`):
 
 ```sh
-cosmew hooks list [--all] [--json]
-cosmew hooks templates [QUERY] [--event EVENT] [--json]
-cosmew hooks add --event PreToolUse --command "..." [--matcher REGEX] [--scope user|local|project]
-cosmew hooks enable <id> | disable <id> | remove <id>
-cosmew hooks validate [id] [--json]
+cosmew hooks list --all --json
+cosmew hooks templates --event PreToolUse --json
+cosmew hooks add --event PreToolUse --command "printf ready" --scope user
+cosmew hooks enable HOOK_ID
+cosmew hooks validate --json
 cosmew hooks test <id> [--live] [--tool NAME] [--input-json JSON]
 cosmew hooks import [--from claude-code|codex|claude-project] [--yes]
 ```

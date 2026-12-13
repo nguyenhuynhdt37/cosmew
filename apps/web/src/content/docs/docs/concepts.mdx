@@ -1,0 +1,24 @@
+---
+title: 'Concepts'
+description: 'Understand the Cosmew agent loop, tool permissions, command sandbox, sessions and memory.'
+---
+
+A turn starts with your prompt and the current context. Cosmew streams the model response, validates requested tool calls, applies policy and returns tool results to the model. This repeats while the turn needs more evidence or work. The terminal shows decisions, results and the final reply.
+
+| Concept         | What it controls                                                               |
+| --------------- | ------------------------------------------------------------------------------ |
+| Tools           | Read files, make edits, run commands and interact with enabled integrations.   |
+| Permissions     | Decide which calls to allow, ask about or deny.                                |
+| Command sandbox | Applies operating-system restrictions to eligible local commands when enabled. |
+| Sessions        | Keep the conversation and its durable state so you can resume or fork.         |
+| Memory          | Stores selected notes for later work in the same project.                      |
+
+```text
+/status
+/context
+/permissions
+```
+
+:::tip
+Use [Plan permission mode](../permissions-and-sandbox/) when you want workspace exploration before authorizing changes.
+:::

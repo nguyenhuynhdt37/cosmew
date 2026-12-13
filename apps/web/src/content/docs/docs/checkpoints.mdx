@@ -1,0 +1,19 @@
+---
+title: 'Checkpoints, undo & rewind'
+description: 'Restore a conversation or supported tracked file changes and understand rewind limits.'
+---
+
+Use `/rewind` to browse checkpoints and choose which conversation or file state to restore. `/undo` targets the last message and its tracked edits. `/redo` can restore a previously undone message and compatible file changes.
+
+```text
+/diff
+/rewind
+/undo
+/redo
+```
+
+Cosmew checks tracked file state before replacing it. If a file has drifted, inspect the diff and reconcile changes before retrying. Changes to protected files, such as secret-named files, can be recorded as unrestorable.
+
+:::caution
+Keep Git backups for unrelated edits, command side effects and changes outside Cosmew's tracked text edits. A checkpoint cannot undo a database migration or reverse a deployed change.
+:::

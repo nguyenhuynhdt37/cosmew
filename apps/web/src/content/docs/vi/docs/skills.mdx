@@ -1,0 +1,26 @@
+---
+title: 'Kỹ năng'
+description: 'Khám phá quy trình SKILL.md và gọi qua công cụ có kiểm tra quyền.'
+---
+
+`/skills` mở danh sách kỹ năng từ dự án, người dùng và hệ thống. `/reload-skills` quét lại các thư mục. Gõ `$tên` trong lời nhắc hoặc `/tên đối_số` nếu kỹ năng có sẵn và tên không trùng lệnh tích hợp.
+
+```text
+/skills
+/reload-skills
+```
+
+Mỗi kỹ năng là một thư mục có tệp `SKILL.md`. Ví dụ, dùng `.cosmew/skills/review-checklist/SKILL.md` cho quy trình rà soát của dự án.
+
+```md
+---
+name: review-checklist
+description: Tóm tắt bản vá và đề xuất các bước kiểm tra liên quan.
+---
+
+Đọc diff. Chỉ ra hành vi thay đổi và đề xuất cách kiểm tra tập trung.
+```
+
+:::note
+Công cụ `skill` kiểm tra quyền trước khi nạp nội dung. Khai báo `allowed-tools` trong kỹ năng không cấp thêm quyền.
+:::

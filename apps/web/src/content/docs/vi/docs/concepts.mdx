@@ -1,0 +1,24 @@
+---
+title: 'Khái niệm cơ bản'
+description: 'Hiểu vòng lặp của trợ lý, quyền công cụ, sandbox, phiên làm việc và bộ nhớ.'
+---
+
+Mỗi lượt bắt đầu từ yêu cầu của bạn và ngữ cảnh hiện có. Cosmew nhận phản hồi của mô hình theo luồng, kiểm tra yêu cầu gọi công cụ, áp dụng quy tắc quyền rồi gửi kết quả công cụ về cho mô hình. Quy trình lặp lại khi công việc cần thêm dữ liệu hoặc bước xử lý. Bạn có thể xem lời nhắc, kết quả công cụ và câu trả lời cuối ngay trong terminal.
+
+| Khái niệm  | Vai trò                                                              |
+| ---------- | -------------------------------------------------------------------- |
+| Công cụ    | Đọc, sửa tệp, chạy lệnh và sử dụng tích hợp đang bật.                |
+| Phân quyền | Quyết định khi nào cho phép, hỏi hoặc từ chối thao tác.              |
+| Sandbox    | Áp dụng giới hạn của hệ điều hành cho các lệnh phù hợp khi được bật. |
+| Phiên      | Lưu hội thoại và trạng thái để có thể tiếp tục hoặc tách nhánh.      |
+| Bộ nhớ     | Lưu ghi chú đã chọn để dùng cho các phiên sau của cùng dự án.        |
+
+```text
+/status
+/context
+/permissions
+```
+
+:::tip
+Dùng [chế độ quyền Plan](../permissions-and-sandbox/) để khảo sát workspace trước khi cấp quyền thay đổi.
+:::

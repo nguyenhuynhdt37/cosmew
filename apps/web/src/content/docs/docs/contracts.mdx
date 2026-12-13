@@ -1,0 +1,18 @@
+---
+title: 'Contracts & versioning'
+description: 'Distinguish the CLI release, agent event contract, SQLite schema and interactive IPC protocol.'
+---
+
+import Versions from '@/components/docs/Versions.astro';
+
+<Versions locale="en" />
+
+```sh
+cosmew --version --json
+```
+
+The event contract defines command and event payloads used by the SDK and headless JSONL clients. The SQLite schema versions durable local state. The IPC version controls compatibility between the terminal frontend and its local backend process.
+
+:::note
+Read the version emitted by the installed executable when integrating with `cosmew exec`. The development contract may be ahead of the published tag. Back up user state before downgrading a CLI that migrated it.
+:::

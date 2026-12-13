@@ -1,5 +1,5 @@
 ---
-title: MCP & Subagents
+title: Kết nối công cụ qua MCP
 description: Quản lý máy chủ MCP cấp người dùng (stdio và HTTP) có hỗ trợ OAuth, tải lười tool_search và điều phối subagents song song có giám sát.
 ---
 
@@ -7,7 +7,7 @@ Cosmew kết hợp trình quản lý **Model Context Protocol (MCP)** chặt ch�
 
 ## Quản lý MCP cấp người dùng
 
-Cosmew chỉ khởi chạy các máy chủ MCP khai báo trong file cấp người dùng `~/.cosmew/mcp.json`. Mọi file cấu hình MCP nằm trong repository hoặc plugin bên ngoài không tự động khởi chạy.
+Cosmew đọc máy chủ trực tiếp từ tệp người dùng `~/.cosmew/mcp.json`. Plugin đã bật và được duyệt theo mã băm cũng có thể bổ sung máy chủ. Nếu trùng tên, mục của người dùng được ưu tiên. Cosmew không khởi chạy cấu hình MCP trong kho mã dự án.
 
 Mở `/mcp` (hoặc **`/extensions [mcp|plugins|hooks|skills|agents]`**, hoặc mở thẳng `/mcp browse`, `/mcp add`, `/mcp import`) để dùng **MCP Studio** — giao diện full-viewport 1 cột có tìm kiếm trực tiếp luôn bật, thao tác chuột/bàn phím một chạm, duyệt registry, dán nhanh cấu hình, chẩn đoán doctor và quản lý OAuth / OS keyring hợp nhất — hoặc thao tác trực tiếp bằng CLI:
 
@@ -20,7 +20,7 @@ cosmew mcp add docs --url https://developers.openai.com/mcp
 cosmew mcp doctor docs
 
 # Thêm máy chủ stdio hoặc nhập cấu hình từ các công cụ khác
-cosmew mcp add local-db -- npx -y @modelcontextprotocol/server-postgres
+cosmew mcp add local-db -- node ./mcp-server.mjs
 cosmew mcp import --from claude-code
 ```
 
@@ -28,8 +28,8 @@ Các tính năng nổi bật:
 
 - **Xác thực OAuth & Bearer Token:** Đăng nhập máy chủ HTTP qua `cosmew mcp login <name>`, lưu hoặc xoá bearer token bảo mật qua `cosmew mcp credentials <name> --bearer-stdin` (`--clear`), hoặc nạp biến môi trường bí mật cho stdio server bằng `cosmew mcp env <name> API_TOKEN --secret`.
 - **Cài đặt gói npm có quản lý kèm lockfile:** Hỗ trợ cài công cụ MCP với phiên bản, lockfile và hash cố định (`cosmew mcp install NAME --package PKG --version EXACT --integrity SHA512 --lockfile FILE`), luôn tắt lifecycle scripts và xác thực integrity fail-closed.
-- **Tải lười danh mục lớn (`tool_search` & `mcp_resource`):** Khi các server MCP cung cấp quá nhiều công cụ, Cosmew tự động chuyển sang cơ chế nạp lười, chỉ tìm và nạp schema công cụ phù hợp thông qua `tool_search` để tiết kiệm hàng nghìn token mỗi lượt gọi.
-- **An toàn Schema & Mạng:** Mọi JSON Schema trả về từ MCP được giới hạn cứng (tối đa 8 KiB, 512 node, độ sâu 16) trước khi chuyển vào model. Kết nối MCP và URL elicitation chặn các dải IP private/loopback/link-local/CGNAT trên cả `http:` lẫn `https:`, đồng thời quyền duyệt elicitation được ghim chặt theo đúng URL/origin.
+- **Tải lười danh mục lớn (`tool_search` & `mcp_resource`):** Khi các server MCP cung cấp quá nhiều công cụ, Cosmew tự động chuyển sang cơ chế nạp lười, chỉ tìm và nạp schema công cụ phù hợp thông qua `tool_search` để giảm số schema đưa vào lời nhắc.
+- **Giới hạn schema và kết nối:** Công cụ MCP phải qua kiểm tra kích thước và độ sâu schema. Khi OAuth đi sang origin khác, Cosmew kiểm tra và ghim địa chỉ DNS công khai. Đề nghị mở URL chấp nhận HTTPS công khai hoặc HTTP loopback tường minh, và chỉ có hiệu lực cho URL đã duyệt.
 
 ## Lifecycle Hooks (`cosmew hooks`, `/hooks` & 20 sự kiện)
 
@@ -58,3 +58,7 @@ Cosmew cho phép chia nhỏ các tác vụ khảo sát mã nguồn, kiểm thử
 - Mở `/tasks`, `/agents` hoặc `/extensions agents` để xem trực tiếp hội thoại của từng agent con bằng chính trình hiển thị chuẩn (`Ctrl+O` mở rộng payload tool, `←`/`→` chuyển giữa các agent con, `i` gửi thêm chỉ thị, `x` dừng tác vụ).
 
 Toàn bộ kết quả tác vụ đã chạy được lưu cục bộ trong **SQLite (schema v17)** để bạn tra cứu lại sau khi khởi động lại Cosmew mà không tự động kích hoạt lại tiến trình cũ.
+
+:::caution
+Máy chủ stdio chạy với quyền của tài khoản hệ điều hành. Chỉ thêm chương trình mà bạn đã kiểm tra.
+:::

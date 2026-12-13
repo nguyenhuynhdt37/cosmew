@@ -1,0 +1,20 @@
+---
+title: Kết nối trình khách qua ACP
+description: 'Kết nối trình khách ACP qua stdio và xem các thao tác phiên mà Cosmew hỗ trợ.'
+---
+
+Thiết lập để trình khách ACP chạy tệp thực thi Cosmew với đối số duy nhất `acp`.
+
+```sh
+cosmew acp --help
+```
+
+```json
+{"command": "cosmew", "args": ["acp"]}
+```
+
+ACP v1 chuyển JSON-RPC qua đầu vào và đầu ra chuẩn. Cosmew hỗ trợ khởi tạo, xác thực, tạo, tải và liệt kê phiên, gửi yêu cầu theo luồng, hủy lượt, đổi mô hình, chế độ và tùy chọn. Khả năng trả lời câu hỏi và duyệt kế hoạch phụ thuộc vào những gì trình khách khai báo. Hãy thiết lập nhà cung cấp trong một phiên Cosmew thông thường trước khi kết nối.
+
+:::note
+Đối tượng JSON bên trên mô tả tiến trình. Xem tài liệu của trình soạn thảo để biết khóa cấu hình bao quanh. ACP từ chối `bypassPermissions`. Khả năng làm việc với từng trình soạn thảo vẫn cần kiểm chứng.
+:::

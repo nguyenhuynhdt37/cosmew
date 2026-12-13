@@ -1,0 +1,26 @@
+---
+title: 'Skills'
+description: 'Discover reusable SKILL.md workflows and run them through the permission-checked skill tool.'
+---
+
+`/skills` opens discovered project, user and system skills. `/reload-skills` rescans discovery directories. Invoke a skill with `$name` in a prompt or `/name arguments` when the skill is available and does not conflict with a built-in command.
+
+```text
+/skills
+/reload-skills
+```
+
+A skill is a folder with a `SKILL.md` file. For example, create `.cosmew/skills/review-checklist/SKILL.md` to offer a local workflow.
+
+```md
+---
+name: review-checklist
+description: Summarize a patch and suggest relevant tests.
+---
+
+Read the diff. Point out changed behavior and suggest focused verification.
+```
+
+:::note
+The `skill` tool mediates loading. A skill's `allowed-tools` metadata does not grant permissions.
+:::

@@ -1,0 +1,21 @@
+---
+title: 'Lifecycle hooks'
+description: 'Configure lifecycle hooks, validate definitions and look up all supported event names.'
+---
+
+import HookReference from '@/components/docs/HookReference.astro';
+
+Use `/hooks` or `/extensions hooks` to inspect configured hooks and templates. Handlers can be `command`, `http`, `prompt`, `agent` or `mcp_tool`, subject to event and trust restrictions. `PermissionRequest` handlers can deny or add context. User approval remains the source of grants.
+
+```sh
+cosmew hooks list
+cosmew hooks templates --event PreToolUse
+cosmew hooks validate
+cosmew hooks test HOOK_ID --tool edit
+```
+
+:::caution
+CLI management defaults to user scope. Dry runs validate structure. Live tests require trust for repository and plugin sources and can execute real work.
+:::
+
+<HookReference locale="en" />

@@ -1,0 +1,18 @@
+---
+title: 'Background tasks & subagents'
+description: 'Send a shell task to the background, inspect its output and supervise child agents.'
+---
+
+During a supported shell command, press **Ctrl+B** to move it to the background. Open `/tasks` to inspect buffered output or stop an entry. **Agents** and **Shell & dev servers** have separate tabs in the current tree.
+
+```text
+/tasks
+/agents
+/extensions agents
+```
+
+A model can delegate a scoped task with `agent` and use `background: true` while continuing the parent turn. Completion reaches the parent as a durable notification. Use `agent_message`, `agent_wait` and `agent_close` to coordinate. In the TUI inspector use `Ctrl+O` to expand transcript detail, the arrow keys to switch siblings and `i` to send instructions.
+
+:::caution
+Children inherit permissions, sandbox and remaining budgets. Read-only roles cannot edit. Worktree isolation, when requested and available, uses a separate checkout and may keep changed files for review. A saved task receipt does not restart a process.
+:::

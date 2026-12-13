@@ -1,0 +1,26 @@
+---
+title: 'Troubleshooting & FAQ'
+description: 'Diagnose installation, credentials, permission prompts, local sandbox errors and missing models.'
+---
+
+Start with the exact CLI version and a local diagnostic.
+
+```sh
+cosmew --version
+cosmew doctor
+cosmew model doctor
+```
+
+| Symptom                | What to check                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------- |
+| Command missing        | Open a new shell and check your package manager's global executable directory on PATH.        |
+| Native package missing | Check the [platform matrix](../getting-started/), enable optional dependencies and reinstall. |
+| Access is denied       | Check `/permissions`, the active mode, folder consent and effective deny rules.               |
+| Sandbox fails          | Open `/sandbox` and inspect host dependencies. A failing backend refuses the command.         |
+| Model missing          | Check the account and refresh or add the exact model ID.                                      |
+| Session is dimmed      | Open Cosmew in the session's original project directory.                                      |
+| Changes aren't visible | Inspect `/diff` and make sure you are in the expected workspace or agent worktree.            |
+
+:::note
+`cosmew model doctor --generate` sends a potentially billable request. Share a redacted error, CLI version and OS when reporting an issue.
+:::

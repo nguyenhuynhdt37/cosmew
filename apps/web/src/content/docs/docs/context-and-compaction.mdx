@@ -1,0 +1,22 @@
+---
+title: 'Context & compaction'
+description: 'Inspect the prompt budget, trigger manual compaction or adjust the automatic threshold.'
+---
+
+`/context` shows context usage, model window, output reserve and the effective compaction threshold. `/usage` shows reported or estimated usage with its provenance.
+
+```text
+/context
+/compact Keep the public API decisions and the steps left to test.
+/autocompact status
+```
+
+Automatic compaction starts at **80% of the usable model window** by default. The model summarizes older conversation into a handoff while recent user messages, plan and file-change receipts are retained. The journal stays intact. If model summarization fails, Cosmew can use an extractive checkpoint. A routed model that cannot fit the request falls back to the session model.
+
+```sh
+COSMEW_AUTO_COMPACT_PCT=70 COSMEW_AUTO_COMPACT_TOKEN_LIMIT=96000 cosmew
+```
+
+:::note
+The percentage clamps to 10–85%. A token override caps the percentage threshold. For manual-only compaction, use `/autocompact off`. Manual compaction requires an idle turn.
+:::

@@ -1,0 +1,21 @@
+---
+title: 'CLI reference'
+description: 'Look up Cosmew launch modes, administration commands and dedicated command help.'
+---
+
+import CliReference from '@/components/docs/CliReference.astro';
+
+Bare `cosmew` in a terminal opens the TUI. Use `chat` or `run` for CLI chat workflows, `exec` for bounded automation, and `resume` for a saved thread. The command output below was collected with an isolated state directory.
+
+```sh
+cosmew --help
+cosmew exec --help
+cosmew mcp --help
+cosmew web --help
+```
+
+:::note
+Use `--env`, a masked prompt or `--key-stdin` for credentials. Installation and provider availability depend on the host and account.
+:::
+
+<CliReference locale="en" />

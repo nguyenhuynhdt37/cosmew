@@ -1,0 +1,18 @@
+---
+title: 'CI usage'
+description: 'Run a bounded noninteractive Cosmew job with explicit workspace and tool permissions.'
+---
+
+Start with a read-only job. Use a dedicated provider account with a CI secret supplied as an environment variable. The login command persists a reference to the variable name.
+
+```sh
+cosmew auth login --provider openrouter --alias ci --env OPENROUTER_API_KEY
+cosmew exec --cd . --account ci --permission-mode plan --max-turns 4 --json \
+  "Summarize the changed package APIs and identify tests to run."
+```
+
+Read the CLI exit code and keep JSONL events separate from the console log if you parse them. Restrict allowed tools and set a budget for jobs that must perform edits or run shell commands.
+
+:::caution
+A non-TTY run immediately denies requests that need an interactive decision. Repository settings cannot silently grant permissions. Keep tokens out of argv and avoid logging credential-bearing environment values.
+:::

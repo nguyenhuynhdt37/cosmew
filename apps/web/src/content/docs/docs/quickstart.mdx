@@ -1,0 +1,25 @@
+---
+title: 'Your first session'
+description: 'Open a folder, finish onboarding, select an account and send a read-only first task.'
+---
+
+Open a project directory in your terminal and run Cosmew.
+
+```sh
+cosmew
+```
+
+1. Choose **English** or **Tiếng Việt** when prompted in a build that includes the new language picker, then select a theme. You can skip account sign-in and return later.
+2. Read the folder-access prompt. Allow access if you want the agent to inspect the repository. Declining opens a chat-only session.
+3. Run `/login`, pick a provider and follow the offered sign-in method. Then run `/model` and choose a model from that account.
+4. Press **Shift+Tab** until the footer shows `plan`. Give the agent a focused read-only task.
+
+```text
+Identify the main entry point and explain how errors reach the user. Cite the relevant files.
+```
+
+The first send can trigger a small, potentially billable account verification. If it fails, Cosmew keeps the draft so you can select another account. When you are ready to make edits, return to `default` mode and review each approval.
+
+:::note
+The terminal language picker is in the current tree under **Unreleased**. See [releases](../changelog/) for what shipped with the tagged binary.
+:::

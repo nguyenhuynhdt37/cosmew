@@ -1,0 +1,21 @@
+---
+title: 'Tra cứu CLI'
+description: 'Tra cách khởi chạy Cosmew, các lệnh quản trị và trợ giúp chi tiết theo lệnh.'
+---
+
+import CliReference from '@/components/docs/CliReference.astro';
+
+Chạy `cosmew` trong terminal để mở TUI. Dùng `chat` hoặc `run` để trò chuyện qua CLI, `exec` để tự động hóa có giới hạn và `resume` để mở lại phiên. Phần bên dưới là kết quả trợ giúp của CLI khi dùng một thư mục dữ liệu riêng.
+
+```sh
+cosmew --help
+cosmew exec --help
+cosmew mcp --help
+cosmew web --help
+```
+
+:::note
+Dùng `--env`, lời nhắc nhập ẩn hoặc `--key-stdin` cho thông tin xác thực. Khả năng cài đặt và kết nối nhà cung cấp còn tùy máy và tài khoản.
+:::
+
+<CliReference locale="vi" />

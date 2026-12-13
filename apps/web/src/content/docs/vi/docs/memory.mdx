@@ -1,0 +1,22 @@
+---
+title: 'Bộ nhớ'
+description: 'Xem và quản lý ghi chú dự án và bài học được lưu theo người dùng.'
+---
+
+Gõ `/memory` để xem ghi chú và bài học của dự án. Theo mặc định, Cosmew lưu ghi chú trong `~/.cosmew/projects/<workspace-hash>/memory/` và đưa ghi chú liên quan vào ngữ cảnh. Dùng bộ nhớ để giữ lại các quyết định hữu ích cho những phiên sau.
+
+```text
+/memory
+Hãy nhớ dự án này dùng Bun để chạy các bước kiểm tra cục bộ.
+```
+
+Để tắt bộ nhớ, thêm cấu hình sau vào tệp người dùng hoặc chạy với `COSMEW_MEMORY=0`.
+
+```toml
+[memories]
+enabled = false
+```
+
+:::caution
+Kiểm tra độ chính xác của ghi chú trước khi dùng và xóa mục đã lỗi thời. Chế độ Plan chặn sửa bộ nhớ. Ghi chú không cấp quyền công cụ và trợ lý phụ không nhận bộ nhớ của phiên cha.
+:::

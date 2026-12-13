@@ -1,0 +1,18 @@
+---
+title: 'Sử dụng trong CI'
+description: 'Chạy Cosmew không tương tác với workspace, quyền công cụ và ngân sách rõ ràng.'
+---
+
+Bắt đầu bằng một tác vụ chỉ đọc. Dùng tài khoản riêng cho CI và đưa khóa vào biến môi trường qua kho bí mật của CI. Lệnh đăng nhập lưu tham chiếu tới tên biến.
+
+```sh
+cosmew auth login --provider openrouter --alias ci --env OPENROUTER_API_KEY
+cosmew exec --cd . --account ci --permission-mode plan --max-turns 4 --json \
+  "Tóm tắt thay đổi API công khai của các gói và đề xuất kiểm thử cần chạy."
+```
+
+Đọc mã thoát của CLI. Nếu cần xử lý JSONL, lưu luồng sự kiện riêng với log trình chạy. Thu hẹp quyền công cụ và đặt ngân sách nếu tác vụ cần sửa tệp hoặc chạy lệnh shell.
+
+:::caution
+Khi không có TTY, Cosmew từ chối ngay mọi thao tác cần người duyệt. Cấu hình trong kho mã không thể tự cấp quyền. Không đưa token vào đối số hoặc in giá trị biến bí mật ra log.
+:::

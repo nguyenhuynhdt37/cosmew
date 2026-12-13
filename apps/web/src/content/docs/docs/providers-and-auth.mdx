@@ -1,5 +1,5 @@
 ---
-title: Models, Providers & Keyring
+title: Providers & authentication
 description: Connect direct model APIs, configure custom gateways in config.toml, manage multiple accounts, and keep secrets in the OS keyring.
 ---
 
@@ -9,7 +9,7 @@ Cosmew never launches or wraps external coding agent CLIs. Every conversation tu
 
 Through `/login` or `cosmew providers add`, Cosmew supports:
 
-- Built-in presets for **OpenAI** (Responses & Chat Completions, incl. Fast Mode for `gpt-5+` / `gpt-7+`), **Anthropic** (Messages, Fast Mode for Claude 4+), **Google Gemini** (incl. **Gemini 4** with `xhigh` / `max` reasoning effort), **xAI** (`responses` wire), **OpenRouter**, **Amazon Bedrock** (supporting cross-region & application `/inference-profiles`), **Google Vertex AI** (incl. `vertex-anthropic` Fast Mode), **Azure OpenAI / AI Foundry** (default API version `2025-04-01-preview`, supporting `chat` and `responses`), **DeepSeek**, and local **Ollama** (`http://127.0.0.1:11434/v1`).
+- Presets and configurable adapters for **OpenAI** (Responses & Chat Completions, incl. fast mode on eligible models), **Anthropic** (Messages, Fast Mode for Claude 4+), **Google Gemini** (incl. **Gemini 4** with `xhigh` / `max` reasoning effort), **xAI** (`responses` wire), **OpenRouter**, **Amazon Bedrock** (supporting cross-region & application `/inference-profiles`), **Google Vertex AI** (incl. `vertex-anthropic` Fast Mode), **Azure OpenAI / AI Foundry** (default API version `2025-04-01-preview`, supporting `chat` and `responses`), **DeepSeek**, and local **Ollama** (`http://127.0.0.1:11434/v1`).
 - **More providers (models.dev)** discovery inside `/login`, showing advertised model counts, exact API endpoints, and suggested environment variables before you enter a secret.
 - Any **Custom OpenAI-compatible, Responses, Anthropic Messages, or Gemini** gateway saved in user-owned `~/.cosmew/config.toml` under `[model_providers.<id>]`.
 - Consistent `CONTEXT_LIMIT` error classification across adapters and controlled single-retry credential refresh (OAuth / Google ADC) on HTTP `401`.
@@ -57,6 +57,12 @@ Supported `--protocol` values:
 
 > Note: Startup checks and `cosmew model doctor --generate` send a small billable generation request to validate credentials. Non-billable catalog discovery (`GET /models`) reports discovery health separately from generation entitlement.
 
+## OAuth and keyring
+
+Where supported, `/login` can open a browser sign-in flow. ChatGPT OAuth authorizes direct API requests. OpenRouter's OAuth uses OpenRouter API credits. Azure, Bedrock and Vertex can use provider-specific authentication as configured. Sign-in or catalog access alone does not establish generation entitlement.
+
+Cosmew uses Keychain on macOS, Secret Service on Linux and the platform credential store on Windows. Use an environment variable reference if keyring storage is unavailable.
+
 ## Multi-account & project selection
 
 Manage multiple accounts without losing session continuity:
@@ -85,3 +91,7 @@ model = "gpt-5-mini"
 ```
 
 Explicit `[agents.<role>].model` overrides `small_model`, and if a routed model is unavailable on the active account, lacks the requested reasoning effort, has too small a context window during compaction, or errors out during compaction/title generation, Cosmew automatically falls back to the active session model without breaking the turn.
+
+:::note
+Needs verification: live authenticated generation, OAuth model entitlement and cross-platform keyring behavior.
+:::

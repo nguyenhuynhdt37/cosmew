@@ -1,0 +1,18 @@
+---
+title: 'Hợp đồng và phiên bản'
+description: 'Phân biệt bản phát hành CLI, hợp đồng sự kiện, lược đồ SQLite và giao thức IPC.'
+---
+
+import Versions from '@/components/docs/Versions.astro';
+
+<Versions locale="vi" />
+
+```sh
+cosmew --version --json
+```
+
+Hợp đồng sự kiện quy định dữ liệu lệnh và sự kiện của SDK cũng như luồng JSONL. Lược đồ SQLite là phiên bản cấu trúc dữ liệu lưu cục bộ. Phiên bản IPC kiểm soát khả năng làm việc giữa giao diện terminal và backend cục bộ.
+
+:::note
+Khi tích hợp `cosmew exec`, hãy xem phiên bản do chương trình đang cài báo. Hợp đồng trong mã nguồn có thể mới hơn bản đã phát hành. Sao lưu dữ liệu người dùng trước khi hạ phiên bản CLI nếu cơ sở dữ liệu đã được chuyển đổi.
+:::

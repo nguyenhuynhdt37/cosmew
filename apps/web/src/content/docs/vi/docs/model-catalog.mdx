@@ -1,0 +1,19 @@
+---
+title: 'Danh mục mô hình'
+description: 'Tra thông tin mô hình, làm mới danh mục và thêm mã mô hình theo tài khoản.'
+---
+
+Kết quả tìm mô hình phụ thuộc vào tài khoản đang chọn và điểm cuối đã cấu hình. `/model` có thể hiển thị cả dữ liệu đã lưu và dữ liệu mới. Nguồn Models.dev bổ sung thông tin tham khảo về giới hạn, giá và khả năng.
+
+```sh
+cosmew models list --offline
+cosmew models info MODEL_ID
+cosmew models add MODEL_ID
+cosmew models sync-metadata
+```
+
+Nếu tài khoản dùng được một mô hình chưa có trong danh sách, hãy thêm đúng mã do nhà cung cấp công bố. Kiểm tra khả năng trả kết quả theo luồng, gọi công cụ và nhận tệp đính kèm trước khi đưa mô hình vào tác vụ tự động.
+
+:::note
+Mô hình xuất hiện trong danh mục công khai chưa chắc đã dùng được bằng tài khoản của bạn. `cosmew model doctor --generate` gửi một yêu cầu có thể mất phí.
+:::

@@ -1,0 +1,26 @@
+---
+title: 'Architecture'
+description: 'Trace Cosmew’s package dependencies and see where orchestration, permissions and writes live.'
+---
+
+The CLI is the composition root. Core orchestrates the model and tool cycle through typed ports. Security decides permissions, Workspace controls filesystem access and Persistence owns durable writes. Provider adapters translate wire formats for Core.
+
+```text
+cli ──▶ tui ──▶ sdk
+ │
+ ├──▶ core, models, security, persistence, agents, mcp
+ └──▶ tools ──▶ security
+        ├─────▶ workspace
+        └─────▶ code-intel ──▶ workspace
+
+Every runtime package may depend on contracts.
+web has no Cosmew package dependencies or inbound imports.
+```
+
+```sh
+bun scripts/check-architecture.ts
+```
+
+:::note
+Run the architecture check from the repository root. Sibling packages use public exports and communicate through ports. The site builds separately as a static Astro and Starlight project.
+:::

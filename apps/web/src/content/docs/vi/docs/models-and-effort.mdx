@@ -1,0 +1,20 @@
+---
+title: 'Mô hình và mức suy luận'
+description: 'Chọn mô hình, chỉnh mức suy luận và hiểu chế độ nhanh và định tuyến.'
+---
+
+Gõ `/model` để tìm mô hình trong các tài khoản đã kết nối. Hãy chọn đúng tài khoản nếu nhiều nơi dùng cùng một mã mô hình. `/effort` hiển thị các mức của mô hình hiện tại. `/fast` điều khiển chế độ nhanh khi mô hình hỗ trợ.
+
+```text
+/model
+/effort status
+/effort high
+/effort auto
+/fast
+```
+
+Tùy nhà cung cấp và mô hình, các mức có thể gồm `none`, `minimal`, `low`, `medium`, `high`, `xhigh` và `max`. Khả năng gọi công cụ, nhận tệp đính kèm và giới hạn ngữ cảnh cũng có thể khác nhau. Cosmew có cách gửi yêu cầu nhanh cho các mô hình Claude và họ OpenAI tương thích. Kiểm tra giá và quyền sử dụng trước khi bật.
+
+:::note
+Đổi tài khoản có thể thay đổi danh sách mô hình và khả năng sử dụng. Xem [định tuyến mô hình](../providers-and-auth/) để dùng mô hình riêng cho nén ngữ cảnh, tiêu đề hoặc trợ lý chỉ đọc.
+:::

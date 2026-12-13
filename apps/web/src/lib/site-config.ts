@@ -2,11 +2,14 @@ export type Locale = 'en' | 'vi';
 
 export const DEFAULT_SITE_URL = 'https://cosmew.itup.io.vn';
 export const GITHUB_REPO_URL = 'https://github.com/nguyenhuynhdt37/cosmew';
+export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/cosmew';
 export const PUBLIC_RELEASE_VERSION = '0.5.1';
 export const PUBLIC_CONTRACT_VERSION = '1.115';
-export const PUBLIC_CONTRACT_MINOR = 113;
-/** Standard model-facing built-in tools in ToolDispatcher (25 core; 29 total incl. write_stdin/restore_checkpoint/tool_search/mcp_resource). */
-export const PUBLIC_BUILTIN_TOOLS_COUNT = 25;
+export const PUBLIC_CONTRACT_MINOR = Number(PUBLIC_CONTRACT_VERSION.split('.')[1]);
+export const RELEASE_CONTRACT_VERSION = '1.114';
+export const PUBLIC_IPC_PROTOCOL_VERSION = 6;
+/** Maximum built-in registry size, including the internal restore handler. */
+export const PUBLIC_BUILTIN_TOOLS_COUNT = 29;
 export const PUBLIC_SQLITE_SCHEMA_VERSION = 17;
 export const PUBLIC_HOOK_EVENTS_COUNT = 20;
 export const PUBLIC_AUTO_COMPACT_PCT = 80;
@@ -34,8 +37,8 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
     label: 'bun',
     command: 'bun add -g cosmew',
     note: {
-      en: 'Global install with Bun 1.4.4+ for instant startup and native SQLite session storage.',
-      vi: 'Cài đặt toàn cục bằng Bun 1.4.4+ với thời gian khởi động tức thì và lưu trữ SQLite cục bộ.',
+      en: 'Install the published Cosmew package with Bun.',
+      vi: 'Cài gói Cosmew đã phát hành bằng Bun.',
     },
   },
   {
@@ -51,10 +54,10 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
     id: 'source',
     label: 'source',
     command:
-      'git clone https://github.com/nguyenhuynhdt37/cosmew.git && cd cosmew && bun install --frozen-lockfile --ignore-scripts && bun run link:cli',
+      'git clone https://github.com/nguyenhuynhdt37/cosmew.git && cd cosmew && bun install --frozen-lockfile --ignore-scripts && bun run build:tui && bun run cosmew',
     note: {
-      en: 'Runs directly from the TypeScript source tree via Bun 1.4.4 without a separate build step.',
-      vi: 'Chạy trực tiếp từ mã nguồn TypeScript bằng Bun 1.4.4, không cần bước biên dịch trung gian.',
+      en: 'Install dependencies with Bun 1.4.4 and build the terminal views before launching.',
+      vi: 'Dùng Bun 1.4.4 để cài thư viện và biên dịch giao diện terminal trước khi chạy.',
     },
   },
 ];

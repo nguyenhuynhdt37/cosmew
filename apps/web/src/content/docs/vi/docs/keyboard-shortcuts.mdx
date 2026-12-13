@@ -1,0 +1,32 @@
+---
+title: 'Phím tắt'
+description: 'Tra cứu phím mặc định theo ngữ cảnh, thao tác Vim và cách đổi phím tắt của người dùng.'
+---
+
+import BindingReference from '@/components/docs/BindingReference.astro';
+
+Gõ `/help` để xem các phím chính và `/keybindings` để mở hoặc tạo tệp phím tắt. Trong khung soạn thảo, **Shift+Tab** đổi quyền, **Alt+V** đổi cách hiển thị và **Alt+K** mở bảng lệnh.
+
+Trong `/config`, chọn chế độ trình soạn thảo **vim** để dùng thao tác theo chế độ. Bạn gõ văn bản trong Insert. Nhấn Escape để rời Insert và dùng các phím di chuyển, chỉnh sửa của Vim.
+
+```json
+{
+  "bindings": [
+    {
+      "context": "Chat",
+      "bindings": {
+        "ctrl+x ctrl+k": "chat:submit",
+        "enter": null
+      }
+    }
+  ]
+}
+```
+
+Lưu vào `~/.cosmew/keybindings.json`. Dùng dấu cách để ngăn các nhịp phím. Bạn có ba giây để hoàn tất chuỗi phím. Giá trị `null` gỡ liên kết mặc định. Cosmew tự nạp lại khi tệp thay đổi.
+
+:::note
+Hộp thoại đang mở có thể nhận phím trước khung soạn thảo. Nếu phím không tới Cosmew, hãy kiểm tra terminal hoặc trình ghép phiên. Một số Studio có phím riêng hiển thị ở cuối màn hình.
+:::
+
+<BindingReference locale="vi" />

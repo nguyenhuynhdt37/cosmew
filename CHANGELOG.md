@@ -14,6 +14,7 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ### Thêm
 
+- **Website Cosmew:** làm mới trang chủ và mở rộng tài liệu Anh–Việt về cách cài đặt, sử dụng, phân quyền, tích hợp và tự động hóa. Bổ sung tìm kiếm, thông tin chia sẻ liên kết và trang nhật ký dựng từ nguồn phát hành.
 - **Ngôn ngữ giao diện TUI:** chọn English hoặc Tiếng Việt khi thiết lập lần đầu, qua `/language` hoặc trong `/config`. Áp dụng ngay và lưu theo người dùng. Các luồng thiết lập, nhập lệnh, trợ giúp và lời nhắc quyền chính có bản tiếng Việt. [ADR 0197](docs/adr/0197-tui-display-language.md)
 - **Khung Studio dùng chung** (ADR 0196): `ListDetailStudio` gom tiêu đề, thẻ, tóm tắt hoặc trạng thái trống, thông báo và thanh thao tác cho màn hình danh sách/chi tiết. `StudioTabs` có `cycleKeys` để xử lý Tab/Shift+Tab. `/resume` dùng khung này và làm nổi bật tên nhóm trong danh sách phiên (`ListPicker.sectionGroups`). `/mcp` chưa chuyển.
   - `/tasks` dùng khung chung cho danh sách có khung chi tiết và dùng `cycleKeys` để chuyển thẻ.
