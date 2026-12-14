@@ -48,7 +48,7 @@ test('History panel shows empty results and strips controls from query and previ
   }
 });
 
-test('History panel layout: title, list with pointer, rounded preview, rounded filter box, key help', async () => {
+test('History panel layout: title, rounded filter box, list with pointer, unboxed preview, key help', async () => {
   const view = await renderSolid(
     () => (
       <History
@@ -63,10 +63,14 @@ test('History panel layout: title, list with pointer, rounded preview, rounded f
   try {
     const lines = view.frame().split('\n');
     expect(lines[0]).toBe('▔'.repeat(80));
-    expect(lines[1]).toBe(' Search prompts · everywhere');
-    expect(lines[2]).toContain('  newest prompt');
-    expect(lines[3]).toContain('❯ older line one');
+    expect(lines[1]).toBe('  Search prompts · everywhere');
     expect(lines[2]).toContain('╭');
+    expect(lines[3]).toContain('⌕ Filter history…');
+    expect(lines[5]).toContain('  newest prompt');
+    expect(lines[6]).toContain('❯ older line one');
+    expect(lines.join('\n')).toContain('Preview');
+    // Only the filter box is bordered: the preview is plain text like /resume.
+    expect(lines.filter(line => line.includes('╭'))).toHaveLength(1);
     expect(lines.join('\n')).toContain('older line two');
     expect(lines.join('\n')).toContain('⌕ Filter history…');
     expect(lines.at(-1)).toBe('  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel');
@@ -132,18 +136,18 @@ test('History normalizes NFD/NFC queries, highlights query matches, uses truncat
   try {
     const frame = view.frame();
     expect(frame).toContain('end-keyword▏');
-    // Stacked layout at 48 cols puts preview below the list (no side-by-side border on list row).
+    // Single-line prompts fit their row, so no preview block is rendered.
     const lines = frame.split('\n');
-    expect(lines[2]).not.toContain('╭');
+    expect(frame).not.toContain('Preview');
     expect(lines.every(line => Bun.stringWidth(line) <= 48)).toBe(true);
 
-    // Click row 1 (y=3: 0=rule, 1=header, 2=item0, 3=item1) selects it, clicking again accepts it.
-    await view.mockMouse.click(4, 3);
+    // Click row 1 (y=6: 0=rule, 1=title, 2-4=filter box, 5=item0, 6=item1) selects it, clicking again accepts it.
+    await view.mockMouse.click(4, 6);
     await view.flush();
     expect(selected).toEqual([1]);
-    await view.mockMouse.click(4, 3);
+    await view.mockMouse.click(4, 6);
     expect(accepted).toEqual([1]);
-    await view.mockMouse.scroll(4, 2, 'down');
+    await view.mockMouse.scroll(4, 5, 'down');
     expect(scrolled).toEqual([1]);
   } finally {
     await view.unmount();

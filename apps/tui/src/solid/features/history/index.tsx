@@ -38,31 +38,29 @@ export interface HistoryProps {
 const oneLine = (text: string) => safeText(text).replace(/\s*\n\s*/g, ' ');
 
 /**
- * Ctrl+R panel (spec 2): `▔` rule, title, the list on the left with a rounded preview box on the right
- * (stacked vertically below 56 columns), a rounded filter box, relative timestamps and the current history scope.
+ * Ctrl+R panel, laid out like /resume: `▔` rule, title, rounded filter box, single-line rows, an unboxed preview
+ * shown only for prompts that do not fit their row, relative timestamps and the current history scope.
  */
 export function History(props: HistoryProps) {
   const tr = useTranslateText();
   const terminal = useTerminalSize();
   const ui = useUiTheme();
   const total = () => Math.max(8, Math.floor(props.width ?? terminal().columns ?? 80));
-  const room = () => total() - 2;
-  const stacked = () => total() < 56;
-  const listWidth = () => (stacked() ? room() : Math.max(6, Math.floor(room() * 0.5)));
-  const previewWidth = () => (stacked() ? room() : Math.max(6, room() - listWidth() - 1));
+  const room = () => total() - 4;
+  const rowWidth = () => room();
   const index = () => Math.max(0, Math.min(props.selected ?? 0, props.matches.length - 1));
   const visible = () => Math.max(1, props.rows ?? 5);
-  const previewRows = () => (stacked() ? Math.min(3, visible()) : visible());
+  const previewRows = () => Math.min(3, visible());
   const start = () => Math.max(0, Math.min(index() - visible() + 1, Math.max(0, props.matches.length - visible())));
   const shown = () => props.matches.slice(start(), start() + visible());
   const preview = () =>
     safeText(props.matches[index()] ?? '')
       .split('\n')
       .slice(0, previewRows())
-      .map(line => truncateText(line, Math.max(1, previewWidth() - 4)));
+      .map(line => truncateText(line, Math.max(1, rowWidth() - 4)));
   const helpText = () =>
     props.notice ??
-    (stacked()
+    (total() < 56
       ? total() < 46
         ? '↑/↓ · ctrl+s · Enter · Esc'
         : tr('↑/↓ · ctrl+s scope · Enter use · Esc cancel', '↑/↓ · ctrl+s phạm vi · Enter dùng · Esc hủy')
@@ -70,21 +68,51 @@ export function History(props: HistoryProps) {
           '↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel',
           '↑/↓ di chuyển · ctrl+s đổi phạm vi · Enter dùng · Esc hủy',
         ));
-  const rowWidth = () => (stacked() ? listWidth() : Math.max(1, listWidth() - 1));
+
+  // Like /resume: filter box on top, single-line rows, and an unboxed preview that only appears when the
+  // selected prompt does not already fit on its row.
+  const selectedText = () => safeText(props.matches[index()] ?? '');
+  const needsPreview = () => {
+    const text = selectedText();
+    return text.includes('\n') || text.length > rowWidth() - 4;
+  };
 
   return (
     <Box flexDirection="column" width={total()} minWidth={0}>
       <Rule width={total()} glyph="▔" />
-      <Box paddingLeft={1}>
+      <Box paddingLeft={2}>
         <Text
           bold
           wrap="truncate-end"
         >{`${tr('Search prompts', 'Tìm lời nhắc')} · ${tr(props.scope ?? 'everywhere', props.scope === 'project' ? 'dự án' : 'mọi nơi')}`}</Text>
       </Box>
-      <Box paddingLeft={1} flexDirection={stacked() ? 'column' : 'row'} minWidth={0}>
+      <Box paddingLeft={2} width={total()} minWidth={0}>
+        <Box
+          borderStyle="round"
+          borderColor={props.query ? ui.color('selected') : ui.color('dim')}
+          width={total() - 4}
+          paddingX={1}
+          minWidth={0}
+        >
+          <Text color={ui.color('dim')}>{'⌕ '}</Text>
+          <Show
+            when={props.query}
+            fallback={
+              <Text color={ui.color('dim')} wrap="truncate-end">
+                {tr('Filter history…', 'Lọc lịch sử…')}
+              </Text>
+            }
+          >
+            <Text wrap="truncate-start" flexGrow={1} minWidth={0}>
+              {`${truncateText(safeText(props.query), Math.max(1, total() - 11), 'start')}▏`}
+            </Text>
+          </Show>
+        </Box>
+      </Box>
+      <Box paddingLeft={2} flexDirection="column" minWidth={0}>
         <Box
           flexDirection="column"
-          width={listWidth()}
+          width={rowWidth()}
           minWidth={0}
           onMouseScroll={event => {
             if (event.scroll) props.onScroll?.(event.scroll.direction === 'up' ? -1 : 1);
@@ -144,46 +172,20 @@ export function History(props: HistoryProps) {
             </For>
           </Show>
         </Box>
-        <Box
-          flexDirection="column"
-          width={previewWidth()}
-          minWidth={0}
-          borderStyle="round"
-          borderColor={ui.color('dim')}
-          paddingX={1}
-          height={previewRows() + 2}
-        >
-          <For each={preview()}>
-            {line => (
-              <TextLine width={Math.max(1, previewWidth() - 4)} wrap="truncate-end">
-                {line}
-              </TextLine>
-            )}
-          </For>
-        </Box>
-      </Box>
-      <Box paddingLeft={1} width={total()} minWidth={0}>
-        <Box
-          borderStyle="round"
-          borderColor={props.query ? ui.color('selected') : ui.color('dim')}
-          width={total() - 2}
-          paddingX={1}
-          minWidth={0}
-        >
-          <Text color={ui.color('dim')}>{'⌕ '}</Text>
-          <Show
-            when={props.query}
-            fallback={
-              <Text color={ui.color('dim')} wrap="truncate-end">
-                {tr('Filter history…', 'Lọc lịch sử…')}
-              </Text>
-            }
-          >
-            <Text wrap="truncate-start" flexGrow={1} minWidth={0}>
-              {`${truncateText(safeText(props.query), Math.max(1, total() - 9), 'start')}▏`}
-            </Text>
-          </Show>
-        </Box>
+        <Show when={needsPreview()}>
+          <Box flexDirection="column" minWidth={0} paddingTop={1}>
+            <TextLine width={rowWidth()} color={ui.color('dim')} wrap="truncate-end">
+              {tr('Preview', 'Xem trước')}
+            </TextLine>
+            <For each={preview()}>
+              {line => (
+                <TextLine width={Math.max(1, rowWidth() - 2)} wrap="truncate-end">
+                  {`  ${line}`}
+                </TextLine>
+              )}
+            </For>
+          </Box>
+        </Show>
       </Box>
       <Box paddingLeft={2} minWidth={0}>
         <TextLine width={Math.max(1, total() - 2)} color={ui.color('dim')} wrap="truncate-end">

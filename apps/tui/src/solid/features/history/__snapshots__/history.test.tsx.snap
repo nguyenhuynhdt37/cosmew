@@ -2,49 +2,48 @@
 
 exports[`History panel matches Ink plain-text frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- Search prompts · project
-   newest prompt
- ❯ older line one older line two
-   oldest
- ╭────────────────────────────────────╮
- │ older line one                     │
- │ older line two                     │
- │                                    │
- ╰────────────────────────────────────╯
- ╭────────────────────────────────────╮
- │ ⌕ old▏                             │
- ╰────────────────────────────────────╯
+  Search prompts · project
+  ╭──────────────────────────────────╮
+  │ ⌕ old▏                           │
+  ╰──────────────────────────────────╯
+    newest prompt
+  ❯ older line one older line two
+    oldest
+
+  Preview
+    older line one
+    older line two
   ↑/↓ · ctrl+s · Enter · Esc"
 `;
 
 exports[`History panel matches Ink plain-text frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- Search prompts · project
-   newest prompt                        ╭────────────────────────────────────╮
- ❯ older line one older line two        │ older line one                     │
-   oldest                               │ older line two                     │
-                                        │                                    │
-                                        │                                    │
-                                        │                                    │
-                                        ╰────────────────────────────────────╯
- ╭────────────────────────────────────────────────────────────────────────────╮
- │ ⌕ old▏                                                                     │
- ╰────────────────────────────────────────────────────────────────────────────╯
+  Search prompts · project
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ old▏                                                                   │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+    newest prompt
+  ❯ older line one older line two
+    oldest
+
+  Preview
+    older line one
+    older line two
   ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
 `;
 
 exports[`History panel matches Ink plain-text frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
- Search prompts · project
-   newest prompt                                            ╭────────────────────────────────────────────────────────╮
- ❯ older line one older line two                            │ older line one                                         │
-   oldest                                                   │ older line two                                         │
-                                                            │                                                        │
-                                                            │                                                        │
-                                                            │                                                        │
-                                                            ╰────────────────────────────────────────────────────────╯
- ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ ⌕ old▏                                                                                                             │
- ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  Search prompts · project
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ⌕ old▏                                                                                                           │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+    newest prompt
+  ❯ older line one older line two
+    oldest
+
+  Preview
+    older line one
+    older line two
   ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
 `;
