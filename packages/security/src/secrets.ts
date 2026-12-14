@@ -1,6 +1,7 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {FutrynError, credentialRefSchema, type CredentialRef, type CredentialVault} from '@cosmew/contracts';
 import {redactDynamicSecrets, streamRedaction} from './stream-redaction';
+import {EncryptedFileVault, type KeyringEntryLike} from './vault-file';
 
 const AUTH_SCHEME_VALUE = /^(?:Bearer|Basic|Digest|Token|ApiKey)\s+(.+)$/i;
 const URL_USER_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^/\s@]+)@/i;
@@ -108,12 +109,6 @@ const MAX_CHUNK_UTF16_UNITS = 900;
 const MAX_CHUNK_UTF8_BYTES = 1800;
 const MAX_MULTIPART_CHUNKS = 32;
 
-export interface KeyringEntryLike {
-  getPassword(): Promise<string | null>;
-  setPassword(password: string): Promise<void>;
-  deleteCredential(): Promise<boolean>;
-}
-
 interface MultipartManifest {
   generation: string;
   count: number;
@@ -165,6 +160,21 @@ function splitKeyringChunks(secret: string): string[] {
   return chunks;
 }
 
+async function openKeychainEntry(key: string): Promise<KeyringEntryLike> {
+  const {AsyncEntry} = await import('@napi-rs/keyring');
+  // Require persistent Secret Service on Linux, never silently switch backend.
+  return new AsyncEntry(KEYRING_SERVICE, key, {linux: {store: 'secret-service'}});
+}
+
+/**
+ * Entry opener backed by one encrypted file plus a single Keychain master key (ADR 0198), so macOS shows one
+ * Keychain prompt instead of one per stored secret. Legacy Keychain items migrate on first read.
+ */
+export function encryptedFileEntryOpener(path: string): (key: string) => KeyringEntryLike {
+  const vault = new EncryptedFileVault({path, openLegacy: openKeychainEntry});
+  return key => vault.entry(key);
+}
+
 export class SecureVault implements CredentialVault {
   constructor(
     private readonly redactor = new Redactor(),
@@ -173,9 +183,7 @@ export class SecureVault implements CredentialVault {
   ) {}
   private async entry(key: string): Promise<KeyringEntryLike> {
     if (this.openEntry) return await this.openEntry(key);
-    const {AsyncEntry} = await import('@napi-rs/keyring');
-    // Require persistent Secret Service on Linux, never silently switch backend.
-    return new AsyncEntry(KEYRING_SERVICE, key, {linux: {store: 'secret-service'}});
+    return await openKeychainEntry(key);
   }
   private async readMultipart(key: string, raw: string): Promise<string> {
     const manifest = parseManifest(raw);

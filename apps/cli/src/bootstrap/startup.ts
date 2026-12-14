@@ -41,7 +41,15 @@ import {
   removeRuntimeProfiles,
 } from '@cosmew/persistence';
 import {FutrynClient, type AccountVerificationFailure} from '@cosmew/sdk';
-import {OpenRouterPKCE, Redactor, SecureVault, SessionGrants, redactModel, terminalText} from '@cosmew/security';
+import {
+  OpenRouterPKCE,
+  Redactor,
+  SecureVault,
+  encryptedFileEntryOpener,
+  SessionGrants,
+  redactModel,
+  terminalText,
+} from '@cosmew/security';
 import {
   SandboxProxy,
   type CheckpointRestore,
@@ -145,7 +153,17 @@ export function startup(
   );
   for (const value of Object.values(webKeys)) if (value) redactor.register(value);
   const webSearch = new WebSearchClient({keys: webKeys, redact: text => redactor.text(text), fetch: services.fetch});
-  const vault = services.vault ?? new SecureVault(redactor);
+  // macOS prompts per Keychain item, so consolidate secrets behind one master key (ADR 0198).
+  // COSMEW_VAULT_BACKEND=keyring restores the legacy per-item Keychain store.
+  const vault =
+    services.vault ??
+    new SecureVault(
+      redactor,
+      process.env,
+      process.platform === 'darwin' && process.env.COSMEW_VAULT_BACKEND !== 'keyring'
+        ? encryptedFileEntryOpener(join(directory, 'vault.v1.enc'))
+        : undefined,
+    );
   const mcpClients = new Set<FutrynClient>();
   const workspaceRootEntries = new Set<WorkspaceRootEntry>();
 

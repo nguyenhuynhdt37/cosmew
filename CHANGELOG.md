@@ -6,6 +6,11 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **macOS không còn hỏi mật khẩu Keychain hàng chục lần mỗi lần mở (ADR 0198):** mọi secret (khoá API, token OAuth, giá trị MCP) gộp vào một file mã hoá `~/.cosmew/vault.v1.enc`, chỉ khoá master 32 byte còn nằm trong Keychain nên chỉ có một hộp thoại và "Always Allow" giữ được. Các mục Keychain cũ tự di trú khi đọc lần đầu (lần đó vẫn hỏi từng mục, một lần duy nhất) rồi bị xoá khỏi Keychain. `COSMEW_VAULT_BACKEND=keyring` quay lại kiểu cũ. Linux và Windows không đổi. Chưa kiểm chứng trên macOS thật với Keychain thật.
+- **Ctrl+R (Tìm lời nhắc) gọn như `/resume`:** ô lọc nằm trên cùng, mỗi prompt một dòng, phần xem trước không còn khung viền 5 dòng mà chỉ hiện (không viền) khi prompt nhiều dòng hoặc dài hơn một dòng. Chưa kiểm tra bằng PTY thật.
+
 ## [0.5.2] - 2026-12-13
 
 ### Sửa lỗi
