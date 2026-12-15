@@ -13,7 +13,7 @@ import {
   sendSubagentFollowUp,
   type CommandExecutionContext,
   type TaskItem,
-} from './tui-runtime';
+} from './tui/main';
 
 function makeContext(overrides?: Partial<CommandExecutionContext>): CommandExecutionContext {
   return {

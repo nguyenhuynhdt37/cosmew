@@ -8,11 +8,11 @@ import {providerSchema, type CommandRuntime, type ModelEvent} from '@cosmew/cont
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {
   WEB_SESSION_COOKIE_NAME,
-  renderWebCompanionHtml,
   startWebCompanionServer,
   type WebCompanionHandle,
   type WebPermissionMode,
-} from '../../apps/cli/src/web-companion';
+} from '../../apps/cli/src/web-companion/server/main';
+import {renderWebCompanionHtml} from '../../apps/cli/src/web-companion/ui/main';
 import {memoryVault} from '../fixtures';
 
 // Valid 1x1 transparent PNG (67 bytes) for real media-boundary attachment testing.

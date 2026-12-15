@@ -7,8 +7,10 @@ import {WEB_COMPANION_SCRIPT_MESSAGES} from './script-messages';
 import {WEB_COMPANION_SCRIPT_RENDERERS} from './script-renderers';
 import {WEB_COMPANION_SCRIPT_SSE} from './script-sse';
 import {WEB_COMPANION_SCRIPT_STATE} from './script-state';
-import {WEB_COMPANION_COMPONENT_STYLES} from './styles-components';
+import {WEB_COMPANION_CONTROL_STYLES} from './styles-controls';
 import {WEB_COMPANION_LAYOUT_STYLES} from './styles-layout';
+import {WEB_COMPANION_MESSAGE_STYLES} from './styles-messages';
+import {WEB_COMPANION_TOKEN_STYLES} from './styles-tokens';
 
 /**
  * Self-contained HTML/CSS/JS UI for the Cosmew Local Web Companion (ADR 0190).
@@ -34,7 +36,12 @@ function sanitizeNonce(value: string | undefined): string | undefined {
   return NONCE_PATTERN.test(value) ? value : undefined;
 }
 
-const WEB_COMPANION_STYLES = `${WEB_COMPANION_LAYOUT_STYLES}\n${WEB_COMPANION_COMPONENT_STYLES}`;
+const WEB_COMPANION_STYLES = [
+  WEB_COMPANION_TOKEN_STYLES,
+  WEB_COMPANION_LAYOUT_STYLES,
+  WEB_COMPANION_MESSAGE_STYLES,
+  WEB_COMPANION_CONTROL_STYLES,
+].join('\n');
 
 const WEB_COMPANION_SCRIPT = [
   WEB_COMPANION_SCRIPT_STATE,

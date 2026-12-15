@@ -8,13 +8,12 @@ import {PassThrough} from 'node:stream';
 import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
 import {serveAcp} from '../../apps/cli/src/acp/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {parseWebCliArgs, webCli} from '../../apps/cli/src/web-companion/cli';
 import {
-  parseWebCliArgs,
   startWebCompanionServer,
-  webCli,
   type WebCompanionHandle,
   type WebPermissionMode,
-} from '../../apps/cli/src/web-companion';
+} from '../../apps/cli/src/web-companion/server/main';
 import {memoryVault} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];

@@ -5,126 +5,19 @@ import {Button} from '@/components/ui/button';
 import {Card} from '@/components/ui/card';
 import {LONG_TASK_STAGES, SECURITY_PIPELINE_STEPS} from '@/lib/cosmew-theme';
 import {TRANSLATIONS} from '@/lib/i18n';
-import type {Locale} from '@/lib/site-config';
+import {STAGE_VISUAL_META} from './node-specs';
 import {TaskFlowThreeCanvas} from './TaskFlowThreeCanvas';
-
-interface TaskFlowThreeSectionProps {
-  locale: Locale;
-}
-
-interface StageVisualMeta {
-  readonly stageIndex: number;
-  readonly glyph: string;
-  readonly dots: readonly string[];
-  readonly legendLabel: Record<Locale, string>;
-  readonly activeCardClass: string;
-  readonly activeCodeClass: string;
-}
-
-const STAGE_VISUAL_META: readonly StageVisualMeta[] = [
-  {
-    stageIndex: 0,
-    glyph: '▲',
-    dots: ['bg-[#0ea5e9]'],
-    legendLabel: {en: '01 Input', vi: '01 Tiếp nhận'},
-    activeCardClass: 'border-sky-600/75 bg-sky-500/10 dark:border-sky-400/75',
-    activeCodeClass: 'font-semibold text-sky-700 dark:text-sky-300',
-  },
-  {
-    stageIndex: 1,
-    glyph: '◆',
-    dots: ['bg-[#d77757]'],
-    legendLabel: {en: '02 Core AI', vi: '02 Điều phối'},
-    activeCardClass: 'border-[#c2410c]/75 bg-[#d77757]/12 dark:border-[#d77757]/80',
-    activeCodeClass: 'font-semibold text-[#c2410c] dark:text-[#fba082]',
-  },
-  {
-    stageIndex: 2,
-    glyph: '⬡ · ⬢ · ◎',
-    dots: ['bg-[#8b5cf6]', 'bg-[#f59e0b]', 'bg-[#14b8a6]'],
-    legendLabel: {en: '03 Parallel (Plan / MCP / Bg)', vi: '03 Song song (Plan / MCP / Nền)'},
-    activeCardClass: 'border-violet-600/75 bg-violet-500/10 dark:border-violet-400/75',
-    activeCodeClass: 'font-semibold text-violet-700 dark:text-violet-300',
-  },
-  {
-    stageIndex: 3,
-    glyph: '❖',
-    dots: ['bg-[#f43f5e]'],
-    legendLabel: {en: '04 ToolDispatcher', vi: '04 ToolDispatcher'},
-    activeCardClass: 'border-rose-600/75 bg-rose-500/10 dark:border-rose-400/75',
-    activeCodeClass: 'font-semibold text-rose-700 dark:text-rose-300',
-  },
-  {
-    stageIndex: 4,
-    glyph: '▣ (+ ↻)',
-    dots: ['bg-[#10b981]', 'bg-[#fb923c]'],
-    legendLabel: {en: '05 Sandbox QA', vi: '05 Sandbox QA'},
-    activeCardClass: 'border-emerald-600/75 bg-emerald-500/10 dark:border-emerald-400/75',
-    activeCodeClass: 'font-semibold text-emerald-700 dark:text-emerald-300',
-  },
-  {
-    stageIndex: 5,
-    glyph: '⛁',
-    dots: ['bg-[#3b82f6]'],
-    legendLabel: {en: '06 SQLite WAL', vi: '06 SQLite WAL'},
-    activeCardClass: 'border-blue-600/75 bg-blue-500/10 dark:border-blue-400/75',
-    activeCodeClass: 'font-semibold text-blue-700 dark:text-blue-300',
-  },
-];
+import type {TaskFlowThreeSectionProps} from './types';
+import {useVisibilityState} from './use-visibility-state';
 
 export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
   const t = TRANSLATIONS[locale];
   const sectionRef = useRef<HTMLDivElement>(null);
   const [activeStageIndex, setActiveStageIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isInViewport, setIsInViewport] = useState(false);
-  const [isTabVisible, setIsTabVisible] = useState(true);
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const {isInViewport, isTabVisible, prefersReducedMotion} = useVisibilityState(sectionRef);
   const [resetTrigger, setResetTrigger] = useState(0);
   const [inspectGuardrailId, setInspectGuardrailId] = useState(SECURITY_PIPELINE_STEPS[0]!.id);
-
-  useEffect(() => {
-    setIsTabVisible(document.visibilityState !== 'hidden');
-    const handleVisibilityChange = () => {
-      setIsTabVisible(document.visibilityState !== 'hidden');
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    setPrefersReducedMotion(Boolean(media?.matches));
-    const handleMotionChange = (event: MediaQueryListEvent) => {
-      setPrefersReducedMotion(event.matches);
-    };
-    media?.addEventListener?.('change', handleMotionChange);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      media?.removeEventListener?.('change', handleMotionChange);
-    };
-  }, []);
-
-  useEffect(() => {
-    const section = sectionRef.current;
-    if (!section) return;
-
-    if (typeof IntersectionObserver === 'undefined') {
-      setIsInViewport(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      entries => {
-        const entry = entries[0];
-        if (entry) {
-          setIsInViewport(entry.isIntersecting);
-        }
-      },
-      {threshold: 0.01},
-    );
-    observer.observe(section);
-
-    return () => observer.disconnect();
-  }, []);
 
   const effectivePlaying = isPlaying && !prefersReducedMotion;
   const canAutoAdvance = effectivePlaying && isInViewport && isTabVisible;
