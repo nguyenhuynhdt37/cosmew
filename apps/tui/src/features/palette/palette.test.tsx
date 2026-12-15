@@ -10,7 +10,7 @@ import type {SolidRender} from '../../testing/render-solid';
 import {cleanupSessionViews, renderSessionView} from '../../testing/session-view';
 import {waitForFrame} from '../../testing/wait';
 import {LiveDialog} from '../../ui/dialog/dialog-layout';
-import {WelcomeHero} from '../welcome/hero';
+import {WelcomeHero} from '../welcome/hero/main';
 import {CommandPaletteDialog} from './main';
 
 const altK = '\x1bk';

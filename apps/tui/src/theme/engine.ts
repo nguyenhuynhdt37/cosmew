@@ -9,49 +9,26 @@ import {
   type ThemeTokenKey,
   type ThemeTokens,
 } from '@cosmew/contracts';
-import type {CosmewClient} from '@cosmew/sdk';
 import {detectTerminalColorCapability, type TerminalColorCapability} from './ansi';
 import {importThemeManifest} from './compat/parser';
 import type {ThemeImportResult} from './compat/mapper';
-import {
-  computeTerminalBackgroundChange,
-  customThemeOps,
-  initializeClientThemeState,
-  persistAppearanceUpdate,
-  requireBuiltInTheme,
-  themePreviewOps,
-  type ThemePreviewState,
-} from './custom';
+import {createCustomThemeStore} from './custom';
 import {ALL_BUILTIN_THEMES} from './presets';
-import {
-  buildSetSyncPatch,
-  buildSetThemePatch,
-  detectSystemDarkPreference,
-  listFilteredThemes,
-  normalizeThemeId,
-  resolveEffectiveMode,
-  resolvePreviewMode,
-  resolveThemeIdFor,
-  resolveTokensFor,
-  type ThemePickerTab,
-} from './resolve';
+import {computeTerminalBackgroundChange, themePreviewOps} from './preview-ops';
+import * as resolve from './resolve';
 import type {Rgb} from './terminal-background';
+import type {ThemeEngineOptions, ThemeImportOptions, ThemePreviewState, ThemeScope, ThemeSyncInput} from './types';
 
-export interface ThemeEngineOptions {
-  client?: CosmewClient;
-  env?: Record<string, string | undefined>;
-  systemDarkPreference?: boolean;
-}
-
+export type {ThemeEngineOptions} from './types';
 export type ThemeChangeListener = (engine: ThemeEngine) => void;
 
 export class ThemeEngine {
-  private readonly client?: CosmewClient;
   private readonly env: Record<string, string | undefined>;
   private systemDarkPreference: boolean;
   private readonly fixedSystemPreference: boolean;
   private readonly builtInMap = new Map<string, ThemeManifest>();
   private readonly customMap = new Map<string, ThemeManifest>();
+  private readonly store: ReturnType<typeof createCustomThemeStore>;
   private committedAppearance: AppearanceConfig = defaultAppearance();
   private preview: ThemePreviewState = themePreviewOps.empty();
   private readonly warnings: string[] = [];
@@ -60,22 +37,17 @@ export class ThemeEngine {
   public readonly colorCapability: TerminalColorCapability;
 
   public constructor(options: ThemeEngineOptions = {}) {
-    this.client = options.client;
     this.env = options.env ?? process.env;
     this.fixedSystemPreference = options.systemDarkPreference !== undefined;
-    this.systemDarkPreference = options.systemDarkPreference ?? detectSystemDarkPreference(this.env);
+    this.systemDarkPreference = options.systemDarkPreference ?? resolve.detectSystemDarkPreference(this.env);
     this.colorCapability = detectTerminalColorCapability(this.env);
     for (const theme of ALL_BUILTIN_THEMES) this.builtInMap.set(theme.id, theme);
+    this.store = createCustomThemeStore(options.client, this.builtInMap, this.customMap, this.lookupTheme);
   }
 
   public async initialize(): Promise<void> {
     this.warnings.length = 0;
-    const {appearance, warnings} = await initializeClientThemeState(
-      this.client,
-      this.builtInMap,
-      this.customMap,
-      this.committedAppearance,
-    );
+    const {appearance, warnings} = await this.store.initialize(this.committedAppearance);
     this.committedAppearance = appearance;
     this.warnings.push(...warnings);
     this.notify();
@@ -96,7 +68,7 @@ export class ThemeEngine {
     id: string,
     transform: (existing: ThemeManifest) => ThemeManifest,
   ): Promise<ThemeManifest> {
-    const saved = await customThemeOps.mutate(this.client, this.builtInMap, this.customMap, id, transform);
+    const saved = await this.store.mutate(id, transform);
     this.notify();
     return saved;
   }
@@ -106,21 +78,21 @@ export class ThemeEngine {
   }
 
   public normalizeThemeId(id: string): string {
-    return normalizeThemeId(id);
+    return resolve.normalizeThemeId(id);
   }
 
   public hasTheme(id: string): boolean {
-    return this.builtInMap.has(normalizeThemeId(id));
+    return this.builtInMap.has(resolve.normalizeThemeId(id));
   }
 
   public getTheme(id: string): ThemeManifest | undefined {
-    const norm = normalizeThemeId(id);
+    const norm = resolve.normalizeThemeId(id);
     if (this.preview.draft && this.preview.draft.id === norm) return this.preview.draft;
     return this.builtInMap.get(norm) ?? this.customMap.get(norm);
   }
 
-  public listThemes(tab: ThemePickerTab = 'all', query = ''): ThemeManifest[] {
-    return listFilteredThemes(tab, query);
+  public listThemes(tab: resolve.ThemePickerTab = 'all', query = ''): ThemeManifest[] {
+    return resolve.listFilteredThemes(tab, query);
   }
 
   public getCommittedAppearance(): AppearanceConfig {
@@ -128,17 +100,20 @@ export class ThemeEngine {
   }
 
   public getActiveAppearance(): AppearanceConfig {
-    const resolved = this.resolveThemeId(this.committedAppearance);
-    return themePreviewOps.compose(this.committedAppearance, this.preview, resolved);
+    return themePreviewOps.compose(
+      this.committedAppearance,
+      this.preview,
+      this.resolveThemeId(this.committedAppearance),
+    );
   }
 
   public getEffectiveMode(): 'dark' | 'light' {
-    return resolveEffectiveMode(this.getActiveAppearance(), this.isPreviewing(), this.systemDarkPreference);
+    return resolve.resolveEffectiveMode(this.getActiveAppearance(), this.isPreviewing(), this.systemDarkPreference);
   }
 
   public refreshSystemPreference(): void {
     if (this.fixedSystemPreference) return;
-    const next = detectSystemDarkPreference(this.env);
+    const next = resolve.detectSystemDarkPreference(this.env);
     if (next !== this.systemDarkPreference) this.setSystemDarkPreference(next);
   }
 
@@ -166,7 +141,7 @@ export class ThemeEngine {
 
   /** The theme an appearance shows now: the single choice, or the light/dark slot when synced. */
   public resolveThemeId(appearance: AppearanceConfig): string {
-    return resolveThemeIdFor(appearance, this.systemDarkPreference);
+    return resolve.resolveThemeIdFor(appearance, this.systemDarkPreference);
   }
 
   public getActiveThemeManifest(): ThemeManifest {
@@ -181,12 +156,12 @@ export class ThemeEngine {
 
   /** The mode a theme shows when previewed: its own mode, or the system preference for `auto`. */
   public previewModeFor(id: string): 'dark' | 'light' {
-    return resolvePreviewMode(id, this.systemDarkPreference);
+    return resolve.resolvePreviewMode(id, this.systemDarkPreference);
   }
 
   /** Tokens a manifest renders with on this terminal (16-colour terminals fall back to ANSI). */
   public tokensFor(manifest: ThemeManifest, mode: 'dark' | 'light'): ThemeTokens {
-    return resolveTokensFor(manifest, mode, {
+    return resolve.resolveTokensFor(manifest, mode, {
       colorCapability: this.colorCapability,
       builtInMap: this.builtInMap,
       terminalBackground: this.terminalBackground,
@@ -204,7 +179,7 @@ export class ThemeEngine {
   }
 
   public previewTheme(id: string): ThemeManifest {
-    const manifest = requireBuiltInTheme(this.lookupTheme, id);
+    const manifest = this.store.requireBuiltIn(id);
     themePreviewOps.apply(this.preview, manifest, this.committedAppearance);
     this.notify();
     return manifest;
@@ -220,7 +195,7 @@ export class ThemeEngine {
     return this.committedAppearance;
   }
 
-  public async commitPreview(scope?: 'global' | 'project'): Promise<AppearanceConfig> {
+  public async commitPreview(scope?: ThemeScope): Promise<AppearanceConfig> {
     if (!this.isPreviewing()) return this.committedAppearance;
     if (this.preview.draft && !this.preview.draft.builtIn) await this.saveCustomTheme(this.preview.draft);
     const next = themePreviewOps.extract(this.preview);
@@ -230,42 +205,36 @@ export class ThemeEngine {
 
   public async updateAppearance(
     patch: PartialAppearanceConfig,
-    scope: 'global' | 'project' = 'global',
+    scope: ThemeScope = 'global',
   ): Promise<AppearanceConfig> {
-    this.committedAppearance = await persistAppearanceUpdate(
-      this.client,
-      this.committedAppearance,
-      patch,
-      scope,
-      this.lookupTheme,
-    );
+    this.committedAppearance = await this.store.persistAppearance(this.committedAppearance, patch, scope);
     this.notify();
     return this.committedAppearance;
   }
 
-  public async setTheme(id: string, scope: 'global' | 'project' = 'global'): Promise<AppearanceConfig> {
+  public async setTheme(id: string, scope: ThemeScope = 'global'): Promise<AppearanceConfig> {
     this.cancelPreview();
-    const manifest = requireBuiltInTheme(this.lookupTheme, id);
-    return this.updateAppearance(buildSetThemePatch(manifest, this.committedAppearance, this.builtInMap), scope);
+    const manifest = this.store.requireBuiltIn(id);
+    return this.updateAppearance(
+      resolve.buildSetThemePatch(manifest, this.committedAppearance, this.builtInMap),
+      scope,
+    );
   }
 
   /** Turns sync with system on or off and optionally assigns the light/dark slots. */
-  public async setSync(
-    input: {enabled: boolean; lightTheme?: string; darkTheme?: string},
-    scope: 'global' | 'project' = 'global',
-  ): Promise<AppearanceConfig> {
+  public async setSync(input: ThemeSyncInput, scope: ThemeScope = 'global'): Promise<AppearanceConfig> {
     this.cancelPreview();
-    return this.updateAppearance(buildSetSyncPatch(input, this.committedAppearance, this.lookupTheme), scope);
+    return this.updateAppearance(resolve.buildSetSyncPatch(input, this.committedAppearance, this.lookupTheme), scope);
   }
 
-  public async setMode(mode: ThemeMode, scope: 'global' | 'project' = 'global'): Promise<AppearanceConfig> {
+  public async setMode(mode: ThemeMode, scope: ThemeScope = 'global'): Promise<AppearanceConfig> {
     return this.updateAppearance({mode}, scope);
   }
 
   public async setWallpaper(
     wallpaper: string | null,
     enabled = wallpaper !== null,
-    scope: 'global' | 'project' = 'global',
+    scope: ThemeScope = 'global',
   ): Promise<AppearanceConfig> {
     if (wallpaper !== null) throw new FutrynError('UNSUPPORTED');
     const animations = {...this.committedAppearance.animations, enabled};
@@ -274,30 +243,28 @@ export class ThemeEngine {
 
   public async updateAnimation(
     patch: Partial<AnimationConfig>,
-    scope: 'global' | 'project' = 'global',
+    scope: ThemeScope = 'global',
   ): Promise<AppearanceConfig> {
     return this.updateAppearance({animations: {...this.committedAppearance.animations, ...patch}}, scope);
   }
 
-  public async resetAppearance(scope: 'global' | 'project' = 'global'): Promise<AppearanceConfig> {
+  public async resetAppearance(scope: ThemeScope = 'global'): Promise<AppearanceConfig> {
     this.cancelPreview();
     return this.updateAppearance(defaultAppearance(), scope);
   }
 
   public async saveCustomTheme(manifest: ThemeManifest): Promise<ThemeManifest> {
-    const saved = await customThemeOps.save(this.client, this.builtInMap, this.customMap, manifest);
+    const saved = await this.store.save(manifest);
     this.notify();
     return saved;
   }
 
   public async duplicateTheme(sourceId: string, newId: string, newName?: string): Promise<ThemeManifest> {
-    const source = this.getTheme(sourceId);
-    if (!source) throw new FutrynError('NOT_FOUND');
-    return this.saveCustomTheme(customThemeOps.duplicate(source, newId, newName, this.builtInMap));
+    return this.saveCustomTheme(this.store.buildDuplicate(sourceId, newId, newName));
   }
 
   public async renameCustomTheme(id: string, newName: string): Promise<ThemeManifest> {
-    return this.mutateCustom(id, existing => customThemeOps.rename(existing, newName));
+    return this.mutateCustom(id, existing => this.store.rename(existing, newName));
   }
 
   public async updateCustomThemeToken(
@@ -306,7 +273,7 @@ export class ThemeEngine {
     tokenKey: ThemeTokenKey,
     hexValue: string,
   ): Promise<ThemeManifest> {
-    return this.mutateCustom(id, existing => customThemeOps.updateToken(existing, mode, tokenKey, hexValue));
+    return this.mutateCustom(id, existing => this.store.updateToken(existing, mode, tokenKey, hexValue));
   }
 
   public async resetCustomThemeToken(
@@ -315,25 +282,20 @@ export class ThemeEngine {
     tokenKey: ThemeTokenKey,
     baseThemeId = 'auto',
   ): Promise<ThemeManifest> {
-    const base = this.getTheme(baseThemeId) ?? this.builtInMap.get('auto')!;
-    return this.mutateCustom(id, existing => customThemeOps.resetToken(existing, base, mode, tokenKey));
+    return this.mutateCustom(id, existing => this.store.resetToken(existing, mode, tokenKey, baseThemeId));
   }
 
   public async resetCustomTheme(id: string, baseThemeId = 'auto'): Promise<ThemeManifest> {
-    const base = this.getTheme(baseThemeId) ?? this.builtInMap.get('auto')!;
-    return this.mutateCustom(id, existing => customThemeOps.resetTheme(existing, base));
+    return this.mutateCustom(id, existing => this.store.resetTheme(existing, baseThemeId));
   }
 
   public async removeCustomTheme(id: string): Promise<void> {
-    const removedId = await customThemeOps.remove(this.client, this.builtInMap, this.customMap, id);
+    const removedId = await this.store.remove(id);
     if (this.committedAppearance.theme === removedId) await this.setTheme('auto');
     else this.notify();
   }
 
-  public async importTheme(
-    raw: unknown,
-    options?: {externalCss?: string; hasExternalSceneJs?: boolean; suggestedId?: string; save?: boolean},
-  ): Promise<ThemeImportResult> {
+  public async importTheme(raw: unknown, options?: ThemeImportOptions): Promise<ThemeImportResult> {
     const result = importThemeManifest(raw, options);
     if (result.manifest && options?.save !== false) {
       return {manifest: await this.saveCustomTheme(result.manifest), report: result.report};
@@ -342,9 +304,6 @@ export class ThemeEngine {
   }
 
   public exportTheme(id?: string): ThemeManifest {
-    const targetId = id ? normalizeThemeId(id) : this.getActiveThemeManifest().id;
-    const manifest = this.getTheme(targetId);
-    if (!manifest) throw new FutrynError('NOT_FOUND');
-    return customThemeOps.clone(manifest);
+    return this.store.exportManifest(id ? resolve.normalizeThemeId(id) : this.getActiveThemeManifest().id);
   }
 }

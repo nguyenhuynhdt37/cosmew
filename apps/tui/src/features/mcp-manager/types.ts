@@ -1,3 +1,4 @@
+import type {JSX} from '@opentui/solid';
 import type {
   McpCatalogItem,
   McpCatalogRecipe,
@@ -7,7 +8,19 @@ import type {
   McpManagementAction,
   McpManagerSnapshot,
 } from '@cosmew/sdk';
-import type {McpOpenTab, McpStudioTab} from './mcp-studio-tabs';
+import type {DialogProps} from '../../ui/dialog/picker-dialog';
+import type {McpOpenTab, McpStudioTab} from './views/mcp-studio-tabs';
+
+export interface McpManagerDialogProps extends DialogProps {
+  fallback?: JSX.Element;
+  initialTab?: McpStudioTab;
+  initialAdd?: boolean;
+  embedded?: boolean;
+  onClose?: () => void;
+  onSubflowChange?: (locked: boolean) => void;
+  onFullscreenChange?: (fullscreen: boolean) => void;
+  readClipboard?: () => Promise<string | undefined>;
+}
 
 export type ServerStatusKind = 'disabled' | 'connected' | 'failed' | 'auth' | 'connecting' | 'stopped';
 

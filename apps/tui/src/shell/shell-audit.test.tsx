@@ -30,12 +30,13 @@ import {redactBackendDraft, runSolidTui} from '../platform/solid-runtime';
 import {renderSolid} from '../testing/render-solid';
 import {ENTER, ESC, openSolid} from '../testing/solid-session';
 import {settle, waitForFrame} from '../testing/wait';
-import {closedResult} from './commands/result-lines';
+import {closedResult, dismissalResult} from './commands/result-lines';
 import {Text} from '../ui/primitives/primitives';
 import {useDialogRows} from '../ui/dialog/dialog-layout';
-import {CommandChoiceDialog, ShellOverlayLayer, dismissalResult} from './command-choice-dialog';
-import {useShellCommands} from './use-shell-commands';
-import {useShellTelemetry} from './use-shell-telemetry';
+import {CommandChoiceDialog} from './dialogs/command-choice-dialog';
+import {ShellOverlayLayer} from './views/shell-overlay-layer';
+import {useShellCommands} from './hooks/use-shell-commands';
+import {useShellTelemetry} from './hooks/use-shell-telemetry';
 
 const PNG_1X1_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV0sAAAAASUVORK5CYII=';
 

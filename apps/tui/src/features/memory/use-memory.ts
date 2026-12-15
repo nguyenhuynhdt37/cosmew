@@ -1,15 +1,12 @@
-import {createMemo, createSignal, onCleanup} from 'solid-js';
+import {createMemo, createSignal} from 'solid-js';
 import {useClient} from '../../contexts/client';
-import {createKeybindings} from '../../contexts/keymap';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {canSplitMasterDetail, useMasterDetailFocus} from '../../ui/layout/master-detail';
 import {useDialogFullScreen, useDialogRows} from '../../ui/dialog/dialog-layout';
 import {useDialogRefresh, useDialogSize, useDialogTask, type DialogProps} from '../../ui/dialog/picker-dialog';
+import {canSplitMasterDetail} from '../../ui/layout/master-detail';
 import {
-  buildLessonInspectorActions,
   buildLessonItems,
-  buildMemoryInspectorActions,
   buildMemoryOverviewSegments,
   buildMemoryRootItems,
   buildMemoryStudioTabs,
@@ -17,6 +14,7 @@ import {
   computeMemoryVisibleRows,
 } from './builders';
 import type {MemoryStudioTab} from './types';
+import {useMemoryActions} from './use-memory-actions';
 
 export function useMemory(props: DialogProps) {
   const client = useClient();
@@ -34,12 +32,6 @@ export function useMemory(props: DialogProps) {
   const [detail, setDetail] = createSignal<string | null>(null);
   const [deleting, setDeleting] = createSignal(false);
   const [deletePreview, setDeletePreview] = createSignal<string | null>(null);
-  const previewCache = new Map<string, string>();
-  let mounted = true;
-  onCleanup(() => {
-    mounted = false;
-  });
-
   const [showLessons, setShowLessons] = createSignal(false);
   const [lessonId, setLessonId] = createSignal<string>();
   const [seeEvidence, setSeeEvidence] = createSignal(false);
@@ -78,97 +70,6 @@ export function useMemory(props: DialogProps) {
   const studioTabs = createMemo(() => buildMemoryStudioTabs(entries().length, lessons().length, activeLessonCount()));
   const memoryOverviewSegments = createMemo(() => buildMemoryOverviewSegments(entries(), lessons().length));
 
-  const openMemoryDirectory = () => {
-    void task.run(() => client.openMemoryDirectory());
-  };
-
-  const openMemoryDelete = (name: string) => {
-    setSelected(name);
-    const cached = previewCache.get(name) ?? null;
-    setDeletePreview(cached);
-    setDeleting(true);
-    if (cached === null) {
-      void client
-        .readMemory(name)
-        .then(result => {
-          if (!mounted) return;
-          if (result.status === 'ok') {
-            previewCache.set(name, result.content);
-            if (deleting() && selected() === name) setDeletePreview(result.content);
-          }
-        })
-        .catch(() => {});
-    }
-  };
-
-  const readMemoryDetail = (name: string) => {
-    setSelected(name);
-    void task.run(async signal => {
-      const result = await client.readMemory(name);
-      if (signal.aborted) return;
-      if (result.status !== 'ok') {
-        task.setMessage(result.content);
-        return;
-      }
-      previewCache.set(name, result.content);
-      setDetail(result.content);
-      refresh();
-    });
-  };
-
-  const handleDeleteSelect = (name: string, actionId: string) => {
-    void task.run(async signal => {
-      if (actionId === 'delete') {
-        const result = await client.deleteMemory(name);
-        if (signal.aborted) return;
-        task.setMessage(result.content);
-        if (result.status !== 'ok') return;
-        previewCache.delete(name);
-      }
-      setDeletePreview(null);
-      setSelected(null);
-      setDeleting(false);
-      refresh();
-    });
-  };
-
-  const runLessonMutation = (id: string, action: 'disable' | 'delete' | 'reset') => {
-    void task.run(async signal => {
-      if (action === 'disable') await client.disableLesson(id);
-      else if (action === 'delete') await client.deleteLesson(id);
-      else await client.resetLesson(id);
-      if (signal.aborted) return;
-      setLessonId(undefined);
-      setSeeEvidence(false);
-      refresh();
-    });
-  };
-
-  const resetMemorySubstate = (clearSelected: boolean) => {
-    task.setMessage('');
-    setDetail(null);
-    setDeletePreview(null);
-    setDeleting(false);
-    if (clearSelected) setSelected(null);
-  };
-  const backToMemories = () => {
-    task.setMessage('');
-    setSelected(null);
-  };
-  const backFromMemoryDetail = () => setDetail(null);
-  const backToMemoriesReset = () => resetMemorySubstate(true);
-  const cancelMemoryDelete = () => {
-    task.setMessage('');
-    setDeletePreview(null);
-    setDeleting(false);
-  };
-  const backToLessons = () => {
-    task.setMessage('');
-    setSeeEvidence(false);
-    setLessonId(undefined);
-  };
-  const backFromEvidence = () => setSeeEvidence(false);
-
   const highlightedEntry = createMemo(() => {
     const list = entries();
     const id = highlightedId();
@@ -185,88 +86,50 @@ export function useMemory(props: DialogProps) {
   });
   const resolvedLessonHighlightId = () => highlightedLessonId() ?? lessons()[0]?.id ?? '__back';
 
-  const inspectorActions = createMemo(() =>
-    buildMemoryInspectorActions({
-      highlightId: resolvedHighlightId(),
-      highlightedEntry: highlightedEntry(),
-      lessonCount: lessons().length,
-      openMemoryDirectory,
-      selectLessonsTab: () => selectTopTab('lessons'),
-      readMemoryDetail,
-      openMemoryDelete,
-    }),
-  );
-
-  const lessonInspectorActions = createMemo(() =>
-    buildLessonInspectorActions({
-      highlightId: resolvedLessonHighlightId(),
-      highlightedLesson: highlightedLesson(),
-      selectMemoriesTab: () => selectTopTab('memories'),
-      openEvidence: id => {
-        task.setMessage('');
-        setLessonId(id);
-        setSeeEvidence(true);
-      },
-      runLessonMutation,
-    }),
-  );
-
-  const focus = useMasterDetailFocus({enabled: canMainSplit, actions: inspectorActions});
-  const lessonsFocus = useMasterDetailFocus({enabled: canLessonsSplit, actions: lessonInspectorActions});
-
-  const selectTopTab = (next: MemoryStudioTab) => {
-    if (task.busy()) return;
-    task.setMessage('');
-    if (next === 'folder') {
-      openMemoryDirectory();
-      return;
-    }
-    focus.focusMaster();
-    lessonsFocus.focusMaster();
-    if (next === 'lessons') {
-      resetMemorySubstate(true);
-      setLessonId(undefined);
-      setSeeEvidence(false);
-      setShowLessons(true);
-      return;
-    }
-    setLessonId(undefined);
-    setSeeEvidence(false);
-    setShowLessons(false);
-  };
-
-  const toggleTopTab = () => selectTopTab(showLessons() ? 'memories' : 'lessons');
-
-  createKeybindings(
-    {
-      Tabs: {
-        'tabs:next': stroke => (stroke.key === 'right' ? false : toggleTopTab()),
-        'tabs:previous': stroke => (stroke.key === 'left' ? false : toggleTopTab()),
-      },
-    },
-    {isActive: () => isAtTopTabs() && !focus.detailFocused() && !lessonsFocus.detailFocused() && !task.busy()},
-  );
+  const actions = useMemoryActions({
+    client,
+    task,
+    refresh,
+    selected,
+    setSelected,
+    setDetail,
+    deleting,
+    setDeleting,
+    setDeletePreview,
+    showLessons,
+    setShowLessons,
+    setLessonId,
+    setSeeEvidence,
+    lessons,
+    highlightedEntry,
+    resolvedHighlightId,
+    highlightedLesson,
+    resolvedLessonHighlightId,
+    canMainSplit,
+    canLessonsSplit,
+    isAtTopTabs,
+  });
 
   const rootItems = createMemo(() => buildMemoryRootItems(entries(), lessons().length, canMainSplit()));
   const lessonItems = createMemo(() => buildLessonItems(lessons(), canLessonsSplit()));
   const mainFooterItems = createMemo(() =>
     buildStudioFooterItems({
-      detailFocused: focus.detailFocused(),
+      detailFocused: actions.focus.detailFocused(),
       closeLabel: 'close',
-      onFocusMaster: () => focus.focusMaster(),
-      onFocusDetail: () => focus.focusDetail(0),
-      onToggleTab: toggleTopTab,
+      onFocusMaster: () => actions.focus.focusMaster(),
+      onFocusDetail: () => actions.focus.focusDetail(0),
+      onToggleTab: actions.toggleTopTab,
       onClose: () => router.close(),
     }),
   );
   const lessonsFooterItems = createMemo(() =>
     buildStudioFooterItems({
-      detailFocused: lessonsFocus.detailFocused(),
+      detailFocused: actions.lessonsFocus.detailFocused(),
       closeLabel: 'back',
-      onFocusMaster: () => lessonsFocus.focusMaster(),
-      onFocusDetail: () => lessonsFocus.focusDetail(0),
-      onToggleTab: toggleTopTab,
-      onClose: () => selectTopTab('memories'),
+      onFocusMaster: () => actions.lessonsFocus.focusMaster(),
+      onFocusDetail: () => actions.lessonsFocus.focusDetail(0),
+      onToggleTab: actions.toggleTopTab,
+      onClose: () => actions.selectTopTab('memories'),
     }),
   );
 
@@ -274,7 +137,7 @@ export function useMemory(props: DialogProps) {
   const selectedTopTab = (): MemoryStudioTab => (showLessons() ? 'lessons' : 'memories');
   const topTabs = () => ({
     selected: selectedTopTab(),
-    onSelect: selectTopTab,
+    onSelect: actions.selectTopTab,
     hint: 'Tab/Shift+Tab switch · Click any tab',
     isActive: !task.busy(),
   });
@@ -296,7 +159,6 @@ export function useMemory(props: DialogProps) {
     detail,
     deleting,
     deletePreview,
-    getCachedPreview: (name: string) => previewCache.get(name) ?? null,
     showLessons,
     setLessonId,
     seeEvidence,
@@ -315,27 +177,11 @@ export function useMemory(props: DialogProps) {
     canMemoryDeleteSplit,
     activeLessonCount,
     studioTabs,
-    openMemoryDirectory,
-    openMemoryDelete,
-    readMemoryDetail,
-    handleDeleteSelect,
-    runLessonMutation,
-    backToMemories,
-    backFromMemoryDetail,
-    backToMemoriesFromDetail: backToMemoriesReset,
-    cancelMemoryDelete,
-    backToMemoriesFromDelete: backToMemoriesReset,
-    backToLessons,
-    backFromEvidence,
     highlightedEntry,
     resolvedHighlightId,
     highlightedLesson,
     resolvedLessonHighlightId,
-    inspectorActions,
-    lessonInspectorActions,
-    focus,
-    lessonsFocus,
-    selectTopTab,
+    ...actions,
     rootItems,
     lessonItems,
     mainFooterItems,

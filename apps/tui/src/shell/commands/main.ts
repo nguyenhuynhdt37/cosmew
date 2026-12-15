@@ -4,6 +4,7 @@ import {parseSlashCommand, type CommandHandler} from '@cosmew/sdk';
 import {commandTranslator, type CommandAction, type CommandHost} from './types';
 import {sessionHandlers} from './session-commands';
 import {configHandlers} from './config-commands';
+import {systemHandlers} from './system-commands';
 import {workspaceHandlers} from './workspace-commands';
 
 export type {CommandChoice, CommandHost} from './types';
@@ -12,6 +13,7 @@ export {compactionNotice} from './session-commands';
 const handlers: Record<CommandHandler, CommandAction> = {
   ...sessionHandlers,
   ...configHandlers,
+  ...systemHandlers,
   ...workspaceHandlers,
 };
 

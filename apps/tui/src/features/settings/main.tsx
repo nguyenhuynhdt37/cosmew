@@ -6,7 +6,7 @@ import {LanguageDialog} from '../language/main';
 import {SandboxDialog} from '../sandbox/main';
 import {ThemesDialog} from '../themes/main';
 import type {SettingsDialogProps} from './types';
-import {useSettings} from './use-settings';
+import {useSettings} from './hooks/use-settings';
 import {SettingsConfigView} from './views/config-view';
 import {SettingsSubject} from './views/settings-header';
 import {SettingsFooterView, SettingsTabsView} from './views/tabs-view';

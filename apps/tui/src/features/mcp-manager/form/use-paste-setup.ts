@@ -8,7 +8,7 @@ import {createKeybindings} from '../../../contexts/keymap';
 import {useTranslateText} from '../../../contexts/ui-language';
 import {backspaceUnicode} from '../../../ui/input/use-filterable-list';
 import {openDialogInset} from '../../../ui/dialog/open-dialog';
-import {setupError, useSetupTask} from '../setup-ui';
+import {setupError, useSetupTask} from '../views/setup-ui';
 import type {SetupProps} from '../types';
 import {
   buildPasteDetailLines,

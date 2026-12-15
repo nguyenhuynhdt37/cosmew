@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {children, createMemo, createSignal, For, Show} from 'solid-js';
 import type {MouseEvent} from '@opentui/core';
-import type {JSX} from '@opentui/solid';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
@@ -9,6 +8,21 @@ import {Box, Text} from '../primitives/primitives';
 import {Rule} from '../primitives/rule';
 import {safeText, truncateText} from '../primitives/text-line';
 import {useUiTheme} from '../tokens/ui-theme';
+import type {
+  OpenDialogDetailStripProps,
+  OpenDialogHeaderProps,
+  OpenDialogStatusNotice,
+  OpenDialogTabItem,
+  OpenDialogTabsProps,
+} from './open-dialog-types';
+
+export type {
+  OpenDialogDetailStripProps,
+  OpenDialogHeaderProps,
+  OpenDialogStatusNotice,
+  OpenDialogTabItem,
+  OpenDialogTabsProps,
+};
 
 /** Horizontal inset matching OpenCode's spacious 3-cell dialog gutter on wide terminals. */
 export const OPEN_DIALOG_INSET = 3;
@@ -26,25 +40,6 @@ export function isPrimaryMouseClick(event: MouseEvent): boolean {
     !event.modifiers?.alt &&
     !event.modifiers?.ctrl
   );
-}
-
-export interface OpenDialogTabItem<T extends string = string> {
-  id: T;
-  label: string;
-  compactLabel?: string;
-  count?: number;
-  disabled?: boolean;
-}
-
-export interface OpenDialogHeaderProps {
-  title?: string;
-  subtitle?: string;
-  left?: JSX.Element;
-  closeLabel?: string;
-  showClose?: boolean;
-  onClose?: () => void;
-  width: number;
-  isActive?: boolean;
 }
 
 /** Single-line OpenCode-style dialog header with title or embedded search on the left and clickable `esc` on the right. */
@@ -117,14 +112,6 @@ export function OpenDialogHeader(props: OpenDialogHeaderProps) {
   );
 }
 
-export interface OpenDialogTabsProps<T extends string> {
-  tabs: readonly OpenDialogTabItem<T>[];
-  selected: T;
-  onSelect: (tab: T) => void;
-  width: number;
-  isActive?: boolean;
-}
-
 /** Single-line minimal tab strip inspired by OpenCode — zero heavy chrome, instant click & Tab cycling. */
 export function OpenDialogTabs<T extends string>(props: OpenDialogTabsProps<T>) {
   const theme = useTheme();
@@ -188,19 +175,6 @@ export function OpenDialogTabs<T extends string>(props: OpenDialogTabsProps<T>) 
       </Box>
     </Show>
   );
-}
-
-export interface OpenDialogStatusNotice {
-  text: string;
-  tone?: 'info' | 'success' | 'warning' | 'error';
-  busy?: boolean;
-}
-
-export interface OpenDialogDetailStripProps {
-  lines?: readonly string[];
-  notice?: OpenDialogStatusNotice;
-  width: number;
-  inset: number;
 }
 
 /** Fixed-footprint 1–3 line detail strip above the footer so item context and status never shift the list. */

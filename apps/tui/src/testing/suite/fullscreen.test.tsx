@@ -20,7 +20,7 @@ import {ThemeEngine} from '../../theme/engine';
 import {version as tuiVersion} from '../../../package.json';
 
 import {dialogFixture, selection} from '../dialog-fixture';
-import {Welcome} from '../../features/welcome/welcome';
+import {Welcome} from '../../features/welcome/main';
 import {runSolidTui} from '../../platform/solid-runtime';
 import {LiveDialog} from '../../ui/dialog/dialog-layout';
 import {PermissionRequestDialog} from '../../features/permissions/main';

@@ -10,7 +10,7 @@ import {Box, Text} from '../../../ui/primitives/primitives';
 import {KeyHint} from '../../../ui/input/key-hint';
 import {safeText, truncateText} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import type {ComposerController} from '../use-composer';
+import type {ComposerController} from '../types';
 
 export function ComposerSlotBar(props: {
   controller: ComposerController;

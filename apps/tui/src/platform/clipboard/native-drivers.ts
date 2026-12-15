@@ -1,24 +1,22 @@
 import {existsSync} from 'node:fs';
 import {MAX_NATIVE_CLIPBOARD_BYTES} from './osc52';
+import type {
+  ClipboardImage,
+  ClipboardImageMediaType,
+  ClipboardImageProcess,
+  ClipboardProcess,
+  LinuxClipboardOptions,
+  WindowsClipboardOptions,
+} from './types';
 
-export interface ClipboardProcess {
-  stdin: {write(text: string): unknown; end(): unknown};
-  exited: Promise<number>;
-  kill(): void;
-}
-
-export type ClipboardImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
-
-export interface ClipboardImage {
-  mediaType: ClipboardImageMediaType;
-  data: string;
-}
-
-export interface ClipboardImageProcess {
-  stdout: ReadableStream<Uint8Array>;
-  exited: Promise<number>;
-  kill(): void;
-}
+export type {
+  ClipboardImage,
+  ClipboardImageMediaType,
+  ClipboardImageProcess,
+  ClipboardProcess,
+  LinuxClipboardOptions,
+  WindowsClipboardOptions,
+};
 
 export const MAX_CLIPBOARD_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_CLIPBOARD_TEXT_BYTES = 64 * 1024;
@@ -68,66 +66,25 @@ export function windowsPowerShellPath(env: NodeJS.ProcessEnv): string {
   return `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 }
 
-export const launchMacClipboard = (): ClipboardProcess =>
-  Bun.spawn({
-    cmd: ['/usr/bin/pbcopy'],
-    stdin: 'pipe',
-    stdout: 'ignore',
-    stderr: 'ignore',
-    env: {LANG: 'en_US.UTF-8'},
-  });
+const MAC_UTF8_ENV = {LANG: 'en_US.UTF-8'};
 
+const spawnWriter = (cmd: readonly string[], env?: Record<string, string>): ClipboardProcess =>
+  Bun.spawn({cmd: [...cmd], stdin: 'pipe', stdout: 'ignore', stderr: 'ignore', ...(env ? {env} : {})});
+
+const spawnReader = (cmd: readonly string[], env?: Record<string, string>): ClipboardImageProcess =>
+  Bun.spawn({cmd: [...cmd], stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', ...(env ? {env} : {})});
+
+export const launchMacClipboard = (): ClipboardProcess => spawnWriter(['/usr/bin/pbcopy'], MAC_UTF8_ENV);
 export const launchLinuxClipboard = (cmd: readonly string[], env: NodeJS.ProcessEnv): ClipboardProcess =>
-  Bun.spawn({
-    cmd: [...cmd],
-    stdin: 'pipe',
-    stdout: 'ignore',
-    stderr: 'ignore',
-    env: linuxClipboardEnv(env),
-  });
-
-export const launchWindowsClipboardWrite = (cmd: readonly string[]): ClipboardProcess =>
-  Bun.spawn({
-    cmd: [...cmd],
-    stdin: 'pipe',
-    stdout: 'ignore',
-    stderr: 'ignore',
-  });
+  spawnWriter(cmd, linuxClipboardEnv(env));
+export const launchWindowsClipboardWrite = (cmd: readonly string[]): ClipboardProcess => spawnWriter(cmd);
 
 export const launchMacClipboardImage = (): ClipboardImageProcess =>
-  Bun.spawn({
-    cmd: ['/usr/bin/osascript', '-e', 'get the clipboard as «class PNGf»'],
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'ignore',
-    env: {LANG: 'en_US.UTF-8'},
-  });
-
-export const launchMacClipboardText = (): ClipboardImageProcess =>
-  Bun.spawn({
-    cmd: ['/usr/bin/pbpaste'],
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'ignore',
-    env: {LANG: 'en_US.UTF-8'},
-  });
-
+  spawnReader(['/usr/bin/osascript', '-e', 'get the clipboard as «class PNGf»'], MAC_UTF8_ENV);
+export const launchMacClipboardText = (): ClipboardImageProcess => spawnReader(['/usr/bin/pbpaste'], MAC_UTF8_ENV);
 export const launchLinuxImageClipboard = (cmd: readonly string[], env: NodeJS.ProcessEnv): ClipboardImageProcess =>
-  Bun.spawn({
-    cmd: [...cmd],
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'ignore',
-    env: linuxClipboardEnv(env),
-  });
-
-export const launchWindowsImageClipboard = (cmd: readonly string[]): ClipboardImageProcess =>
-  Bun.spawn({
-    cmd: [...cmd],
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'ignore',
-  });
+  spawnReader(cmd, linuxClipboardEnv(env));
+export const launchWindowsImageClipboard = (cmd: readonly string[]): ClipboardImageProcess => spawnReader(cmd);
 
 export function matchesImageMagic(bytes: Buffer, mime: ClipboardImageMediaType): boolean {
   if (mime === 'image/png') {
@@ -258,12 +215,6 @@ export async function writeMacClipboard(text: string, launch = launchMacClipboar
   return writeProcessClipboard(text, launch, timeoutMs);
 }
 
-export interface LinuxClipboardOptions {
-  env?: NodeJS.ProcessEnv;
-  exists?: (path: string) => boolean;
-  launch?: (cmd: readonly string[]) => ClipboardProcess;
-}
-
 /** Fixed absolute Linux clipboard executables (`wl-copy`, `xclip`, `xsel`), never via a shell. */
 export async function writeLinuxClipboard(
   text: string,
@@ -288,12 +239,6 @@ export async function writeLinuxClipboard(
     if (await writeProcessClipboard(text, () => launch(cmd), timeoutMs)) return true;
   }
   return false;
-}
-
-export interface WindowsClipboardOptions {
-  env?: NodeJS.ProcessEnv;
-  exists?: (path: string) => boolean;
-  launch?: (cmd: readonly string[]) => ClipboardProcess;
 }
 
 /** Fixed absolute Windows PowerShell writer reading UTF-8 text from stdin (no shell or argv injection). */

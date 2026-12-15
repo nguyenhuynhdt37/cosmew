@@ -7,7 +7,7 @@ import {useTheme} from '../../../contexts/theme';
 import {Box, Text} from '../../../ui/primitives/primitives';
 import {leadingSlashCommand, safeText, truncateText} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import type {ComposerController} from '../use-composer';
+import type {ComposerController} from '../types';
 
 export interface ComposerInputProps {
   controller: ComposerController;

@@ -1,5 +1,5 @@
 import type {BorderStyle, ThemeManifest} from '@cosmew/contracts';
-import {parseHexRgb, relativeLuminance} from './presets';
+import {parseHexRgb, relativeLuminance} from './color-math';
 
 export type TerminalColorCapability = 'truecolor' | '256' | '16' | 'none';
 

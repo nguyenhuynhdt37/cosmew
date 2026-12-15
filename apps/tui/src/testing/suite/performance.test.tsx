@@ -4,7 +4,7 @@ import {createSignal} from 'solid-js';
 import {resolveRenderLib} from '@opentui/core';
 import {renderSolid} from '../render-solid';
 import {TranscriptViewport} from '../../features/transcript/viewport/main';
-import {reduceTranscript} from '../../features/transcript/reducer';
+import {reduceTranscript} from '../../features/transcript/state/reducer';
 import type {TranscriptItem} from '../../features/transcript/model';
 
 // Count real scene allocations, including nodes destroyed before the next frame.

@@ -17,7 +17,6 @@ import type {FooterActionItem} from '../../../ui/layout/action-bar';
 import type {StudioOverviewSegment, StudioTabItem} from '../../../ui/layout/studio-chrome';
 import type {SessionFilterTab, SessionStudioTab, TranslateFn} from '../types';
 import {SessionCompactPreview, SessionDetailInspector} from './session-preview';
-import {SessionRootShortcuts} from './session-shortcuts';
 
 export function SessionListView(props: {
   width: number;
@@ -45,16 +44,11 @@ export function SessionListView(props: {
   language: UiLanguage;
   translate: TranslateFn;
   recordFor: (session: SessionSummary) => SessionRecord | undefined;
-  resumable: (session: SessionSummary) => boolean;
   onClose: () => void;
   onSelectTab: (next: SessionStudioTab) => void;
   onQueryChange: (q: string) => void;
   onHighlight: (id: string | null) => void;
   onSelectRootItem: (id: string) => void;
-  onStartNew: () => void;
-  onOpenRename: (id: string) => void;
-  onFork: (id: string) => void;
-  onOpenDelete: (id: string) => void;
 }) {
   const theme = useTheme();
 
@@ -171,26 +165,6 @@ export function SessionListView(props: {
           />
         )}
       </Show>
-      <SessionRootShortcuts
-        onNew={props.onStartNew}
-        onRename={() => {
-          const s = props.highlightedSession;
-          if (s) props.onOpenRename(s.id);
-        }}
-        onFork={() => {
-          const s = props.highlightedSession;
-          if (s) props.onFork(s.id);
-        }}
-        onDelete={() => {
-          const s = props.highlightedSession;
-          if (s) props.onOpenDelete(s.id);
-        }}
-        hasHighlighted={() => {
-          const s = props.highlightedSession;
-          return Boolean(s && props.resumable(s));
-        }}
-        disabled={() => props.busy}
-      />
     </ListDetailStudio>
   );
 }

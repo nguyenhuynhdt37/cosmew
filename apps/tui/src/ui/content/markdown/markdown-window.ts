@@ -9,7 +9,7 @@ import {
 import {extend} from '@opentui/solid';
 import {Lexer, type Token, type Tokens} from 'marked';
 import type {ThemeValue} from '../../../contexts/theme';
-import type {MarkdownProps} from './markdown-types';
+import type {MarkdownProps} from './types';
 import {highlightedCode} from '../code-highlight';
 import {inlineRuns, type InlineStyle} from './markdown-logic';
 import {safeText, stringCells, type WrapRun, wrapRuns} from '../../primitives/text-layout';

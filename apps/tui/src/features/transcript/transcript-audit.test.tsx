@@ -10,7 +10,7 @@ import {Box} from '../../ui/primitives/primitives';
 import {Markdown} from '../../ui/content/markdown/main';
 import {DiffSidePanel} from '../diff/panel/main';
 import {diffPanelLayout} from '../diff/logic';
-import {SearchBar} from './search-bar';
+import {SearchBar} from './views/search-bar';
 import {Transcript} from './main';
 import {TranscriptViewport} from './viewport/main';
 import {useTranscriptViewport} from './viewport/use-virtual-window';

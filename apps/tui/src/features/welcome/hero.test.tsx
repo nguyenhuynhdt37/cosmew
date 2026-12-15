@@ -12,16 +12,16 @@ import {
   permissionModeBadge,
   selectRecentSessions,
   type HeroSessionSummary,
-} from './hero-logic';
+} from './hero/logic';
 import {ThemeEngine} from '../../theme/engine';
 import {InputScope} from '../../contexts/input-scope';
 import {SolidShell} from '../../shell/shell';
 import {renderSolid} from '../../testing/render-solid';
 import {renderToString} from '../../testing/session-view';
 import {waitForFrame} from '../../testing/wait';
-import {Welcome} from './welcome';
-import {WelcomeHero} from './hero';
-import type {WelcomeHeroProps} from './hero';
+import {Welcome} from './main';
+import {WelcomeHero} from './hero/main';
+import type {WelcomeHeroProps} from './types';
 
 const status = {
   ...dialogFixture().client.status(),

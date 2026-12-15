@@ -1,17 +1,17 @@
 /** @jsxImportSource @opentui/solid */
-import {Show, createMemo} from 'solid-js';
-import {OptionList, type OptionItem} from '../../../ui/input/option-list';
+import {createMemo} from 'solid-js';
 import {useTheme} from '../../../contexts/theme';
-import {ClickableFooterBar} from '../../../ui/layout/action-bar';
-import {DialogBody, DialogFrame} from '../../../ui/dialog/dialog-layout';
-import {DiffView} from '../../../ui/content/diff';
-import {Text} from '../../../ui/primitives/primitives';
-import {TextLine, safeText} from '../../../ui/primitives/text-line';
-import {useUiTheme} from '../../../ui/tokens/ui-theme';
+import {DialogFrame} from '../../../ui/dialog/dialog-layout';
+import {OptionList, type OptionItem} from '../../../ui/input/option-list';
 import {sliceCursorWindow} from '../../../ui/input/text-cursor';
-import {createsFile, permissionChoiceLabel} from '../logic';
+import {ClickableFooterBar} from '../../../ui/layout/action-bar';
+import {Text} from '../../../ui/primitives/primitives';
+import {TextLine} from '../../../ui/primitives/text-line';
+import {useUiTheme} from '../../../ui/tokens/ui-theme';
 import {acceptEditsCopy, vietnamesePermissionChoice} from '../copy';
+import {permissionChoiceLabel} from '../logic';
 import type {PermissionRequestDialogProps} from '../types';
+import {PermissionRequestBody, PermissionRequestSubject} from './subject-view';
 import {usePermissionRequest} from './use-permission-request';
 
 export function PermissionRequestDialog(props: PermissionRequestDialogProps) {
@@ -61,106 +61,16 @@ export function PermissionRequestDialog(props: PermissionRequestDialogProps) {
             : undefined,
         status: ctrl.presentation().headerStatus,
       }}
-      subject={
-        <>
-          {ctrl.presentation().sandbox ? (
-            <TextLine
-              bold={ctrl.presentation().escalation}
-              color={ctrl.presentation().escalation ? color('error') : muted()}
-            >
-              {ctrl.presentation().sandbox!}
-            </TextLine>
-          ) : null}
-          {ctrl.presentation().identity ? (
-            <>
-              <TextLine wrap="truncate-middle">
-                {`${ctrl.tr('Server', 'Máy chủ')}: ${ctrl.presentation().identity![1]}`}
-              </TextLine>
-              <TextLine wrap="truncate-middle">
-                {`${ctrl.tr('Tool', 'Công cụ')}: ${ctrl.presentation().identity![2]}`}
-              </TextLine>
-            </>
-          ) : ctrl.presentation().inlineCommand ? (
-            <TextLine bold color={ui.color('command')}>
-              {ctrl.presentation().targetRows.join('\n')}
-            </TextLine>
-          ) : (
-            <TextLine
-              bold
-              color={
-                ctrl.presentation().command
-                  ? ui.color('command')
-                  : ctrl.presentation().path
-                    ? ui.color('path')
-                    : undefined
-              }
-            >
-              {ctrl.presentation().path
-                ? ctrl.presentation().pathLabel
-                : ctrl.presentation().targetRows[0] || ctrl.tr('(empty)', '(trống)')}
-            </TextLine>
-          )}
-          {ctrl.presentation().command ? (
-            <TextLine color={ui.color('path')}>
-              {`${ctrl.presentation().cwdPrefix}${ctrl.presentation().cwdLabel}`}
-            </TextLine>
-          ) : null}
-          {ctrl.presentation().justificationRows.length ? (
-            <TextLine bold>{ctrl.presentation().justificationRows[0]!}</TextLine>
-          ) : null}
-          {ctrl.presentation().firstArgument ? <TextLine>{ctrl.presentation().firstArgument!}</TextLine> : null}
-          {ctrl.presentation().trust ? (
-            <TextLine bold>
-              {ctrl.tr('Trust only this settings content.', 'Chỉ tin cậy đúng nội dung cấu hình này.')}
-            </TextLine>
-          ) : null}
-          {ctrl.presentation().compactRule ? (
-            <TextLine color={muted()}>{ctrl.presentation().compactRule!}</TextLine>
-          ) : null}
-        </>
-      }
+      subject={<PermissionRequestSubject presentation={ctrl.presentation()} tr={ctrl.tr} />}
       body={
-        <DialogBody
+        <PermissionRequestBody
+          request={props.request}
+          presentation={ctrl.presentation()}
+          width={ctrl.width()}
           maxRows={Math.max(3, ctrl.size.visibleRows + 1)}
-          wheelStep={ctrl.presentation().edit ? 3 : 1}
           active={!ctrl.task.busy()}
-        >
-          {ctrl.presentation().edit && props.request.diffPreview ? (
-            <DiffView
-              diff={props.request.diffPreview}
-              width={ctrl.width()}
-              variant={createsFile(props.request) ? 'new' : 'update'}
-            />
-          ) : null}
-          {ctrl.presentation().extraTarget ? <TextLine>{ctrl.presentation().extraTarget}</TextLine> : null}
-          {ctrl.presentation().command && ctrl.presentation().cwdLabel !== ctrl.presentation().cwd ? (
-            <TextLine>{`${ctrl.presentation().cwdPrefix}${safeText(ctrl.presentation().cwd)}`}</TextLine>
-          ) : null}
-          {ctrl.presentation().justificationRows.length > 1 ? (
-            <TextLine>{ctrl.presentation().justificationRows.slice(1).join('\n')}</TextLine>
-          ) : null}
-          {ctrl.presentation().extraArguments ? <TextLine>{ctrl.presentation().extraArguments!}</TextLine> : null}
-          {ctrl.presentation().identity ? <TextLine color={muted()}>{ctrl.presentation().target}</TextLine> : null}
-          {props.request.subagent ? (
-            <TextLine color={muted()}>
-              {`${ctrl.tr('Subagent', 'Tác nhân phụ')}: ${props.request.subagent.agentType} · ${props.request.subagent.description}`}
-            </TextLine>
-          ) : null}
-          {ctrl.presentation().trust && ctrl.presentation().reason && !ctrl.presentation().argumentsRaw ? (
-            <TextLine color={muted()}>{ctrl.presentation().reason}</TextLine>
-          ) : null}
-          <Show
-            when={ctrl.presentation().compactRule !== ctrl.presentation().alwaysRule && ctrl.presentation().alwaysRule}
-          >
-            {rule => <TextLine color={muted()}>{rule()}</TextLine>}
-          </Show>
-          {!ctrl.presentation().trust &&
-          ctrl.presentation().reason &&
-          ctrl.presentation().justification !== ctrl.presentation().reason &&
-          ctrl.presentation().reason !== ctrl.presentation().argumentsRaw ? (
-            <TextLine color={muted()}>{ctrl.presentation().reason}</TextLine>
-          ) : null}
-        </DialogBody>
+          tr={ctrl.tr}
+        />
       }
       options={
         ctrl.amending() ? (

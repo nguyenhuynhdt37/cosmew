@@ -10,7 +10,7 @@ import {
 } from '../../../ui/dialog/open-dialog';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
 import {wrapText} from '../../../ui/primitives/text-line';
-import {DiscardForm} from '../setup-ui';
+import {DiscardForm} from '../views/setup-ui';
 import {CandidateReview} from '../views/review-view';
 import {usePasteSetup, type PasteSetupProps} from './use-paste-setup';
 

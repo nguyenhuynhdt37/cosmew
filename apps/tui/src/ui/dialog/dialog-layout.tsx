@@ -1,31 +1,27 @@
 /** @jsxImportSource @opentui/solid */
-import {
-  children,
-  createContext,
-  createEffect,
-  createMemo,
-  createSignal,
-  Show,
-  useContext,
-  type Accessor,
-} from 'solid-js';
+import {children, createEffect, createMemo, createSignal, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {Box} from '../primitives/primitives';
 import {useOverlay} from '../../contexts/overlay';
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {useTheme} from '../../contexts/theme';
-import {useKeybindings} from '../../contexts/keymap';
 import {spacing, type DialogFrameSpec} from '../tokens/design';
 import {SectionHeader} from '../layout/section-header';
-import {KeyHint} from '../input/key-hint';
 import {Rule} from '../primitives/rule';
 import {StudioCloseButton} from '../layout/studio-chrome';
 import {useUiTheme} from '../tokens/ui-theme';
+import {
+  BodyRows,
+  DialogFullScreen,
+  DialogRows,
+  useDialogBodyRows,
+  useDialogFullScreen,
+  useDialogRows,
+} from './dialog-context';
+import {DialogBody} from './dialog-body';
 
-const DialogRows = createContext<Accessor<number | undefined>>(() => undefined);
-export const useDialogRows = () => useContext(DialogRows);
-const DialogFullScreen = createContext<Accessor<boolean>>(() => false);
-export const useDialogFullScreen = () => useContext(DialogFullScreen);
+export {DialogBody, useDialogBodyRows, useDialogFullScreen, useDialogRows};
+
 export function LiveDialog(props: {rows?: number; fullScreen?: boolean; children: JSX.Element}) {
   const theme = useTheme();
   const parentFullScreen = useDialogFullScreen();
@@ -49,9 +45,6 @@ export function LiveDialog(props: {rows?: number; fullScreen?: boolean; children
     </DialogFullScreen.Provider>
   );
 }
-
-const BodyRows = createContext<Accessor<number>>(() => 1);
-export const useDialogBodyRows = () => useContext(BodyRows);
 
 /** Only the body gives up rows on resize. Pinned regions measure their actual terminal rows. */
 export function DialogFrame(
@@ -177,85 +170,6 @@ export function DialogFrame(
           {resolvedFooter()}
         </Box>
       </Box>
-    </Box>
-  );
-}
-
-/** Page keys review details while Up/Down keep moving the selection. */
-export function DialogBody(props: {
-  children: JSX.Element;
-  maxRows?: number;
-  active?: boolean;
-  wheelStep?: number;
-  arrowKeys?: boolean;
-}) {
-  const available = useDialogBodyRows();
-  const [height, setHeight] = createSignal(0);
-  const [offset, setOffset] = createSignal(0);
-  const budget = () => Math.min(available(), props.maxRows ?? Infinity);
-  const clipped = () => height() > budget();
-  const visible = () => Math.max(0, Math.min(height(), budget() - Number(clipped())));
-  const max = () => Math.max(0, height() - visible());
-  const start = () => Math.min(offset(), max());
-  const below = () => Math.max(0, height() - start() - visible());
-  const scroll = (step: number) => void setOffset(Math.max(0, Math.min(max(), start() + step)));
-  useKeybindings(
-    {
-      Select: {
-        'select:pageUp': () => scroll(-Math.max(1, visible() - 1)),
-        'select:pageDown': () => scroll(Math.max(1, visible() - 1)),
-        ...(props.arrowKeys
-          ? {
-              'select:previous': () => scroll(-1),
-              'select:next': () => scroll(1),
-              'select:first': () => void setOffset(0),
-              'select:last': () => void setOffset(max()),
-            }
-          : {}),
-      },
-    },
-    {isActive: () => props.active !== false && clipped()},
-  );
-  return (
-    <Box
-      flexDirection="column"
-      flexShrink={0}
-      maxHeight={budget()}
-      overflow="hidden"
-      minWidth={0}
-      onMouseScroll={event => {
-        if (props.active !== false && event.scroll)
-          scroll((event.scroll.direction === 'up' ? -1 : 1) * (props.wheelStep ?? 1));
-      }}
-    >
-      <Box height={visible()} overflow="hidden" flexShrink={0} minWidth={0}>
-        <Box
-          position="absolute"
-          top={-start()}
-          width="100%"
-          flexDirection="column"
-          flexShrink={0}
-          onSizeChange={function () {
-            setHeight(this.height);
-          }}
-        >
-          {props.children}
-        </Box>
-      </Box>
-      {clipped() ? (
-        <KeyHint
-          keys=""
-          label={
-            props.arrowKeys
-              ? `${start() + 1}–${start() + visible()} of ${height()} · ↑/↓ · PgUp/PgDn`
-              : start() === 0
-                ? `+${below()} more lines · PgUp/PgDn`
-                : below() > 0
-                  ? `↑ ${start()} above · +${below()} more lines · PgUp/PgDn`
-                  : `↑ ${start()} more lines above · PgUp/PgDn`
-          }
-        />
-      ) : null}
     </Box>
   );
 }

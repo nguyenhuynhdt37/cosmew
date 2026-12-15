@@ -6,7 +6,7 @@ import {mixHex} from '../../theme/presets';
 import {Box} from '../../ui/primitives/primitives';
 import {DiffView} from '../../ui/content/diff';
 import {renderSolid} from '../../testing/render-solid';
-import {DiffFileRow, DiffFileGroup} from './file-list';
+import {DiffFileRow, DiffFileGroup} from './views/file-list';
 import {DiffSidePanel} from './panel/main';
 import {ToolDiff} from './views/tool-diff';
 const file = {path: 'src/example.ts', status: 'modified' as const, additions: 2, deletions: 1, lines: []};

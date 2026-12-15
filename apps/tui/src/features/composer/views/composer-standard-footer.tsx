@@ -1,151 +1,135 @@
 /** @jsxImportSource @opentui/solid */
 import {Show} from 'solid-js';
-import type {DisplayMode} from '@cosmew/sdk';
-import {sessionDisplayCost, type SessionUsageDisplay} from '../../usage/logic';
 import {useBindingLabel} from '../../../contexts/keymap';
 import {useTheme} from '../../../contexts/theme';
 import {Box, Text} from '../../../ui/primitives/primitives';
 import {TextLine} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import {ComposerFooter} from '../status/footer';
-import {SandboxBanner, SessionModeBanner, UpdateBanner} from '../status/banners';
 import {contextLeft} from '../../status/logic';
+import {sessionDisplayCost} from '../../usage/logic';
+import type {ComposerViewModel} from '../hooks/use-composer-view-model';
+import {SandboxBanner, SessionModeBanner, UpdateBanner} from '../status/banners';
+import {ComposerFooter} from '../status/footer';
 import {isPrimaryClick} from '../status/helpers';
-import type {ComposerFooterAction, UpdateBannerState} from '../status/types';
-import type {ComposerController} from '../use-composer';
+import type {ComposerViewProps} from '../types';
 import {ComposerHint} from './composer-hint';
 import {ComposerTaskList} from './composer-overlays';
 
 export interface ComposerStandardFooterProps {
-  controller: ComposerController;
-  outerWidth: number;
-  compactExit: boolean;
-  fullscreen: boolean;
-  isActive: boolean;
-  inputEnabled: boolean;
-  showHints: boolean;
-  mode: 'bash' | 'prompt';
-  effort: string;
-  usage?: SessionUsageDisplay;
-  warning?: string;
-  transcriptHint?: string;
-  goalChip?: {label: string; active: boolean};
-  displayMode?: DisplayMode;
-  updateBanner?: UpdateBannerState | null;
-  toastInTranscript?: boolean;
-  onFooterAction?: (action: ComposerFooterAction) => void;
-  onSandboxClick?: () => void;
-  onSessionModeClick?: () => void;
-  onWarningClick?: () => void;
-  onUpdateClick?: () => void;
-  onUpdateDismiss?: () => void;
+  view: ComposerViewProps;
+  vm: ComposerViewModel;
 }
 
 export function ComposerStandardFooter(props: ComposerStandardFooterProps) {
   const interruptKey = useBindingLabel('Chat', 'chat:cancel');
   const theme = useTheme();
   const ui = useUiTheme();
+  const controller = () => props.view.controller;
 
   return (
     <>
-      <Show when={!props.compactExit && props.fullscreen && props.warning}>
-        <Box paddingLeft={2} width={props.outerWidth}>
+      <Show when={!props.vm.compactExit() && props.vm.fullscreen() && props.view.warning}>
+        <Box paddingLeft={2} width={props.vm.outerWidth()}>
           <TextLine
-            width={Math.max(1, props.outerWidth - 2)}
+            width={Math.max(1, props.vm.outerWidth() - 2)}
             color={theme.color('warning')}
             onMouseDown={
-              props.onWarningClick
+              props.view.onWarningClick
                 ? event => {
-                    if (!props.inputEnabled || !isPrimaryClick(event)) return;
+                    if (!props.vm.inputEnabled() || !isPrimaryClick(event)) return;
                     event.stopPropagation();
-                    props.onWarningClick?.();
+                    props.view.onWarningClick?.();
                   }
                 : undefined
             }
           >
-            {`⚠ ${props.warning}`}
+            {`⚠ ${props.view.warning}`}
           </TextLine>
         </Box>
       </Show>
       <Show
         when={
-          !props.compactExit &&
-          !props.controller.shortcuts &&
-          props.isActive &&
-          props.showHints &&
-          (!props.controller.vimMode || props.controller.vimMode === 'INSERT')
+          !props.vm.compactExit() &&
+          !controller().shortcuts &&
+          props.vm.isActive() &&
+          props.vm.showHints() &&
+          (!controller().vimMode || controller().vimMode === 'INSERT')
         }
         fallback={
           <Show
-            when={!props.compactExit && !props.controller.shortcuts && props.controller.vimMode}
+            when={!props.vm.compactExit() && !controller().shortcuts && controller().vimMode}
             fallback={
-              <Show when={!props.compactExit && props.fullscreen && !props.controller.shortcuts}>
+              <Show when={!props.vm.compactExit() && props.vm.fullscreen() && !controller().shortcuts}>
                 <Text> </Text>
               </Show>
             }
           >
-            <Box width={props.outerWidth} paddingX={2} justifyContent="space-between" minWidth={0}>
-              <Text color={ui.color('dim')}>{`-- ${props.controller.vimMode} --`}</Text>
-              <Show when={props.controller.vimPending}>
-                {pending => <Text color={ui.color('dim')}>{pending()}</Text>}
-              </Show>
+            <Box width={props.vm.outerWidth()} paddingX={2} justifyContent="space-between" minWidth={0}>
+              <Text color={ui.color('dim')}>{`-- ${controller().vimMode} --`}</Text>
+              <Show when={controller().vimPending}>{pending => <Text color={ui.color('dim')}>{pending()}</Text>}</Show>
             </Box>
           </Show>
         }
       >
-        <ComposerHint controller={props.controller} width={props.outerWidth} bash={props.mode === 'bash'} />
+        <ComposerHint controller={controller()} width={props.vm.outerWidth()} bash={props.vm.mode() === 'bash'} />
       </Show>
       <SandboxBanner
-        enabled={!props.compactExit && props.controller.status.sandbox.enabled}
-        count={props.controller.status.sandboxBlockedOperations}
-        isActive={props.isActive}
-        onClick={props.onSandboxClick}
+        enabled={!props.vm.compactExit() && controller().status.sandbox.enabled}
+        count={controller().status.sandboxBlockedOperations}
+        isActive={props.vm.isActive()}
+        onClick={props.view.onSandboxClick}
       />
       <SessionModeBanner
-        mode={props.compactExit ? 'chat' : props.controller.status.mode}
-        width={props.outerWidth}
-        isActive={props.isActive}
-        onClick={props.onSessionModeClick}
+        mode={props.vm.compactExit() ? 'chat' : controller().status.mode}
+        width={props.vm.outerWidth()}
+        isActive={props.vm.isActive()}
+        onClick={props.view.onSessionModeClick}
       />
       <UpdateBanner
-        banner={props.compactExit ? undefined : props.updateBanner}
-        width={props.outerWidth}
-        isActive={props.isActive}
-        onUpdate={props.onUpdateClick}
-        onDismiss={props.onUpdateDismiss}
+        banner={props.vm.compactExit() ? undefined : props.view.updateBanner}
+        width={props.vm.outerWidth()}
+        isActive={props.vm.isActive()}
+        onUpdate={props.view.onUpdateClick}
+        onDismiss={props.view.onUpdateDismiss}
       />
-      <ComposerTaskList controller={props.controller} outerWidth={props.outerWidth} compactExit={props.compactExit} />
+      <ComposerTaskList
+        controller={controller()}
+        outerWidth={props.vm.outerWidth()}
+        compactExit={props.vm.compactExit()}
+      />
       <ComposerFooter
-        mode={props.controller.status.permissionMode}
-        bash={props.mode === 'bash'}
-        busy={props.controller.busy}
+        mode={controller().status.permissionMode}
+        bash={props.vm.mode() === 'bash'}
+        busy={controller().busy}
         interruptKey={interruptKey()}
-        model={props.controller.status.selection?.modelId}
-        effort={props.effort}
-        fastMode={props.controller.status.fastMode}
-        costUSD={props.usage ? props.usage.costUSD : sessionDisplayCost(props.controller.status.usage)}
+        model={controller().status.selection?.modelId}
+        effort={props.vm.effort()}
+        fastMode={controller().status.fastMode}
+        costUSD={props.view.usage ? props.view.usage.costUSD : sessionDisplayCost(controller().status.usage)}
         showHelp={
-          props.isActive &&
-          !props.controller.draft.value &&
-          (!props.controller.vimMode || props.controller.vimMode === 'NORMAL')
+          props.vm.isActive() &&
+          !controller().draft.value &&
+          (!controller().vimMode || controller().vimMode === 'NORMAL')
         }
         agents={0}
-        shells={props.controller.tasks.length ? 0 : props.controller.backgroundShells}
-        width={props.outerWidth}
-        shortcuts={props.controller.shortcuts ? props.controller.shortcutColumns : undefined}
-        exitKey={props.controller.exitKey}
+        shells={controller().tasks.length ? 0 : controller().backgroundShells}
+        width={props.vm.outerWidth()}
+        shortcuts={controller().shortcuts ? controller().shortcutColumns : undefined}
+        exitKey={controller().exitKey}
         message={
-          (props.toastInTranscript && props.controller.notice === props.controller.toast
+          (props.view.toastInTranscript && controller().notice === controller().toast
             ? undefined
-            : props.controller.notice) || props.controller.completionError
+            : controller().notice) || controller().completionError
         }
-        remaining={contextLeft(props.controller.context)}
-        context={(props.usage ? props.usage.context : props.controller.status.usage?.responseContext) ?? undefined}
-        transcriptHint={props.transcriptHint}
-        goalChip={props.goalChip}
-        displayMode={props.displayMode}
-        isActive={props.isActive}
-        onAction={props.onFooterAction}
+        remaining={contextLeft(controller().context)}
+        context={
+          (props.view.usage ? props.view.usage.context : controller().status.usage?.responseContext) ?? undefined
+        }
+        transcriptHint={props.view.transcriptHint}
+        goalChip={props.view.goalChip}
+        displayMode={props.view.displayMode}
+        isActive={props.vm.isActive()}
+        onAction={props.view.onFooterAction}
       />
     </>
   );

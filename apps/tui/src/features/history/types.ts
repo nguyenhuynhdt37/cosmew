@@ -1,0 +1,29 @@
+export type HistoryScope = 'session' | 'project' | 'everywhere';
+
+export interface HistoryProps {
+  query: string;
+  scope?: HistoryScope;
+  timestamps?: readonly string[];
+  /** Matching prompts, newest first (see `filterHistory`). */
+  matches: readonly string[];
+  selected?: number;
+  width?: number;
+  /** One-line notice that replaces the key help (for example "Not implemented"). */
+  notice?: string;
+  rows?: number;
+  onSelect?: (index: number) => void;
+  onAccept?: (index: number) => void;
+  onScroll?: (delta: number) => void;
+}
+
+export interface HistoryRowProps {
+  entry: string;
+  index: number;
+  active: boolean;
+  query: string;
+  hasTimestamps: boolean;
+  timestamp?: string;
+  width: number;
+  onSelect?: (index: number) => void;
+  onAccept?: (index: number) => void;
+}

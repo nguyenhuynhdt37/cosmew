@@ -3,8 +3,8 @@ import {Show} from 'solid-js';
 import {Box} from '../../ui/primitives/primitives';
 import {LiveDialog} from '../../ui/dialog/dialog-layout';
 import type {PluginsDialogProps} from './types';
-import {usePluginActions} from './use-plugin-actions';
-import {usePluginsController} from './use-plugins-controller';
+import {usePluginActions} from './hooks/use-plugin-actions';
+import {usePluginsController} from './hooks/use-plugins-controller';
 import {PluginModalRouter} from './views/plugin-modal-router';
 import {PluginTabsView} from './views/plugin-tabs-view';
 

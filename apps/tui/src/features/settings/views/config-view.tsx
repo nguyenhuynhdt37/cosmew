@@ -7,7 +7,7 @@ import {ListPicker} from '../../../ui/input/list-picker';
 import {StudioMetaGrid, StudioProblemCard, StudioSection, type StudioMetaRow} from '../../../ui/layout/studio-chrome';
 import {safeText, TextLine, wrapText} from '../../../ui/primitives/text-line';
 import {useDialogBodyRows} from '../../../ui/dialog/dialog-layout';
-import type {SettingsState} from '../use-settings';
+import type {SettingsState} from '../hooks/use-settings';
 
 function ConfigBody(props: {compact: boolean; fullScreen?: boolean; children: (rows: () => number) => JSX.Element}) {
   const available = useDialogBodyRows();

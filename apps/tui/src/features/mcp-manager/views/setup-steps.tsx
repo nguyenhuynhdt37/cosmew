@@ -8,7 +8,7 @@ import {buildManualServerForm} from '../form/server-form-builders';
 import {OpenMcpFormDialog} from '../form/server-form-view';
 import {catalogInstalledServer} from '../presentation-actions';
 import type {AddMethodOptionValue, McpStep} from '../types';
-import type {McpManagerState} from '../use-mcp-manager';
+import type {McpManagerState} from '../hooks/use-mcp-manager';
 import {McpCatalogInstallView, McpCatalogRecipesView} from './catalog-views';
 import {buildAddMethodOptions} from './import-options';
 import {CandidateReview} from './review-view';

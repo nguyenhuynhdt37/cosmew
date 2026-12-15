@@ -8,9 +8,9 @@ import {ListPicker} from '../../../ui/input/list-picker';
 import {StudioEmptyState} from '../../../ui/layout/studio-chrome';
 import {TextLine} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import {effortNotice, hasBudgetHint, levelsFor, type ModelPickerEntry} from '../logic';
+import {effortNotice, hasBudgetHint, levelsFor} from '../logic';
 import {isPrimaryClick} from '../list-model';
-import type {ModelsActiveTab, TranslateFn} from '../types';
+import type {ModelPickerEntry, ModelsActiveTab, TranslateFn} from '../types';
 
 export function ModelListView(props: {
   masterWidth: number;

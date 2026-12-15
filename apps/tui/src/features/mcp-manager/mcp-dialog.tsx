@@ -12,8 +12,8 @@ import {useUiTheme} from '../../ui/tokens/ui-theme';
 import {OptionList} from '../../ui/input/option-list';
 import {useDialogRefresh, useDialogSize, type DialogProps} from '../../ui/dialog/picker-dialog';
 import {McpManagerDialog} from './main';
-import type {McpStudioTab} from './mcp-studio-tabs';
-import {mcpRowText} from '../../shell/commands/result-lines';
+import type {McpStudioTab} from './views/mcp-studio-tabs';
+import {mcpRowText} from './presentation';
 
 export function McpDialog(
   props: DialogProps & {

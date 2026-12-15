@@ -7,8 +7,9 @@ import {COSMEW_MASCOT_FRAMES, COSMEW_MASCOT_FRAME_MS} from '../../theme/cosmew-m
 import {renderSolid} from '../../testing/render-solid';
 import {Box, Text} from '../../ui/primitives/primitives';
 import {Header, useHeader} from '../header/main';
-import {Welcome, useWelcome, welcomePath} from '../welcome/welcome';
-import {SandboxBanner, SessionModeBanner, useStatusLine} from './main';
+import {Welcome, useWelcome, welcomePath} from '../welcome/main';
+import {SandboxBanner, SessionModeBanner} from '../composer/status/banners';
+import {useStatusLine} from './use-status-line';
 
 test('compact chrome hooks track SDK status, draft, workspace gating, and sanitise terminal controls', async () => {
   const {client} = createClientFixture();
@@ -175,7 +176,7 @@ test('sandbox and analysis mode banners update independently', async () => {
 });
 
 test('chrome retains semantic theme colours for mascot, modes, warnings and failures', async () => {
-  const {ComposerFooter} = await import('./main');
+  const {ComposerFooter} = await import('../composer/status/footer');
   const {Notices} = await import('../../ui/feedback/notices');
   const engine = new ThemeEngine({env: {FORCE_COLOR: '3'}, systemDarkPreference: true});
   await engine.updateAnimation({reducedMotion: true});

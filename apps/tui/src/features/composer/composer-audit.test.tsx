@@ -15,8 +15,8 @@ import {History} from '../history/main';
 import {createKeybindings} from '../../contexts/keymap';
 import {ComposerView} from './main';
 import {ComposerFooter} from './status/footer';
-import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
-import {useHistorySearch} from './use-history-search';
+import {useComposer, type ComposerController, type ComposerOptions} from './hooks/use-composer';
+import {useHistorySearch} from './hooks/use-history-search';
 
 afterEach(() => {
   setSystemTime();

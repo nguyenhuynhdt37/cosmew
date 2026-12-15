@@ -8,7 +8,7 @@ import {useTranslateText, useUiLanguage} from '../../../contexts/ui-language';
 import {PickerDialog, useDialogRefresh, useDialogTask} from '../../../ui/dialog/picker-dialog';
 import {effortNotice, levelsFor} from '../logic';
 import type {ModelsDialogProps} from '../types';
-import {useEffortMetadata} from '../use-effort-metadata';
+import {useEffortMetadata} from '../hooks/use-effort-metadata';
 import {BudgetHint} from './model-subdialogs';
 
 export function EffortDialog(props: ModelsDialogProps) {

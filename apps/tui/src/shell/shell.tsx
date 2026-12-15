@@ -4,10 +4,10 @@ import {InputScope} from '../contexts/input-scope';
 import {CommandPaletteDialog} from '../features/palette/main';
 import {Box} from '../ui/primitives/primitives';
 import {paintsCanvas} from '../theme/resolve';
-import {ShellOverlayLayer} from './command-choice-dialog';
-import {ShellHomeStage} from './shell-home-stage';
-import {ShellWorkspace} from './shell-workspace';
-import {useShellController} from './use-shell-controller';
+import {ShellOverlayLayer} from './views/shell-overlay-layer';
+import {ShellHomeStage} from './views/shell-home-stage';
+import {ShellWorkspace} from './views/shell-workspace';
+import {useShellController} from './hooks/use-shell-controller';
 import type {SolidShellProps} from './types';
 
 export type {SolidAppSlots, SolidShellProps} from './types';

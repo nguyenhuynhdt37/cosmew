@@ -6,7 +6,7 @@ import {buildKeymap} from '../../keymap/keymap';
 import {keymapStore} from '../../keymap/store';
 import {InputScope} from '../../contexts/input-scope';
 import {SolidShell} from '../../shell/shell';
-import {DetailedFooter} from './detailed-footer';
+import {DetailedFooter} from './views/detailed-footer';
 import {TranscriptViewport} from './viewport/main';
 import {renderSolid} from '../../testing/render-solid';
 import {openSolid} from '../../testing/solid-session';

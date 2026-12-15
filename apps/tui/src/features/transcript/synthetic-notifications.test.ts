@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {reduceTranscript} from './reducer';
+import {reduceTranscript} from './state/reducer';
 import {taskNotificationSummary, transcriptPlainText, type TranscriptItem} from './model';
 
 const SUBAGENT_OK =

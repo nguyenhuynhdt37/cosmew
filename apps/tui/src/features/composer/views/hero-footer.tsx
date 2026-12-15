@@ -7,18 +7,14 @@ import {Box, Text} from '../../../ui/primitives/primitives';
 import {KeyHint} from '../../../ui/input/key-hint';
 import {safeText} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
+import type {ComposerViewModel} from '../hooks/use-composer-view-model';
 import {isPrimaryClick} from '../status/helpers';
 import type {ComposerFooterAction} from '../status/types';
-import type {ComposerController} from '../use-composer';
+import type {ComposerController} from '../types';
 
 export interface HeroFooterProps {
   controller: ComposerController;
-  outerWidth: number;
-  accentBarColor?: string;
-  effort: string;
-  displayValue: string;
-  mode: 'bash' | 'prompt';
-  inputEnabled: boolean;
+  vm: ComposerViewModel;
   onFooterAction?: (action: ComposerFooterAction) => void;
 }
 
@@ -29,7 +25,7 @@ export function HeroFooter(props: HeroFooterProps) {
   const trigger = (action: ComposerFooterAction) =>
     props.onFooterAction
       ? (event: MouseEvent) => {
-          if (!props.inputEnabled || !isPrimaryClick(event)) return;
+          if (!props.vm.inputEnabled() || !isPrimaryClick(event)) return;
           event.stopPropagation();
           props.onFooterAction?.(action);
         }
@@ -37,12 +33,12 @@ export function HeroFooter(props: HeroFooterProps) {
 
   return (
     <>
-      <Box width={props.outerWidth} height={1} flexShrink={0}>
-        <Text color={props.accentBarColor}>{'┃'}</Text>
+      <Box width={props.vm.outerWidth()} height={1} flexShrink={0}>
+        <Text color={props.vm.accentBarColor()}>{'┃'}</Text>
       </Box>
-      <Box width={props.outerWidth} height={1} flexDirection="row" justifyContent="space-between" flexShrink={0}>
+      <Box width={props.vm.outerWidth()} height={1} flexDirection="row" justifyContent="space-between" flexShrink={0}>
         <Box flexDirection="row" flexWrap="no-wrap" overflow="hidden" flexShrink={1} minWidth={0}>
-          <Text flexShrink={0} color={props.accentBarColor}>
+          <Text flexShrink={0} color={props.vm.accentBarColor()}>
             {'┃ '}
           </Text>
           <Show
@@ -57,7 +53,7 @@ export function HeroFooter(props: HeroFooterProps) {
                 >
                   {safeText(props.controller.status.selection?.modelId ?? tr('No model selected', 'Chưa chọn mô hình'))}
                 </Text>
-                <Show when={props.effort}>
+                <Show when={props.vm.effort()}>
                   {level => (
                     <>
                       <Text flexShrink={0} color={ui.color('dim')}>
@@ -92,14 +88,14 @@ export function HeroFooter(props: HeroFooterProps) {
             when={props.controller.items.length > 0}
             fallback={
               <>
-                <Show when={props.controller.startupSuggestion && !props.displayValue}>
+                <Show when={props.controller.startupSuggestion && !props.vm.displayValue()}>
                   <Text flexShrink={0} color={ui.color('dim')}>
                     <KeyHint keys="Tab" label={tr('accept', 'chấp nhận')} />
                     {' · '}
                   </Text>
                 </Show>
                 <Text flexShrink={0} color={ui.color('dim')}>
-                  <KeyHint keys="Enter" label={props.mode === 'bash' ? tr('run', 'chạy') : tr('send', 'gửi')} />
+                  <KeyHint keys="Enter" label={props.vm.mode() === 'bash' ? tr('run', 'chạy') : tr('send', 'gửi')} />
                   {' · '}
                 </Text>
                 <Text flexShrink={0} color={ui.color('dim')} onMouseDown={trigger('cycleMode')}>

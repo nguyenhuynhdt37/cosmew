@@ -5,7 +5,7 @@ import {dialogFixture, selection} from '../../testing/dialog-fixture';
 import {createClientFixture} from '../../testing/client-fixture';
 import {renderSolid} from '../../testing/render-solid';
 import {ComposerView} from './main';
-import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
+import {useComposer, type ComposerController, type ComposerOptions} from './hooks/use-composer';
 
 const REF = `${import.meta.dir}/../../../../../docs/delivery/tui-v4/reference/idle-100x30`;
 /** Reference rows (1-based as in the capture) of a frame, as text. */

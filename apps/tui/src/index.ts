@@ -18,10 +18,8 @@ export {
 } from './theme/ansi';
 export {type ThemeChangeListener, ThemeEngine, type ThemeEngineOptions} from './theme/engine';
 export {paintsCanvas, type ThemePickerTab, themeSelection} from './theme/resolve';
+export {ALL_BUILTIN_THEMES, BUILTIN_COLOR_THEMES, BUILTIN_LIVE_THEMES} from './theme/presets';
 export {
-  ALL_BUILTIN_THEMES,
-  BUILTIN_COLOR_THEMES,
-  BUILTIN_LIVE_THEMES,
   contrastRatio,
   deriveTokensFromTriplet,
   formatRgbHex,
@@ -29,7 +27,7 @@ export {
   parseHexRgb,
   relativeLuminance,
   resolveReadableRuleColor,
-} from './theme/presets';
+} from './theme/color-math';
 export {importThemeManifest, validateHexColor} from './theme/compat/parser';
 export type {ThemeImportResult} from './theme/compat/mapper';
 export {runPendingSolidTui} from './pending-runtime';

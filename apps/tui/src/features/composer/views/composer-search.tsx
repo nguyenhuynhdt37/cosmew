@@ -3,7 +3,7 @@ import {createMemo, Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {Box} from '../../../ui/primitives/primitives';
 import {History} from '../../history/main';
-import type {ComposerController} from '../use-composer';
+import type {ComposerController} from '../types';
 import {QueuedMessages} from './queued-messages';
 
 export function ComposerSearchView(props: {

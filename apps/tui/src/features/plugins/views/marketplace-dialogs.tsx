@@ -1,0 +1,190 @@
+/** @jsxImportSource @opentui/solid */
+import {createMemo, For, Show} from 'solid-js';
+import type {PluginMarketplaceView} from '@cosmew/contracts';
+import {useTranslateText} from '../../../contexts/ui-language';
+import {OpenDialogConfirm} from '../../../ui/dialog/open-dialog-confirm';
+import {OpenDialogPrompt} from '../../../ui/dialog/open-dialog-prompt';
+import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
+import {Text} from '../../../ui/primitives/primitives';
+import {safeText, wrapText} from '../../../ui/primitives/text-line';
+import {useUiTheme} from '../../../ui/tokens/ui-theme';
+import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select/types';
+import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
+import {buildMarketplaceDetailLines} from '../model/marketplace-model';
+import {OFFICIAL_CLAUDE_MARKETPLACE, type MarketplaceActionKind} from '../types';
+
+export function MarketplaceActionsDialog(props: {
+  marketplace: PluginMarketplaceView;
+  installedIds: ReadonlySet<string>;
+  notice?: OpenDialogStatusNotice;
+  busy?: boolean;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onAction: (action: MarketplaceActionKind) => void;
+  onClose: () => void;
+}) {
+  const translate = useTranslateText();
+  const options = createMemo<OpenDialogSelectOption<MarketplaceActionKind>[]>(() => {
+    const mkt = props.marketplace;
+    return [
+      {
+        id: 'mkt-action:browse',
+        value: 'browse',
+        title: translate('Browse marketplace', 'Duyệt kho plugin'),
+        description: translate(
+          `Browse ${mkt.plugins.length} ${mkt.plugins.length === 1 ? 'plugin' : 'plugins'} in ${safeText(mkt.name)}`,
+          `Duyệt ${mkt.plugins.length} plugin trong ${safeText(mkt.name)}`,
+        ),
+        footer: translate('Browse', 'Duyệt'),
+        footerTone: 'accent',
+      },
+      {
+        id: 'mkt-action:refresh',
+        value: 'refresh',
+        title: translate('Refresh marketplace', 'Làm mới kho plugin'),
+        description: translate(
+          `Fetch latest catalog index from ${safeText(mkt.source)}`,
+          `Tải chỉ mục danh mục mới nhất từ ${safeText(mkt.source)}`,
+        ),
+        footer: translate('Refresh', 'Làm mới'),
+      },
+      {
+        id: 'mkt-action:remove',
+        value: 'remove',
+        title: translate('Remove marketplace', 'Bỏ đăng ký kho plugin'),
+        description: translate(
+          'Unregister this catalog (already installed plugins remain on disk)',
+          'Bỏ đăng ký kho này. Plugin đã cài vẫn được giữ trên đĩa.',
+        ),
+        footer: translate('Remove', 'Bỏ đăng ký'),
+        footerTone: 'error',
+      },
+    ];
+  });
+
+  return (
+    <OpenDialogSelect<MarketplaceActionKind>
+      title={props.marketplace.name}
+      subtitle={translate(
+        `[${props.marketplace.format}] · ${props.marketplace.plugins.length} plugins`,
+        `[${props.marketplace.format}] · ${props.marketplace.plugins.length} plugin`,
+      )}
+      filterable={false}
+      options={options()}
+      detailLines={() => buildMarketplaceDetailLines(props.marketplace, props.installedIds, translate)}
+      notice={props.notice}
+      selectLabel={translate('run', 'chạy')}
+      closeLabel={translate('esc back', 'esc quay lại')}
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive !== false && !props.busy}
+      onSelect={opt => props.onAction(opt.value)}
+      onClose={props.onClose}
+    />
+  );
+}
+
+export function AddMarketplacePromptDialog(props: {
+  error?: string;
+  busy?: boolean;
+  busyText?: string;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onChange?: (value: string) => void;
+  onConfirm: (source: string) => void;
+  onCancel: () => void;
+}) {
+  const translate = useTranslateText();
+  return (
+    <OpenDialogPrompt
+      title={translate('Add Marketplace', 'Thêm kho plugin')}
+      subtitle={translate('GitHub · HTTPS Git URL · Local path', 'GitHub · URL Git HTTPS · Đường dẫn cục bộ')}
+      description={[
+        translate(
+          'Register a plugin marketplace from GitHub (owner/repo), HTTPS Git URL, or local directory containing marketplace.json.',
+          'Đăng ký kho plugin từ GitHub (owner/repo), URL Git HTTPS hoặc thư mục cục bộ có marketplace.json.',
+        ),
+        translate(
+          'Security: registering a marketplace only indexes metadata; plugins still require explicit install and SHA-256 trust.',
+          'Đăng ký kho chỉ lập chỉ mục siêu dữ liệu. Bạn vẫn cần chủ động cài plugin và phê duyệt mã SHA-256.',
+        ),
+      ]}
+      placeholder={translate(
+        'anthropics/claude-plugins-official, https://host/org/repo.git, or /local/path',
+        'anthropics/claude-plugins-official, https://host/org/repo.git hoặc /local/path',
+      )}
+      submitLabel={translate('Add', 'Thêm')}
+      error={props.error}
+      busy={props.busy}
+      busyText={props.busyText ?? translate('Adding marketplace…', 'Đang thêm kho plugin…')}
+      actions={[
+        {
+          id: 'fill-official',
+          title: translate('use official', 'dùng kho chính thức'),
+          keybind: 'ctrl+o',
+          chord: 'ctrl+o',
+          onTrigger: ({setValue}) => setValue(OFFICIAL_CLAUDE_MARKETPLACE),
+        },
+      ]}
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive}
+      onChange={props.onChange}
+      onConfirm={props.onConfirm}
+      onCancel={props.onCancel}
+    />
+  );
+}
+
+export function MarketplaceRemoveConfirmDialog(props: {
+  marketplace: PluginMarketplaceView;
+  installedIds?: ReadonlySet<string>;
+  error?: string;
+  busy?: boolean;
+  busyText?: string;
+  width: number;
+  embedded?: boolean;
+  isActive?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const translate = useTranslateText();
+  const ui = useUiTheme();
+  const details = createMemo(() => buildMarketplaceDetailLines(props.marketplace, props.installedIds, translate));
+
+  return (
+    <OpenDialogConfirm
+      title={translate(
+        `Remove marketplace ${safeText(props.marketplace.name)}?`,
+        `Bỏ đăng ký kho plugin ${safeText(props.marketplace.name)}?`,
+      )}
+      subtitle={`[${props.marketplace.format}]`}
+      message={translate(
+        `Unregister "${safeText(props.marketplace.name)}" from your marketplace list. Already installed plugins remain untouched on disk.`,
+        `Bỏ đăng ký “${safeText(props.marketplace.name)}” khỏi danh sách kho. Plugin đã cài vẫn được giữ trên đĩa.`,
+      )}
+      details={details()}
+      confirmLabel={translate('Remove', 'Bỏ đăng ký')}
+      cancelLabel={translate('Cancel', 'Hủy')}
+      confirmTone="error"
+      defaultFocus="cancel"
+      busy={props.busy}
+      busyText={props.busyText ?? translate('Removing marketplace…', 'Đang bỏ đăng ký kho plugin…')}
+      width={props.width}
+      embedded={props.embedded}
+      isActive={props.isActive}
+      onConfirm={props.onConfirm}
+      onCancel={props.onCancel}
+    >
+      <Show when={props.error}>
+        {err => (
+          <For each={wrapText(safeText(err()), Math.max(16, props.width - 8))}>
+            {line => <Text color={ui.color('error')}>{line}</Text>}
+          </For>
+        )}
+      </Show>
+    </OpenDialogConfirm>
+  );
+}

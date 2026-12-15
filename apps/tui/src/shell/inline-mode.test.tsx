@@ -9,8 +9,9 @@ import {useTheme} from '../contexts/theme';
 import {SolidApp} from './app';
 import {renderSolid} from '../testing/render-solid';
 import {waitForFrame} from '../testing/wait';
-import {FullscreenContextHeader, type ContextHeaderAction} from './context-header';
-import {computeInlineFooterHeight, isTranscriptItemSettled, useInlineScrollback} from './inline-scrollback';
+import {FullscreenContextHeader, type ContextHeaderAction} from './views/context-header';
+import {computeInlineFooterHeight, isTranscriptItemSettled} from './hooks/inline-scrollback-math';
+import {useInlineScrollback} from './hooks/use-inline-scrollback';
 import {Box, Text} from '../ui/primitives/primitives';
 
 describe('computeInlineFooterHeight', () => {

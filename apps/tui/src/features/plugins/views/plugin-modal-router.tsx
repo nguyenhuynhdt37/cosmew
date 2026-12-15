@@ -2,8 +2,8 @@
 import {Match, Switch} from 'solid-js';
 import {OpenDialogPrompt} from '../../../ui/dialog/open-dialog-prompt';
 import type {PluginDialogModal} from '../types';
-import type {PluginActionsController} from '../use-plugin-actions';
-import type {PluginsController} from '../use-plugins-controller';
+import type {PluginActionsController} from '../hooks/use-plugin-actions';
+import type {PluginsController} from '../hooks/use-plugins-controller';
 import {PluginGitHubSearchView} from './plugin-browse';
 import {PluginInstallPromptDialog, PluginTrustConfirmDialog, PluginUninstallConfirmDialog} from './plugin-detail';
 import {PluginActionsDialog, PluginRollbackDialog} from './plugin-detail-header';
@@ -12,7 +12,7 @@ import {
   AddMarketplacePromptDialog,
   MarketplaceActionsDialog,
   MarketplaceRemoveConfirmDialog,
-} from './plugins-marketplace';
+} from './marketplace-dialogs';
 
 export interface PluginModalRouterProps {
   controller: PluginsController;

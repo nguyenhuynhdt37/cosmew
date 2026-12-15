@@ -10,13 +10,8 @@ import {
 import {OpenDialogPrompt} from '../../../ui/dialog/open-dialog-prompt';
 import {safeText} from '../../../ui/primitives/text-line';
 import type {HookTestTarget} from '../types';
-import {
-  buildTestDetailLines,
-  buildTestSummaryInfo,
-  defaultToolNameFor,
-  parseSampleInputValue,
-  summarizeTarget,
-} from './test-helpers';
+import {buildTestDetailLines} from './hook-test-formatter';
+import {buildTestSummaryInfo, defaultToolNameFor, parseSampleInputValue, summarizeTarget} from './hook-test-helpers';
 
 export interface HookTestViewProps {
   target: HookTestTarget;

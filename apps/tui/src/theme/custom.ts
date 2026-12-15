@@ -5,103 +5,15 @@ import {
   defaultAppearance,
   themeIdSchema,
   themeManifestSchema,
-  type AnimationConfig,
   type AppearanceConfig,
   type PartialAppearanceConfig,
   type ThemeManifest,
-  type ThemeMode,
   type ThemeTokenKey,
 } from '@cosmew/contracts';
 import type {CosmewClient} from '@cosmew/sdk';
 import {validateHexColor} from './compat/parser';
-import {formatRgbHex} from './presets';
-import {MODE_THEME_IDS, THEME_MODES, migrateAppearance, normalizeAppearancePatch, normalizeThemeId} from './resolve';
-import {isDarkBackground, type Rgb} from './terminal-background';
-
-export interface ThemePreviewState {
-  themeId: string | null;
-  draft: ThemeManifest | null;
-  mode: ThemeMode | null;
-  wallpaper: string | null | undefined;
-  animations: AnimationConfig | null;
-}
-
-export function createEmptyPreview(): ThemePreviewState {
-  return {themeId: null, draft: null, mode: null, wallpaper: undefined, animations: null};
-}
-
-export function hasActivePreview(preview: ThemePreviewState): boolean {
-  return (
-    preview.themeId !== null ||
-    preview.draft !== null ||
-    preview.mode !== null ||
-    preview.wallpaper !== undefined ||
-    preview.animations !== null
-  );
-}
-
-export function extractPreviewPatch(preview: ThemePreviewState): PartialAppearanceConfig {
-  const next: PartialAppearanceConfig = {};
-  if (preview.themeId !== null) next.theme = preview.themeId;
-  if (preview.mode !== null) next.mode = preview.mode;
-  if (preview.wallpaper !== undefined) next.wallpaper = preview.wallpaper;
-  if (preview.animations !== null) next.animations = preview.animations;
-  return next;
-}
-
-export function composeActiveAppearance(
-  committed: AppearanceConfig,
-  preview: ThemePreviewState,
-  resolvedThemeId: string,
-): AppearanceConfig {
-  return {
-    ...committed,
-    theme: preview.draft?.id ?? preview.themeId ?? resolvedThemeId,
-    mode: preview.mode ?? committed.mode,
-    wallpaper: preview.wallpaper !== undefined ? preview.wallpaper : committed.wallpaper,
-    animations: preview.animations ?? committed.animations,
-  };
-}
-
-export function applyManifestToPreview(
-  preview: ThemePreviewState,
-  manifest: ThemeManifest,
-  committed: AppearanceConfig,
-): void {
-  preview.themeId = manifest.id;
-  preview.mode = THEME_MODES[manifest.id] ?? 'system';
-  preview.draft = null;
-  if (manifest.wallpaper) {
-    preview.wallpaper = manifest.wallpaper;
-    preview.animations = {...(preview.animations ?? committed.animations), enabled: true};
-  }
-}
-
-export function computeTerminalBackgroundChange(
-  currentBg: string | null,
-  currentDark: boolean,
-  rgb: Rgb,
-): {nextBackground: string; nextDark: boolean; changed: boolean} {
-  const nextBackground = formatRgbHex([rgb[0], rgb[1], rgb[2]]).toLowerCase();
-  const nextDark = isDarkBackground(rgb);
-  return {nextBackground, nextDark, changed: currentBg !== nextBackground || currentDark !== nextDark};
-}
-
-export async function persistAppearanceUpdate(
-  client: CosmewClient | undefined,
-  committed: AppearanceConfig,
-  patch: PartialAppearanceConfig,
-  scope: 'global' | 'project',
-  getTheme: (id: string) => ThemeManifest | undefined,
-): Promise<AppearanceConfig> {
-  const normalizedPatch = normalizeAppearancePatch(patch, committed, getTheme);
-  if (client) return callClient(client, 'updateAppearance', normalizedPatch, scope);
-  return appearanceSchema.parse({
-    ...committed,
-    ...normalizedPatch,
-    animations: {...committed.animations, ...(normalizedPatch.animations ?? {})},
-  });
-}
+import {MODE_THEME_IDS, migrateAppearance, normalizeAppearancePatch, normalizeThemeId} from './resolve';
+import type {ThemeScope} from './types';
 
 export async function initializeClientThemeState(
   client: CosmewClient | undefined,
@@ -116,9 +28,7 @@ export async function initializeClientThemeState(
     try {
       const loaded = client.loadCustomThemes();
       customMap.clear();
-      for (const err of loaded.errors) {
-        warnings.push(`Theme file "${err.file}": ${err.message}`);
-      }
+      for (const err of loaded.errors) warnings.push(`Theme file "${err.file}": ${err.message}`);
       for (const item of loaded.themes) {
         if (builtInMap.has(item.id)) {
           warnings.push(`Ignored custom theme "${item.id}" because it conflicts with a built-in theme ID.`);
@@ -162,144 +72,134 @@ export async function initializeClientThemeState(
   return {appearance, warnings};
 }
 
-export function requireEditableCustomTheme(
-  id: string,
+export function createCustomThemeStore(
+  client: CosmewClient | undefined,
   builtInMap: ReadonlyMap<string, ThemeManifest>,
-  customMap: ReadonlyMap<string, ThemeManifest>,
-): ThemeManifest {
-  const norm = normalizeThemeId(id);
-  if (builtInMap.has(norm)) throw new FutrynError('UNSUPPORTED');
-  const existing = customMap.get(norm);
-  if (!existing) throw new FutrynError('NOT_FOUND');
-  return existing;
-}
+  customMap: Map<string, ThemeManifest>,
+  lookupTheme: (id: string) => ThemeManifest | undefined,
+) {
+  const requireEditable = (id: string): ThemeManifest => {
+    const norm = normalizeThemeId(id);
+    if (builtInMap.has(norm)) throw new FutrynError('UNSUPPORTED');
+    const existing = customMap.get(norm);
+    if (!existing) throw new FutrynError('NOT_FOUND');
+    return existing;
+  };
 
-export function validateCustomThemeManifest(
-  manifest: ThemeManifest,
-  builtInMap: ReadonlyMap<string, ThemeManifest>,
-): ThemeManifest {
-  const id = themeIdSchema.parse(manifest.id);
-  if (builtInMap.has(id)) throw new FutrynError('UNSUPPORTED');
-  return themeManifestSchema.parse({...manifest, id, category: 'custom', builtIn: false});
-}
+  const requireBuiltIn = (id: string): ThemeManifest => {
+    const manifest = lookupTheme(normalizeThemeId(id));
+    if (!manifest) throw new FutrynError('NOT_FOUND');
+    if (!manifest.builtIn) throw new FutrynError('UNSUPPORTED');
+    return manifest;
+  };
 
-export function buildDuplicateCustomTheme(
-  source: ThemeManifest,
-  newId: string,
-  newName: string | undefined,
-  builtInMap: ReadonlyMap<string, ThemeManifest>,
-): ThemeManifest {
-  const cleanId = themeIdSchema.parse(newId);
-  if (builtInMap.has(cleanId)) throw new FutrynError('UNSUPPORTED');
-  return themeManifestSchema.parse({
-    ...source,
-    id: cleanId,
-    name: newName?.trim() ? newName.trim().slice(0, 80) : `${source.name} (Custom)`,
-    category: 'custom',
-    builtIn: false,
-    sourceFormat: 'futryn',
-    dark: {...source.dark},
-    light: {...source.light},
-  });
-}
+  const resolveBase = (baseThemeId = 'auto'): ThemeManifest => lookupTheme(baseThemeId) ?? builtInMap.get('auto')!;
 
-export function buildRenamedCustomTheme(existing: ThemeManifest, newName: string): ThemeManifest {
-  const trimmed = newName.trim().slice(0, 80);
-  if (!trimmed) throw new FutrynError('INVALID_INPUT');
-  return {...existing, name: trimmed};
-}
+  const save = async (manifest: ThemeManifest): Promise<ThemeManifest> => {
+    const id = themeIdSchema.parse(manifest.id);
+    if (builtInMap.has(id)) throw new FutrynError('UNSUPPORTED');
+    const validated = themeManifestSchema.parse({...manifest, id, category: 'custom', builtIn: false});
+    if (client) await callClient(client, 'saveCustomTheme', validated);
+    customMap.set(validated.id, validated);
+    return validated;
+  };
 
-export function buildUpdatedTokenCustomTheme(
-  existing: ThemeManifest,
-  mode: 'dark' | 'light',
-  tokenKey: ThemeTokenKey,
-  hexValue: string,
-): ThemeManifest {
-  const validHex = validateHexColor(hexValue).toLowerCase();
-  return {...existing, [mode]: {...existing[mode], [tokenKey]: validHex}};
-}
+  const mutate = async (id: string, transform: (existing: ThemeManifest) => ThemeManifest): Promise<ThemeManifest> =>
+    save(transform(requireEditable(id)));
 
-export function buildResetTokenCustomTheme(
-  existing: ThemeManifest,
-  base: ThemeManifest,
-  mode: 'dark' | 'light',
-  tokenKey: ThemeTokenKey,
-): ThemeManifest {
-  return {...existing, [mode]: {...existing[mode], [tokenKey]: base[mode][tokenKey]}};
-}
+  const remove = async (id: string): Promise<string> => {
+    const existing = requireEditable(id);
+    if (client) await callClient(client, 'removeCustomTheme', existing.id);
+    customMap.delete(existing.id);
+    return existing.id;
+  };
 
-export function buildResetCustomTheme(existing: ThemeManifest, base: ThemeManifest): ThemeManifest {
-  return {
+  const persistAppearance = async (
+    committed: AppearanceConfig,
+    patch: PartialAppearanceConfig,
+    scope: ThemeScope,
+  ): Promise<AppearanceConfig> => {
+    const normalizedPatch = normalizeAppearancePatch(patch, committed, lookupTheme);
+    if (client) return callClient(client, 'updateAppearance', normalizedPatch, scope);
+    return appearanceSchema.parse({
+      ...committed,
+      ...normalizedPatch,
+      animations: {...committed.animations, ...(normalizedPatch.animations ?? {})},
+    });
+  };
+
+  const buildDuplicate = (sourceId: string, newId: string, newName?: string): ThemeManifest => {
+    const source = lookupTheme(sourceId);
+    if (!source) throw new FutrynError('NOT_FOUND');
+    const cleanId = themeIdSchema.parse(newId);
+    if (builtInMap.has(cleanId)) throw new FutrynError('UNSUPPORTED');
+    return themeManifestSchema.parse({
+      ...source,
+      id: cleanId,
+      name: newName?.trim() ? newName.trim().slice(0, 80) : `${source.name} (Custom)`,
+      category: 'custom',
+      builtIn: false,
+      sourceFormat: 'futryn',
+      dark: {...source.dark},
+      light: {...source.light},
+    });
+  };
+
+  const rename = (existing: ThemeManifest, newName: string): ThemeManifest => {
+    const trimmed = newName.trim().slice(0, 80);
+    if (!trimmed) throw new FutrynError('INVALID_INPUT');
+    return {...existing, name: trimmed};
+  };
+
+  const updateToken = (
+    existing: ThemeManifest,
+    mode: 'dark' | 'light',
+    tokenKey: ThemeTokenKey,
+    hexValue: string,
+  ): ThemeManifest => ({
     ...existing,
-    dark: {...base.dark},
-    light: {...base.light},
-    borderStyle: base.borderStyle,
-    wallpaper: base.wallpaper,
+    [mode]: {...existing[mode], [tokenKey]: validateHexColor(hexValue).toLowerCase()},
+  });
+
+  const resetToken = (
+    existing: ThemeManifest,
+    mode: 'dark' | 'light',
+    tokenKey: ThemeTokenKey,
+    baseThemeId = 'auto',
+  ): ThemeManifest => ({
+    ...existing,
+    [mode]: {...existing[mode], [tokenKey]: resolveBase(baseThemeId)[mode][tokenKey]},
+  });
+
+  const resetTheme = (existing: ThemeManifest, baseThemeId = 'auto'): ThemeManifest => {
+    const base = resolveBase(baseThemeId);
+    return {
+      ...existing,
+      dark: {...base.dark},
+      light: {...base.light},
+      borderStyle: base.borderStyle,
+      wallpaper: base.wallpaper,
+    };
+  };
+
+  const exportManifest = (targetId: string): ThemeManifest => {
+    const manifest = lookupTheme(targetId);
+    if (!manifest) throw new FutrynError('NOT_FOUND');
+    return JSON.parse(JSON.stringify(manifest)) as ThemeManifest;
+  };
+
+  return {
+    initialize: (current: AppearanceConfig) => initializeClientThemeState(client, builtInMap, customMap, current),
+    requireBuiltIn,
+    persistAppearance,
+    buildDuplicate,
+    rename,
+    updateToken,
+    resetToken,
+    resetTheme,
+    exportManifest,
+    save,
+    mutate,
+    remove,
   };
 }
-
-export function cloneThemeManifest(manifest: ThemeManifest): ThemeManifest {
-  return JSON.parse(JSON.stringify(manifest)) as ThemeManifest;
-}
-
-export async function saveAndStoreCustomTheme(
-  client: CosmewClient | undefined,
-  builtInMap: ReadonlyMap<string, ThemeManifest>,
-  customMap: Map<string, ThemeManifest>,
-  manifest: ThemeManifest,
-): Promise<ThemeManifest> {
-  const validated = validateCustomThemeManifest(manifest, builtInMap);
-  if (client) await callClient(client, 'saveCustomTheme', validated);
-  customMap.set(validated.id, validated);
-  return validated;
-}
-
-export async function mutateStoredCustomTheme(
-  client: CosmewClient | undefined,
-  builtInMap: ReadonlyMap<string, ThemeManifest>,
-  customMap: Map<string, ThemeManifest>,
-  id: string,
-  transform: (existing: ThemeManifest) => ThemeManifest,
-): Promise<ThemeManifest> {
-  const existing = requireEditableCustomTheme(id, builtInMap, customMap);
-  return saveAndStoreCustomTheme(client, builtInMap, customMap, transform(existing));
-}
-
-export async function deleteStoredCustomTheme(
-  client: CosmewClient | undefined,
-  builtInMap: ReadonlyMap<string, ThemeManifest>,
-  customMap: Map<string, ThemeManifest>,
-  id: string,
-): Promise<string> {
-  const existing = requireEditableCustomTheme(id, builtInMap, customMap);
-  if (client) await callClient(client, 'removeCustomTheme', existing.id);
-  customMap.delete(existing.id);
-  return existing.id;
-}
-
-export function requireBuiltInTheme(getTheme: (id: string) => ThemeManifest | undefined, id: string): ThemeManifest {
-  const manifest = getTheme(normalizeThemeId(id));
-  if (!manifest) throw new FutrynError('NOT_FOUND');
-  if (!manifest.builtIn) throw new FutrynError('UNSUPPORTED');
-  return manifest;
-}
-
-export const customThemeOps = {
-  rename: buildRenamedCustomTheme,
-  updateToken: buildUpdatedTokenCustomTheme,
-  resetToken: buildResetTokenCustomTheme,
-  resetTheme: buildResetCustomTheme,
-  duplicate: buildDuplicateCustomTheme,
-  clone: cloneThemeManifest,
-  save: saveAndStoreCustomTheme,
-  mutate: mutateStoredCustomTheme,
-  remove: deleteStoredCustomTheme,
-} as const;
-
-export const themePreviewOps = {
-  empty: createEmptyPreview,
-  active: hasActivePreview,
-  extract: extractPreviewPatch,
-  apply: applyManifestToPreview,
-  compose: composeActiveAppearance,
-} as const;

@@ -9,7 +9,7 @@ import {
 } from '../../../ui/dialog/open-dialog-error';
 import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select/types';
-import {buildServerErrorLines} from '../components';
+import {buildServerErrorLines} from '../presentation-diagnostics';
 import {shortPath} from '../types';
 
 /** Full-viewport OpenDialogErrorDetails view for failed MCP servers with direct retry/env/auth shortcuts. */

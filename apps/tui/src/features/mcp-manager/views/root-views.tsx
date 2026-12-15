@@ -3,12 +3,12 @@ import {createMemo, Match, Switch} from 'solid-js';
 import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import {OpenDialogTabs} from '../../../ui/dialog/open-dialog';
 import type {OpenDialogSelectKeybind} from '../../../ui/dialog/open-dialog-select/types';
-import {formatMcpOverviewSummary} from '../components';
-import type {McpOpenTab} from '../mcp-studio-tabs';
+import {formatMcpOverviewSummary} from '../presentation-diagnostics';
+import type {McpOpenTab} from './mcp-studio-tabs';
 import {mcpServerSelectLabel, mcpServerSpaceLabel} from '../presentation';
 import {catalogInstalledServer} from '../presentation-actions';
 import type {BrowseOptionValue, ImportOptionValue, InstalledOptionValue} from '../types';
-import type {McpManagerState} from '../use-mcp-manager';
+import type {McpManagerState} from '../hooks/use-mcp-manager';
 
 export interface McpRootViewsProps {
   manager: McpManagerState;

@@ -1,8 +1,10 @@
 /** @jsxImportSource @opentui/solid */
+import type {JSX} from 'solid-js';
 import type {ModelInfo, Provider} from '@cosmew/contracts';
 import type {UiLanguage} from '@cosmew/sdk';
 import {TextLine} from '../../../ui/primitives/text-line';
 import {Dialog, PickerDialog, TextEntry} from '../../../ui/dialog/picker-dialog';
+import type {ModelsViewModel} from '../hooks/use-models';
 import {effortNotice, hasBudgetHint, levelsFor} from '../logic';
 import type {EffortTarget, ModelsDialogProps, PendingAccountSwitch, TranslateFn} from '../types';
 
@@ -140,4 +142,51 @@ export function ModelEffortSubDialog(props: {
       <BudgetHint t={props.t} model={props.target.model} provider={props.provider} />
     </PickerDialog>
   );
+}
+
+export function renderModelsSubDialog(dialogProps: ModelsDialogProps, vm: ModelsViewModel): JSX.Element | null {
+  const switching = vm.pendingSwitch();
+  if (switching) {
+    return (
+      <PendingSwitchDialog
+        dialogProps={dialogProps}
+        switching={switching}
+        message={vm.task.message()}
+        t={vm.t}
+        onCancel={() => vm.setPendingSwitch(null)}
+        onConfirm={continueHistory =>
+          vm.applySelection(switching.accountId, switching.modelId, switching.effort, {continueHistory})
+        }
+      />
+    );
+  }
+  if (vm.manual()) {
+    return (
+      <ManualModelDialog
+        dialogProps={dialogProps}
+        message={vm.task.message()}
+        t={vm.t}
+        onCancel={() => vm.setManual(false)}
+        onSubmit={vm.submitManualModel}
+      />
+    );
+  }
+  const target = vm.effortTarget();
+  if (target) {
+    return (
+      <ModelEffortSubDialog
+        dialogProps={dialogProps}
+        target={target}
+        provider={vm.effortTargetProvider()}
+        taskMessage={vm.task.message()}
+        loading={vm.loading()}
+        language={vm.language()}
+        t={vm.t}
+        onCancel={() => vm.setEffortTarget(null)}
+        onHighlight={vm.setChosenEffort}
+        onSelect={effortId => vm.applySelection(target.accountId, target.model.id, effortId)}
+      />
+    );
+  }
+  return null;
 }

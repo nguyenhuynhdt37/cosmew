@@ -8,7 +8,7 @@ import {Spinner, turnVerb, TURN_VERBS} from '../../ui/feedback/spinner';
 import {Transcript} from './main';
 import {TranscriptItem} from './item/main';
 import {formatClock} from './presentation';
-import {reduceTranscript} from './reducer';
+import {reduceTranscript} from './state/reducer';
 import type {TranscriptItem as Item} from './model';
 
 const REF = `${import.meta.dir}/../../../../../docs/delivery/tui-v4/reference/live-120x36`;
@@ -464,7 +464,7 @@ function normalizeViewer(line: string) {
 }
 for (const width of [100, 40]) {
   test(`2.1.330 footer frame matches at ${width} columns`, async () => {
-    const {DetailedFooter} = await import('./detailed-footer');
+    const {DetailedFooter} = await import('./views/detailed-footer');
     const view = await renderTranscript(() => <DetailedFooter width={width} editorName="editor" />);
     await settle();
     const got = frameLines(view.lastFrame()).map(normalizeViewer).filter(Boolean);
@@ -476,7 +476,7 @@ for (const width of [100, 40]) {
     view.unmount();
   });
   test(`2.1.330 legend frame matches at ${width} columns`, async () => {
-    const {TranscriptLegend} = await import('./legend');
+    const {TranscriptLegend} = await import('./views/legend');
     const view = await renderTranscript(() => <TranscriptLegend width={width} editorName="editor" />);
     await settle();
     expect(frameLines(view.lastFrame()).map(normalizeViewer).filter(Boolean)).toEqual(
@@ -485,7 +485,7 @@ for (const width of [100, 40]) {
     view.unmount();
   });
   test(`2.1.330 03-search-empty frame matches at ${width} columns`, async () => {
-    const {SearchBar} = await import('./search-bar');
+    const {SearchBar} = await import('./views/search-bar');
     const view = await renderTranscript(() => (
       <SearchBar width={width} query="" onChange={() => {}} onClose={() => {}} />
     ));
@@ -496,7 +496,7 @@ for (const width of [100, 40]) {
     view.unmount();
   });
   test(`2.1.330 05-search-no-match renders cursor caret and bounded window at ${width} columns`, async () => {
-    const {SearchBar} = await import('./search-bar');
+    const {SearchBar} = await import('./views/search-bar');
     const view = await renderTranscript(() => (
       <SearchBar
         width={width}

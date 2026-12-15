@@ -6,9 +6,9 @@ import {
   levelsFor,
   modelLimitsLabel,
   modelPriceLabel,
-  type ModelPickerEntry,
 } from './logic';
 import type {
+  ModelPickerEntry,
   ModelsActiveTab,
   ModelsMetaRow,
   ModelsOverviewSegment,
@@ -230,4 +230,24 @@ export function computeModelsVisibleRows(params: {
     return params.propsVisibleRows !== undefined ? Math.min(params.sizeVisibleRows, computed) : computed;
   }
   return params.sizeVisibleRows;
+}
+
+export function consumeRestoredModelQuery(selections: Map<string, string>): string {
+  const shouldRestore = selections.get(MODEL_QUERY_RESTORE_FLAG) === '1';
+  const query = shouldRestore ? (selections.get(MODEL_QUERY_STATE_KEY) ?? '') : '';
+  selections.delete(MODEL_QUERY_STATE_KEY);
+  selections.delete(MODEL_QUERY_RESTORE_FLAG);
+  return query;
+}
+
+export function resolveInitialModelCursor(
+  entries: readonly ModelPickerEntry[],
+  query: string,
+  savedSelectionId: string | undefined,
+): number {
+  const filtered = filterModelEntriesByQuery(entries, query);
+  return Math.max(
+    0,
+    filtered.findIndex(item => item.id === savedSelectionId),
+  );
 }

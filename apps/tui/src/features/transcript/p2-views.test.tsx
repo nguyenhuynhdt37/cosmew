@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, test} from 'bun:test';
-import {reduceTranscript} from './reducer';
+import {reduceTranscript} from './state/reducer';
 import {Transcript} from './main';
 import type {TranscriptState} from './model';
 import {renderTranscript, settle} from '../../testing/feature-harnesses/transcript-render';

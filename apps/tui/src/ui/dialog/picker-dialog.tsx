@@ -1,18 +1,16 @@
 /** @jsxImportSource @opentui/solid */
-import {createMemo, createSignal, Show} from 'solid-js';
+import {Show} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useOverlay} from '../../contexts/overlay';
-import {createKeybindings} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
-import {Box} from '../primitives/primitives';
 import {DialogFrame} from './dialog-layout';
 import {Panel} from '../layout/panel';
-import {TextLine, safeText} from '../primitives/text-line';
-import {KeyHint} from '../input/key-hint';
+import {TextLine} from '../primitives/text-line';
 import {ListPicker, type PickerItem} from '../input/list-picker';
 import {PanelTabs, type PanelTabsProps} from '../layout/panel-tabs';
-import {useDialogSize, useTextEntryController, type DialogProps, type TextEntryProps} from './picker-dialog-helpers';
+import {useDialogSize, type DialogProps} from './picker-dialog-helpers';
 
+export {Detail} from './detail-view';
 export {describeDialogError} from './picker-errors';
 export {
   maskSecretValue,
@@ -22,6 +20,7 @@ export {
   useDialogTask,
   type DialogProps,
 } from './picker-dialog-helpers';
+export {TextEntry} from './text-entry';
 
 export interface DialogViewProps extends DialogProps {
   title: string;
@@ -159,94 +158,6 @@ export function PickerDialog<T extends PickerItem>(props: PickerDialogProps<T>) 
         )}
       </Show>
     </Dialog>
-  );
-}
-
-export function TextEntry(props: TextEntryProps) {
-  const theme = useTheme();
-  const {state, validationError, stacked, rendered} = useTextEntryController(props);
-  return (
-    <>
-      <Show when={stacked()} fallback={<TextLine>{`${props.label}: ${rendered()}`}</TextLine>}>
-        <TextLine color={theme.color('foregroundMuted')}>{props.label}</TextLine>
-        <TextLine>{`❯ ${rendered()}${!state().text && props.placeholder ? `  ${safeText(props.placeholder)}` : ''}`}</TextLine>
-        <Show when={props.examples}>
-          {examples => <TextLine color={theme.color('foregroundMuted')}>{examples()}</TextLine>}
-        </Show>
-      </Show>
-      <Show when={validationError()}>{err => <TextLine color={theme.color('error')}>{err()}</TextLine>}</Show>
-      {props.hint ? <KeyHint keys="" label={props.hint} /> : <KeyHint keys="Enter Esc" label="save · close" />}
-    </>
-  );
-}
-
-export function Detail(props: {text: string; visibleRows?: number; onBack?: () => void}) {
-  const lines = createMemo(() => safeText(props.text.slice(0, 262144)).split('\n'));
-  const [offset, setOffset] = createSignal(0);
-  const limit = () => Math.max(1, props.visibleRows ?? 10);
-  const max = () => Math.max(0, lines().length - limit());
-  const start = () => Math.min(offset(), max());
-  const page = () => Math.max(1, limit() - 1);
-  const scrollTo = (next: number) => {
-    setOffset(Math.max(0, Math.min(max(), next)));
-  };
-  createKeybindings({
-    Select: {
-      'select:accept': () => {
-        props.onBack?.();
-      },
-      'select:previous': stroke => {
-        if (stroke.key === 'j' || stroke.key === 'k') return false;
-        scrollTo(start() - 1);
-      },
-      'select:next': stroke => {
-        if (stroke.key === 'j' || stroke.key === 'k') return false;
-        scrollTo(start() + 1);
-      },
-      'select:pageUp': () => {
-        scrollTo(start() - page());
-      },
-      'select:pageDown': () => {
-        scrollTo(start() + page());
-      },
-      'select:first': () => {
-        scrollTo(0);
-      },
-      'select:last': () => {
-        scrollTo(max());
-      },
-    },
-  });
-  return (
-    <>
-      <Box
-        flexDirection="column"
-        minWidth={0}
-        onMouseScroll={event => {
-          const scroll = event.scroll;
-          if (scroll) setOffset(value => Math.max(0, Math.min(max(), value + (scroll.direction === 'up' ? -1 : 1))));
-        }}
-      >
-        <TextLine>
-          {lines()
-            .slice(start(), start() + limit())
-            .join('\n')}
-        </TextLine>
-      </Box>
-      <TextLine>{`${start() + 1}–${Math.min(lines().length, start() + limit())}/${lines().length}${props.text.length > 262144 ? ' · truncated' : ''}`}</TextLine>
-      <Show when={max() > 0 || props.onBack}>
-        <KeyHint
-          keys=""
-          label={
-            max() > 0
-              ? props.onBack
-                ? '↑/↓ · PgUp/PgDn · Home/End · Enter back'
-                : '↑/↓ · PgUp/PgDn · Home/End'
-              : 'Enter back'
-          }
-        />
-      </Show>
-    </>
   );
 }
 

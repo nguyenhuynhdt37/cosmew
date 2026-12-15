@@ -4,9 +4,9 @@ import {createSignal} from 'solid-js';
 import {buildKeymap} from '../../keymap/keymap';
 import {keymapStore} from '../../keymap/store';
 import {renderSolid} from '../../testing/render-solid';
-import {DetailedFooter} from './detailed-footer';
-import {TranscriptLegend} from './legend';
-import {SearchBar} from './search-bar';
+import {DetailedFooter} from './views/detailed-footer';
+import {TranscriptLegend} from './views/legend';
+import {SearchBar} from './views/search-bar';
 
 afterEach(() => keymapStore.reset());
 

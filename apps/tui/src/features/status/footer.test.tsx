@@ -12,17 +12,10 @@ import {SolidShell} from '../../shell/shell';
 import {renderSolid} from '../../testing/render-solid';
 import {waitForFrame} from '../../testing/wait';
 import {Box} from '../../ui/primitives/primitives';
-import type {ComposerFooterAction} from '../composer/status/types';
-import {
-  ComposerFooter,
-  SandboxBanner,
-  SessionModeBanner,
-  contextLeft,
-  footerSuffix,
-  modeLine,
-  shortcutWidths,
-  type ComposerFooterProps,
-} from './main';
+import {SandboxBanner, SessionModeBanner} from '../composer/status/banners';
+import {ComposerFooter} from '../composer/status/footer';
+import type {ComposerFooterAction, ComposerFooterProps} from '../composer/status/types';
+import {contextLeft, footerSuffix, modeLine, shortcutWidths} from './logic';
 
 test('footer responds to mode, notice, shell and context changes while keeping status visible under idle notice', async () => {
   const [props, setProps] = createSignal<ComposerFooterProps>({mode: 'default', width: 100});

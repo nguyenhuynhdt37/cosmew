@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {stringCells} from '../../ui/primitives/text-layout';
-import {composeDetailedFooter} from './footer-logic';
+import {composeDetailedFooter} from './views/footer-logic';
 
 const base = {width: 120, toggleKey: 'ctrl+o', editorName: 'code', showingAll: false, searchActive: false};
 const title = 'Showing detailed transcript · ctrl+o to toggle';

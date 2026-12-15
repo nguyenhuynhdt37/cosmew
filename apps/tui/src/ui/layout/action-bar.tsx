@@ -1,26 +1,29 @@
 /** @jsxImportSource @opentui/solid */
 import {children, For, Show} from 'solid-js';
 import type {MouseEvent} from '@opentui/core';
-import type {JSX} from '@opentui/solid';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {useTheme} from '../../contexts/theme';
 import {textRoles} from '../tokens/design';
 import {markPanelControl} from '../primitives/panel-controls';
 import {Box, Text} from '../primitives/primitives';
 import {safeText} from '../primitives/text-line';
-import {useUiTheme, type UiThemeToken} from '../tokens/ui-theme';
+import {useUiTheme} from '../tokens/ui-theme';
+import type {
+  ActionPill,
+  BreadcrumbBarProps,
+  ClickableFooterBarProps,
+  FooterActionItem,
+  PillBarProps,
+} from './action-bar-types';
 
-function isPrimaryClick(event: MouseEvent): boolean {
-  return event.button === 0 && !event.modifiers?.shift && !event.modifiers?.alt && !event.modifiers?.ctrl;
-}
+export type {ActionPill, BreadcrumbBarProps, ClickableFooterBarProps, FooterActionItem, PillBarProps};
 
-export interface BreadcrumbBarProps {
-  backLabel: string;
-  onBack: () => void;
-  current?: string;
-  extra?: JSX.Element;
-  isActive?: boolean;
-  compact?: boolean;
+function primaryClick(canTrigger: () => boolean, action?: () => void) {
+  return (event: MouseEvent) => {
+    if (event.button !== 0 || event.modifiers?.shift || event.modifiers?.alt || event.modifiers?.ctrl) return;
+    event.stopPropagation();
+    if (canTrigger()) action?.();
+  };
 }
 
 export function BreadcrumbBar(props: BreadcrumbBarProps) {
@@ -28,19 +31,10 @@ export function BreadcrumbBar(props: BreadcrumbBarProps) {
   const ui = useUiTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
   const resolvedExtra = children(() => props.extra);
-
   return (
     <Box flexDirection="row" justifyContent="space-between" minWidth={0}>
       <Box flexDirection="row" flexShrink={1} minWidth={0}>
-        <Box
-          flexShrink={props.current ? 0 : 1}
-          minWidth={0}
-          onMouseDown={event => {
-            if (!isPrimaryClick(event)) return;
-            event.stopPropagation();
-            if (enabled()) props.onBack();
-          }}
-        >
+        <Box flexShrink={props.current ? 0 : 1} minWidth={0} onMouseDown={primaryClick(enabled, () => props.onBack())}>
           <Text bold color={ui.color('accent')} wrap="truncate-end">
             {`← ${safeText(props.backLabel)}`}
           </Text>
@@ -60,24 +54,6 @@ export function BreadcrumbBar(props: BreadcrumbBarProps) {
       </Show>
     </Box>
   );
-}
-
-export interface ActionPill {
-  id: string;
-  label: string;
-  active?: boolean;
-  disabled?: boolean;
-  tone?: UiThemeToken;
-  hint?: string;
-  onTrigger: () => void;
-}
-
-export interface PillBarProps {
-  items: readonly ActionPill[];
-  isActive?: boolean;
-  compact?: boolean;
-  gap?: number;
-  wrap?: boolean;
 }
 
 export function PillBar(props: PillBarProps) {
@@ -112,11 +88,7 @@ export function PillBar(props: PillBarProps) {
                 flexShrink={0}
                 maxWidth="100%"
                 minWidth={0}
-                onMouseDown={event => {
-                  if (!isPrimaryClick(event)) return;
-                  event.stopPropagation();
-                  if (enabled() && !item.disabled) item.onTrigger();
-                }}
+                onMouseDown={primaryClick(() => enabled() && !item.disabled, item.onTrigger)}
               >
                 <Text
                   bold={item.active}
@@ -137,22 +109,6 @@ export function PillBar(props: PillBarProps) {
   );
 }
 
-export interface FooterActionItem {
-  id: string;
-  keys?: string;
-  label: string;
-  disabled?: boolean;
-  tone?: UiThemeToken;
-  onTrigger?: () => void;
-}
-
-export interface ClickableFooterBarProps {
-  items: readonly FooterActionItem[];
-  isActive?: boolean;
-  separator?: string;
-  wrap?: boolean;
-}
-
 export function ClickableFooterBar(props: ClickableFooterBarProps) {
   const theme = useTheme();
   const ui = useUiTheme();
@@ -166,14 +122,11 @@ export function ClickableFooterBar(props: ClickableFooterBarProps) {
         <For each={props.items}>
           {(item, at) => {
             const text = () =>
-              [item.keys, item.label]
-                .filter((part): part is string => Boolean(part))
-                .map(safeText)
-                .join(' ');
-            const itemColor = () => {
-              if (item.disabled) return theme.color('foregroundMuted');
-              return item.tone ? ui.color(item.tone) : hintColor();
-            };
+              item.keys && item.label
+                ? `${safeText(item.keys)} ${safeText(item.label)}`
+                : safeText(item.keys || item.label);
+            const itemColor = () =>
+              item.disabled ? theme.color('foregroundMuted') : item.tone ? ui.color(item.tone) : hintColor();
             return (
               <>
                 <Show when={at() > 0}>
@@ -200,11 +153,7 @@ export function ClickableFooterBar(props: ClickableFooterBarProps) {
                     flexShrink={0}
                     maxWidth="100%"
                     minWidth={0}
-                    onMouseDown={event => {
-                      if (!isPrimaryClick(event)) return;
-                      event.stopPropagation();
-                      if (enabled() && !item.disabled) item.onTrigger?.();
-                    }}
+                    onMouseDown={primaryClick(() => enabled() && !item.disabled, item.onTrigger)}
                   >
                     <Text color={itemColor()} dimColor={item.disabled} wrap="truncate-end">
                       {text()}

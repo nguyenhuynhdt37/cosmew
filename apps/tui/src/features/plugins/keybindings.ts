@@ -1,7 +1,7 @@
 import {createMemo} from 'solid-js';
 import type {PluginTranslate} from './presentation';
 import type {OpenDialogSelectKeybind} from '../../ui/dialog/open-dialog-select/types';
-import type {PluginsController} from './use-plugins-controller';
+import type {PluginsController} from './hooks/use-plugins-controller';
 
 export function buildInstalledKeybinds(opts: {
   translate: PluginTranslate;

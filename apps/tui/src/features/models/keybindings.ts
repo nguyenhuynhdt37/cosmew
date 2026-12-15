@@ -1,6 +1,5 @@
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
-import type {ModelPickerEntry} from './logic';
-import type {EffortTarget, ModelsStudioTab} from './types';
+import type {EffortTarget, ModelPickerEntry, ModelsStudioTab} from './types';
 
 export function useModelsKeybindings(params: {
   isMainActive: () => boolean;

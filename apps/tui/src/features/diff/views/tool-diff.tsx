@@ -7,7 +7,7 @@ import {useUiTheme} from '../../../ui/tokens/ui-theme';
 import {DiffView} from '../../../ui/content/diff';
 import {TextLine} from '../../../ui/primitives/text-line';
 import {changeReceipt, diffLanguage} from '../logic';
-import {Truncate} from '../truncate';
+import {Truncate} from './truncate';
 import type {ToolDiffProps} from '../types';
 
 /** Rows of a created file shown in the transcript before `… +N lines` (reference: `Wrote 60 lines` + 10 rows). */

@@ -6,7 +6,7 @@ import {useTranslateText} from '../../../contexts/ui-language';
 import {Box, Text} from '../../../ui/primitives/primitives';
 import {KeyHint} from '../../../ui/input/key-hint';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import type {ComposerController} from '../use-composer';
+import type {ComposerController} from '../types';
 
 export function ComposerHint(props: {controller: ComposerController; width: number; bash: boolean}) {
   const ui = useUiTheme();

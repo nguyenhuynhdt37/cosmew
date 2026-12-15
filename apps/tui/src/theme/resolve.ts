@@ -7,8 +7,9 @@ import {
   type ThemeTokens,
 } from '@cosmew/contracts';
 import type {TerminalColorCapability} from './ansi';
+import {mixHex} from './color-math';
 import {GITHUB_PALETTES, GITHUB_THEME_IDS} from './github-palettes';
-import {ALL_BUILTIN_THEMES, BUILTIN_COLOR_THEMES, BUILTIN_LIVE_THEMES, mixHex} from './presets';
+import {ALL_BUILTIN_THEMES, BUILTIN_COLOR_THEMES, BUILTIN_LIVE_THEMES} from './presets';
 
 export type ThemePickerTab = 'featured' | 'colors' | 'live' | 'my-themes' | 'all';
 

@@ -8,9 +8,9 @@ import {InspectorActions, type InspectorActionItem} from '../../../ui/layout/mas
 import {StudioMetaGrid, StudioProblemCard, StudioSection} from '../../../ui/layout/studio-chrome';
 import {TextLine, safeText, wrapText} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import {effortNotice, hasBudgetHint, levelsFor, type ModelPickerEntry} from '../logic';
+import {effortNotice, hasBudgetHint, levelsFor} from '../logic';
 import {buildConnectedModelMetaRows, buildDisconnectedModelMetaRows, isPrimaryClick} from '../list-model';
-import type {TranslateFn} from '../types';
+import type {ModelPickerEntry, TranslateFn} from '../types';
 
 export function ModelInspector(props: {
   detailWidth: number;

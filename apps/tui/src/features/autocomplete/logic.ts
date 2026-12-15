@@ -1,5 +1,11 @@
 import {SLASH_COMMANDS, normalizeSlashCommandName, type FutrynClient, type McpPromptView} from '@cosmew/sdk';
+import {safeText} from '../../ui/primitives/text-layout';
 import {EMOJI} from '../composer/logic';
+
+export interface MatchSpan {
+  text: string;
+  match: boolean;
+}
 
 export interface Completion {
   label: string;
@@ -206,4 +212,32 @@ function nearTypo(name: string, query: string): boolean {
 export function menuWindow(count: number, selected: number, rowBudget: number): {start: number; end: number} {
   const start = Math.max(0, Math.min(selected, count - 1) - rowBudget + 1);
   return {start, end: Math.min(count, start + rowBudget)};
+}
+
+/** Collapse control bytes and runs of whitespace to a single-line display string. */
+export function singleLineText(value: string): string {
+  return safeText(value).replace(/\s+/g, ' ').trim();
+}
+
+/** Split text into non-matching and matching spans for query highlight, preferring filename basename on paths. */
+export function splitMatchSpans(text: string, query: string, preferBasename: boolean): MatchSpan[] {
+  const source = text.normalize('NFC');
+  const needle = safeText(query).normalize('NFC');
+  if (!source) return [];
+  if (!needle) return [{text: source, match: false}];
+  const lowerSource = source.toLocaleLowerCase();
+  const lowerNeedle = needle.toLocaleLowerCase();
+  if (lowerSource.length !== source.length) return [{text: source, match: false}];
+  let hit = -1;
+  if (preferBasename) {
+    const slash = Math.max(source.lastIndexOf('/'), source.lastIndexOf('\\'));
+    if (slash >= 0) hit = lowerSource.indexOf(lowerNeedle, slash + 1);
+  }
+  if (hit < 0) hit = lowerSource.indexOf(lowerNeedle);
+  if (hit < 0) return [{text: source, match: false}];
+  const parts: MatchSpan[] = [];
+  if (hit > 0) parts.push({text: source.slice(0, hit), match: false});
+  parts.push({text: source.slice(hit, hit + needle.length), match: true});
+  if (hit + needle.length < source.length) parts.push({text: source.slice(hit + needle.length), match: false});
+  return parts;
 }

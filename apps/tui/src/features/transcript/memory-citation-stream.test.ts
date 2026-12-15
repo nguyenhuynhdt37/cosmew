@@ -2,7 +2,7 @@ import {expect, spyOn, test} from 'bun:test';
 import * as sdk from '@cosmew/sdk';
 import {itemPresentation} from './presentation';
 import {parseMemoryCitations} from '@cosmew/sdk';
-import {createMemoryCitationParser, createMemoryCitationPresentation} from './memory-citation-stream';
+import {createMemoryCitationParser, createMemoryCitationPresentation} from './state/memory-citation-stream';
 
 const citation = '<oai-mem-citation>\n<citation_entries>\nproject-map.md\n</citation_entries>\n</oai-mem-citation>';
 

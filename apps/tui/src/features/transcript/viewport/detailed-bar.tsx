@@ -1,35 +1,11 @@
 /** @jsxImportSource @opentui/solid */
-import {DetailedFooter} from '../detailed-footer';
-import {SearchBar} from '../search-bar';
-import {TranscriptLegend} from '../legend';
+import {DetailedFooter} from '../views/detailed-footer';
+import {SearchBar} from '../views/search-bar';
+import {TranscriptLegend} from '../views/legend';
 import {searchStatus} from '../search';
+import type {ViewportDetailedBarProps} from './types';
 
-export interface ViewportDetailedBarProps {
-  width: number;
-  isActive: boolean;
-  searching: boolean;
-  legend: boolean;
-  query: string;
-  onQueryChange: (value: string) => void;
-  matchCount: number;
-  currentMatch: number;
-  building: boolean;
-  editorName?: string;
-  viewerStatus?: string;
-  working?: boolean;
-  dialogWaiting?: boolean;
-  inline?: boolean;
-  itemCount: number;
-  showAll: boolean;
-  onExitDetailed?: () => void;
-  onToggleShowAll: () => void;
-  onOpenEditor?: () => void;
-  onOpenSearch: () => void;
-  onCloseSearch: (keep: boolean) => void;
-  onToggleHelp: () => void;
-  onNextMatch: () => void;
-  onPreviousMatch: () => void;
-}
+export type {ViewportDetailedBarProps};
 
 export function ViewportDetailedBar(props: ViewportDetailedBarProps) {
   return (

@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {account, model, provider, selection} from '../../testing/dialog-fixture';
-import {buildModelPickerItems} from './logic';
+import {buildModelPickerItems} from './picker-builder';
 
 test('/model shows catalog context and USD rates, with no synthetic price for an unknown model', () => {
   const {items} = buildModelPickerItems({

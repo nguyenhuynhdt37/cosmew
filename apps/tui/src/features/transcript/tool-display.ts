@@ -1,7 +1,8 @@
-import {changeReceipt} from '../diff/logic';
-import {diffStats, diffSummary} from '../../ui/content/diff-logic';
 import type {ToolCall, ToolResult} from '@cosmew/contracts';
 import type {UiLanguage} from '@cosmew/sdk';
+import {buildToolDetailSections, formatFileChangeLines, type ToolDetailSections} from './tool-detail';
+
+export type {ToolDetailSections};
 
 export function toolArgument(call: ToolCall): string {
   const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
@@ -36,40 +37,6 @@ export interface ToolDisplay {
   lines: string[];
 }
 
-export interface ToolDetailSections {
-  /** Shown as a dedicated command block/line when expanded metadata or multiline command is present. */
-  command?: string;
-  cwd?: string;
-  exitLabel?: string;
-  exitError?: boolean;
-  duration?: string;
-  notes: string[];
-  outputHeading?: string;
-  outputLines: string[];
-}
-
-function formatToolDuration(ms: number): string {
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
-}
-
-function isShellEnvelopeLine(line: string): boolean {
-  return (
-    /^Exit code: -?\d+$/.test(line) ||
-    /^Running session: /.test(line) ||
-    /^Timed out /.test(line) ||
-    /^The original session hard deadline expired/.test(line) ||
-    /^Cancelled\b/.test(line) ||
-    /^Process (?:exited|ended|completion)/.test(line) ||
-    /^The sandbox likely denied /.test(line) ||
-    /^Wall time: /.test(line) ||
-    /^Leader exit: /.test(line) ||
-    /^Descendant termination: /.test(line) ||
-    /^Output capture: /.test(line)
-  );
-}
-
-/** Structured sections for expanded / Ctrl+O tool views without altering compact `toolDisplay` contracts. */
 export function toolDetailSections(
   call: ToolCall,
   result?: ToolResult,
@@ -77,116 +44,13 @@ export function toolDetailSections(
   streamed = '',
   language: UiLanguage = 'en',
 ): ToolDetailSections {
-  const vi = language === 'vi';
-  const display = toolDisplay(call, result, live, true, streamed, language);
-  const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
-  const shell = call.name === 'exec_command' || call.name === 'write_stdin';
-  if (!shell) {
-    const duration = typeof result?.durationMs === 'number' ? formatToolDuration(result.durationMs) : undefined;
-    return {
-      ...(duration ? {duration} : {}),
-      notes: [],
-      outputLines: display.lines,
-    };
-  }
-  const cmd = call.name === 'exec_command' && typeof input.cmd === 'string' ? input.cmd : undefined;
-  const rawCwd =
-    typeof input.workdir === 'string' && input.workdir.trim()
-      ? input.workdir.trim()
-      : typeof input.cwd === 'string' && input.cwd.trim()
-        ? input.cwd.trim()
-        : undefined;
-  const content = (result?.content ?? streamed).slice(0, 262144);
-  const raw = content ? content.replace(/\n$/, '').split('\n') : [];
-  const marker = raw.findIndex(line => /^Output(?: \(.*\))?:$/.test(line));
-  const head = marker > 0 ? raw.slice(0, marker) : [];
-  const envelope =
-    marker > 0 &&
-    head.every(isShellEnvelopeLine) &&
-    head.some(
-      line => line.startsWith('Wall time: ') || line.startsWith('Output capture: ') || line.startsWith('Exit code: '),
-    );
-  const outputLines = envelope ? raw.slice(marker + 1) : raw;
-  const exitMatch = head.find(line => /^Exit code: (-?\d+)$/.test(line));
-  const parsedExit = exitMatch ? Number(/^Exit code: (-?\d+)$/.exec(exitMatch)![1]) : undefined;
-  const exitCode = result?.exitCode !== undefined ? result.exitCode : parsedExit;
-  const wallLine = head.find(line => line.startsWith('Wall time: '));
-  const duration = wallLine
-    ? wallLine.slice('Wall time: '.length).trim()
-    : typeof result?.durationMs === 'number'
-      ? formatToolDuration(result.durationMs)
-      : undefined;
-  const notes = envelope
-    ? head.filter(
-        line =>
-          !line.startsWith('Exit code: ') &&
-          !line.startsWith('Wall time: ') &&
-          !line.startsWith('Leader exit: ') &&
-          !line.startsWith('Descendant termination: ') &&
-          !line.startsWith('Output capture: '),
-      )
-    : [];
-  let exitLabel: string | undefined;
-  let exitError = false;
-  if (result?.status === 'denied') {
-    exitLabel =
-      result.code === 'APPROVAL_REVOKED'
-        ? vi
-          ? 'Cần cấp quyền lại'
-          : 'Needs a new approval'
-        : vi
-          ? 'Bị từ chối'
-          : 'Denied';
-    exitError = true;
-  } else if (exitCode === null) {
-    exitLabel = vi ? 'Đã thoát do tín hiệu' : 'Exited by signal';
-    exitError = true;
-  } else if (typeof exitCode === 'number') {
-    exitLabel = `${vi ? 'Mã thoát' : 'Exit'} ${exitCode}`;
-    exitError = exitCode !== 0;
-  } else if (result?.status === 'error') {
-    exitLabel = [vi ? 'Lỗi' : 'Error', result.code].filter(Boolean).join(' · ');
-    exitError = true;
-  }
-  const hasMeta = Boolean(rawCwd || exitLabel || duration || notes.length || envelope);
-  const outputHeading =
-    envelope && raw[marker]
-      ? vi
-        ? raw[marker] === 'Output:'
-          ? 'Đầu ra:'
-          : 'Đầu ra (một phần):'
-        : raw[marker]
-      : hasMeta && outputLines.length > 0
-        ? result?.truncated
-          ? vi
-            ? 'Đầu ra (một phần):'
-            : 'Output (partial):'
-          : vi
-            ? 'Đầu ra:'
-            : 'Output:'
-        : undefined;
-  return {
-    ...(cmd && (cmd.includes('\n') || hasMeta) ? {command: cmd} : {}),
-    ...(rawCwd ? {cwd: rawCwd} : {}),
-    ...(exitLabel ? {exitLabel, exitError} : {}),
-    ...(duration ? {duration} : {}),
-    notes,
-    ...(outputHeading ? {outputHeading} : {}),
-    outputLines:
-      result?.status === 'denied' && !outputLines.length
-        ? display.lines
-        : !outputLines.length && hasMeta
-          ? [
-              display.status === 'running'
-                ? vi
-                  ? 'Đang chờ kết quả…'
-                  : 'Awaiting result…'
-                : vi
-                  ? '(không có đầu ra)'
-                  : '(no output)',
-            ]
-          : outputLines,
-  };
+  return buildToolDetailSections(
+    call,
+    result,
+    toolDisplay(call, result, live, true, streamed, language),
+    streamed,
+    language,
+  );
 }
 
 function firstLine(text: string): string {
@@ -263,7 +127,7 @@ export function toolDisplay(
     ? tr("Answered Cosmew's questions:", 'Đã trả lời câu hỏi của Cosmew:')
     : (titles[call.name] ?? mcpTitle ?? `${call.name}(${path})`);
   const state = toolState(result, live);
-  const status = state.startsWith('denied')
+  const status: ToolDisplay['status'] = state.startsWith('denied')
     ? 'denied'
     : state.startsWith('error')
       ? 'error'
@@ -274,15 +138,14 @@ export function toolDisplay(
           : 'stopped';
   const content = (result?.content ?? streamed).slice(0, 262144);
   if (answered) return {title, status, lines: answered};
-  if (status === 'denied')
-    return {
-      title,
-      status,
-      lines: [
-        `${titles[call.name]?.split('(')[0] ?? mcpTitle ?? call.name} ${result?.code === 'APPROVAL_REVOKED' ? tr('needs a new approval', 'cần cấp quyền lại') : tr('denied', 'bị từ chối')}`,
-        ...(content ? [content] : []),
-      ],
-    };
+  if (status === 'denied') {
+    const label = titles[call.name]?.split('(')[0] ?? mcpTitle ?? call.name;
+    const reason =
+      result?.code === 'APPROVAL_REVOKED'
+        ? tr('needs a new approval', 'cần cấp quyền lại')
+        : tr('denied', 'bị từ chối');
+    return {title, status, lines: [`${label} ${reason}`, ...(content ? [content] : [])]};
+  }
   if (call.name === 'exec_command' || call.name === 'write_stdin') {
     const raw = content ? content.replace(/\n$/, '').split('\n') : [];
     if (expanded) return {title, status, lines: raw};
@@ -306,37 +169,17 @@ export function toolDisplay(
       lines: [...(error ? [error] : []), ...preview, ...(!error && !preview.length ? [statusText(status)] : [])],
     };
   }
-  if (status === 'error')
+  if (status === 'error') {
+    const exit = result?.exitCode !== undefined ? ` (exit ${result.exitCode ?? 'signal'})` : '';
     return {
       title,
       status,
-      lines: [
-        `${tr('Error', 'Lỗi')}: ${content || result?.code || tr('Tool failed', 'Công cụ thất bại')}${result?.exitCode !== undefined ? ` (exit ${result.exitCode ?? 'signal'})` : ''}`,
-      ],
+      lines: [`${tr('Error', 'Lỗi')}: ${content || result?.code || tr('Tool failed', 'Công cụ thất bại')}${exit}`],
     };
+  }
   if (['edit', 'multiedit', 'apply_patch', 'write'].includes(call.name) && result) {
-    const receipt = changeReceipt(result);
-    if (receipt.changes.length)
-      return {
-        title,
-        status,
-        lines: receipt.changes.map(change => {
-          const stats = diffStats(change.diff);
-          const text =
-            call.name === 'write' && change.action === 'add'
-              ? `${tr('Wrote', 'Đã ghi')} ${stats.added} ${tr(stats.added === 1 ? 'line' : 'lines', 'dòng')} ${tr('to', 'vào')} ${change.path}`
-              : change.action === 'delete'
-                ? `${tr('Deleted', 'Đã xóa')} ${change.path}`
-                : vi
-                  ? [stats.added ? `Thêm ${stats.added} dòng` : '', stats.removed ? `xóa ${stats.removed} dòng` : '']
-                      .filter(Boolean)
-                      .join(', ') || 'Không có thay đổi'
-                  : diffSummary(stats);
-          return receipt.changes.length > 1 && change.action !== 'delete' && !text.includes(change.path)
-            ? `${change.path}: ${text}`
-            : text;
-        }),
-      };
+    const lines = formatFileChangeLines(call.name, result, language);
+    if (lines) return {title, status, lines};
   }
   const raw = content ? content.replace(/\n$/, '').split('\n') : [];
   let lines = raw;

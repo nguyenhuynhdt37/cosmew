@@ -7,7 +7,7 @@ import type {DisplayModeController} from '../contexts/display-mode';
 import type {OverlayRouter} from '../contexts/overlay';
 import type {TerminalSize} from '../contexts/terminal-size';
 import type {ThemeValue} from '../contexts/theme';
-import type {ComposerController} from '../features/composer/use-composer';
+import type {ComposerController} from '../features/composer/hooks/use-composer';
 import type {ComposerFooterAction, UpdateBannerState} from '../features/composer/status/types';
 import type {diffPanelLayout} from '../features/diff/logic';
 import type {useDiff} from '../features/diff/use-diff';
@@ -18,12 +18,12 @@ import type {useDetailedTranscript} from '../features/transcript/main';
 import type {useTranscript} from '../features/transcript/use-transcript';
 import type {TranscriptItem} from '../features/transcript/model';
 import type {SessionUsageDisplay} from '../features/usage/logic';
-import type {selectRecentSessions} from '../features/welcome/hero-logic';
+import type {selectRecentSessions} from '../features/welcome/hero/logic';
 import type {WelcomeUpdateHint} from '../features/welcome/types';
 import type {TuiUpdateCheck, TuiUpdateResult} from '../types';
 import type {readClipboardImage} from '../platform/clipboard/main';
 import type {readDroppedImages} from '../platform/image-drop';
-import type {ContextHeaderAction} from './context-header';
+import type {ContextHeaderAction} from './views/context-header';
 
 export interface SolidAppSlots {
   transcript?: JSX.Element;
@@ -134,7 +134,7 @@ export interface ShellChromeActions {
   handleSuspend: () => void;
 }
 
-export interface ShellController {
+export interface ShellCore {
   client: CosmewClient;
   theme: ThemeValue;
   status: Accessor<ClientStatus>;
@@ -146,6 +146,14 @@ export interface ShellController {
   detail: ReturnType<typeof useDetailedTranscript>;
   notices: ReturnType<typeof useNotices>;
   plan: ReturnType<typeof usePlan>;
+}
+
+export interface ShellRuntimeFlags {
+  closing: boolean;
+  mounted: boolean;
+}
+
+export interface ShellController extends ShellCore {
   gate?: ReturnType<typeof useStartupGate>;
   transcript: ReturnType<typeof useTranscript>;
   composer: ComposerController;

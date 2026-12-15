@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {DETAILED_RECENT_LIMIT, visibleWindow} from './show-all';
+import {DETAILED_RECENT_LIMIT, visibleWindow} from './state/show-all';
 
 test('short and exact-limit histories hide nothing and retain the input', () => {
   for (const length of [0, 4, 30]) {

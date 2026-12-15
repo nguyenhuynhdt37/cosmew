@@ -9,9 +9,11 @@ import {createClientFixture} from '../../testing/client-fixture';
 import {ThemeEngine} from '../../theme/engine';
 import {renderSolid} from '../../testing/render-solid';
 import {Header} from '../header/main';
-import {Welcome} from '../welcome/welcome';
+import {Welcome} from '../welcome/main';
 import {Notices} from '../../ui/feedback/notices';
-import {ComposerFooter, SandboxBanner, SessionModeBanner, type ComposerFooterProps} from './main';
+import {SandboxBanner, SessionModeBanner} from '../composer/status/banners';
+import {ComposerFooter} from '../composer/status/footer';
+import type {ComposerFooterProps} from '../composer/status/types';
 
 for (const width of [24, 40, 80, 120]) {
   const client = createClientFixture().client;

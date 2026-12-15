@@ -1,7 +1,6 @@
 import type {FooterActionItem} from '../../ui/layout/action-bar';
 import type {InspectorActionItem} from '../../ui/layout/master-detail';
-import type {ModelPickerEntry} from './logic';
-import type {ModelsStudioTab, TranslateFn} from './types';
+import type {ModelPickerEntry, ModelsStudioTab, TranslateFn} from './types';
 
 export function buildModelInspectorActions(params: {
   entry: ModelPickerEntry | undefined;

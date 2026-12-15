@@ -5,7 +5,7 @@ import {dialogFixture} from '../../testing/dialog-fixture';
 import {ThemeEngine} from '../../theme/engine';
 import {renderSolid} from '../../testing/render-solid';
 import {LiveDialog} from '../../ui/dialog/dialog-layout';
-import {buildServerErrorLines, formatMcpOverviewSummary} from './components';
+import {buildServerErrorLines, formatMcpOverviewSummary} from './presentation-diagnostics';
 import {McpManagerDialog} from './main';
 
 const server = (overrides: Partial<McpManagedServer> = {}): McpManagedServer => ({

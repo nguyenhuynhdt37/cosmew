@@ -5,7 +5,7 @@ import {Box} from '../../../ui/primitives/primitives';
 import {StudioTabs} from '../../../ui/layout/studio-chrome';
 import {TextLine} from '../../../ui/primitives/text-line';
 import {isPrimaryClick} from '../helpers';
-import type {SettingsState} from '../use-settings';
+import type {SettingsState} from '../hooks/use-settings';
 
 export function SettingsSubject(props: {state: SettingsState}) {
   const theme = useTheme();

@@ -11,7 +11,7 @@ import {wrapText} from '../../ui/primitives/text-line';
 import {Transcript} from './main';
 import {TranscriptItem} from './item/main';
 import {messagesToTranscript, transcriptWindow, type TranscriptState, type TranscriptItem as Item} from './model';
-import {reduceTranscript} from './reducer';
+import {reduceTranscript} from './state/reducer';
 import {toolState} from './tool-display';
 import {useTranscript} from './use-transcript';
 

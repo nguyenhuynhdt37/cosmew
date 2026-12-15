@@ -1,22 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import {Show} from 'solid-js';
-import type {JSX} from '@opentui/solid';
-import type {DialogProps} from '../../ui/dialog/picker-dialog';
-import type {McpStudioTab} from './mcp-studio-tabs';
-import {DiscardForm} from './setup-ui';
-import {useMcpManager} from './use-mcp-manager';
+import {useMcpManager} from './hooks/use-mcp-manager';
+import type {McpManagerDialogProps} from './types';
+import {DiscardForm} from './views/setup-ui';
 import {McpStepRouter} from './views/step-router';
 
-export interface McpManagerDialogProps extends DialogProps {
-  fallback?: JSX.Element;
-  initialTab?: McpStudioTab;
-  initialAdd?: boolean;
-  embedded?: boolean;
-  onClose?: () => void;
-  onSubflowChange?: (locked: boolean) => void;
-  onFullscreenChange?: (fullscreen: boolean) => void;
-  readClipboard?: () => Promise<string | undefined>;
-}
+export type {McpManagerDialogProps} from './types';
 
 /** Presentation only: all operations use the injected SDK manager, never a process launcher. */
 export function McpManagerDialog(props: McpManagerDialogProps) {

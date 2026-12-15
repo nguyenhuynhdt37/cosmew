@@ -1,30 +1,25 @@
 /** @jsxImportSource @opentui/solid */
 import {createMemo, For, Show} from 'solid-js';
-import type {JSX} from '@opentui/solid';
 import {useInputEnabled} from '../../contexts/input-scope';
 import {createKeybindings} from '../../contexts/keymap';
 import {useTheme} from '../../contexts/theme';
 import {Box, Text} from '../primitives/primitives';
-import {safeText, TextLine, truncateText} from '../primitives/text-line';
+import {safeText} from '../primitives/text-line';
 import {useUiTheme} from '../tokens/ui-theme';
 import {
-  computeStudioMetaLabelCols,
   cycleStudioTab,
-  formatStudioMetaLabel,
-  formatStudioQuickFix,
+  formatStudioTabCell,
   formatStudioTabLabel,
-  isPrimaryClick,
-  normalizeStudioMetaRows,
+  formatStudioTabsHint,
+  onPrimaryClick,
   wrapStudioLines,
   type StudioCloseButtonProps,
   type StudioEmptyStateProps,
-  type StudioMetaGridProps,
   type StudioOverviewProps,
-  type StudioOverviewTone,
-  type StudioProblemCardProps,
   type StudioTabsProps,
 } from './studio-chrome-helpers';
 
+export {StudioMetaGrid, StudioProblemCard, StudioSection, type StudioSectionProps} from './studio-cards';
 export type {
   StudioCloseButtonProps,
   StudioEmptyStateProps,
@@ -66,11 +61,7 @@ export function StudioTabs<T extends string = string>(props: StudioTabsProps<T>)
     {isActive: () => props.cycleKeys === true},
   );
   const tabAccent = () => ui.readableRule();
-  const hintText = () =>
-    props.hint ??
-    (props.embedded
-      ? `Click tab or press 1–${props.tabs.length}`
-      : `Tab/Shift+Tab switch · 1–${props.tabs.length} jump · Click any tab`);
+  const hintText = () => formatStudioTabsHint(props.tabs.length, props.embedded, props.hint);
   const showHint = () =>
     (props.showHint ?? (props.isActive !== false && props.width >= 56)) &&
     (props.hint !== undefined ? Boolean(props.hint) : props.tabs.length > 0);
@@ -81,12 +72,9 @@ export function StudioTabs<T extends string = string>(props: StudioTabsProps<T>)
         <For each={props.tabs}>
           {(tab, at) => {
             const active = () => tab.id === props.selected;
-            const text = () => formatStudioTabLabel(tab, tight());
             const color = () => {
               if (active()) return ui.colors ? ui.tokens.background : undefined;
-              if (tab.tone) return theme.color(tab.tone);
-              if (tab.attention) return theme.color('warning');
-              return undefined;
+              return tab.tone ? theme.color(tab.tone) : tab.attention ? theme.color('warning') : undefined;
             };
             return (
               <Text
@@ -95,13 +83,9 @@ export function StudioTabs<T extends string = string>(props: StudioTabsProps<T>)
                 inverse={active() && !ui.colors}
                 color={color()}
                 backgroundColor={active() ? tabAccent() : undefined}
-                onMouseDown={event => {
-                  if (!isPrimaryClick(event)) return;
-                  event.stopPropagation();
-                  if (enabled()) props.onSelect(tab.id);
-                }}
+                onMouseDown={onPrimaryClick(enabled, () => props.onSelect(tab.id))}
               >
-                {active() && (compact() || !ui.colors) ? `[${text()}]` : compact() ? text() : ` ${text()} `}
+                {formatStudioTabCell(formatStudioTabLabel(tab, tight()), active(), compact(), ui.colors)}
               </Text>
             );
           }}
@@ -120,11 +104,9 @@ export function StudioTabs<T extends string = string>(props: StudioTabsProps<T>)
 export function StudioOverview(props: StudioOverviewProps) {
   const theme = useTheme();
   const visibleSegments = createMemo(() => (props.segments ?? []).filter(segment => Boolean(segment.label)));
-  const fallbackText = createMemo(() => {
-    if (props.total || !props.fallback) return '';
-    return wrapStudioLines(safeText(props.fallback), (props.width ?? 200) - 4);
-  });
-
+  const fallbackText = createMemo(() =>
+    props.total || !props.fallback ? '' : wrapStudioLines(safeText(props.fallback), (props.width ?? 200) - 4),
+  );
   return (
     <Show
       when={props.total}
@@ -155,66 +137,12 @@ export function StudioOverview(props: StudioOverviewProps) {
   );
 }
 
-/** Actionable diagnostic block with optional clickable quick fix. */
-export function StudioProblemCard(props: StudioProblemCardProps) {
-  const theme = useTheme();
-  const enabled = useInputEnabled(() => props.isActive !== false);
-  const wrappedExplanation = createMemo(() => {
-    if (!props.explanation || props.width === undefined) return '';
-    return wrapStudioLines(safeText(props.explanation), props.width);
-  });
-  const quickFixText = () => formatStudioQuickFix(props.quickFixLabel, props.quickFixKey);
-
-  return (
-    <Box flexDirection="column" minWidth={0}>
-      <Text bold color={theme.color(props.tone ?? 'warning')} minWidth={0} wrap="wrap">
-        {`⚠ ${safeText(props.title)}`}
-      </Text>
-      <Show when={props.explanation}>
-        {explanation => (
-          <Show when={props.width !== undefined} fallback={<TextLine>{explanation()}</TextLine>}>
-            <Show when={wrappedExplanation()}>
-              {text => (
-                <Text minWidth={0} wrap="wrap">
-                  {text()}
-                </Text>
-              )}
-            </Show>
-          </Show>
-        )}
-      </Show>
-      <Show when={quickFixText()}>
-        {text => (
-          <Text
-            color={props.onQuickFix ? theme.color('accent') : theme.color('foregroundMuted')}
-            minWidth={0}
-            wrap="wrap"
-            onMouseDown={
-              props.onQuickFix
-                ? event => {
-                    if (!isPrimaryClick(event)) return;
-                    event.stopPropagation();
-                    if (enabled()) props.onQuickFix?.();
-                  }
-                : undefined
-            }
-          >
-            {text()}
-          </Text>
-        )}
-      </Show>
-    </Box>
-  );
-}
-
 /** Memoized wrapped empty-state intro text using a single text node. */
 export function StudioEmptyState(props: StudioEmptyStateProps) {
   const wrapped = createMemo(() => {
     const clean = safeText(props.intro).trim();
-    if (!clean) return '';
-    return wrapStudioLines(clean, (props.width ?? 200) - 4);
+    return clean ? wrapStudioLines(clean, (props.width ?? 200) - 4) : '';
   });
-
   return (
     <Show when={wrapped()}>
       {text => (
@@ -230,74 +158,13 @@ export function StudioEmptyState(props: StudioEmptyStateProps) {
 export function StudioCloseButton(props: StudioCloseButtonProps) {
   const theme = useTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
-
   return (
     <Text
       flexShrink={0}
       color={theme.color('foregroundMuted')}
-      onMouseDown={event => {
-        if (!isPrimaryClick(event)) return;
-        event.stopPropagation();
-        if (enabled()) props.onClose();
-      }}
+      onMouseDown={onPrimaryClick(enabled, () => props.onClose())}
     >
       {safeText(props.label ?? '✕ Esc')}
     </Text>
-  );
-}
-
-export interface StudioSectionProps {
-  title: string;
-  width?: number;
-  divider?: boolean;
-  marginTop?: number;
-  tone?: StudioOverviewTone;
-  children?: JSX.Element;
-}
-
-/** Lightweight titled section with optional hairline rule for Studio panes. */
-export function StudioSection(props: StudioSectionProps) {
-  const theme = useTheme();
-  const ui = useUiTheme();
-  const dividerWidth = () =>
-    props.divider && props.width !== undefined && props.width > 0 ? Math.floor(props.width) : 0;
-
-  return (
-    <Box flexDirection="column" minWidth={0} marginTop={props.marginTop}>
-      <Text bold color={theme.color(props.tone ?? 'foregroundMuted')} minWidth={0} wrap="truncate-end">
-        {safeText(props.title)}
-      </Text>
-      <Show when={dividerWidth() > 0}>
-        <Text color={ui.color('dim')}>{'─'.repeat(dividerWidth())}</Text>
-      </Show>
-      {props.children}
-    </Box>
-  );
-}
-
-/** Aligned two-column metadata block using a single Yoga text node per visible row. */
-export function StudioMetaGrid(props: StudioMetaGridProps) {
-  const theme = useTheme();
-  const visibleRows = createMemo(() => normalizeStudioMetaRows(props.rows));
-  const labelCols = createMemo(() => computeStudioMetaLabelCols(visibleRows(), props.labelWidth));
-  const valueBudget = () => Math.max(8, Math.floor(props.width) - labelCols() - 2);
-
-  return (
-    <Show when={visibleRows().length > 0}>
-      <Box flexDirection="column" minWidth={0} marginTop={props.marginTop}>
-        <For each={visibleRows()}>
-          {row => {
-            const fittedLabel = () => formatStudioMetaLabel(row.label, labelCols());
-            const fittedValue = () => truncateText(row.value, valueBudget());
-            return (
-              <Text minWidth={0} wrap="truncate-end">
-                <Text color={theme.color('foregroundMuted')}>{fittedLabel()}</Text>
-                <Text color={row.tone ? theme.color(row.tone) : undefined}>{fittedValue()}</Text>
-              </Text>
-            );
-          }}
-        </For>
-      </Box>
-    </Show>
   );
 }

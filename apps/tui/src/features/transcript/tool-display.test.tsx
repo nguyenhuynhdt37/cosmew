@@ -6,7 +6,7 @@ import {cleanupTranscript} from '../../testing/feature-harnesses/transcript-rend
 afterEach(cleanupTranscript);
 import {Spinner, SPINNER_FRAMES, FUTRYN_VERBS, spinnerTokens} from '../../ui/feedback/spinner';
 import {toolDetailSections, toolDisplay} from './tool-display';
-import {reduceTranscript} from './reducer';
+import {reduceTranscript} from './state/reducer';
 import {Transcript} from './main';
 import {TranscriptItem} from './item/main';
 import {ThemeEngine} from '../../theme/engine';

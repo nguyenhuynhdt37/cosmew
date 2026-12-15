@@ -1,4 +1,4 @@
-import {reduceTranscript} from './reducer';
+import {reduceTranscript} from './state/reducer';
 import {type TranscriptAction, transcriptParts, type TranscriptItem, type TranscriptState} from './model';
 import {safeText, stringCells, wrapText} from '../../ui/primitives/text-layout';
 

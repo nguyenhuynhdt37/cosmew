@@ -8,7 +8,7 @@ import {waitForFrame} from '../wait';
 import {COSMEW_MASCOT_FRAMES} from '../../theme/cosmew-mascot';
 import {ThemeEngine} from '../../theme/engine';
 import {Header} from '../../features/header/main';
-import {Welcome} from '../../features/welcome/welcome';
+import {Welcome} from '../../features/welcome/main';
 import {ThemeProvider} from '../../contexts/theme';
 import {createClientFixture} from '../client-fixture';
 

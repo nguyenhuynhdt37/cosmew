@@ -1,5 +1,5 @@
 import type {ToolCall, ToolResult} from '@cosmew/contracts';
-import {createMemoryCitationCache} from './memory-citation-stream';
+import {createMemoryCitationCache} from './state/memory-citation-stream';
 import {leadingSlashCommand, type WrapRun} from '../../ui/primitives/text-layout';
 import {transcriptParts, type TranscriptItem as Item} from './model';
 import {createPresentationCache} from './presentation-cache';

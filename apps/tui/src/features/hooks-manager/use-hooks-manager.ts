@@ -339,3 +339,5 @@ export function useHooksManager(props: UseHooksManagerInput) {
     runParseSnippet: actions.runParseSnippet,
   };
 }
+
+export type HooksManagerState = ReturnType<typeof useHooksManager>;

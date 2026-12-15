@@ -9,7 +9,7 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import type {ContextBlock} from '../usage/logic';
-import {storedResult, turnModelsForMessages} from './turn-models';
+import {storedResult, turnModelsForMessages} from './state/turn-models';
 import {formatMcpToolName} from './tool-display';
 
 /** `at` is the arrival time (ms) of a text/reasoning part; the detailed transcript prints it with the model. */

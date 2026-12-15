@@ -6,7 +6,7 @@ import type {ToolCall, ToolResult} from '@cosmew/contracts';
 import {ThemeEngine} from '../../theme/engine';
 import {renderSolid} from '../../testing/render-solid';
 import {Transcript} from './main';
-import {UserMessage} from './user-message';
+import {UserMessage} from './views/user-message';
 import type {TranscriptItem as Item} from './model';
 
 const normalize = (frame: string) =>

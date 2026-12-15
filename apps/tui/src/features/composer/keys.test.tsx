@@ -8,7 +8,7 @@ import {createClientFixture, type ClientFixture} from '../../testing/client-fixt
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {createPasteState} from '../paste/main';
 import {ComposerView} from './main';
-import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
+import {useComposer, type ComposerController, type ComposerOptions} from './hooks/use-composer';
 
 afterEach(() => {
   keymapStore.reset();

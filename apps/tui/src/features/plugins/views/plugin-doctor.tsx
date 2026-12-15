@@ -12,7 +12,7 @@ import {
 import {safeText} from '../../../ui/primitives/text-line';
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
 import type {UiThemeToken} from '../../../ui/tokens/ui-theme';
-import {doctorStatusGlyph, doctorStatusTone, formatDoctorQuickFixLabel} from '../detail-model';
+import {doctorStatusGlyph, doctorStatusTone, formatDoctorQuickFixLabel} from '../model/detail-model';
 
 export function PluginDoctorDialog(props: {
   plugin: InstalledPluginView;

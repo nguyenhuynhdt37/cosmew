@@ -1,12 +1,37 @@
 /** @jsxImportSource @opentui/solid */
 import {Match, Switch} from 'solid-js';
 import type {SessionsDialogProps} from './types';
+import {useSessionShortcuts} from './use-session-shortcuts';
 import {useSessions} from './use-sessions';
 import {SessionActionsDialog, SessionDeleteDialog, SessionRenameDialog} from './views/session-dialogs';
 import {SessionListView} from './views/session-list-view';
 
 export function SessionsDialog(props: SessionsDialogProps) {
   const vm = useSessions(props);
+
+  useSessionShortcuts({
+    isActive: () => !vm.target(),
+    onNew: () => {
+      vm.sessionActions.startNew();
+    },
+    onRename: () => {
+      const s = vm.highlightedSession();
+      if (s) vm.openRename(s.id);
+    },
+    onFork: () => {
+      const s = vm.highlightedSession();
+      if (s) vm.sessionActions.forkSessionById(s.id);
+    },
+    onDelete: () => {
+      const s = vm.highlightedSession();
+      if (s) vm.openDelete(s.id);
+    },
+    hasHighlighted: () => {
+      const s = vm.highlightedSession();
+      return Boolean(s && vm.resumable(s));
+    },
+    disabled: () => vm.task.busy(),
+  });
 
   const cancelToActions = () => {
     vm.task.setMessage('');
@@ -42,16 +67,11 @@ export function SessionsDialog(props: SessionsDialogProps) {
           language={vm.language()}
           translate={vm.translate}
           recordFor={vm.recordFor}
-          resumable={vm.resumable}
           onClose={() => vm.router.close()}
           onSelectTab={vm.selectSessionTab}
           onQueryChange={vm.setQuery}
           onHighlight={vm.setHighlightedId}
           onSelectRootItem={vm.selectRootItem}
-          onStartNew={vm.sessionActions.startNew}
-          onOpenRename={vm.openRename}
-          onFork={vm.sessionActions.forkSessionById}
-          onOpenDelete={vm.openDelete}
         />
       }
     >

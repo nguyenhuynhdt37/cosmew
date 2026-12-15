@@ -10,6 +10,14 @@ export function isPrimaryClick(event: MouseEvent): boolean {
   );
 }
 
+export function onPrimaryClick(enabled: () => boolean, action: () => void) {
+  return (event: MouseEvent) => {
+    if (!isPrimaryClick(event)) return;
+    event.stopPropagation();
+    if (enabled()) action();
+  };
+}
+
 export type StudioTabTone = 'warning' | 'success' | 'info' | 'error';
 
 export interface StudioTabItem<T extends string = string> {
@@ -93,6 +101,17 @@ export function formatStudioTabLabel<T extends string>(item: StudioTabItem<T>, t
   const countSuffix = item.count !== undefined ? (tight ? `(${item.count})` : ` (${item.count})`) : '';
   const attentionSuffix = item.attention && !tight ? ' !' : '';
   return safeText(`${base}${countSuffix}${attentionSuffix}`);
+}
+
+export function formatStudioTabCell(text: string, active: boolean, compact: boolean, colors: boolean): string {
+  if (active && (compact || !colors)) return `[${text}]`;
+  return compact ? text : ` ${text} `;
+}
+
+export function formatStudioTabsHint(count: number, embedded: boolean | undefined, hint: string | undefined): string {
+  return (
+    hint ?? (embedded ? `Click tab or press 1–${count}` : `Tab/Shift+Tab switch · 1–${count} jump · Click any tab`)
+  );
 }
 
 export function cycleStudioTab<T extends string>(

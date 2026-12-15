@@ -4,8 +4,8 @@ import {dialogFixture, selection} from '../testing/dialog-fixture';
 import {ThemeEngine} from '../theme/engine';
 import {SolidApp} from './app';
 import {UpdateBanner} from '../features/composer/status/banners';
-import {Welcome} from '../features/welcome/welcome';
-import {WelcomeHero} from '../features/welcome/hero';
+import {Welcome} from '../features/welcome/main';
+import {WelcomeHero} from '../features/welcome/hero/main';
 import {renderSolid} from '../testing/render-solid';
 import {waitForFrame} from '../testing/wait';
 

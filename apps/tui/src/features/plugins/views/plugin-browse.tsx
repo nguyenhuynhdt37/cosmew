@@ -6,8 +6,8 @@ import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import {safeText} from '../../../ui/primitives/text-line';
 import type {OpenDialogSelectKeybind} from '../../../ui/dialog/open-dialog-select/types';
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
-import {buildBrowseSelectOptions} from '../browse-catalog';
-import {isCatalogItemInstalled} from '../browse-starters';
+import {buildBrowseSelectOptions} from '../model/browse-catalog';
+import {isCatalogItemInstalled} from '../model/browse-starters';
 
 export function PluginGitHubSearchView(props: {
   query: string;

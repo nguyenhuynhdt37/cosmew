@@ -1,15 +1,15 @@
 import {taskBreakdown} from '../background-tasks/tasks';
 import {vimSelection} from './vim';
 import type {CosmewClient} from '../../contexts/client';
-import type {ComposerOptions} from './types';
+import type {ComposerController, ComposerOptions} from './types';
 import type {createComposerActions} from './composer-actions';
-import type {useComposerCompletions} from './use-composer-completions';
-import type {useComposerControls} from './use-composer-controls';
-import type {useComposerNotices} from './use-composer-notices';
-import type {useComposerSubmit} from './use-composer-submit';
-import type {useDraftBuffer} from './use-draft-buffer';
-import type {useHistorySearch} from './use-history-search';
-import type {useImageAttachments} from './use-image-attachments';
+import type {useComposerCompletions} from './hooks/use-composer-completions';
+import type {useComposerControls} from './hooks/use-composer-controls';
+import type {useComposerNotices} from './hooks/use-composer-notices';
+import type {useComposerSubmit} from './hooks/use-composer-submit';
+import type {useDraftBuffer} from './hooks/use-draft-buffer';
+import type {useHistorySearch} from './hooks/use-history-search';
+import type {useImageAttachments} from './hooks/use-image-attachments';
 
 export interface BuildComposerControllerInput {
   options: ComposerOptions;
@@ -31,7 +31,7 @@ export interface BuildComposerControllerInput {
   actions: ReturnType<typeof createComposerActions>;
 }
 
-export function buildComposerController(deps: BuildComposerControllerInput) {
+export function buildComposerController(deps: BuildComposerControllerInput): ComposerController {
   const {
     options,
     client,

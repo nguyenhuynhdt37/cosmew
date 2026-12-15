@@ -1,9 +1,9 @@
 import type {Provider, Selection} from '@cosmew/contracts';
 import type {CosmewClient, UiLanguage} from '@cosmew/sdk';
 import {callClient} from '../../platform/client-call';
-import {effortNotice, levelsFor, stepEffort as cycleEffort, type ModelPickerEntry} from './logic';
+import {effortNotice, levelsFor, stepEffort as cycleEffort} from './logic';
 import {effortKey, MODEL_HIGHLIGHT_STATE_KEY, MODEL_QUERY_STATE_KEY} from './list-model';
-import type {EffortTarget, ModelsDialogProps, PendingAccountSwitch, TranslateFn} from './types';
+import type {EffortTarget, ModelPickerEntry, ModelsDialogProps, PendingAccountSwitch, TranslateFn} from './types';
 
 export interface ModelsNavigationHooks {
   openConnectForNew: () => void;

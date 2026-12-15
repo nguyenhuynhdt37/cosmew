@@ -2,11 +2,11 @@ import {parseSlashCommand} from '@cosmew/sdk';
 import {edit} from './logic';
 import {createPasteState, expandPastes, replaceRange} from '../paste/main';
 import type {ComposerOptions} from './types';
-import type {useComposerCompletions} from './use-composer-completions';
-import type {useComposerSubmit} from './use-composer-submit';
-import type {useDraftBuffer} from './use-draft-buffer';
-import type {useHistorySearch} from './use-history-search';
-import type {useImageAttachments} from './use-image-attachments';
+import type {useComposerCompletions} from './hooks/use-composer-completions';
+import type {useComposerSubmit} from './hooks/use-composer-submit';
+import type {useDraftBuffer} from './hooks/use-draft-buffer';
+import type {useHistorySearch} from './hooks/use-history-search';
+import type {useImageAttachments} from './hooks/use-image-attachments';
 
 export interface ComposerActionsDeps {
   options: ComposerOptions;

@@ -2,11 +2,11 @@
 import {Match, Show, Switch} from 'solid-js';
 import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import {safeText} from '../../../ui/primitives/text-line';
-import {isCatalogItemInstalled} from '../browse-starters';
-import {pluginNeedsTrust} from '../detail-model';
+import {isCatalogItemInstalled} from '../model/browse-starters';
+import {pluginNeedsTrust} from '../model/detail-model';
 import type {VisiblePluginTab} from '../types';
-import type {PluginActionsController} from '../use-plugin-actions';
-import type {PluginsController} from '../use-plugins-controller';
+import type {PluginActionsController} from '../hooks/use-plugin-actions';
+import type {PluginsController} from '../hooks/use-plugins-controller';
 
 export interface PluginTabsViewProps {
   controller: PluginsController;

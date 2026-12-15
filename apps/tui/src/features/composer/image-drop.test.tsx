@@ -16,7 +16,7 @@ import {
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {waitForCondition} from '../../testing/wait';
 import {ComposerView} from './main';
-import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
+import {useComposer, type ComposerController, type ComposerOptions} from './hooks/use-composer';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV0sAAAAASUVORK5CYII=';
 const JPEG =

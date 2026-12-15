@@ -269,3 +269,25 @@ export function serverRow(server: McpManagedServer, tr: McpTranslate = englishMc
   const desc = mcpServerDescription(server, false, tr);
   return `${server.name} · ${desc} · ${badge.text}`;
 }
+
+/** Status glyphs of `/mcp`: connected, needs sign-in, failed, not connected. */
+export const MCP_GLYPH = {
+  connected: '✔',
+  'needs-auth': '⚠',
+  failed: '✘',
+  disabled: '◯',
+  stopped: '◯',
+  connecting: '…',
+  reconnecting: '…',
+} as const;
+
+export type McpState = keyof typeof MCP_GLYPH;
+
+export interface McpServerRow {
+  name: string;
+  state: McpState;
+  tools?: number;
+}
+
+export const mcpRowText = (row: McpServerRow) =>
+  `${MCP_GLYPH[row.state]} ${row.name}${row.tools == null ? '' : `  ${row.tools} ${row.tools === 1 ? 'tool' : 'tools'}`}`;

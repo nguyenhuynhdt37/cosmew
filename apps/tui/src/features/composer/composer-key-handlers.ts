@@ -4,9 +4,9 @@ import {keymapStore} from '../../keymap/store';
 import type {Keystroke} from '../../keymap/keystroke';
 import type {ContextHandlers} from '../../contexts/keymap';
 import type {CosmewClient} from '../../contexts/client';
-import type {useDraftBuffer} from './use-draft-buffer';
-import type {useHistorySearch} from './use-history-search';
-import type {useImageAttachments} from './use-image-attachments';
+import type {useDraftBuffer} from './hooks/use-draft-buffer';
+import type {useHistorySearch} from './hooks/use-history-search';
+import type {useImageAttachments} from './hooks/use-image-attachments';
 
 export function createVimBindingWrapper(deps: {
   client: CosmewClient;

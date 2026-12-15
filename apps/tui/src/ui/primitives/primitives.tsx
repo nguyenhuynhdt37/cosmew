@@ -1,51 +1,11 @@
 /** @jsxImportSource @opentui/solid */
-import {createTextAttributes, StyledText, type TextChunk, type StyleAttrs, TextRenderable, Yoga} from '@opentui/core';
-import {safeText, stringCells, truncateRuns} from './text-layout';
-import {wrapStyledText} from './wrap-styled-text';
-import {createContext, createEffect, createMemo, splitProps, useContext} from 'solid-js';
-import {extend} from '@opentui/solid';
+import {createTextAttributes, type StyleAttrs, type TextRenderable} from '@opentui/core';
+import {createContext, createMemo, splitProps, useContext} from 'solid-js';
 import type {BoxProps as NativeBoxProps, TextProps as NativeTextProps, JSX} from '@opentui/solid';
 import {useTheme} from '../../contexts/theme';
-
-class CosmewText extends TextRenderable {
-  private composingFrame = false;
-
-  override requestRender() {
-    if (!this.composingFrame) super.requestRender();
-  }
-
-  // OpenTUI flushes the changes from these synchronous hooks before the
-  // current native paint finishes. A second renderer request only re-paints
-  // the same cells. Requests from input and asynchronous work still schedule.
-  override _runLifecyclePass() {
-    this.composingFrame = true;
-    try {
-      super._runLifecyclePass();
-    } finally {
-      this.composingFrame = false;
-    }
-  }
-
-  protected override onLayoutResize(width: number, height: number) {
-    this.composingFrame = true;
-    try {
-      super.onLayoutResize(width, height);
-    } finally {
-      this.composingFrame = false;
-    }
-  }
-
-  protected override onResize(width: number, height: number) {
-    super.onResize(width, height);
-    this.onSizeChange?.call(this);
-  }
-}
-extend({cosmew_text: CosmewText});
-declare module '@opentui/solid' {
-  interface OpenTUIComponents {
-    cosmew_text: typeof CosmewText;
-  }
-}
+import './cosmew-text-renderable';
+import {attachTextChunkController, type TextWrapMode} from './text-chunks';
+import {safeText} from './text-layout';
 
 export interface BoxProps extends Omit<NativeBoxProps, 'borderStyle'> {
   borderStyle?: NativeBoxProps['borderStyle'] | 'round';
@@ -54,6 +14,7 @@ export interface BoxProps extends Omit<NativeBoxProps, 'borderStyle'> {
   borderLeft?: boolean;
   borderRight?: boolean;
 }
+
 /** Presentation adapter only: layout and text are native OpenTUI renderables. */
 export function Box(props: BoxProps) {
   const [local, rest] = splitProps(props, [
@@ -81,6 +42,7 @@ export function Box(props: BoxProps) {
     />
   );
 }
+
 export interface TextProps extends Omit<NativeTextProps, 'children'> {
   children?: JSX.Element;
   color?: string;
@@ -93,9 +55,11 @@ export interface TextProps extends Omit<NativeTextProps, 'children'> {
   inverse?: boolean;
   /** Preserve leading and trailing whitespace for all content (enabled by default). */
   preserveWhitespace?: boolean;
-  wrap?: 'wrap' | 'truncate' | 'truncate-end' | 'truncate-middle' | 'truncate-start';
+  wrap?: TextWrapMode;
 }
+
 const InlineText = createContext(false);
+
 export function Text(props: TextProps) {
   const inline = useContext(InlineText);
   const theme = inline ? undefined : useTheme();
@@ -149,149 +113,11 @@ export function Text(props: TextProps) {
   );
   const configure = (node: TextRenderable) => {
     if (typeof local.ref === 'function') local.ref(node);
-    // Measure the source, rather than the soft-broken paint buffer. Native word
-    // wrapping omits boundary spaces from its intrinsic width; retaining them
-    // here keeps flex layout and later reflows consistent across terminal widths.
-    let measuredWidth: number | undefined;
-    // Native measurement may acknowledge dirty flags before paint. Track source
-    // mutation independently so measuring never hides a text/style update.
-    let sourceRevision = 0;
-    const requestText = node.textNode.requestRender.bind(node.textNode);
-    node.textNode.requestRender = () => {
-      sourceRevision++;
-      schedule();
-      requestText();
-    };
-    let cachedRevision = -1;
-    let cachedChunks: TextChunk[] = [];
-    let cachedText = '';
-    let natural = {width: 0, height: 0};
-    const dimensions = (source: string) => {
-      const lines = source.split('\n');
-      return {width: lines.reduce((max, line) => Math.max(max, stringCells(line)), 0), height: lines.length};
-    };
-    const wrapped = new Map<number, TextChunk[]>();
-    const clippedByWidth = new Map<string, TextChunk[]>();
-    const sourceChunks = () => {
-      if (cachedRevision !== sourceRevision) {
-        cachedRevision = sourceRevision;
-        // Untrusted text (paths, branch names, tool output) must never carry terminal control
-        // sequences to the screen; runs only when the source changes, not per frame.
-        cachedChunks = node.textNode.toChunks().map(chunk => {
-          const text = safeText(chunk.text);
-          return text === chunk.text ? chunk : {...chunk, text};
-        });
-        cachedText = cachedChunks.map(chunk => chunk.text).join('');
-        natural = cachedText ? dimensions(cachedText) : {width: 0, height: 0};
-        wrapped.clear();
-        clippedByWidth.clear();
-      }
-      return cachedChunks;
-    };
-    const wrapAt = (width: number) => {
-      sourceChunks();
-      let result = wrapped.get(width);
-      if (!result) {
-        result = wrapStyledText(cachedChunks, width);
-        if (wrapped.size >= 4) wrapped.delete(wrapped.keys().next().value!);
-        wrapped.set(width, result);
-      }
-      return result;
-    };
-    node.setMeasureProvider((width, widthMode) => {
-      if (widthMode === Yoga.MeasureMode.Exactly) measuredWidth = Math.ceil(width);
-      sourceChunks();
-      if (!cachedText) return {width: 0, height: 0};
-      if (widthMode === Yoga.MeasureMode.Undefined || natural.width <= width || width <= 0) return natural;
-      if (local.wrap?.startsWith('truncate')) return {width, height: natural.height};
-      return dimensions(
-        wrapAt(width)
-          .map(chunk => chunk.text)
-          .join(''),
-      );
-    });
-    let previous: TextChunk[] = [];
-    let previousWidth = -1;
-    let paintedRevision = -1;
-    let previousWrap: TextProps['wrap'];
-    let previousWhitespace: boolean | undefined;
-    // A source mutation schedules exactly one composition. Keeping a custom
-    // lifecycle hook installed permanently bypasses TextRenderable's dormant
-    // built-in optimization, even when the source and width have not changed.
-    const schedule = () => {
-      node.onLifecyclePass = clip;
-    };
-    const clip = () => {
-      node.onLifecyclePass = null;
-      const dirty = paintedRevision !== sourceRevision;
-      const width = node.width;
-      if (
-        !dirty &&
-        previousWidth === width &&
-        previousWrap === local.wrap &&
-        previousWhitespace === local.preserveWhitespace
-      )
-        return;
-      paintedRevision = sourceRevision;
-      previousWidth = width;
-      previousWrap = local.wrap;
-      previousWhitespace = local.preserveWhitespace;
-      const chunks = sourceChunks();
-      const position = local.wrap === 'truncate-start' ? 'start' : local.wrap === 'truncate-middle' ? 'middle' : 'end';
-      // Yoga and paint share the same source/width cache; unrelated frame work
-      // never gathers or clips this string again. Keep only four recent widths.
-      const wrapWidth =
-        measuredWidth !== undefined && measuredWidth >= width && measuredWidth <= width + 1 ? measuredWidth : width;
-      const cacheKey = `${width}:${wrapWidth}:${local.wrap}:${local.preserveWhitespace}`;
-      let clipped = clippedByWidth.get(cacheKey);
-      if (!clipped) {
-        if (width <= 1 && rest.width === undefined) clipped = chunks;
-        else if (!local.wrap?.startsWith('truncate'))
-          clipped = local.preserveWhitespace === false ? chunks : wrapAt(wrapWidth);
-        else {
-          const lines: {text: string; style: TextChunk}[][] = [[]];
-          for (const chunk of chunks)
-            chunk.text.split('\n').forEach((text, index) => {
-              if (index) lines.push([]);
-              lines.at(-1)!.push({text, style: chunk});
-            });
-          clipped = lines.flatMap((line, index) => [
-            ...(index ? [{__isChunk: true as const, text: '\n'}] : []),
-            ...truncateRuns(line, width, position).map(run => ({...run.style!, text: run.text})),
-          ]);
-        }
-        if (clippedByWidth.size >= 4) clippedByWidth.delete(clippedByWidth.keys().next().value!);
-        clippedByWidth.set(cacheKey, clipped);
-      }
-      const same =
-        clipped.length === previous.length &&
-        clipped.every((chunk, at) => {
-          const prior = previous[at]!;
-          return (
-            chunk.text === prior.text &&
-            chunk.attributes === prior.attributes &&
-            (chunk.fg === prior.fg || !!chunk.fg?.equals(prior.fg)) &&
-            (chunk.bg === prior.bg || !!chunk.bg?.equals(prior.bg)) &&
-            chunk.link?.url === prior.link?.url
-          );
-        });
-      if (!same) {
-        previous = clipped;
-        node.content = new StyledText(clipped);
-      }
-    };
-    // Overriding onResize opts this text into completed-size notifications;
-    // ordinary native text bypasses the JS onSizeChange callback.
-    node.onSizeChange = () => {
-      clip();
-      local.onSizeChange?.call(node);
-    };
-    createEffect(() => {
-      local.wrap;
-      local.preserveWhitespace;
-      paintedRevision = -1;
-      schedule();
-      node.invalidateIntrinsicSize();
+    attachTextChunkController(node, {
+      wrap: () => local.wrap,
+      preserveWhitespace: () => local.preserveWhitespace,
+      hasExplicitWidth: () => rest.width !== undefined,
+      onSizeChange: () => local.onSizeChange,
     });
   };
   return (

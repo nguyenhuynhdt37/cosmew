@@ -3,8 +3,8 @@ import {Match, Show, Switch} from 'solid-js';
 import {OpenDialogPrompt} from '../../../ui/dialog/open-dialog-prompt';
 import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import {isSensitiveEnvName} from '../form/env-helpers';
-import {DiscardForm} from '../setup-ui';
-import {useCandidateReview, type CandidateReviewProps} from './use-candidate-review';
+import {DiscardForm} from './setup-ui';
+import {useCandidateReview, type CandidateReviewProps} from '../hooks/use-candidate-review';
 
 export function CandidateReview(props: CandidateReviewProps) {
   const r = useCandidateReview(props);

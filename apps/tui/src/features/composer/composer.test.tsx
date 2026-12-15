@@ -8,7 +8,7 @@ import {useUiLanguage} from '../../contexts/ui-language';
 import {SolidShell} from '../../shell/shell';
 import {renderSolid, type SolidRender} from '../../testing/render-solid';
 import {Composer, ComposerView} from './main';
-import {useComposer, type ComposerController, type ComposerOptions} from './use-composer';
+import {useComposer, type ComposerController, type ComposerOptions} from './hooks/use-composer';
 
 let controller: ComposerController;
 function Harness(props: ComposerOptions & {width?: number}) {

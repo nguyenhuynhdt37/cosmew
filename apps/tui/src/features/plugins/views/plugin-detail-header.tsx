@@ -6,7 +6,7 @@ import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import {safeText} from '../../../ui/primitives/text-line';
 import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select/types';
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
-import {buildInstalledDetailLines, formatPluginSource, pluginNeedsTrust, pluginRowStatus} from '../detail-model';
+import {buildInstalledDetailLines, formatPluginSource, pluginNeedsTrust, pluginRowStatus} from '../model/detail-model';
 import type {PluginActionKind} from '../types';
 
 export function PluginActionsDialog(props: {

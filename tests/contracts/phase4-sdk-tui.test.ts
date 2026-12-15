@@ -38,7 +38,7 @@ import {contextLeft} from '../../apps/tui/src/features/status/logic';
 import {installRemotePrompts} from '../../apps/tui/src/contexts/remote-prompts';
 import {watchOutputResize} from '../../apps/tui/src/platform/solid-runtime';
 import {SolidShell} from '../../apps/tui/src/shell/shell';
-import {openCommandChoiceDialog} from '../../apps/tui/src/shell/command-choice-dialog';
+import {openCommandChoiceDialog} from '../../apps/tui/src/shell/dialogs/command-choice-dialog';
 import {createComponent, createSignal, renderSolid} from '../../apps/tui/src/testing/render-solid';
 import {LiveDialog} from '../../apps/tui/src/ui/dialog/dialog-layout';
 import {OpenDialogConfirm} from '../../apps/tui/src/ui/dialog/open-dialog-confirm';

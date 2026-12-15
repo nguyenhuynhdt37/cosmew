@@ -7,8 +7,8 @@ import {Box, Text} from '../../../ui/primitives/primitives';
 import {ClickableFooterBar} from '../../../ui/layout/action-bar';
 import {DialogBody} from '../../../ui/dialog/dialog-layout';
 import {safeText, TextLine} from '../../../ui/primitives/text-line';
-import {SettingsFields, UsageOverview} from '../overview';
-import type {SettingsState} from '../use-settings';
+import {SettingsFields, UsageOverview} from './overview-view';
+import type {SettingsState} from '../hooks/use-settings';
 
 export function SettingsTabsView(props: {state: SettingsState}) {
   return (

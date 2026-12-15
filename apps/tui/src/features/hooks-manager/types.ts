@@ -1,3 +1,4 @@
+import type {JSX} from '@opentui/solid';
 import {
   HOOK_EVENTS,
   type HookEventName,
@@ -11,6 +12,7 @@ import {
   type HookValidationIssue,
   type ManagedHookView,
 } from '@cosmew/contracts';
+import type {DialogProps} from '../../ui/dialog/picker-dialog';
 import {safeText} from '../../ui/primitives/text-layout';
 import {englishHookText, hookManagerMessage, hookScopeLabel, type HookText} from './copy';
 
@@ -18,6 +20,17 @@ export const HOOKS_STUDIO_TABS = ['Configured', 'Templates', 'Add', 'Import', 'E
 export type HooksStudioTab = (typeof HOOKS_STUDIO_TABS)[number];
 
 export type HooksMainTab = 'Configured' | 'Templates' | 'Import' | 'Events';
+
+export interface HooksManagerDialogProps extends DialogProps {
+  fallback?: JSX.Element;
+  initialTab?: HooksStudioTab;
+  embedded?: boolean;
+  onClose?: () => void;
+  onSubflowChange?: (locked: boolean) => void;
+  onFullscreenChange?: (fullscreen: boolean) => void;
+  onOpenPermissions?: () => void;
+  onOpenPlugins?: () => void;
+}
 
 export interface HookFormDraftPreset {
   scope?: HookSettingsScope;

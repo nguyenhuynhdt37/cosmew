@@ -11,7 +11,7 @@ import {safeText, wrapText} from '../../ui/primitives/text-line';
 import {useDialogFullScreen, useDialogRows} from '../../ui/dialog/dialog-layout';
 import {useUiTheme} from '../../ui/tokens/ui-theme';
 import {useDialogRefresh, useDialogSize, useDialogTask} from '../../ui/dialog/picker-dialog';
-import {rewindRows} from '../../shell/commands/result-lines';
+import {rewindRows} from './logic';
 import {SUMMARY_MAX_LENGTH, type RewindDialogProps, type RewindScopeOption} from './types';
 
 export function useRewind(props: RewindDialogProps) {

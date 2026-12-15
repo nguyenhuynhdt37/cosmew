@@ -4,7 +4,7 @@ import {AuthWizard} from '../form/auth-wizard-view';
 import {EnvEditor} from '../form/env-editor-view';
 import {buildEditServerForm} from '../form/server-form-builders';
 import type {McpStep} from '../types';
-import type {McpManagerState} from '../use-mcp-manager';
+import type {McpManagerState} from '../hooks/use-mcp-manager';
 import {McpRootViews} from './root-views';
 import {McpServerActionsView} from './server-actions-view';
 import {McpServerErrorView, McpServerToolsView} from './server-info-views';

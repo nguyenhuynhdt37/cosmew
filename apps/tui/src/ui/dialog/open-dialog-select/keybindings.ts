@@ -2,10 +2,11 @@ import {onCleanup, type Accessor} from 'solid-js';
 import {usePaste} from '@opentui/solid';
 import {readClipboardText} from '../../../platform/clipboard/main';
 import {createKeybindings} from '../../../contexts/keymap';
-import type {OpenDialogFooterAction, OpenDialogTabItem} from '../open-dialog';
 import {applyCursorEditKey, insertAtCursor, type CursorEditState} from '../../input/text-cursor';
 import {findSelectableOption} from './scoring';
 import type {OpenDialogSelectKeybind, OpenDialogSelectOption, SelectKeyEvent, SelectMouseState} from './types';
+
+export {buildSelectFooterActions, type BuildSelectFooterActionsParams} from './footer-actions';
 
 const selectPasteDecoder = new TextDecoder();
 export const MAX_SEARCH_LENGTH = 512;
@@ -87,6 +88,25 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
       });
   };
 
+  const shouldTriggerSpace = (input: string, key: {ctrl?: boolean}) =>
+    input === ' ' &&
+    params.spaceMode() !== 'off' &&
+    params.hasSpaceHandler() &&
+    (Boolean(key.ctrl) ||
+      params.spaceMode() === 'always' ||
+      (params.spaceMode() === 'whenEmpty' && params.queryText().length === 0));
+
+  const applySearchEdit = (input: string, key: SelectKeyEvent) => {
+    const applied = applyCursorEditKey(params.editState(), input, key, MAX_SEARCH_LENGTH, pasteFromClipboard);
+    if (!applied.handled) return false;
+    if (applied.next) {
+      params.setKeyboardMode();
+      params.mouseState.origin = undefined;
+      params.commitEdit(applied.next);
+    }
+    return true;
+  };
+
   usePaste(event => {
     if (!params.enabled() || event.defaultPrevented || event.propagationStopped) return;
     const decoded = selectPasteDecoder.decode(event.bytes);
@@ -102,21 +122,19 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
     appendSearchText(decoded, true);
   });
 
+  const jumpFirst = () => {
+    params.selectIndex(findSelectableOption(params.filtered(), 0, 1), 'keyboard');
+  };
+  const jumpLast = () => {
+    const list = params.filtered();
+    params.selectIndex(findSelectableOption(list, Math.max(0, list.length - 1), -1), 'keyboard');
+  };
+
   const handleKeyInput = (input: string, key: SelectKeyEvent) => {
     if (key.eventType === 'release') return false;
+    if (shouldTriggerSpace(input, key)) return params.triggerSpace();
 
-    // 1. Space toggle (smart mode: always in MCP, whenEmpty in Plugins/Hooks; Ctrl+Space always toggles).
-    if (input === ' ' && params.spaceMode() !== 'off' && params.hasSpaceHandler()) {
-      if (
-        key.ctrl ||
-        params.spaceMode() === 'always' ||
-        (params.spaceMode() === 'whenEmpty' && params.queryText().length === 0)
-      ) {
-        return params.triggerSpace();
-      }
-    }
-
-    // 2. Custom dialog keybinds (Ctrl+A, Ctrl+B, Ctrl+G, Ctrl+I, Ctrl+R, etc.) win over readline shortcuts.
+    // Custom dialog keybinds (Ctrl+A, Ctrl+B, Ctrl+G, Ctrl+I, Ctrl+R, etc.) win over readline shortcuts.
     const current = params.activeOption();
     for (const kb of params.keybinds() ?? []) {
       const hidden = typeof kb.hidden === 'function' ? kb.hidden(current) : Boolean(kb.hidden);
@@ -127,33 +145,19 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
       }
     }
 
-    // 3. Tab / Shift+Tab switches view tabs when provided.
-    if (key.tab) {
-      return params.cycleTabs(key.shift ? -1 : 1);
-    }
+    if (key.tab) return params.cycleTabs(key.shift ? -1 : 1);
 
-    // 4. Navigation keys not already routed via Select bindings.
     if (key.home && params.queryText().length === 0) {
-      params.selectIndex(findSelectableOption(params.filtered(), 0, 1), 'keyboard');
+      jumpFirst();
       return true;
     }
     if (key.end && params.queryText().length === 0) {
-      const list = params.filtered();
-      params.selectIndex(findSelectableOption(list, Math.max(0, list.length - 1), -1), 'keyboard');
+      jumpLast();
       return true;
     }
 
-    // 5. Always-on live search editing (typing, backspace, cursor moves, paste).
     if (params.filterable()) {
-      const applied = applyCursorEditKey(params.editState(), input, key, MAX_SEARCH_LENGTH, pasteFromClipboard);
-      if (applied.handled) {
-        if (applied.next) {
-          params.setKeyboardMode();
-          params.mouseState.origin = undefined;
-          params.commitEdit(applied.next);
-        }
-        return true;
-      }
+      if (applySearchEdit(input, key)) return true;
     } else if ((key.ctrl || key.super || key.meta) && input.toLowerCase() === 'v' && params.onRawPaste()) {
       pasteFromClipboard();
       return true;
@@ -162,43 +166,37 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
     return false;
   };
 
+  const isPlainFilterChar = (stroke: {key: string; ctrl?: boolean; alt?: boolean; super?: boolean}) =>
+    params.filterable() && stroke.key.length === 1 && !stroke.ctrl && !stroke.alt && !stroke.super;
+
   createKeybindings(
     () => ({
       Select: {
         'select:previous': stroke => {
-          if (params.filterable() && stroke.key.length === 1 && !stroke.ctrl && !stroke.alt && !stroke.super) {
-            return false;
-          }
+          if (isPlainFilterChar(stroke)) return false;
           params.moveBy(-1, true);
         },
         'select:next': stroke => {
-          if (params.filterable() && stroke.key.length === 1 && !stroke.ctrl && !stroke.alt && !stroke.super) {
-            return false;
-          }
+          if (isPlainFilterChar(stroke)) return false;
           params.moveBy(1, true);
         },
-        'select:pageUp': () => params.moveBy(-Math.max(1, Math.floor(params.viewportRows() * 0.8)), false),
-        'select:pageDown': () => params.moveBy(Math.max(1, Math.floor(params.viewportRows() * 0.8)), false),
+        'select:pageUp': () => {
+          params.moveBy(-Math.max(1, Math.floor(params.viewportRows() * 0.8)), false);
+        },
+        'select:pageDown': () => {
+          params.moveBy(Math.max(1, Math.floor(params.viewportRows() * 0.8)), false);
+        },
         'select:first': stroke => {
-          if (
-            params.filterable() &&
-            (params.queryText().length > 0 || (stroke.key.length === 1 && !stroke.ctrl && !stroke.alt))
-          ) {
-            return false;
-          }
-          params.selectIndex(findSelectableOption(params.filtered(), 0, 1), 'keyboard');
+          if (params.filterable() && (params.queryText().length > 0 || isPlainFilterChar(stroke))) return false;
+          jumpFirst();
         },
         'select:last': stroke => {
-          if (
-            params.filterable() &&
-            (params.queryText().length > 0 || (stroke.key.length === 1 && !stroke.ctrl && !stroke.alt))
-          ) {
-            return false;
-          }
-          const list = params.filtered();
-          params.selectIndex(findSelectableOption(list, Math.max(0, list.length - 1), -1), 'keyboard');
+          if (params.filterable() && (params.queryText().length > 0 || isPlainFilterChar(stroke))) return false;
+          jumpLast();
         },
-        'select:accept': () => params.activate(params.activeOption()),
+        'select:accept': () => {
+          params.activate(params.activeOption());
+        },
         'select:cancel': () => {
           if (params.filterable() && params.queryText().length > 0) {
             params.commitEdit({text: '', cursor: 0});
@@ -217,25 +215,9 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
       rawFirst: true,
       onKey: (input, key) => {
         // Printable keys (and Space) win over outer single-letter bindings when search/toggle is active.
-        if (input === ' ' && params.spaceMode() !== 'off' && params.hasSpaceHandler()) {
-          if (
-            key.ctrl ||
-            params.spaceMode() === 'always' ||
-            (params.spaceMode() === 'whenEmpty' && params.queryText().length === 0)
-          ) {
-            return params.triggerSpace();
-          }
-        }
+        if (shouldTriggerSpace(input, key)) return params.triggerSpace();
         if (params.filterable() && !key.ctrl && !key.meta && !key.super && input) {
-          const applied = applyCursorEditKey(params.editState(), input, key, MAX_SEARCH_LENGTH, pasteFromClipboard);
-          if (applied.handled) {
-            if (applied.next) {
-              params.setKeyboardMode();
-              params.mouseState.origin = undefined;
-              params.commitEdit(applied.next);
-            }
-            return true;
-          }
+          return applySearchEdit(input, key);
         }
         return false;
       },
@@ -249,90 +231,4 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
       onKey: (input, key) => handleKeyInput(input, key),
     },
   );
-}
-
-export interface BuildSelectFooterActionsParams<T, TTab extends string> {
-  current: OpenDialogSelectOption<T> | undefined;
-  tabs?: readonly OpenDialogTabItem<TTab>[];
-  hasSelectTab: boolean;
-  keybinds?: readonly OpenDialogSelectKeybind<T>[];
-  spaceMode: 'always' | 'whenEmpty' | 'off';
-  hasSpaceHandler: boolean;
-  spaceLabel?: string | ((active: OpenDialogSelectOption<T> | undefined) => string | undefined);
-  selectLabel?: string | ((active: OpenDialogSelectOption<T> | undefined) => string | undefined);
-  queryLength: number;
-  tr: (en: string, vi: string) => string;
-  cycleTabs: (delta: 1 | -1) => boolean;
-  triggerSpace: () => boolean;
-  activate: (option: OpenDialogSelectOption<T> | undefined) => void;
-}
-
-export function buildSelectFooterActions<T, TTab extends string>(
-  params: BuildSelectFooterActionsParams<T, TTab>,
-): {secondary: OpenDialogFooterAction[]; primary: OpenDialogFooterAction[]} {
-  const {current, tr} = params;
-  const secondary: OpenDialogFooterAction[] = [];
-  const primary: OpenDialogFooterAction[] = [];
-
-  if (params.tabs && params.tabs.length > 1 && params.hasSelectTab) {
-    secondary.push({
-      id: 'tab-cycle',
-      title: tr('view', 'đổi tab'),
-      keybind: 'tab',
-      onTrigger: () => {
-        params.cycleTabs(1);
-      },
-    });
-  }
-
-  for (const kb of params.keybinds ?? []) {
-    const hidden = typeof kb.hidden === 'function' ? kb.hidden(current) : Boolean(kb.hidden);
-    if (hidden) continue;
-    const disabled = typeof kb.disabled === 'function' ? kb.disabled(current) : Boolean(kb.disabled);
-    const item: OpenDialogFooterAction = {
-      id: kb.id,
-      title: kb.title,
-      keybind: kb.keybindLabel ?? kb.chord,
-      tone: kb.tone,
-      disabled,
-      onTrigger: () => kb.onTrigger(current),
-    };
-    if (kb.placement === 'primary') primary.push(item);
-    else secondary.push(item);
-  }
-
-  if (params.spaceMode !== 'off' && params.hasSpaceHandler) {
-    const label =
-      typeof params.spaceLabel === 'function'
-        ? params.spaceLabel(current)
-        : (params.spaceLabel ?? tr('toggle', 'bật/tắt'));
-    if (label) {
-      primary.push({
-        id: 'space-toggle',
-        title: label,
-        keybind: params.spaceMode === 'whenEmpty' && params.queryLength > 0 ? 'ctrl+space' : 'space',
-        disabled: !current || Boolean(current.disabled),
-        onTrigger: () => {
-          params.triggerSpace();
-        },
-      });
-    }
-  }
-
-  const enterLabel =
-    typeof params.selectLabel === 'function'
-      ? params.selectLabel(current)
-      : (params.selectLabel ?? tr('select', 'chọn'));
-  if (enterLabel) {
-    primary.push({
-      id: 'enter-select',
-      title: enterLabel,
-      keybind: 'enter',
-      tone: 'accent',
-      disabled: !current || Boolean(current.disabled),
-      onTrigger: () => params.activate(current),
-    });
-  }
-
-  return {secondary, primary};
 }

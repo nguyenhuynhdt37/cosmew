@@ -8,13 +8,14 @@ import {CodeBlock} from '../../../ui/content/code-block';
 import {ResultLine, TextLine, safeText} from '../../../ui/primitives/text-line';
 import {statusRoles, textRoles} from '../../../ui/tokens/design';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import {TodoItems} from '../embedded';
+import {TodoItems} from '../views/embedded';
 import {ToolDiff} from '../../diff/views/tool-diff';
 import {changeReceipt} from '../../diff/logic';
 import {toolDetailSections, toolDisplay} from '../tool-display';
 import {previewToolLines} from '../presentation';
 import {todosFromInput} from '../../plan/logic';
-import {ActivityNavigation, ActivityRow} from '../activity';
+import {ActivityNavigation} from '../activity';
+import {ActivityRow} from '../views/activity';
 import {Emphasis, ToolDot, WindowedOutput, renderMatched} from './parts';
 
 export interface ToolEntryProps {

@@ -1,77 +1,18 @@
 /** @jsxImportSource @opentui/solid */
-import {For, Match, Show, Switch} from 'solid-js';
-import {BYPASS_PERMISSIONS_WARNING, type PermissionSettingsScope} from '@cosmew/contracts';
-import {useTheme} from '../../../contexts/theme';
-import {Box} from '../../../ui/primitives/primitives';
-import {ListDetailStudio} from '../../../ui/layout/list-detail-studio';
+import {Match, Show, Switch} from 'solid-js';
+import type {PermissionSettingsScope} from '@cosmew/contracts';
 import {ListPicker} from '../../../ui/input/list-picker';
+import {ListDetailStudio} from '../../../ui/layout/list-detail-studio';
 import {MasterDetailPane} from '../../../ui/layout/master-detail';
-import {TextLine} from '../../../ui/primitives/text-line';
 import type {PermissionRulesDialogProps} from '../types';
-import {BlockedInspector, WorkspaceInspector} from './blocked-workspace-inspector';
-import {ModeTrustInspector} from './mode-trust-inspector';
+import {StudioInspectorRouter} from './inspector-router';
 import {AddRuleEffectView, AddRulePatternView, AddRuleScopeView, RemoveRuleConfirmView} from './rule-wizard-views';
-import {RulesInspector} from './rules-inspector';
-import {getModeLabel, getTabNote} from './rules-list-model';
+import {getModeLabel} from './rules-list-model';
+import {StudioIntro} from './studio-intro';
 import {useRulesStudio} from './use-rules-studio';
 
 export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
   const studio = useRulesStudio(props);
-  const {color} = useTheme();
-  const muted = () => color('foregroundMuted');
-
-  const renderInspector = (detailWidth: number) => {
-    const activeTab = studio.tab();
-    if (activeTab === 'Rules') {
-      return (
-        <RulesInspector
-          highlight={studio.highlight()}
-          snapshot={studio.snapshot()}
-          counts={studio.ruleCounts()}
-          untrustedExplanation={studio.untrustedExplanation()}
-          detailWidth={detailWidth}
-          effectiveRows={studio.effectiveRows()}
-          actions={studio.mainInspectorActions()}
-          detailFocused={studio.focus.detailFocused()}
-          actionCursor={studio.focus.actionCursor()}
-          quickFixActive={!studio.adding() && !studio.remove() && !studio.task.busy()}
-          onInvokeAction={idx => studio.focus.invokeAction(idx)}
-          onOpenModeTrust={() => studio.selectTab('Mode & Trust')}
-        />
-      );
-    }
-    if (activeTab === 'Mode & Trust') {
-      const id = studio.highlight();
-      const hasModeOrPending =
-        id.startsWith('mode:') || studio.snapshot().pendingTrust.some(p => id.endsWith(`:${p.path}`));
-      if (hasModeOrPending) {
-        return (
-          <ModeTrustInspector
-            highlight={id}
-            snapshot={studio.snapshot()}
-            permissionMode={studio.permissionMode()}
-            sessionGrantCount={studio.sessionGrantCount()}
-            detailWidth={detailWidth}
-            effectiveRows={studio.effectiveRows()}
-            actions={studio.mainInspectorActions()}
-            detailFocused={studio.focus.detailFocused()}
-            actionCursor={studio.focus.actionCursor()}
-            onInvokeAction={idx => studio.focus.invokeAction(idx)}
-          />
-        );
-      }
-    }
-    if (activeTab === 'Blocked') {
-      return <BlockedInspector highlight={studio.highlight()} blocked={studio.blocked()} detailWidth={detailWidth} />;
-    }
-    return (
-      <WorkspaceInspector
-        highlight={studio.highlight()}
-        workspace={studio.statusInfo().workspace}
-        detailWidth={detailWidth}
-      />
-    );
-  };
 
   return (
     <Switch
@@ -99,58 +40,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
             total: `${studio.tr('Mode', 'Chế độ')}: ${getModeLabel(studio.permissionMode(), studio.tr)}`,
             segments: studio.overviewSegments(),
           }}
-          intro={
-            <>
-              <Show
-                when={studio.tab() === 'Rules'}
-                fallback={<TextLine>{getTabNote(studio.tab(), studio.tr)}</TextLine>}
-              >
-                <TextLine color={muted()}>{studio.filterBar()}</TextLine>
-              </Show>
-              <Show when={studio.permissionMode() === 'bypassPermissions'}>
-                <TextLine color={color('error')}>
-                  {studio.tr(
-                    BYPASS_PERMISSIONS_WARNING,
-                    'CẢNH BÁO: Chế độ bỏ qua hỏi quyền tự duyệt thao tác sửa tệp, câu lệnh và truy cập mạng thông thường qua sandbox. Lệnh chạy tại thư mục bên ngoài vẫn cần phê duyệt. Sandbox (nếu bật), quy tắc từ chối và nhật ký kiểm toán vẫn có hiệu lực. Chỉ dùng trong môi trường có thể bỏ đi.',
-                  )}
-                </TextLine>
-              </Show>
-              <Show when={studio.tab() === 'Mode & Trust'}>
-                <Show
-                  when={!studio.narrow()}
-                  fallback={
-                    <TextLine color={muted()}>
-                      {studio.tr(
-                        `Sandbox ${studio.snapshot().sandbox.enabled ? 'on' : 'OFF'} · session grants ${studio.sessionGrantCount()}`,
-                        `Sandbox ${studio.snapshot().sandbox.enabled ? 'bật' : 'TẮT'} · ${studio.sessionGrantCount()} quyền trong phiên`,
-                      )}
-                    </TextLine>
-                  }
-                >
-                  <>
-                    <TextLine color={muted()}>
-                      {studio.tr(
-                        `Sandbox: ${studio.snapshot().sandbox.enabled ? 'on' : 'OFF'} · Auto-allow sandboxed Bash: ${studio.snapshot().sandbox.autoAllowBashIfSandboxed ? 'on' : 'off'} · Allowed domains: ${studio.snapshot().sandbox.allowedDomains.length}`,
-                        `Sandbox: ${studio.snapshot().sandbox.enabled ? 'bật' : 'TẮT'} · Tự cho phép Bash trong sandbox: ${studio.snapshot().sandbox.autoAllowBashIfSandboxed ? 'bật' : 'tắt'} · Số tên miền được phép: ${studio.snapshot().sandbox.allowedDomains.length}`,
-                      )}
-                    </TextLine>
-                    <TextLine color={muted()}>
-                      {studio.tr(
-                        `Active grants: session grants ${studio.sessionGrantCount()} · Ctrl+X revoke`,
-                        `${studio.sessionGrantCount()} quyền đang dùng trong phiên · Ctrl+X để thu hồi`,
-                      )}
-                    </TextLine>
-                  </>
-                </Show>
-              </Show>
-              <For each={studio.snapshot().diagnostics.slice(0, 2)}>
-                {line => <TextLine color={muted()}>{line}</TextLine>}
-              </For>
-              <Show when={!studio.narrow() && !studio.compactRows()}>
-                <Box height={1} />
-              </Show>
-            </>
-          }
+          intro={<StudioIntro studio={studio} />}
         >
           <MasterDetailPane
             width={studio.innerWidth()}
@@ -195,7 +85,7 @@ export function PermissionRulesDialog(props: PermissionRulesDialogProps) {
                 )}
               </Show>
             )}
-            detail={renderInspector}
+            detail={detailWidth => <StudioInspectorRouter studio={studio} detailWidth={detailWidth} />}
           />
         </ListDetailStudio>
       }

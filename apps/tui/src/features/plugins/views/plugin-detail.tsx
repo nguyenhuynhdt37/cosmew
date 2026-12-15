@@ -7,7 +7,7 @@ import {OpenDialogPrompt} from '../../../ui/dialog/open-dialog-prompt';
 import {Text} from '../../../ui/primitives/primitives';
 import {safeText, wrapText} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
-import {formatPluginAssets, formatPluginSource} from '../detail-model';
+import {formatPluginAssets, formatPluginSource} from '../model/detail-model';
 import type {PluginFeedback} from '../types';
 
 export function PluginTrustConfirmDialog(props: {
