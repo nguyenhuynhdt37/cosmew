@@ -1,74 +1,17 @@
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {
-  CosmewError,
-  type Account,
-  type ModelInfo,
-  type PermissionMode,
-  type PermissionSettingsPort,
-  type PlanState,
-  type ToolPort,
-} from '@cosmew/contracts';
-import {Conversation, estimateInitialContext} from '@cosmew/core';
-import type {AccountManager} from '@cosmew/models';
-import type {SqliteConversations, SqliteSettings} from '@cosmew/persistence';
-import type {CosmewBackendPorts, CosmewClient} from '@cosmew/sdk';
-import {terminalText, type Redactor, type SessionGrants} from '@cosmew/security';
-import {sandboxDependencies, validateImageAttachment, type SandboxConfig, type ToolDispatcher} from '@cosmew/tools';
-import type {WorkspaceRoot} from '@cosmew/workspace';
-import type {createProjectInstructionsRuntime} from '../../config/project-instructions';
+import {CosmewError, type PermissionSettingsPort} from '@cosmew/contracts';
+import type {CosmewBackendPorts} from '@cosmew/sdk';
+import {terminalText} from '@cosmew/security';
+import {sandboxDependencies} from '@cosmew/tools';
 import {grantLabel} from '../../permissions/approvals';
-import type {FilePermissionSettings} from '../../permissions/main';
-import type {PluginManager} from '../../plugins/manager/main';
-import {openExternalURL} from '../../providers/chatgpt-oauth-client';
+import {openExternalURL} from '../../shared/open-url';
 import {scanWorkspaceFiles} from '../../shared/workspace-info';
-import type {WorkspaceDiffTracker} from '../rewind-diff/diff-tracker';
-import type {ConversationWiring} from '../subagent/types';
 import {buildTerminalRuntimeReport} from './diagnostics';
-import type {SessionLifecycleHelpers} from './lifecycle-helpers';
-import type {WorkspaceCatalogs} from './workspace-catalogs';
+import type {WorkspacePortsDeps} from './types';
+import {createWorkspaceDiscoveryPreparer, prepareWorkspaceImage, previewWorkspaceContext} from './workspace-helpers';
 
-type ProjectInstructionsRuntime = ReturnType<typeof createProjectInstructionsRuntime>;
-
-export interface WorkspacePortsDeps {
-  getClient: () => CosmewClient | undefined;
-  workspaceRoot: string;
-  canonicalWorkspace: string;
-  redactor: Redactor;
-  settings: SqliteSettings;
-  conversations: SqliteConversations;
-  accounts: AccountManager;
-  grants: SessionGrants;
-  workspaceTree: () => WorkspaceRoot;
-  permissionSettings: FilePermissionSettings;
-  syncMcpRoots: () => void;
-  launchPermissionMode?: PermissionMode;
-  deferWorkspaceDiscovery?: boolean;
-  waitForMcp?: (signal?: AbortSignal) => Promise<void>;
-  openMemoryFolder?: (path: string) => Promise<void>;
-  toolsEnabled: () => boolean;
-  catalogs: WorkspaceCatalogs;
-  isDiscoveryReady: () => boolean;
-  markDiscoveryReady: () => void;
-  tools: () => ToolDispatcher;
-  toolPort: ToolPort;
-  wiring: ConversationWiring;
-  projectInstructions: ProjectInstructionsRuntime;
-  diffTracker: WorkspaceDiffTracker;
-  ephemeralTasks: {
-    askSideQuestion: NonNullable<CosmewBackendPorts['askSideQuestion']>;
-    afterTurnCompleted: NonNullable<CosmewBackendPorts['afterTurnCompleted']>;
-  };
-  sessionHelpers: SessionLifecycleHelpers;
-  activeConversations: Map<string, Conversation>;
-  pluginManager: PluginManager;
-  plans: Map<string, PlanState | null>;
-  sandboxConfigNow: () => SandboxConfig;
-  withSession: <T>(id: string, action: () => T) => T;
-  assertSessionWorkspace: (id: string) => void;
-  cachedModel: (account: Account, modelId: string) => ModelInfo | undefined;
-  modelTools: (account: Account, modelId: string, tools: ToolPort | undefined) => ToolPort | undefined;
-}
+export type {WorkspacePortsDeps};
 
 type WorkspacePorts = Pick<
   CosmewBackendPorts,
@@ -112,49 +55,37 @@ type WorkspacePorts = Pick<
   | 'sanitizeText'
 >;
 
-export function buildWorkspacePorts(deps: WorkspacePortsDeps): WorkspacePorts {
-  let discoveryTask: Promise<void> | undefined;
-
+function buildPermissionSettingsPort(deps: WorkspacePortsDeps): PermissionSettingsPort {
   return {
-    redactText: text => deps.redactor.text(text),
-    prepareImage: async input => {
-      if (
-        !input ||
-        !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(input.mediaType) ||
-        (typeof input.data === 'string') === (typeof input.path === 'string')
-      )
-        throw new CosmewError('INVALID_INPUT');
-      let data = input.data;
-      if (typeof input.path === 'string') {
-        const result = await deps.toolPort.invoke({id: crypto.randomUUID(), name: 'read', input: {path: input.path}});
-        if (result.status !== 'ok') throw new CosmewError('POLICY');
-        const attachment = result.attachments?.[0];
-        if (!attachment || attachment.mime !== input.mediaType) throw new CosmewError('INVALID_INPUT');
-        data = attachment.data;
-      }
-      try {
-        return validateImageAttachment(input.mediaType, data!, text => deps.redactor.text(text));
-      } catch {
-        throw new CosmewError('INVALID_INPUT');
-      }
+    snapshot: () => deps.permissionSettings.snapshot(),
+    addRule: (scope, effect, rule) => deps.permissionSettings.addRule(scope, effect, rule),
+    removeRule: (scope, effect, rule) => deps.permissionSettings.removeRule(scope, effect, rule),
+    addAllowedDomain: (scope, domain) => deps.permissionSettings.addAllowedDomain(scope, domain),
+    updateSandbox: patch => deps.permissionSettings.updateSandbox(patch),
+    addAdditionalDirectory: (dir, options) => {
+      const added = deps.permissionSettings.addAdditionalDirectory(dir, options);
+      deps.syncMcpRoots();
+      return added;
     },
-    memories: () =>
-      deps.toolsEnabled() &&
-      deps.catalogs.memoriesEnabled &&
-      (deps.isDiscoveryReady() || deps.catalogs.hasMemoryStore())
-        ? deps.catalogs.memories().list()
-        : [],
+    trust: (path, hash, persist) => {
+      deps.permissionSettings.trust(path, hash, persist);
+      deps.syncMcpRoots();
+    },
+  };
+}
+
+function buildMemoryAndSkillPorts(deps: WorkspacePortsDeps) {
+  const canReadMemories = () =>
+    deps.toolsEnabled() && deps.catalogs.memoriesEnabled && (deps.isDiscoveryReady() || deps.catalogs.hasMemoryStore());
+  return {
+    memories: () => (canReadMemories() ? deps.catalogs.memories().list() : []),
     lessons: () => (deps.toolsEnabled() && deps.catalogs.memoriesEnabled ? deps.catalogs.lessons().list() : []),
-    lessonAction: (id, action) => {
+    lessonAction: (id: string, action: Parameters<NonNullable<CosmewBackendPorts['lessonAction']>>[1]) => {
       if (!deps.toolsEnabled() || !deps.catalogs.memoriesEnabled) throw new CosmewError('UNSUPPORTED');
       deps.catalogs.lessons().action(id, action);
     },
     memoryDirectory: () =>
-      deps.toolsEnabled() &&
-      deps.catalogs.memoriesEnabled &&
-      (deps.isDiscoveryReady() || deps.catalogs.hasMemoryStore())
-        ? terminalText(deps.redactor.text(deps.catalogs.memories().directory))
-        : null,
+      canReadMemories() ? terminalText(deps.redactor.text(deps.catalogs.memories().directory)) : null,
     openMemoryDirectory: async () => {
       if (!deps.toolsEnabled() || !deps.catalogs.memoriesEnabled) throw new CosmewError('UNSUPPORTED');
       deps.catalogs.memories().prepareDirectory();
@@ -162,8 +93,11 @@ export function buildWorkspacePorts(deps: WorkspacePortsDeps): WorkspacePorts {
         deps.catalogs.memories().directory,
       );
     },
-    memoryAction: async (action, name, entry) =>
-      deps.toolPort.invoke({id: crypto.randomUUID(), name: 'memory', input: {...entry, action, name}}),
+    memoryAction: async (
+      action: Parameters<NonNullable<CosmewBackendPorts['memoryAction']>>[0],
+      name: Parameters<NonNullable<CosmewBackendPorts['memoryAction']>>[1],
+      entry?: Parameters<NonNullable<CosmewBackendPorts['memoryAction']>>[2],
+    ) => deps.toolPort.invoke({id: crypto.randomUUID(), name: 'memory', input: {...entry, action, name}}),
     skills: () =>
       deps.toolsEnabled() && (deps.isDiscoveryReady() || deps.catalogs.hasSkillCatalog())
         ? deps.projectInstructions.skillReport()
@@ -173,10 +107,7 @@ export function buildWorkspacePorts(deps: WorkspacePortsDeps): WorkspacePorts {
       deps.catalogs.skills().reload();
       return deps.projectInstructions.skillReport();
     },
-    plugins: () => deps.pluginManager.snapshot(),
-    askSideQuestion: deps.ephemeralTasks.askSideQuestion,
-    afterTurnCompleted: deps.ephemeralTasks.afterTurnCompleted,
-    saveSkillOverrides: changes =>
+    saveSkillOverrides: (changes: Parameters<NonNullable<CosmewBackendPorts['saveSkillOverrides']>>[0]) =>
       deps.settings.update(state => {
         const byWorkspace = (state.projectSkillOverrides ??= {});
         const overrides = (byWorkspace[deps.canonicalWorkspace] ??= {});
@@ -186,6 +117,20 @@ export function buildWorkspacePorts(deps: WorkspacePortsDeps): WorkspacePorts {
         }
         if (!Object.keys(overrides).length) delete byWorkspace[deps.canonicalWorkspace];
       }),
+  };
+}
+
+export function buildWorkspacePorts(deps: WorkspacePortsDeps): WorkspacePorts {
+  const prepareWorkspace =
+    deps.deferWorkspaceDiscovery || deps.waitForMcp ? createWorkspaceDiscoveryPreparer(deps) : undefined;
+
+  return {
+    redactText: text => deps.redactor.text(text),
+    prepareImage: input => prepareWorkspaceImage(deps, input),
+    ...buildMemoryAndSkillPorts(deps),
+    plugins: () => deps.pluginManager.snapshot(),
+    askSideQuestion: deps.ephemeralTasks.askSideQuestion,
+    afterTurnCompleted: deps.ephemeralTasks.afterTurnCompleted,
     availableTools: () => {
       if (!deps.toolsEnabled() || !deps.isDiscoveryReady()) return [];
       const selection = deps.getClient()?.status().selection;
@@ -196,98 +141,12 @@ export function buildWorkspacePorts(deps: WorkspacePortsDeps): WorkspacePorts {
             .map(d => d.name) ?? [])
         : [];
     },
-    ...(deps.deferWorkspaceDiscovery || deps.waitForMcp
-      ? {
-          prepareWorkspace: (signal?: AbortSignal, onUpdate?: () => void) => {
-            const yieldTick = (ms = 0) =>
-              new Promise<void>(resolveTick => {
-                const timer = setTimeout(resolveTick, ms);
-                timer.unref?.();
-              });
-            const warmDiscovery = () => {
-              if (deps.isDiscoveryReady()) return Promise.resolve();
-              discoveryTask ??= (async () => {
-                await yieldTick(20);
-                if (signal?.aborted || !deps.toolsEnabled()) return;
-                try {
-                  deps.catalogs.skills();
-                } catch {}
-                await yieldTick();
-                if (signal?.aborted || !deps.toolsEnabled()) return;
-                try {
-                  deps.catalogs.agentDefinitions();
-                } catch {}
-                await yieldTick();
-                if (signal?.aborted || !deps.toolsEnabled()) return;
-                if (deps.catalogs.memoriesEnabled) {
-                  try {
-                    deps.catalogs.memories().list();
-                  } catch {}
-                }
-                if (signal?.aborted || !deps.toolsEnabled()) return;
-                onUpdate?.();
-                await yieldTick();
-                if (signal?.aborted || !deps.toolsEnabled()) return;
-                deps.catalogs.warmCommandRuntime();
-                if (signal?.aborted || !deps.toolsEnabled()) return;
-                try {
-                  deps.tools();
-                } catch {}
-                deps.markDiscoveryReady();
-                onUpdate?.();
-              })().finally(() => {
-                if (!deps.isDiscoveryReady()) discoveryTask = undefined;
-              });
-              return discoveryTask;
-            };
-            return (async () => {
-              await warmDiscovery();
-              if (signal?.aborted || !deps.toolsEnabled()) return;
-              if (deps.waitForMcp) await deps.waitForMcp(signal);
-            })();
-          },
-        }
-      : {}),
+    ...(prepareWorkspace ? {prepareWorkspace} : {}),
     runShellCommand: deps.sessionHelpers.runShellCommand,
     getProjectContext: deps.projectInstructions.getProjectContextReport,
-    previewContext: (selection, sessionId, draft) => {
-      const projectBytes = deps.projectInstructions.getProjectReportBytes();
-      const active = sessionId ? deps.activeConversations.get(sessionId) : undefined;
-      if (active) return active.previewContext(draft, projectBytes);
-      if (!selection) return undefined;
-      const account = deps.accounts.get(selection.accountId);
-      if (account.status === 'logged-out') return undefined;
-      if (sessionId)
-        return deps.sessionHelpers.openStoredConversation(sessionId).conv.previewContext(draft, projectBytes);
-      return estimateInitialContext(
-        draft ? [draft] : [],
-        deps.isDiscoveryReady() ? deps.modelTools(account, selection.modelId, deps.wiring.tools) : undefined,
-        {
-          budget: deps.wiring.budget,
-          analysisOnly: deps.wiring.analysisOnly,
-          additionalInstructions: deps.wiring.modeInstructions,
-          contextLimit: () => deps.cachedModel(account, selection.modelId)?.contextLimit,
-        },
-        projectBytes,
-      );
-    },
+    previewContext: (selection, sessionId, draft) => previewWorkspaceContext(deps, selection, sessionId, draft),
     ...(deps.launchPermissionMode ? {permissionMode: deps.launchPermissionMode} : {}),
-    permissionSettings: {
-      snapshot: () => deps.permissionSettings.snapshot(),
-      addRule: (scope, effect, rule) => deps.permissionSettings.addRule(scope, effect, rule),
-      removeRule: (scope, effect, rule) => deps.permissionSettings.removeRule(scope, effect, rule),
-      addAllowedDomain: (scope, domain) => deps.permissionSettings.addAllowedDomain(scope, domain),
-      updateSandbox: patch => deps.permissionSettings.updateSandbox(patch),
-      addAdditionalDirectory: (dir, options) => {
-        const added = deps.permissionSettings.addAdditionalDirectory(dir, options);
-        deps.syncMcpRoots();
-        return added;
-      },
-      trust: (path, hash, persist) => {
-        deps.permissionSettings.trust(path, hash, persist);
-        deps.syncMcpRoots();
-      },
-    } satisfies PermissionSettingsPort,
+    permissionSettings: buildPermissionSettingsPort(deps),
     sandboxDependencies: () => sandboxDependencies(),
     savePlanProposal: (id, proposal) => deps.withSession(id, () => deps.conversations.savePlanProposal(id, proposal)),
     getPlanProposal: id => deps.withSession(id, () => deps.conversations.loadPlanProposal(id)),

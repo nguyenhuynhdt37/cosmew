@@ -1,16 +1,18 @@
 import {WEB_COMPANION_BODY_MARKUP} from './markup';
-import {WEB_COMPANION_SCRIPT_ACTIONS} from './script-actions';
-import {WEB_COMPANION_SCRIPT_ATTACHMENTS_DIFF} from './script-attachments-diff';
-import {WEB_COMPANION_SCRIPT_BOOTSTRAP} from './script-bootstrap';
-import {WEB_COMPANION_SCRIPT_MARKDOWN} from './script-markdown';
-import {WEB_COMPANION_SCRIPT_MESSAGES} from './script-messages';
-import {WEB_COMPANION_SCRIPT_RENDERERS} from './script-renderers';
-import {WEB_COMPANION_SCRIPT_SSE} from './script-sse';
-import {WEB_COMPANION_SCRIPT_STATE} from './script-state';
-import {WEB_COMPANION_CONTROL_STYLES} from './styles-controls';
-import {WEB_COMPANION_LAYOUT_STYLES} from './styles-layout';
-import {WEB_COMPANION_MESSAGE_STYLES} from './styles-messages';
-import {WEB_COMPANION_TOKEN_STYLES} from './styles-tokens';
+import {WEB_COMPANION_SCRIPT_ACTIONS} from './scripts/actions';
+import {WEB_COMPANION_SCRIPT_ATTACHMENTS_DIFF} from './scripts/attachments-diff';
+import {WEB_COMPANION_SCRIPT_BOOTSTRAP} from './scripts/bootstrap';
+import {WEB_COMPANION_SCRIPT_MARKDOWN} from './scripts/markdown';
+import {WEB_COMPANION_SCRIPT_MESSAGES} from './scripts/messages';
+import {WEB_COMPANION_SCRIPT_PANELS} from './scripts/panels';
+import {WEB_COMPANION_SCRIPT_RENDERERS} from './scripts/renderers';
+import {WEB_COMPANION_SCRIPT_SSE} from './scripts/sse';
+import {WEB_COMPANION_SCRIPT_STATE} from './scripts/state';
+import {WEB_COMPANION_SCRIPT_STATUS} from './scripts/status';
+import {WEB_COMPANION_CONTROL_STYLES} from './styles/controls';
+import {WEB_COMPANION_LAYOUT_STYLES} from './styles/layout';
+import {WEB_COMPANION_MESSAGE_STYLES} from './styles/messages';
+import {WEB_COMPANION_TOKEN_STYLES} from './styles/tokens';
 
 /**
  * Self-contained HTML/CSS/JS UI for the Cosmew Local Web Companion (ADR 0190).
@@ -46,8 +48,10 @@ const WEB_COMPANION_STYLES = [
 const WEB_COMPANION_SCRIPT = [
   WEB_COMPANION_SCRIPT_STATE,
   WEB_COMPANION_SCRIPT_MARKDOWN,
+  WEB_COMPANION_SCRIPT_STATUS,
   WEB_COMPANION_SCRIPT_MESSAGES,
   WEB_COMPANION_SCRIPT_RENDERERS,
+  WEB_COMPANION_SCRIPT_PANELS,
   WEB_COMPANION_SCRIPT_ACTIONS,
   WEB_COMPANION_SCRIPT_ATTACHMENTS_DIFF,
   WEB_COMPANION_SCRIPT_SSE,

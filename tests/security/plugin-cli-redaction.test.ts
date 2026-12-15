@@ -3,7 +3,7 @@ import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
-import {pluginCli} from '../../apps/cli/src/cli/commands/plugin-cli';
+import {pluginCli} from '../../apps/cli/src/plugins/cli/main';
 
 const SK_SECRET = 'sk-ant-api03-fixture-leak-987654321';
 const BEARER_SECRET = 'bearer-fixture-secret-token-xyz';

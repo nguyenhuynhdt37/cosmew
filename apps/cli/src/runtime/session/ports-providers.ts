@@ -1,66 +1,11 @@
-import {CosmewError, type Account, type ModelInfo, type Provider} from '@cosmew/contracts';
-import type {McpHub} from '@cosmew/mcp';
-import {
-  AccountManager,
-  IntegrationRegistry,
-  ModelCatalog,
-  ModelRouter,
-  ProviderRegistry,
-  providerPresets,
-  type HostProviderEntry,
-} from '@cosmew/models';
-import type {
-  FileCustomThemeStore,
-  SqliteAccountVerifications,
-  SqliteConversations,
-  SqliteSettings,
-} from '@cosmew/persistence';
-import type {CosmewBackendPorts, CosmewClient, FetchCustomModelsInput} from '@cosmew/sdk';
-import {OpenRouterPKCE, validateEndpoint, type Redactor} from '@cosmew/security';
-import type {HookExecutor} from '@cosmew/tools';
-import type {HostConfigStore} from '../../config/host-config-store';
-import type {FileAppearanceStore} from '../../config/user-settings';
-import type {FilePermissionSettings} from '../../permissions/main';
-import type {PluginManager} from '../../plugins/manager/main';
-import type {ChatGPTOAuth} from '../../providers/chatgpt-oauth-flow';
+import {CosmewError} from '@cosmew/contracts';
+import {providerPresets} from '@cosmew/models';
+import type {CosmewBackendPorts, FetchCustomModelsInput} from '@cosmew/sdk';
+import {validateEndpoint} from '@cosmew/security';
 import {buildRuntimeDiagnostics} from './diagnostics';
+import type {ProviderPortsDeps} from './types';
 
-export interface ProviderPortsDeps {
-  getClient: () => CosmewClient | undefined;
-  canonicalWorkspace: string;
-  redactor: Redactor;
-  settings: SqliteSettings;
-  appearanceStore: FileAppearanceStore;
-  customThemes: FileCustomThemeStore;
-  conversations: SqliteConversations;
-  accountVerifications: SqliteAccountVerifications;
-  accounts: AccountManager;
-  registry: ProviderRegistry;
-  integrations: IntegrationRegistry;
-  router: ModelRouter;
-  oauth: OpenRouterPKCE;
-  chatgpt: ChatGPTOAuth;
-  permissionSettings: FilePermissionSettings;
-  skipAdvisoryMetadataOnSend: boolean;
-  automation: {
-    hookExecutor: HookExecutor;
-  };
-  mcpHub: McpHub;
-  pluginManager: PluginManager;
-  catalog: (account: Account) => ModelCatalog;
-  cachedModels: (account: Account) => ModelInfo[];
-  validateAccount: CosmewBackendPorts['validateAccount'];
-  discoverModels: CosmewBackendPorts['discoverModels'];
-  refreshModelMetadata: CosmewBackendPorts['refreshModelMetadata'];
-  fetchAccountLimits: CosmewBackendPorts['fetchAccountLimits'];
-  fetchCustomModels: (input: FetchCustomModelsInput, signal?: AbortSignal) => Promise<ModelInfo[]>;
-  quickConnectProvider: CosmewBackendPorts['quickConnectProvider'];
-  validateHostProvider: CosmewBackendPorts['validateHostProvider'];
-  addHostProvider: (entry: HostProviderEntry) => Provider;
-  updateHostProvider: (previousId: string, entry: HostProviderEntry) => Provider;
-  removeProvider: (id: string) => void;
-  getHostLoaded: () => ReturnType<HostConfigStore['load']>;
-}
+export type {ProviderPortsDeps};
 
 type ProviderPorts = Pick<
   CosmewBackendPorts,
@@ -105,36 +50,36 @@ type ProviderPorts = Pick<
   | 'removeCustomTheme'
 >;
 
-export function buildProviderPorts(deps: ProviderPortsDeps): ProviderPorts {
+function buildAuthAndProviderPorts(deps: ProviderPortsDeps) {
   return {
     listIntegrations: () => deps.integrations.list(),
-    beginProviderAuth: async (providerId, _methodId, signal) => {
+    beginProviderAuth: async (providerId: string, _methodId?: string, signal?: AbortSignal) => {
       const integration = deps.integrations.get(providerId);
       if (integration?.provider.auth === 'oauth') return deps.chatgpt.begin(signal);
       if (!integration?.methods.some(m => m.id === 'openrouter-oauth')) throw new CosmewError('UNSUPPORTED');
       return deps.oauth.begin();
     },
-    completeProviderAuth: async (providerId, challengeId, code, signal) => {
+    completeProviderAuth: async (providerId: string, challengeId: string, code: string, signal?: AbortSignal) => {
       const integration = deps.integrations.get(providerId);
       if (!integration?.methods.some(m => m.id === 'openrouter-oauth')) throw new CosmewError('UNSUPPORTED');
       return deps.oauth.complete(challengeId, code, signal);
     },
-    providerAuthProgress: id => {
+    providerAuthProgress: (id: string) => {
       if (!deps.chatgpt.has(id)) throw new CosmewError('NOT_FOUND');
       return deps.chatgpt.progress(id);
     },
-    completeOAuthSignIn: (_providerId, id, signal) => deps.chatgpt.complete(id, signal),
-    cancelProviderAuth: async id => {
+    completeOAuthSignIn: (_providerId: string, id: string, signal?: AbortSignal) => deps.chatgpt.complete(id, signal),
+    cancelProviderAuth: async (id: string) => {
       deps.oauth.cancel(id);
       deps.chatgpt.cancel(id);
     },
     listProviders: () => deps.registry.list(),
     listProviderPresets: () => [...providerPresets],
-    addProvider: p => {
+    addProvider: (p: Parameters<CosmewBackendPorts['addProvider']>[0]) => {
       const provider = {...p, baseURL: validateEndpoint(p.baseURL)};
       return provider.source !== 'config' ? deps.registry.add(provider) : deps.addHostProvider({provider});
     },
-    updateProvider: (previousId, p) =>
+    updateProvider: (previousId: string, p: Parameters<NonNullable<CosmewBackendPorts['updateProvider']>>[1]) =>
       deps.updateHostProvider(previousId, {
         provider: {...p, source: 'config' as const, baseURL: validateEndpoint(p.baseURL)},
       }),
@@ -153,27 +98,43 @@ export function buildProviderPorts(deps: ProviderPortsDeps): ProviderPorts {
         lspServers: deps.getHostLoaded().lspServers,
         mcpHub: deps.mcpHub,
       }),
+  };
+}
+
+function buildAccountAndModelPorts(deps: ProviderPortsDeps) {
+  return {
     listAccounts: () => deps.settings.read().accounts,
-    getAccount: idOrAlias => deps.accounts.get(idOrAlias),
-    addAccount: (providerId, alias, credential, secret) => {
+    getAccount: (idOrAlias: string) => deps.accounts.get(idOrAlias),
+    addAccount: (
+      providerId: string,
+      alias: string,
+      credential: Parameters<CosmewBackendPorts['addAccount']>[2],
+      secret?: string,
+    ) => {
       if (secret?.trim()) deps.redactor.register(secret.trim());
       return deps.accounts.add(providerId, alias, credential, secret);
     },
-    reauthenticateAccount: (id, credential, secret) => {
+    reauthenticateAccount: (
+      id: string,
+      credential: Parameters<CosmewBackendPorts['reauthenticateAccount']>[1],
+      secret?: string,
+    ) => {
       if (secret?.trim()) deps.redactor.register(secret.trim());
       return deps.accounts.reauthenticate(id, credential, secret);
     },
-    useAccount: idOrAlias => deps.accounts.use(idOrAlias),
-    renameAccount: (idOrAlias, newAlias) => {
+    useAccount: (idOrAlias: string) => deps.accounts.use(idOrAlias),
+    renameAccount: (idOrAlias: string, newAlias: string) => {
       const target = deps.accounts.get(idOrAlias);
       deps.accounts.rename(target.id, newAlias);
       return deps.accounts.get(target.id);
     },
-    logoutAccount: async (idOrAlias, remove) => {
+    logoutAccount: async (idOrAlias: string, remove?: boolean) => {
       await deps.accounts.logout(deps.accounts.get(idOrAlias).id, remove);
     },
     validateAccount: deps.validateAccount,
-    hasRecentAccountVerification: key => {
+    hasRecentAccountVerification: (
+      key: Parameters<NonNullable<CosmewBackendPorts['hasRecentAccountVerification']>>[0],
+    ) => {
       try {
         return deps.accountVerifications.isFresh(key);
       } catch {
@@ -186,19 +147,32 @@ export function buildProviderPorts(deps: ProviderPortsDeps): ProviderPorts {
     refreshModelMetadata: deps.refreshModelMetadata,
     skipAdvisoryMetadataOnSend: deps.skipAdvisoryMetadataOnSend,
     cachedModels: deps.cachedModels,
-    addManualModel: (account, modelId) => deps.catalog(account).manual(modelId),
-    selectModel: (account, model, project) => {
-      if (deps.registry.get(account.providerId).models?.includes(model.id))
+    addManualModel: (account: Parameters<CosmewBackendPorts['addManualModel']>[0], modelId: string) =>
+      deps.catalog(account).manual(modelId),
+    selectModel: (
+      account: Parameters<CosmewBackendPorts['selectModel']>[0],
+      model: Parameters<CosmewBackendPorts['selectModel']>[1],
+      project?: string,
+    ) => {
+      if (deps.registry.get(account.providerId).models?.includes(model.id)) {
         deps.catalog(account).cacheConfiguredModels();
+      }
       return deps.router.select(account, model, project);
     },
-    resolveSelection: project => {
+    resolveSelection: (project: string) => {
       try {
         return deps.router.resolve(project);
       } catch {
         return null;
       }
     },
+  };
+}
+
+export function buildProviderPorts(deps: ProviderPortsDeps): ProviderPorts {
+  return {
+    ...buildAuthAndProviderPorts(deps),
+    ...buildAccountAndModelPorts(deps),
     appearanceStore: deps.appearanceStore,
     userPreferencesStore: deps.appearanceStore,
     loadCustomThemes: () => deps.customThemes.loadAll(),

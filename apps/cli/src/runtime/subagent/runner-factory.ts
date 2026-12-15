@@ -1,4 +1,4 @@
-import type {HookPort, Selection, SubagentWorktreePort} from '@cosmew/contracts';
+import type {HookPort, Selection, SubagentEvent, SubagentWorktreePort} from '@cosmew/contracts';
 import {SubagentManager, type SubagentScheduler} from '@cosmew/agents';
 import {terminalText} from '@cosmew/security';
 import type {GitWorktrees, WorktreeInfo} from '@cosmew/workspace';
@@ -39,6 +39,50 @@ function effectiveAgentsConfig(deps: HooksAndAutomationDeps, getParentSelection:
   return changed ? {...base, roles} : base;
 }
 
+function buildParentState(deps: HooksAndAutomationDeps, options: SubagentManagerFactoryOptions) {
+  const conv = options.getParentConversation();
+  return {
+    sessionId: conv?.id ?? options.getParentSessionId(),
+    turnId: conv?.activeTurnId() ?? deps.currentTurnId(),
+    selection: options.getParentSelection(),
+    reasoningEffort: options.getParentReasoningEffort(),
+    analysisOnly: options.getParentAnalysisOnly(),
+    messages: conv ? conv.forkableHistory() : (deps.activeSession()?.messages ?? []),
+    get promptPrefix() {
+      return conv?.promptPrefix();
+    },
+    limits: conv?.turnLimits(),
+  };
+}
+
+function buildCustomAgentsBridge(deps: HooksAndAutomationDeps) {
+  return {
+    report: () => {
+      if (!deps.toolsEnabled() || (!deps.discoveryReady() && !deps.hasAgentCatalog())) {
+        return {definitions: [], errors: [], warnings: []};
+      }
+      try {
+        return deps.agentDefinitions().report();
+      } catch {
+        return {definitions: [], errors: [{code: 'AGENT_DISCOVERY_FAILED'}], warnings: []};
+      }
+    },
+    load: (name: string) => (deps.toolsEnabled() ? deps.agentDefinitions().load(name) : undefined),
+  };
+}
+
+function emitBackgroundSubagentEvent(deps: HooksAndAutomationDeps, event: SubagentEvent): void {
+  const owner = deps.conversations.getSubagentSession(event.agentId)?.parentConversationId;
+  if (!owner) return;
+  for (const listener of [...deps.subagentEventListeners]) {
+    try {
+      listener({parentSessionId: owner, event});
+    } catch {
+      /* observers cannot break child execution */
+    }
+  }
+}
+
 export function createSubagentManagerFactory(params: {
   deps: HooksAndAutomationDeps;
   subagentScheduler: SubagentScheduler;
@@ -55,21 +99,7 @@ export function createSubagentManagerFactory(params: {
       scheduler: subagentScheduler,
       hooks: options.hooks,
       getConfig: () => effectiveAgentsConfig(deps, options.getParentSelection),
-      getParentState: () => {
-        const conv = options.getParentConversation();
-        return {
-          sessionId: conv?.id ?? options.getParentSessionId(),
-          turnId: conv?.activeTurnId() ?? deps.currentTurnId(),
-          selection: options.getParentSelection(),
-          reasoningEffort: options.getParentReasoningEffort(),
-          analysisOnly: options.getParentAnalysisOnly(),
-          messages: conv ? conv.forkableHistory() : (deps.activeSession()?.messages ?? []),
-          get promptPrefix() {
-            return conv?.promptPrefix();
-          },
-          limits: conv?.turnLimits(),
-        };
-      },
+      getParentState: () => buildParentState(deps, options),
       lookupModel: deps.resolveSubagentModel,
       availableModelIds: deps.availableSubagentModels,
       worktrees: worktreePort,
@@ -86,18 +116,7 @@ export function createSubagentManagerFactory(params: {
           if (sid) deps.conversations.addUsage(sid, usage);
         }
       },
-      customAgents: {
-        report: () => {
-          if (!deps.toolsEnabled() || (!deps.discoveryReady() && !deps.hasAgentCatalog()))
-            return {definitions: [], errors: [], warnings: []};
-          try {
-            return deps.agentDefinitions().report();
-          } catch {
-            return {definitions: [], errors: [{code: 'AGENT_DISCOVERY_FAILED'}], warnings: []};
-          }
-        },
-        load: name => (deps.toolsEnabled() ? deps.agentDefinitions().load(name) : undefined),
-      },
+      customAgents: buildCustomAgentsBridge(deps),
       steerChild: (agentId, message) =>
         deps.activeConversations.get(agentId)?.steer(message, undefined, {preempt: false}) ?? {
           accepted: false,
@@ -112,17 +131,7 @@ export function createSubagentManagerFactory(params: {
       onNotice: notice => {
         for (const listener of [...deps.subagentNoticeListeners]) listener(notice);
       },
-      onBackgroundEvent: event => {
-        const owner = deps.conversations.getSubagentSession(event.agentId)?.parentConversationId;
-        if (!owner) return;
-        for (const listener of [...deps.subagentEventListeners]) {
-          try {
-            listener({parentSessionId: owner, event});
-          } catch {
-            /* observers cannot break child execution */
-          }
-        }
-      },
+      onBackgroundEvent: event => emitBackgroundSubagentEvent(deps, event),
       redact: text => terminalText(deps.redactor.text(text)),
       runChildTurn: createChildTurnRunner({deps, options, activeHooks, createSubagentManager}),
     });

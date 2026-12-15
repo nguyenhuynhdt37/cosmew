@@ -1,4 +1,4 @@
-import {lstatSync, realpathSync} from 'node:fs';
+import {lstatSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {FutrynError, type PermissionSettingsScope, type SettingsStore} from '@cosmew/contracts';
 import {
@@ -13,13 +13,23 @@ import {adoptLegacyStateDirectory} from '../shared/paths';
 import {
   assertWritableRegularFileIfExists,
   createCosmewError,
-  isFileIgnoredDiagnostic,
-  isStrictChildOfCanonicalRoot,
+  parseExistingSettingsObject,
   readSettingsFileText,
+  resolveCanonicalParentDirectory,
   writeSettingsFileAtomically,
+  type ParentDirValidationResult,
 } from './settings-io';
 
 const MAX_TRUSTED_HASHES = 50;
+
+function emptyLoadedFile(
+  scope: PermissionSettingsScope,
+  path: string,
+  exists: boolean,
+  diagnostics: string[],
+): LoadedSettingsFile {
+  return {scope, path, exists, text: '', hash: settingsHash(''), file: emptySettingsFile(), diagnostics};
+}
 
 export interface LoadedSettingsFile {
   scope: PermissionSettingsScope;
@@ -48,10 +58,7 @@ export class SettingsFileLoader {
   private readonly cache = new Map<string, {key: string; loaded: LoadedSettingsFile}>();
   /** Content approved for this session only (`session` answer); never persisted. */
   private readonly sessionTrusted = new Set<string>();
-  private readonly dirCheckCache = new Map<
-    string,
-    {key: string; result: {ok: true; dirKey: string} | {ok: false; reason: string}}
-  >();
+  private readonly dirCheckCache = new Map<string, {key: string; result: ParentDirValidationResult}>();
 
   constructor(private readonly options: SettingsFileLoaderOptions) {
     const projectDirectory = adoptLegacyStateDirectory(options.workspace);
@@ -74,10 +81,7 @@ export class SettingsFileLoader {
     return this.cache.get(path)?.key ?? 'missing';
   }
 
-  validateSettingsParentDirectory(
-    scope: PermissionSettingsScope,
-    filePath: string,
-  ): {ok: true; dirKey: string} | {ok: false; reason: string} {
+  validateSettingsParentDirectory(scope: PermissionSettingsScope, filePath: string): ParentDirValidationResult {
     if (scope === 'user') return {ok: true, dirKey: 'user'};
     const dir = dirname(filePath);
     let dirStat: ReturnType<typeof lstatSync> | undefined;
@@ -102,27 +106,7 @@ export class SettingsFileLoader {
     const cacheKey = `${wsKey}|${dirStat.dev}:${dirStat.ino}:${dirStat.mtimeMs}`;
     const cached = this.dirCheckCache.get(dir);
     if (cached && cached.key === cacheKey) return cached.result;
-
-    let canonicalWorkspace = workspacePath;
-    try {
-      canonicalWorkspace = realpathSync.native(canonicalWorkspace);
-    } catch {
-      /* workspace may be synthetic in tests */
-    }
-    let canonicalDir: string;
-    try {
-      canonicalDir = realpathSync.native(dir);
-    } catch {
-      const result = {ok: false as const, reason: 'project .cosmew could not be resolved; ignored'};
-      this.dirCheckCache.set(dir, {key: cacheKey, result});
-      return result;
-    }
-    if (!isStrictChildOfCanonicalRoot(canonicalDir, canonicalWorkspace)) {
-      const result = {ok: false as const, reason: 'project .cosmew resolves outside the workspace; ignored'};
-      this.dirCheckCache.set(dir, {key: cacheKey, result});
-      return result;
-    }
-    const result = {ok: true as const, dirKey: `${dirStat.ino}:${dirStat.mtimeMs}`};
+    const result = resolveCanonicalParentDirectory(this.options.workspace, dir, dirStat);
     this.dirCheckCache.set(dir, {key: cacheKey, result});
     return result;
   }
@@ -161,15 +145,7 @@ export class SettingsFileLoader {
       const unsafeKey = `unsafe-dir:${dirCheck.reason}`;
       const cached = this.cache.get(path);
       if (cached && cached.key === unsafeKey) return cached.loaded;
-      const loaded: LoadedSettingsFile = {
-        scope,
-        path,
-        exists: false,
-        text: '',
-        hash: settingsHash(''),
-        file: emptySettingsFile(),
-        diagnostics: [dirCheck.reason],
-      };
+      const loaded = emptyLoadedFile(scope, path, false, [dirCheck.reason]);
       this.cache.set(path, {key: unsafeKey, loaded});
       return loaded;
     }
@@ -196,15 +172,7 @@ export class SettingsFileLoader {
   ): LoadedSettingsFile {
     const read = readSettingsFileText(scope, path, stat);
     if (!read.ok) {
-      return {
-        scope,
-        path,
-        exists: stat !== undefined,
-        text: '',
-        hash: settingsHash(''),
-        file: emptySettingsFile(),
-        diagnostics: read.diagnostic ? [read.diagnostic] : [],
-      };
+      return emptyLoadedFile(scope, path, stat !== undefined, read.diagnostic ? [read.diagnostic] : []);
     }
     const parsed = parser(read.text);
     return {
@@ -274,17 +242,7 @@ export class SettingsFileLoader {
     };
     assertParentDir();
     assertWritableRegularFileIfExists(path);
-    let raw: Record<string, unknown> = {};
-    if (before.exists) {
-      if (before.diagnostics.some(isFileIgnoredDiagnostic)) throw new FutrynError('INVALID_INPUT');
-      try {
-        const parsed: unknown = before.text.trim() ? JSON.parse(before.text) : {};
-        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('shape');
-        raw = parsed as Record<string, unknown>;
-      } catch {
-        throw new FutrynError('INVALID_INPUT');
-      }
-    }
+    const raw = parseExistingSettingsObject(before.exists, before.text, before.diagnostics);
     const preserveTrust = options?.preserveTrust ?? true;
     const wasPersistentlyTrusted = this.isPersistentlyTrusted(before);
     const wasSessionTrusted = !wasPersistentlyTrusted && this.isSessionTrusted(before);

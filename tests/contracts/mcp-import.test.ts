@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {discoverMcpImports} from '../../apps/cli/src/mcp/import';
-import {parseMcpCli} from '../../apps/cli/src/cli/commands/mcp-cli';
+import {parseMcpCli} from '../../apps/cli/src/mcp/cli/parse';
 
 const directories: string[] = [];
 afterEach(() => {

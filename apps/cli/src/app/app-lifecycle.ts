@@ -32,6 +32,19 @@ export async function closeApplication(
   }
 }
 
+async function shutdownApplication(
+  app: Application | undefined,
+  onShutdownError?: (error: unknown) => void,
+): Promise<void> {
+  if (!app) return;
+  try {
+    await closeApplication(app);
+  } catch (error) {
+    if (onShutdownError) onShutdownError(error);
+    else throw error;
+  }
+}
+
 export async function withApplication<T>(
   options: WithApplicationOptions<T>,
   fn: (app: Application, signal: AbortSignal) => Promise<T>,
@@ -61,14 +74,7 @@ export async function withApplication<T>(
     options.onShutdownStart?.();
     process.removeListener('SIGINT', interrupt);
     process.removeListener('SIGTERM', interrupt);
-    if (app) {
-      try {
-        await closeApplication(app);
-      } catch (error) {
-        if (options.onShutdownError) options.onShutdownError(error);
-        else throw error;
-      }
-    }
+    await shutdownApplication(app, options.onShutdownError);
     options.onAfterShutdown?.(app);
   }
 }

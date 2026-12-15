@@ -1,12 +1,41 @@
 import {dlopen, read} from 'bun:ffi';
+import {spawn} from 'node:child_process';
 import {closeSync, constants, existsSync, fstatSync, lstatSync, openSync, unlinkSync, type Stats} from 'node:fs';
 import {createConnection} from 'node:net';
+import {resolve} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
-import {RemoteBackendError} from '@cosmew/sdk';
-import {readDaemonMetadata} from './shared';
+import {deserializeError, RemoteBackendError, type BackendExitedEvent, type RemoteBackendMessage} from '@cosmew/sdk';
+import {
+  DEFAULT_IDLE_TIMEOUT_MS,
+  isCompiledBunfsPath,
+  readDaemonMetadata,
+  STARTUP_ERROR_PREFIX,
+  type SpawnBackendProcessOptions,
+} from './shared';
 
 export const RETRY_DELAY_MS = 30;
 const SOCKET_PROBE_TIMEOUT_MS = 100;
+
+export type DetachedBackendOptions = SpawnBackendProcessOptions & {stateDirectory?: string; idleTimeoutMs?: number};
+
+export interface DaemonLaunchContext {
+  socketPath: string;
+  metadataPath: string;
+  workspace: string;
+  state: string;
+  env: Record<string, string | undefined>;
+  permissionArgs: string[];
+  options: DetachedBackendOptions;
+  deadline: number;
+}
+
+export interface SpawnedDaemonState {
+  child?: ReturnType<typeof spawn>;
+  exited: boolean;
+  failure?: Error;
+  exitPromise?: Promise<BackendExitedEvent>;
+  stderr: string;
+}
 
 function probeSocketAddress(socketPath: string): string {
   const maxBytes = process.platform === 'darwin' || process.platform.endsWith('bsd') ? 103 : 107;
@@ -126,4 +155,58 @@ export async function lockLaunch(path: string, deadline: number, signal?: AbortS
     release();
     throw error;
   }
+}
+
+export function startDaemonProcess(ctx: DaemonLaunchContext, spawned: SpawnedDaemonState): void {
+  const entry = ctx.options.cliEntryPath ?? resolve(import.meta.dir, '..', 'index.ts');
+  // Source launches must ignore repo-controlled Bun preloads and environment files.
+  const executableArgs =
+    !ctx.options.cliEntryPath && isCompiledBunfsPath(import.meta.path)
+      ? []
+      : ['--config=/dev/null', '--no-env-file', entry];
+  const processHandle = spawn(
+    process.execPath,
+    [
+      ...executableArgs,
+      '__backend',
+      '--socket',
+      ctx.socketPath,
+      '--workspace',
+      ctx.workspace,
+      '--idle-timeout-ms',
+      String(ctx.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS),
+      ...(ctx.options.connectMcp ? ['--connect-mcp'] : []),
+      ...ctx.permissionArgs,
+    ],
+    {
+      cwd: ctx.workspace,
+      env: {...ctx.env, COSMEW_HOME: ctx.state},
+      detached: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    },
+  );
+  processHandle.stderr?.setEncoding('utf8');
+  processHandle.stderr?.on('data', (chunk: string) => {
+    spawned.stderr = (spawned.stderr + chunk).slice(-4096);
+  });
+  spawned.exitPromise = new Promise(resolveExit => {
+    processHandle.once('error', error => {
+      spawned.failure = error;
+    });
+    processHandle.once('close', (exitCode, signalCode) => {
+      spawned.exited = true;
+      resolveExit({exitCode, signalCode, reason: 'Detached backend process exited.'});
+    });
+  });
+  spawned.child = processHandle;
+}
+
+export function parseDaemonStartupError(stderr: string): Error | undefined {
+  const diagnostic = stderr.split('\n').find(line => line.startsWith(STARTUP_ERROR_PREFIX));
+  if (!diagnostic) return undefined;
+  const failure = JSON.parse(diagnostic.slice(STARTUP_ERROR_PREFIX.length)) as Extract<
+    RemoteBackendMessage,
+    {type: 'startup-error'}
+  >;
+  return deserializeError(failure.error);
 }

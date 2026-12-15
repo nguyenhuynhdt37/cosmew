@@ -1,53 +1,14 @@
 import {join} from 'node:path';
-import {
-  FutrynError,
-  validMcpServerName,
-  type McpManagementAction,
-  type McpManagementResult,
-  type McpManagerSnapshot,
-} from '@cosmew/contracts';
-import {
-  McpCatalog,
-  McpHub,
-  McpOAuthService,
-  mcpValueLooksSecret,
-  parseMcpConfig,
-  type McpServerSpec,
-} from '@cosmew/mcp';
+import type {McpManagementAction, McpManagementResult, McpManagerSnapshot} from '@cosmew/contracts';
+import {McpCatalog, McpHub, McpOAuthService, parseMcpConfig, type McpServerSpec} from '@cosmew/mcp';
 import {FileMcpAuthStore, FileMcpSettings} from '@cosmew/persistence';
-import {registerConfigSecrets} from '@cosmew/security';
 import {createManagedMcpInstaller} from './install';
-import {
-  abortAllPendingLogins,
-  abortPendingLogin,
-  loginServer,
-  logoutServer,
-  mapMcpOperationError,
-  reconnectServer,
-  updateServerCredentials,
-} from './manager-auth-ops';
-import {
-  installManagedServer,
-  removeServer,
-  rollbackManagedServer,
-  setServerEnabled,
-  updateManagedServer,
-  updateServerValues,
-  upsertServer,
-} from './manager-managed-ops';
-import {buildMcpSettingsView, buildMcpSnapshot, resolveMcpSpec, runMcpQueryAction} from './manager-snapshot';
-import {clearPluginServerValues, updateUserStdioArgs} from './manager-store';
-import {
-  usesGitHubPat,
-  type ActionFor,
-  type LoginControllerEntry,
-  type McpManagerContext,
-  type McpManagerOptions,
-  type McpReadResult,
-  type NamedAction,
-  type NamedActionOutcome,
-} from './manager-types';
-import {McpConfigValues} from './values';
+import {abortAllPendingLogins} from './manager/auth-ops';
+import {createHubAuthProvider, loadInitialMcpConfig, performMcpAction} from './manager/dispatch';
+import {buildMcpSettingsView, buildMcpSnapshot, resolveMcpSpec} from './manager/snapshot';
+import {clearPluginServerValues, mergeExtraMcpSpecs, registerSpecSecrets, updateUserStdioArgs} from './manager/store';
+import type {LoginControllerEntry, McpManagerContext, McpManagerOptions, McpReadResult} from './manager/types';
+import {McpConfigValues} from './manager/values';
 
 export type {McpManagerOptions};
 
@@ -83,16 +44,8 @@ export class McpManager {
       fetch: options.fetch,
       registerSecret: options.registerSecret,
     });
-    let specs: McpServerSpec[] = [],
-      problems: string[] = [];
-    try {
-      const parsed = parseMcpConfig(JSON.stringify(this.store.read().document));
-      specs = this.mergeExtraSpecs(parsed.servers);
-      problems = parsed.problems;
-    } catch {
-      problems = ['MCP user configuration could not be read.'];
-    }
-    this.register(specs);
+    const {specs, problems} = loadInitialMcpConfig(this.store, options);
+    registerSpecSecrets(specs, options.registerSecret);
     this.lastIdentity = JSON.stringify(specs);
     this.hub = new McpHub(specs, {
       configPath: join(options.directory, 'mcp.json'),
@@ -106,13 +59,7 @@ export class McpManager {
       onElicitation: options.onElicitation,
       onElicitationComplete: options.onElicitationComplete,
       resolveSpec: spec => resolveMcpSpec(this.ctx, spec),
-      authProvider: spec => {
-        if (usesGitHubPat(spec)) return undefined;
-        const url = new URL(spec.url);
-        return url.protocol === 'https:' || ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
-          ? this.auth.getProvider(spec.url)
-          : undefined;
-      },
+      authProvider: createHubAuthProvider(this.auth),
     });
     this.ctx = {
       options: this.options,
@@ -141,33 +88,11 @@ export class McpManager {
     abortAllPendingLogins(this.ctx);
   }
 
-  private register(specs: McpServerSpec[]) {
-    for (const spec of specs) {
-      const values = spec.transport === 'http' ? spec.headers : spec.env;
-      registerConfigSecrets(values, this.options.registerSecret);
-      for (const [key, value] of Object.entries(values))
-        if (mcpValueLooksSecret(key, value)) this.options.registerSecret(value);
-    }
-  }
-
-  private mergeExtraSpecs(userSpecs: McpServerSpec[]): McpServerSpec[] {
-    const extras = this.options.extraSpecs?.() ?? [];
-    if (!extras.length) return userSpecs;
-    const existing = new Set(userSpecs.map(s => s.name));
-    const merged = [...userSpecs];
-    for (const extra of extras) {
-      if (existing.has(extra.name)) continue;
-      existing.add(extra.name);
-      merged.push({...extra, configurationOrigin: 'plugin'});
-    }
-    return merged;
-  }
-
   private read(): McpReadResult {
     const saved = this.store.read();
     const parsed = parseMcpConfig(JSON.stringify(saved.document));
-    const merged = this.mergeExtraSpecs(parsed.servers);
-    this.register(merged);
+    const merged = mergeExtraMcpSpecs(parsed.servers, this.options.extraSpecs);
+    registerSpecSecrets(merged, this.options.registerSecret);
     return {...saved, ...parsed, servers: merged};
   }
 
@@ -209,96 +134,11 @@ export class McpManager {
     return buildMcpSettingsView(this.ctx);
   }
 
-  private readonly namedHandlers: {
-    [K in NamedAction['type']]: (
-      action: ActionFor<NamedAction, K>,
-      signal: AbortSignal | undefined,
-    ) => Promise<NamedActionOutcome>;
-  } = {
-    add: (action, signal) => upsertServer(this.ctx, action, signal),
-    edit: (action, signal) => upsertServer(this.ctx, action, signal),
-    install: (action, signal) => installManagedServer(this.ctx, action, signal),
-    'set-env': (action, signal) => updateServerValues(this.ctx, action, signal),
-    'set-headers': (action, signal) => updateServerValues(this.ctx, action, signal),
-    'secure-env': (action, signal) => updateServerValues(this.ctx, action, signal),
-    remove: (action, signal) => removeServer(this.ctx, action.name, signal),
-    enable: (action, signal) => setServerEnabled(this.ctx, action.name, true, signal),
-    disable: (action, signal) => setServerEnabled(this.ctx, action.name, false, signal),
-    update: (action, signal) => updateManagedServer(this.ctx, action, signal),
-    rollback: (action, signal) => rollbackManagedServer(this.ctx, action.name, signal),
-    login: (action, signal) => loginServer(this.ctx, action, signal),
-    logout: (action, signal) => logoutServer(this.ctx, action.name, signal),
-    credentials: (action, signal) => updateServerCredentials(this.ctx, action, signal),
-    reconnect: (action, signal) => reconnectServer(this.ctx, action.name, signal),
-    doctor: (action, signal) => reconnectServer(this.ctx, action.name, signal),
-  };
-
   async perform(
     action: McpManagementAction,
     signal?: AbortSignal,
     workspace = process.cwd(),
   ): Promise<McpManagementResult> {
-    if (signal?.aborted) throw new FutrynError('CANCELLED');
-    if (
-      action.type === 'parse' ||
-      action.type === 'import-scan' ||
-      action.type === 'search' ||
-      action.type === 'recommended'
-    ) {
-      return runMcpQueryAction(this.ctx, action, signal, workspace);
-    }
-    const name = action.name;
-    if (!validMcpServerName(name)) throw new FutrynError('INVALID_INPUT');
-    if (
-      action.type === 'disable' ||
-      action.type === 'remove' ||
-      action.type === 'logout' ||
-      action.type === 'credentials'
-    ) {
-      await abortPendingLogin(this.ctx, name, action.type === 'logout', signal);
-    }
-    if (this.changing.has(name)) throw new FutrynError('RUNTIME_UNAVAILABLE');
-    let loginController: AbortController | undefined;
-    let releaseLoginTracking: (() => void) | undefined;
-    if (action.type === 'login') {
-      loginController = new AbortController();
-      const done = new Promise<void>(resolve => {
-        releaseLoginTracking = resolve;
-      });
-      let url = '';
-      try {
-        const spec = this.read().servers.find(server => server.name === name);
-        if (spec?.transport === 'http') url = spec.url;
-      } catch {
-        /* Config problems are handled by loginServer. */
-      }
-      this.loginControllers.set(name, {controller: loginController, url, done});
-    }
-    this.changing.add(name);
-    const effectiveSignal =
-      loginController && signal
-        ? AbortSignal.any([signal, loginController.signal])
-        : (loginController?.signal ?? signal);
-    try {
-      const handle = this.namedHandlers[action.type] as (
-        action: NamedAction,
-        signal: AbortSignal | undefined,
-      ) => Promise<NamedActionOutcome>;
-      const outcome = await handle(action, effectiveSignal);
-      return {
-        snapshot: await this.snapshot(),
-        ...(outcome.message ? {message: outcome.message} : {}),
-        ...(outcome.logout ? {logout: outcome.logout} : {}),
-      };
-    } catch (error) {
-      throw mapMcpOperationError(this.ctx, action, error, signal, loginController);
-    } finally {
-      this.changing.delete(name);
-      if (loginController) {
-        const current = this.loginControllers.get(name);
-        if (current?.controller === loginController) this.loginControllers.delete(name);
-        releaseLoginTracking?.();
-      }
-    }
+    return performMcpAction(this.ctx, action, signal, workspace);
   }
 }

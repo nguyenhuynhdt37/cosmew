@@ -33,7 +33,7 @@ import type {FileMemories, SqliteConversations} from '@cosmew/persistence';
 import {Redactor} from '@cosmew/security';
 import {HookExecutor} from '@cosmew/tools';
 import {copyPluginDirectorySafe, parsePluginDirectory} from '@cosmew/workspace';
-import {createEphemeralTasks} from '../../apps/cli/src/runtime/ephemeral-tasks';
+import {createEphemeralTasks} from '../../apps/cli/src/runtime/ephemeral/main';
 import {HooksManager, type PluginHooksEntry} from '../../apps/cli/src/hooks/main';
 import {adoptLegacyStateDirectory} from '../../apps/cli/src/shared/paths';
 import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
@@ -41,7 +41,7 @@ import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
 import {assertPublicRemoteGitDns} from '../../apps/cli/src/plugins/remote/url-guard';
 import {downloadNpmPluginHardened} from '../../apps/cli/src/plugins/remote/npm-downloader';
 import {extractTarGzHardened} from '../../apps/cli/src/plugins/remote/tar-extractor';
-import {formatExecPermissionPrompt} from '../../apps/cli/src/cli/exec/format';
+import {formatExecPermissionPrompt} from '../../apps/cli/src/exec/format';
 
 const tempDirs: string[] = [];
 

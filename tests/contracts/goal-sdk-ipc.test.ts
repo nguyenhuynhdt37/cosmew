@@ -26,7 +26,7 @@ import {
 import {Redactor} from '@cosmew/security';
 import {ProviderGoalEvaluator} from '../../apps/cli/src/runtime/goal-evaluator';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {execCli} from '../../apps/cli/src/cli/exec/cli';
+import {execCli} from '../../apps/cli/src/exec/cli';
 import {memoryVault} from '../fixtures';
 
 const usage: Usage = {inputTokens: 4, outputTokens: 2, costUSD: 0.01};

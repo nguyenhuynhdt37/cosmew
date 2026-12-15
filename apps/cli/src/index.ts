@@ -1,7 +1,6 @@
 #!/usr/bin/env -S bun --config=/dev/null --no-env-file
 if (process.env.NODE_ENV === undefined) {
   process.env.NODE_ENV = 'production';
-  // Lets user commands and hooks see the original (unset) NODE_ENV; inherited by the backend child.
   process.env.COSMEW_INJECTED_NODE_ENV = 'production';
 }
 
@@ -39,23 +38,22 @@ try {
   } else if (rawArgs.length === 1 && HELP_FLAGS.has(rawArgs[0]!)) {
     writeOut((await import('./help-text')).CLI_HELP);
   } else {
-    const {extractSubcommand, interactiveLaunch} = await import('./cli/interactive/options');
+    const {extractSubcommand, interactiveLaunch} = await import('./commands/launch-options');
     const sub = extractSubcommand(rawArgs);
     if (sub?.name === 'update' || sub?.name === 'upgrade') {
       process.exitCode = await (await import('./updater/cli')).updateCli(sub.args);
     } else if (sub?.name === 'exec') {
       (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
-      process.exitCode = await (await import('./cli/exec/cli')).execCli(sub.args);
+      process.exitCode = await (await import('./exec/cli')).execCli(sub.args);
     } else {
-      const isTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-      const launch = !sub ? interactiveLaunch(rawArgs, isTty) : undefined;
+      const launch = !sub
+        ? interactiveLaunch(rawArgs, Boolean(process.stdin.isTTY && process.stdout.isTTY))
+        : undefined;
       if (launch) {
         if (launch.bypassWarning)
           process.stderr.write(`${(await import('@cosmew/contracts')).BYPASS_PERMISSIONS_WARNING}\n`);
         await (await import('./interactive-entry')).runTuiWithBackendProcess(launch.options);
-      } else {
-        await import('./main');
-      }
+      } else await import('./main');
     }
   }
   if (stdoutBroken) process.exitCode = 0;

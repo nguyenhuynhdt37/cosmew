@@ -36,10 +36,10 @@ import {
 import {ConfiguredNetworkPolicy, Redactor} from '@cosmew/security';
 import {idleDeadline} from '../../packages/models/src/wire/usage-replay';
 import {HostConfigStore, TokenCommandRunner} from '../../apps/cli/src/config/host-config-store';
-import {createEphemeralTasks} from '../../apps/cli/src/runtime/ephemeral-tasks';
+import {createEphemeralTasks} from '../../apps/cli/src/runtime/ephemeral/main';
 import {createProviderRuntime} from '../../apps/cli/src/providers/main';
 import {createWorkspaceCatalogs} from '../../apps/cli/src/runtime/session/main';
-import {ChatGPTOAuth} from '../../apps/cli/src/providers/chatgpt-oauth-flow';
+import {ChatGPTOAuth} from '../../apps/cli/src/providers/chatgpt-oauth/flow';
 import {memoryVault} from '../fixtures';
 
 const cleanups: (() => void | Promise<void>)[] = [];

@@ -144,34 +144,49 @@ export function buildTasksPayload(client: FutrynClient) {
 }
 
 type SessionRecord = NonNullable<ReturnType<FutrynClient['getSession']>>;
+type StoredSourceMessage =
+  SessionRecord['messages'][number] | NonNullable<SessionRecord['recovery']>['messages'][number];
 
-export function serializeSessionMessages(record: SessionRecord): {
-  messages: SerializedSessionMessage[];
-  truncated: boolean;
-} {
-  const sourceMessages = record.messages.length ? record.messages : (record.recovery?.messages ?? []);
+function extractMessageMeta(msg: StoredSourceMessage): Pick<SerializedSessionMessage, 'state' | 'revision'> {
+  const state: SerializedSessionMessage['state'] =
+    'state' in msg && (msg.state === 'pending' || msg.state === 'committed' || msg.state === 'interrupted')
+      ? msg.state
+      : undefined;
+  const revision = 'revision' in msg && typeof msg.revision === 'number' ? msg.revision : undefined;
+  return {
+    ...(state ? {state} : {}),
+    ...(revision !== undefined ? {revision} : {}),
+  };
+}
+
+function attachToolResultToAssistant(
+  combined: SerializedSessionMessage[],
+  resultItem: {callId: string; name: string; content: string},
+): boolean {
+  for (let i = combined.length - 1; i >= 0; i--) {
+    const candidate = combined[i]!;
+    if (candidate.role === 'assistant' && candidate.toolCalls?.some(c => c.id === resultItem.callId)) {
+      candidate.toolResults ??= [];
+      candidate.toolResults.push(resultItem);
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectSessionMessages(sourceMessages: readonly StoredSourceMessage[]): SerializedSessionMessage[] {
   const combined: SerializedSessionMessage[] = [];
-
   for (const msg of sourceMessages) {
-    const storedState: SerializedSessionMessage['state'] =
-      'state' in msg && (msg.state === 'pending' || msg.state === 'committed' || msg.state === 'interrupted')
-        ? msg.state
-        : undefined;
-    const storedRevision: number | undefined =
-      'revision' in msg && typeof msg.revision === 'number' ? msg.revision : undefined;
+    const meta = extractMessageMeta(msg);
     if (msg.role === 'user') {
+      combined.push({role: 'user', content: msg.content, ...meta});
+      continue;
+    }
+    if (msg.role === 'assistant') {
       combined.push({
-        role: 'user',
-        content: msg.content,
-        ...(storedState ? {state: storedState} : {}),
-        ...(storedRevision !== undefined ? {revision: storedRevision} : {}),
-      });
-    } else if (msg.role === 'assistant') {
-      const entry: SerializedSessionMessage = {
         role: 'assistant',
         content: msg.content,
-        ...(storedState ? {state: storedState} : {}),
-        ...(storedRevision !== undefined ? {revision: storedRevision} : {}),
+        ...meta,
         ...(msg.reasoning ? {reasoning: truncateText(msg.reasoning, MAX_REASONING_SUMMARY_CHARS)} : {}),
         ...(msg.toolCalls?.length
           ? {
@@ -182,38 +197,34 @@ export function serializeSessionMessages(record: SessionRecord): {
               })),
             }
           : {}),
-      };
-      combined.push(entry);
-    } else if (msg.role === 'tool') {
+      });
+      continue;
+    }
+    if (msg.role === 'tool') {
       const resultItem = {
         callId: msg.toolCallId ?? '',
         name: msg.toolName ?? 'tool',
         content: truncateText(msg.content, MAX_TOOL_SUMMARY_CHARS),
       };
-      let attached = false;
-      for (let i = combined.length - 1; i >= 0; i--) {
-        const candidate = combined[i]!;
-        if (candidate.role === 'assistant' && candidate.toolCalls?.some(c => c.id === resultItem.callId)) {
-          candidate.toolResults ??= [];
-          candidate.toolResults.push(resultItem);
-          attached = true;
-          break;
-        }
-      }
-      if (!attached) {
+      if (!attachToolResultToAssistant(combined, resultItem)) {
         combined.push({
           role: 'tool',
           content: resultItem.content,
           toolCallId: resultItem.callId,
           toolName: resultItem.name,
-          ...(storedState ? {state: storedState} : {}),
-          ...(storedRevision !== undefined ? {revision: storedRevision} : {}),
+          ...meta,
         });
       }
     }
   }
+  return combined;
+}
 
-  // Enforce 512 KiB response bound, keeping the newest messages.
+/** Enforce the 512 KiB response bound, keeping the newest messages. */
+function boundSessionMessages(combined: readonly SerializedSessionMessage[]): {
+  messages: SerializedSessionMessage[];
+  truncated: boolean;
+} {
   let totalBytes = 0;
   let truncated = false;
   const keptReversed: SerializedSessionMessage[] = [];
@@ -224,7 +235,7 @@ export function serializeSessionMessages(record: SessionRecord): {
       truncated = true;
       if (keptReversed.length === 0) {
         const budgetChars = Math.max(1024, Math.floor((MAX_SESSION_MESSAGES_BYTES - 8192) / 2));
-        const trimmedItem: SerializedSessionMessage = {
+        keptReversed.push({
           role: item.role,
           content: truncateText(item.content, budgetChars),
           ...(item.state ? {state: item.state} : {}),
@@ -234,8 +245,7 @@ export function serializeSessionMessages(record: SessionRecord): {
           ...(item.toolResults ? {toolResults: item.toolResults.slice(0, 16)} : {}),
           ...(item.toolCallId ? {toolCallId: item.toolCallId} : {}),
           ...(item.toolName ? {toolName: item.toolName} : {}),
-        };
-        keptReversed.push(trimmedItem);
+        });
       }
       break;
     }
@@ -243,4 +253,12 @@ export function serializeSessionMessages(record: SessionRecord): {
     keptReversed.push(item);
   }
   return {messages: keptReversed.reverse(), truncated};
+}
+
+export function serializeSessionMessages(record: SessionRecord): {
+  messages: SerializedSessionMessage[];
+  truncated: boolean;
+} {
+  const sourceMessages = record.messages.length ? record.messages : (record.recovery?.messages ?? []);
+  return boundSessionMessages(collectSessionMessages(sourceMessages));
 }

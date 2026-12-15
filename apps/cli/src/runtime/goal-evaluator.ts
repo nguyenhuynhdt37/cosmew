@@ -8,7 +8,7 @@ import {
   type ModelPort,
   type Usage,
 } from '@cosmew/contracts';
-import {redactJsonValue} from '../shared/headless';
+import {redactJsonValue} from '../shared/redact-json';
 
 interface GoalEvaluatorOptions {
   resolveModel(): {model: ModelPort; modelId: string; recordUsage(usage: Usage): void};

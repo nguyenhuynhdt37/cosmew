@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {providerSchema} from '@cosmew/contracts';
 import {openSolid} from '../../apps/tui/src/testing/solid-session';
-import {runExec} from '../../apps/cli/src/cli/exec/main';
+import {runExec} from '../../apps/cli/src/exec/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, probeResponse} from '../fixtures';
 const cleanup: (() => void | Promise<void>)[] = [];

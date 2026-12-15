@@ -2,10 +2,14 @@ import {
   FutrynError,
   type ConfiguredHook,
   type ErrorCode,
+  type HookImportSourceId,
+  type HookPromptPort,
   type HookSettingsScope,
+  type ModelPort,
   type PermissionMode,
   type PermissionSettingsPort,
   type PluginTrustState,
+  type Usage,
 } from '@cosmew/contracts';
 import type {HookExecutor} from '@cosmew/tools';
 
@@ -42,6 +46,34 @@ export interface ResolvedHookRecord {
   scope: HookSettingsScope | 'plugin';
   trusted: boolean;
   trustReason?: string;
+}
+
+export type HookImportFileFormat = 'settings' | 'standalone';
+
+export interface HookSourceSpec {
+  id: HookImportSourceId;
+  label: string;
+  filename: string;
+  format: HookImportFileFormat;
+  untrustedWorkspace?: boolean;
+}
+
+export interface DiscoverHookImportsOptions {
+  includeWorkspace?: boolean;
+  home?: string;
+  platform?: NodeJS.Platform;
+  environment?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface HookPromptEvaluatorOptions {
+  resolveModel(requestedModel?: string): {model: ModelPort; modelId: string; recordUsage(usage: Usage): void};
+  redact(text: string): string;
+}
+
+export interface HookAgentEvaluatorOptions {
+  runExplore(prompt: string, model: string | undefined, signal?: AbortSignal): Promise<string>;
+  fallbackPromptEvaluator: HookPromptPort;
+  redact(text: string): string;
 }
 
 export function createCosmewError(code: ErrorCode, message: string): FutrynError {

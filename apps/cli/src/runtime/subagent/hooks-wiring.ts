@@ -13,14 +13,33 @@ import {GitWorktrees, WorktreeError, type WorktreeInfo} from '@cosmew/workspace'
 import {ProviderHookPromptEvaluator, SubagentHookAgentEvaluator} from '../../hooks/evaluators';
 import type {HooksAndAutomationDeps} from './types';
 
+function formatWorktreeAcquireFailure(error: unknown): {
+  ok: false;
+  code: 'EXECUTION_FAILED' | 'UNSUPPORTED';
+  message: string;
+} {
+  const reason = error instanceof WorktreeError ? error.reason : 'create-failed';
+  const messages: Record<string, string> = {
+    'not-a-repository':
+      'isolation "worktree" needs a Git repository; this workspace is not one. Run the subagent without isolation.',
+    'git-unavailable': 'isolation "worktree" needs Git, which could not be started.',
+    'no-commit': 'isolation "worktree" needs at least one commit in the repository.',
+  };
+  return {
+    ok: false,
+    code: reason === 'create-failed' ? 'EXECUTION_FAILED' : 'UNSUPPORTED',
+    message: messages[reason] ?? 'The Git worktree could not be created.',
+  };
+}
+
 export function createSubagentWorktreeRuntime(deps: HooksAndAutomationDeps) {
   const subagentScheduler = new SubagentScheduler(() => deps.currentAgentsConfig().maxThreads);
-
   const gitWorktrees = new GitWorktrees({
     workspaceRoot: deps.workspaceRoot,
     baseDirectory: join(dirname(deps.stateDirectory), `${basename(deps.stateDirectory)}-worktrees`),
   });
   const worktreeInfos = new Map<string, WorktreeInfo>();
+
   deps.subagentShutdowns.add(async () => {
     await subagentScheduler.shutdown();
     try {
@@ -29,33 +48,23 @@ export function createSubagentWorktreeRuntime(deps: HooksAndAutomationDeps) {
       /* best-effort orphan cleanup on shutdown */
     }
   });
+
   const worktreePort: SubagentWorktreePort = {
     acquire: agentId => {
-      if (deps.sandboxConfigNow().readOnly || deps.getPermissionMode() === 'plan')
+      if (deps.sandboxConfigNow().readOnly || deps.getPermissionMode() === 'plan') {
         return {
           ok: false,
           code: 'MODE_RESTRICTED',
           message: 'Plan mode does not allow creating worktrees. Nothing was executed.',
         };
+      }
       try {
         let info = worktreeInfos.get(agentId);
         if (!info || !gitWorktrees.exists(info)) info = gitWorktrees.open(agentId) ?? gitWorktrees.create(agentId);
         worktreeInfos.set(agentId, info);
         return {ok: true, worktree: {path: info.path, branch: info.branch, gitCommonDir: info.gitCommonDir}};
       } catch (error) {
-        const reason = error instanceof WorktreeError ? error.reason : 'create-failed';
-        return {
-          ok: false,
-          code: reason === 'create-failed' ? 'EXECUTION_FAILED' : 'UNSUPPORTED',
-          message:
-            reason === 'not-a-repository'
-              ? 'isolation "worktree" needs a Git repository; this workspace is not one. Run the subagent without isolation.'
-              : reason === 'git-unavailable'
-                ? 'isolation "worktree" needs Git, which could not be started.'
-                : reason === 'no-commit'
-                  ? 'isolation "worktree" needs at least one commit in the repository.'
-                  : 'The Git worktree could not be created.',
-        };
+        return formatWorktreeAcquireFailure(error);
       }
     },
     finish: agentId => {
@@ -81,11 +90,8 @@ export function createSubagentWorktreeRuntime(deps: HooksAndAutomationDeps) {
   return {subagentScheduler, gitWorktrees, worktreeInfos, worktreePort};
 }
 
-export function createHookRuntime(
-  deps: HooksAndAutomationDeps,
-  getHookAgentSubagents: () => SubagentManager | undefined,
-) {
-  const hookPromptEvaluator = new ProviderHookPromptEvaluator({
+function createHookPromptEvaluator(deps: HooksAndAutomationDeps): ProviderHookPromptEvaluator {
+  return new ProviderHookPromptEvaluator({
     redact: text => terminalText(deps.redactor.text(text)),
     resolveModel: requestedModel => {
       const session = deps.activeSession();
@@ -118,8 +124,14 @@ export function createHookRuntime(
       };
     },
   });
+}
 
-  const hookAgentEvaluator = new SubagentHookAgentEvaluator({
+function createHookAgentEvaluator(
+  deps: HooksAndAutomationDeps,
+  hookPromptEvaluator: ProviderHookPromptEvaluator,
+  getHookAgentSubagents: () => SubagentManager | undefined,
+): SubagentHookAgentEvaluator {
+  return new SubagentHookAgentEvaluator({
     fallbackPromptEvaluator: hookPromptEvaluator,
     redact: text => terminalText(deps.redactor.text(text)),
     runExplore: async (agentPrompt, requestedModel, agentSignal) => {
@@ -143,6 +155,38 @@ export function createHookRuntime(
       return outcome.content;
     },
   });
+}
+
+function createHookMcpBridge(deps: HooksAndAutomationDeps) {
+  return {
+    callTool: async (server: string, tool: string, input: Record<string, unknown>, signal?: AbortSignal) => {
+      if (!deps.toolsEnabled()) {
+        const err = new CosmewError('POLICY');
+        err.message = 'Workspace tools are disabled.';
+        throw err;
+      }
+      const qualified = `mcp__${server}__${tool}`;
+      if (permissionRuleDecision(deps.getPermissionRules(), {tool: 'Tool', target: qualified}) === 'deny') {
+        const err = new CosmewError('POLICY');
+        err.message = 'MCP hook tool is denied by permission rules.';
+        throw err;
+      }
+      const raw = await deps.userMcp.call(qualified, input, signal);
+      if (typeof raw === 'string') return {text: raw};
+      return {
+        text: raw.text,
+        ...(raw.isError ? {isError: true} : {}),
+      };
+    },
+  };
+}
+
+export function createHookRuntime(
+  deps: HooksAndAutomationDeps,
+  getHookAgentSubagents: () => SubagentManager | undefined,
+) {
+  const hookPromptEvaluator = createHookPromptEvaluator(deps);
+  const hookAgentEvaluator = createHookAgentEvaluator(deps, hookPromptEvaluator, getHookAgentSubagents);
 
   const hookExecutor = new HookExecutor({
     workspace: deps.canonicalWorkspace,
@@ -161,27 +205,7 @@ export function createHookRuntime(
       permissionRuleDecision(deps.getPermissionRules(), {tool: 'Tool', target: qualified}) === 'deny',
     promptEvaluator: hookPromptEvaluator,
     agentEvaluator: hookAgentEvaluator,
-    mcp: {
-      callTool: async (server, tool, input, signal) => {
-        if (!deps.toolsEnabled()) {
-          const err = new CosmewError('POLICY');
-          err.message = 'Workspace tools are disabled.';
-          throw err;
-        }
-        const qualified = `mcp__${server}__${tool}`;
-        if (permissionRuleDecision(deps.getPermissionRules(), {tool: 'Tool', target: qualified}) === 'deny') {
-          const err = new CosmewError('POLICY');
-          err.message = 'MCP hook tool is denied by permission rules.';
-          throw err;
-        }
-        const raw = await deps.userMcp.call(qualified, input, signal);
-        if (typeof raw === 'string') return {text: raw};
-        return {
-          text: raw.text,
-          ...(raw.isError ? {isError: true} : {}),
-        };
-      },
-    },
+    mcp: createHookMcpBridge(deps),
   });
 
   const activeHooks: HookPort = {

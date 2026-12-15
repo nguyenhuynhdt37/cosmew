@@ -33,7 +33,7 @@ import {discoverHookImports} from '../../apps/cli/src/hooks/import';
 import {HooksManager, type PluginHooksEntry} from '../../apps/cli/src/hooks/main';
 import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {hooksCli} from '../../apps/cli/src/cli/commands/hooks-cli';
+import {hooksCli} from '../../apps/cli/src/hooks/cli/main';
 import {memoryVault} from '../fixtures';
 
 // Hook commands run through cmd.exe on Windows and /bin/sh elsewhere (HookExecutor). Node escapes double quotes

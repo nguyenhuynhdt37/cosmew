@@ -14,15 +14,18 @@ import type {CosmewBackendPorts} from '@cosmew/sdk';
 import type {HookExecutor} from '@cosmew/tools';
 import type {McpManager} from '../../mcp/main';
 import {buildRuntimeDiagnostics, buildTerminalRuntimeReport} from './diagnostics';
-import {
-  createConversationWiring,
-  createSessionLifecycleHelpers,
-  type SessionLifecycleHelpers,
-} from './lifecycle-helpers';
-import {buildAutomationAndMcpPorts, buildHookPorts, type AutomationAndMcpPortsDeps} from './ports-automation';
-import {buildProviderPorts, type ProviderPortsDeps} from './ports-providers';
-import {buildSessionPorts, type SessionPortsDeps} from './ports-sessions';
-import {buildWorkspacePorts, type WorkspacePortsDeps} from './ports-workspace';
+import {createConversationWiring, createSessionLifecycleHelpers} from './lifecycle-helpers';
+import {buildAutomationAndMcpPorts, buildHookPorts} from './ports-automation';
+import {buildProviderPorts} from './ports-providers';
+import {buildSessionPorts} from './ports-sessions';
+import {buildWorkspacePorts} from './ports-workspace';
+import type {
+  AutomationAndMcpPortsDeps,
+  ProviderPortsDeps,
+  SessionLifecycleHelpers,
+  SessionPortsDeps,
+  WorkspacePortsDeps,
+} from './types';
 import {
   canonicalWorkspacePath,
   createWorkspaceCatalogs,

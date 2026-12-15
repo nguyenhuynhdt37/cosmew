@@ -36,7 +36,7 @@ import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
 import {parsePluginInstallSpec} from '../../apps/cli/src/plugins/remote/spec-parser';
 import {resolveSafeHttpsRedirectUrl} from '../../apps/cli/src/plugins/remote/git-transport';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {pluginCli} from '../../apps/cli/src/cli/commands/plugin-cli';
+import {pluginCli} from '../../apps/cli/src/plugins/cli/main';
 import {memoryVault} from '../fixtures';
 
 const cleanups: Array<() => void | Promise<void>> = [];

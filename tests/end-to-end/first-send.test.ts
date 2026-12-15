@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {providerSchema} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {runExec} from '../../apps/cli/src/cli/exec/main';
+import {runExec} from '../../apps/cli/src/exec/main';
 import {memoryVault} from '../fixtures';
 
 test('headless exec verifies the chosen model before starting a turn', async () => {

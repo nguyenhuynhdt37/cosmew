@@ -1,7 +1,7 @@
 import type {PendingQuestion, PlanApprovalResolution, UserAnswers} from '@cosmew/contracts';
 import type {FutrynClient} from '@cosmew/sdk';
 import {mapSdkConfigError} from './formatters';
-import {invalidParams, object, RpcError} from './rpc';
+import {invalidParams, object, RpcError} from './transport/errors';
 import {MODES, type AcpRuntime, type AcpSession} from './types';
 
 export function modeState(client: FutrynClient) {
@@ -69,19 +69,19 @@ export function configOptions(client: FutrynClient) {
 
 export function normalizeUserAnswers(raw: unknown, request: PendingQuestion): UserAnswers | undefined {
   const root = object(raw);
-  if (!root) return undefined;
-  if (root.outcome === 'dismissed' || root.outcome === 'cancelled') return undefined;
+  if (!root || root.outcome === 'dismissed' || root.outcome === 'cancelled') return undefined;
   const map = object(root.answers) ?? root;
   const normalized: UserAnswers = {};
   for (const question of request.questions) {
     const entry = map[question.id];
-    let values: string[] | undefined;
-    if (typeof entry === 'string') values = [entry];
-    else if (Array.isArray(entry)) values = entry.map(item => String(item));
-    else {
-      const obj = object(entry);
-      if (Array.isArray(obj?.answers)) values = obj.answers.map(item => String(item));
-    }
+    const values =
+      typeof entry === 'string'
+        ? [entry]
+        : Array.isArray(entry)
+          ? entry.map(item => String(item))
+          : Array.isArray(object(entry)?.answers)
+            ? (object(entry)!.answers as unknown[]).map(item => String(item))
+            : undefined;
     const clean = values?.map(v => v.trim()).filter(Boolean);
     if (!clean?.length || (!question.multiple && clean.length > 1)) return undefined;
     normalized[question.id] = {answers: clean};
@@ -104,8 +104,7 @@ export function parsePlanApprovalResponse(raw: unknown): PlanApprovalResolution 
   if (rawMode === 'manual' || rawMode === 'acceptEdits') {
     return feedback ? {mode: rawMode, feedback} : rawMode;
   }
-  if (rawMode === undefined && feedback) return {feedback};
-  if (rawMode === 'feedback' && feedback) return {feedback};
+  if ((rawMode === undefined || rawMode === 'feedback') && feedback) return {feedback};
   return 'cancel';
 }
 
@@ -126,44 +125,68 @@ export function applyModeChange(runtime: AcpRuntime, session: AcpSession, modeId
   return currentModeId;
 }
 
+interface ParsedModelChangeInput {
+  modelId: string;
+  requestedAccountId?: string;
+  requestedEffort?: string;
+  requestedFastMode?: boolean;
+}
+
+function parseModelChangeInput(input: {
+  modelId: unknown;
+  accountId?: unknown;
+  reasoningEffort?: unknown;
+  fastMode?: unknown;
+}): ParsedModelChangeInput {
+  if (typeof input.modelId !== 'string' || !input.modelId.trim()) throw invalidParams('Expected modelId');
+  if (input.accountId !== undefined && (typeof input.accountId !== 'string' || !input.accountId.trim())) {
+    throw invalidParams('Invalid accountId');
+  }
+  if (
+    input.reasoningEffort !== undefined &&
+    (typeof input.reasoningEffort !== 'string' || !input.reasoningEffort.trim())
+  ) {
+    throw invalidParams('Invalid reasoningEffort');
+  }
+  if (input.fastMode !== undefined && typeof input.fastMode !== 'boolean') throw invalidParams('Invalid fastMode');
+  return {
+    modelId: input.modelId.trim(),
+    requestedAccountId: typeof input.accountId === 'string' ? input.accountId.trim() : undefined,
+    requestedEffort: typeof input.reasoningEffort === 'string' ? input.reasoningEffort.trim() : undefined,
+    requestedFastMode: typeof input.fastMode === 'boolean' ? input.fastMode : undefined,
+  };
+}
+
+function resolveModelTarget(client: FutrynClient, parsed: ParsedModelChangeInput) {
+  const beforeStatus = client.status();
+  const targetAccountId = parsed.requestedAccountId ?? beforeStatus.activeAccount?.id;
+  if (!targetAccountId) throw new RpcError(-32000, 'Run cosmew and /login first, then select an active model.');
+  const targetAccount = client.listAccounts().find(account => account.id === targetAccountId);
+  if (!targetAccount || targetAccount.status === 'logged-out') {
+    throw invalidParams('Account is unavailable or logged out');
+  }
+  const targetModel = client.cachedModels(targetAccount.id).find(model => model.id === parsed.modelId);
+  if (!targetModel) throw invalidParams('Unknown modelId');
+  if (parsed.requestedEffort !== undefined && parsed.requestedEffort !== 'default') {
+    if (
+      !targetModel.reasoningEfforts?.includes(parsed.requestedEffort) ||
+      targetModel.capabilities.reasoning === 'unsupported'
+    ) {
+      throw invalidParams('Unsupported reasoningEffort for selected model');
+    }
+  }
+  return {beforeStatus, targetAccount, targetModel};
+}
+
 export function applyModelChange(
   runtime: AcpRuntime,
   session: AcpSession,
   input: {modelId: unknown; accountId?: unknown; reasoningEffort?: unknown; fastMode?: unknown},
 ) {
   if (session.turn || session.client.isSending()) throw invalidParams('Session has an active turn');
-  if (typeof input.modelId !== 'string' || !input.modelId.trim()) throw invalidParams('Expected modelId');
-  const modelId = input.modelId.trim();
-  if (input.accountId !== undefined && (typeof input.accountId !== 'string' || !input.accountId.trim()))
-    throw invalidParams('Invalid accountId');
-  const requestedAccountId = typeof input.accountId === 'string' ? input.accountId.trim() : undefined;
-  if (
-    input.reasoningEffort !== undefined &&
-    (typeof input.reasoningEffort !== 'string' || !input.reasoningEffort.trim())
-  )
-    throw invalidParams('Invalid reasoningEffort');
-  const requestedEffort = typeof input.reasoningEffort === 'string' ? input.reasoningEffort.trim() : undefined;
-  if (input.fastMode !== undefined && typeof input.fastMode !== 'boolean') throw invalidParams('Invalid fastMode');
-  const requestedFastMode = typeof input.fastMode === 'boolean' ? input.fastMode : undefined;
-
+  const parsed = parseModelChangeInput(input);
   const {client} = session;
-  const beforeStatus = client.status();
-  const targetAccountId = requestedAccountId ?? beforeStatus.activeAccount?.id;
-  if (!targetAccountId) throw new RpcError(-32000, 'Run cosmew and /login first, then select an active model.');
-  const targetAccount = client.listAccounts().find(account => account.id === targetAccountId);
-  if (!targetAccount || targetAccount.status === 'logged-out') {
-    throw invalidParams('Account is unavailable or logged out');
-  }
-  const targetModel = client.cachedModels(targetAccount.id).find(model => model.id === modelId);
-  if (!targetModel) throw invalidParams('Unknown modelId');
-  if (requestedEffort !== undefined && requestedEffort !== 'default') {
-    if (
-      !targetModel.reasoningEfforts?.includes(requestedEffort) ||
-      targetModel.capabilities.reasoning === 'unsupported'
-    ) {
-      throw invalidParams('Unsupported reasoningEffort for selected model');
-    }
-  }
+  const {beforeStatus, targetAccount, targetModel} = resolveModelTarget(client, parsed);
 
   const previousSelection = beforeStatus.selection;
   const selectionChanged =
@@ -171,12 +194,8 @@ export function applyModelChange(
   runtime.touchSession(session);
   try {
     client.selectModel(targetModel.id, {accountId: targetAccount.id, scope: 'session'});
-    if (requestedEffort !== undefined) {
-      client.setReasoningEffort(requestedEffort, {scope: 'session'});
-    }
-    if (requestedFastMode !== undefined) {
-      client.setFastMode(requestedFastMode);
-    }
+    if (parsed.requestedEffort !== undefined) client.setReasoningEffort(parsed.requestedEffort, {scope: 'session'});
+    if (parsed.requestedFastMode !== undefined) client.setFastMode(parsed.requestedFastMode);
   } catch (error) {
     if (selectionChanged && previousSelection) {
       try {
@@ -215,7 +234,7 @@ export function setConfigOption(runtime: AcpRuntime, session: AcpSession, args: 
     case 'model':
       applyModelChange(runtime, session, {modelId: value});
       return {configOptions: configOptions(session.client)};
-    case 'reasoning_effort':
+    case 'reasoning_effort': {
       if (session.turn || session.client.isSending()) throw invalidParams('Session has an active turn');
       runtime.touchSession(session);
       try {
@@ -223,11 +242,10 @@ export function setConfigOption(runtime: AcpRuntime, session: AcpSession, args: 
       } catch (error) {
         throw mapSdkConfigError(error, 'Unsupported reasoning_effort value');
       }
-      {
-        const updatedConfig = configOptions(session.client);
-        runtime.send(session.id, {sessionUpdate: 'config_option_update', configOptions: updatedConfig});
-        return {configOptions: updatedConfig};
-      }
+      const updatedConfig = configOptions(session.client);
+      runtime.send(session.id, {sessionUpdate: 'config_option_update', configOptions: updatedConfig});
+      return {configOptions: updatedConfig};
+    }
     default:
       throw invalidParams('Unsupported config option');
   }

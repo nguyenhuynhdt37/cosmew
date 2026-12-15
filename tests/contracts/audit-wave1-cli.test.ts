@@ -9,9 +9,9 @@ import {serveAcp} from '../../apps/cli/src/acp/main';
 import {TokenCommandRunner} from '../../apps/cli/src/config/host-config-store';
 import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {readBoundedStdin} from '../../apps/cli/src/cli/exec/format';
+import {readBoundedStdin} from '../../apps/cli/src/exec/format';
 import {MCP_HELP} from '../../apps/cli/src/help-text';
-import {extractSubcommand} from '../../apps/cli/src/cli/interactive/options';
+import {extractSubcommand} from '../../apps/cli/src/commands/launch-options';
 import {installStdoutEpipeGuard, isBrokenPipeError} from '../../apps/cli/src/shared/startup-error';
 import {detectInstallMethod} from '../../apps/cli/src/updater/detect';
 import {

@@ -7,11 +7,13 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
-import {dirname, isAbsolute, relative, sep} from 'node:path';
+import {dirname, isAbsolute, relative, resolve, sep} from 'node:path';
 import {FutrynError, type ErrorCode, type PermissionSettingsScope} from '@cosmew/contracts';
 
 export const MAX_SETTINGS_BYTES = 64 * 1024;
@@ -33,6 +35,31 @@ export function isFileIgnoredDiagnostic(line: string): boolean {
 export function isStrictChildOfCanonicalRoot(canonicalCandidate: string, canonicalRoot: string): boolean {
   const rel = relative(canonicalRoot, canonicalCandidate);
   return Boolean(rel) && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep) && !rel.startsWith('../');
+}
+
+export type ParentDirValidationResult = {ok: true; dirKey: string} | {ok: false; reason: string};
+
+export function resolveCanonicalParentDirectory(
+  workspace: string,
+  dir: string,
+  dirStat: Stats,
+): ParentDirValidationResult {
+  let canonicalWorkspace = resolve(workspace);
+  try {
+    canonicalWorkspace = realpathSync.native(canonicalWorkspace);
+  } catch {
+    /* workspace may be synthetic in tests */
+  }
+  let canonicalDir: string;
+  try {
+    canonicalDir = realpathSync.native(dir);
+  } catch {
+    return {ok: false, reason: 'project .cosmew could not be resolved; ignored'};
+  }
+  if (!isStrictChildOfCanonicalRoot(canonicalDir, canonicalWorkspace)) {
+    return {ok: false, reason: 'project .cosmew resolves outside the workspace; ignored'};
+  }
+  return {ok: true, dirKey: `${dirStat.ino}:${dirStat.mtimeMs}`};
 }
 
 export function readSettingsFileText(
@@ -71,6 +98,22 @@ export function readSettingsFileText(
     return {ok: false, diagnostic: 'is larger than 64 KiB; ignored'};
   }
   return {ok: true, text};
+}
+
+export function parseExistingSettingsObject(
+  exists: boolean,
+  text: string,
+  diagnostics: readonly string[],
+): Record<string, unknown> {
+  if (!exists) return {};
+  if (diagnostics.some(isFileIgnoredDiagnostic)) throw new FutrynError('INVALID_INPUT');
+  try {
+    const parsed: unknown = text.trim() ? JSON.parse(text) : {};
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('shape');
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new FutrynError('INVALID_INPUT');
+  }
 }
 
 export function assertWritableRegularFileIfExists(path: string): void {

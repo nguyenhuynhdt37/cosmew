@@ -8,7 +8,7 @@ import {
   type ManagedHookView,
   type StoredSettingsHookEntry,
 } from '@cosmew/contracts';
-import {hookSignature} from './import';
+import {hookSignature} from './signatures';
 import {MAX_DIAGNOSTICS, type HooksManagerOptions, type IndexedPluginHook} from './types';
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -149,6 +149,85 @@ export function collectExistingSignatures(options: HooksManagerOptions): Set<str
   return signatures;
 }
 
+function buildStoredHookView(entry: StoredSettingsHookEntry, redact: (text: string) => string): ManagedHookView {
+  const status: ManagedHookStatus = !entry.trusted
+    ? 'untrusted'
+    : entry.configured.enabled === false
+      ? 'disabled'
+      : 'active';
+  const flags = describeHookFlags(entry.configured);
+  if (entry.configured.enabled === false) flags.push('disabled');
+  if (!entry.trusted) flags.push('untrusted');
+  return {
+    id: entry.id,
+    scope: entry.scope,
+    status,
+    enabled: entry.configured.enabled !== false,
+    editable: true,
+    filePath: entry.filePath,
+    locator: {
+      scope: entry.scope,
+      filePath: entry.filePath,
+      event: entry.event,
+      matcherIndex: entry.matcherIndex,
+      handlerIndex: entry.handlerIndex,
+    },
+    event: entry.event,
+    ...(entry.matcher ? {matcher: entry.matcher} : {}),
+    handlerType: entry.configured.handlerType ?? entry.definition.type,
+    command: redact(entry.configured.command),
+    definition: redactHookDefinition(entry.definition, redact),
+    ...(entry.configured.async ? {async: true} : {}),
+    ...(entry.configured.statusMessage ? {statusMessage: redact(entry.configured.statusMessage)} : {}),
+    ...(entry.configured.onFailure ? {onFailure: entry.configured.onFailure} : {}),
+    timeoutMs: entry.configured.timeoutMs,
+    flags,
+    ...(!entry.trusted
+      ? {diagnostic: 'Untrusted repository settings file; approve SHA-256 trust in /permissions before it runs.'}
+      : {}),
+  };
+}
+
+function buildPluginHookView(entry: IndexedPluginHook, redact: (text: string) => string): ManagedHookView {
+  const hookDisabled = !entry.enabled || entry.configured.enabled === false;
+  const status: ManagedHookStatus = hookDisabled
+    ? 'plugin-disabled'
+    : entry.trustState === 'trusted'
+      ? 'plugin-active'
+      : 'plugin-untrusted';
+  const flags = describeHookFlags(entry.configured);
+  if (hookDisabled) flags.push('disabled');
+  if (!hookDisabled && entry.trustState !== 'trusted') flags.push('untrusted');
+  return {
+    id: entry.id,
+    scope: 'plugin',
+    status,
+    enabled: !hookDisabled,
+    editable: false,
+    pluginId: entry.pluginId,
+    event: entry.configured.event,
+    ...(entry.configured.matcher ? {matcher: entry.configured.matcher} : {}),
+    handlerType: entry.configured.handlerType ?? 'command',
+    command: redact(entry.configured.command),
+    ...(entry.configured.async ? {async: true} : {}),
+    ...(entry.configured.statusMessage ? {statusMessage: redact(entry.configured.statusMessage)} : {}),
+    ...(entry.configured.onFailure ? {onFailure: entry.configured.onFailure} : {}),
+    timeoutMs: entry.configured.timeoutMs,
+    flags,
+    ...(status === 'plugin-untrusted'
+      ? {diagnostic: `Plugin "${entry.pluginId}" requires SHA-256 trust approval in /plugins before its hooks run.`}
+      : {}),
+  };
+}
+
+function collectSnapshotDiagnostics(options: HooksManagerOptions, redact: (text: string) => string): string[] {
+  const settingsDiagnostics = (options.permissionSettings.snapshot().diagnostics ?? [])
+    .filter(line => /hook/i.test(line))
+    .map(line => redact(line));
+  const executorDiagnostics = (options.hookExecutor.snapshot().diagnostics ?? []).map(line => redact(line));
+  return [...new Set([...settingsDiagnostics, ...executorDiagnostics])].slice(0, MAX_DIAGNOSTICS);
+}
+
 export function buildHooksSnapshot(
   options: HooksManagerOptions,
   redact: (text: string) => string,
@@ -157,9 +236,6 @@ export function buildHooksSnapshot(
   const enabled = permissionMode !== 'plan';
   const disabledReason = enabled ? undefined : 'Hooks are disabled in plan mode.';
   const paths = options.permissionSettings.settingsPaths?.();
-  const storedHooks = listStoredHooks(options);
-  const pluginEntries = listPluginHooks(options);
-
   const hooks: ManagedHookView[] = [];
   const installedCounts: Partial<Record<HookEventName, number>> = {};
   let activeCount = 0;
@@ -167,94 +243,22 @@ export function buildHooksSnapshot(
   let untrustedRepoCount = 0;
   let untrustedPluginCount = 0;
 
-  for (const entry of storedHooks) {
-    const status: ManagedHookStatus = !entry.trusted
-      ? 'untrusted'
-      : entry.configured.enabled === false
-        ? 'disabled'
-        : 'active';
-    const flags = describeHookFlags(entry.configured);
-    if (entry.configured.enabled === false) flags.push('disabled');
-    if (!entry.trusted) flags.push('untrusted');
-
-    installedCounts[entry.event] = (installedCounts[entry.event] ?? 0) + 1;
-    if (status === 'active') activeCount++;
-    else if (status === 'disabled') disabledCount++;
+  for (const entry of listStoredHooks(options)) {
+    const view = buildStoredHookView(entry, redact);
+    hooks.push(view);
+    installedCounts[view.event] = (installedCounts[view.event] ?? 0) + 1;
+    if (view.status === 'active') activeCount++;
+    else if (view.status === 'disabled') disabledCount++;
     else untrustedRepoCount++;
-
-    hooks.push({
-      id: entry.id,
-      scope: entry.scope,
-      status,
-      enabled: entry.configured.enabled !== false,
-      editable: true,
-      filePath: entry.filePath,
-      locator: {
-        scope: entry.scope,
-        filePath: entry.filePath,
-        event: entry.event,
-        matcherIndex: entry.matcherIndex,
-        handlerIndex: entry.handlerIndex,
-      },
-      event: entry.event,
-      ...(entry.matcher ? {matcher: entry.matcher} : {}),
-      handlerType: entry.configured.handlerType ?? entry.definition.type,
-      command: redact(entry.configured.command),
-      definition: redactHookDefinition(entry.definition, redact),
-      ...(entry.configured.async ? {async: true} : {}),
-      ...(entry.configured.statusMessage ? {statusMessage: redact(entry.configured.statusMessage)} : {}),
-      ...(entry.configured.onFailure ? {onFailure: entry.configured.onFailure} : {}),
-      timeoutMs: entry.configured.timeoutMs,
-      flags,
-      ...(!entry.trusted
-        ? {diagnostic: 'Untrusted repository settings file; approve SHA-256 trust in /permissions before it runs.'}
-        : {}),
-    });
   }
-
-  for (const entry of pluginEntries) {
-    const hookDisabled = !entry.enabled || entry.configured.enabled === false;
-    const status: ManagedHookStatus = hookDisabled
-      ? 'plugin-disabled'
-      : entry.trustState === 'trusted'
-        ? 'plugin-active'
-        : 'plugin-untrusted';
-    const flags = describeHookFlags(entry.configured);
-    if (hookDisabled) flags.push('disabled');
-    if (!hookDisabled && entry.trustState !== 'trusted') flags.push('untrusted');
-
-    installedCounts[entry.configured.event] = (installedCounts[entry.configured.event] ?? 0) + 1;
-    if (status === 'plugin-active') activeCount++;
-    else if (status === 'plugin-disabled') disabledCount++;
+  for (const entry of listPluginHooks(options)) {
+    const view = buildPluginHookView(entry, redact);
+    hooks.push(view);
+    installedCounts[view.event] = (installedCounts[view.event] ?? 0) + 1;
+    if (view.status === 'plugin-active') activeCount++;
+    else if (view.status === 'plugin-disabled') disabledCount++;
     else untrustedPluginCount++;
-
-    hooks.push({
-      id: entry.id,
-      scope: 'plugin',
-      status,
-      enabled: !hookDisabled,
-      editable: false,
-      pluginId: entry.pluginId,
-      event: entry.configured.event,
-      ...(entry.configured.matcher ? {matcher: entry.configured.matcher} : {}),
-      handlerType: entry.configured.handlerType ?? 'command',
-      command: redact(entry.configured.command),
-      ...(entry.configured.async ? {async: true} : {}),
-      ...(entry.configured.statusMessage ? {statusMessage: redact(entry.configured.statusMessage)} : {}),
-      ...(entry.configured.onFailure ? {onFailure: entry.configured.onFailure} : {}),
-      timeoutMs: entry.configured.timeoutMs,
-      flags,
-      ...(status === 'plugin-untrusted'
-        ? {diagnostic: `Plugin "${entry.pluginId}" requires SHA-256 trust approval in /plugins before its hooks run.`}
-        : {}),
-    });
   }
-
-  const settingsDiagnostics = (options.permissionSettings.snapshot().diagnostics ?? [])
-    .filter(line => /hook/i.test(line))
-    .map(line => redact(line));
-  const executorDiagnostics = (options.hookExecutor.snapshot().diagnostics ?? []).map(line => redact(line));
-  const diagnostics = [...new Set([...settingsDiagnostics, ...executorDiagnostics])].slice(0, MAX_DIAGNOSTICS);
 
   return {
     supported: true,
@@ -269,6 +273,6 @@ export function buildHooksSnapshot(
     disabledCount,
     untrustedRepoCount,
     untrustedPluginCount,
-    diagnostics,
+    diagnostics: collectSnapshotDiagnostics(options, redact),
   };
 }

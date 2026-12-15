@@ -1,77 +1,50 @@
 import {CosmewError, attributeUsage, knownCostUSD, type GoalView} from '@cosmew/contracts';
-import {BatchRunner, type SubagentManager} from '@cosmew/agents';
+import {BatchRunner, type SubagentManager, type SubagentScheduler} from '@cosmew/agents';
 import {GoalRunner, SessionScheduler} from '@cosmew/core';
 import {terminalText} from '@cosmew/security';
 import {ProviderGoalEvaluator} from '../goal-evaluator';
 import {createHookRuntime, createSubagentWorktreeRuntime} from './hooks-wiring';
 import {createSubagentManagerFactory} from './runner-factory';
-import type {ConversationWiring, HooksAndAutomationDeps} from './types';
+import type {ConversationWiring, HooksAndAutomationDeps, SubagentManagerFactoryOptions} from './types';
 
 export type {ConversationWiring, HooksAndAutomationDeps};
 
-export function createHooksAndAutomationRuntime(deps: HooksAndAutomationDeps) {
-  const {subagentScheduler, gitWorktrees, worktreeInfos, worktreePort} = createSubagentWorktreeRuntime(deps);
-
-  let hookAgentSubagents: SubagentManager | undefined;
-  const {hookExecutor, activeHooks} = createHookRuntime(deps, () => hookAgentSubagents);
-
-  const createSubagentManager = createSubagentManagerFactory({
-    deps,
-    subagentScheduler,
-    gitWorktrees,
-    worktreeInfos,
-    worktreePort,
-    activeHooks,
+function createGoalEvaluator(deps: HooksAndAutomationDeps): ProviderGoalEvaluator {
+  return new ProviderGoalEvaluator({
+    redact: text => deps.redactor.text(text),
+    resolveModel: () => {
+      const session = deps.activeSession();
+      if (!session) throw new CosmewError('AUTH');
+      const {id, selection} = session;
+      const {account, info} = deps.requireSessionSelection(selection);
+      return {
+        model: deps.modelPort(account, selection, info),
+        modelId: selection.modelId,
+        recordUsage: usage =>
+          deps.conversations.addUsage(
+            id,
+            attributeUsage(usage, {
+              sessionId: id,
+              accountId: account.id,
+              providerId: account.providerId,
+              modelId: info.id,
+            }),
+          ),
+      };
+    },
   });
+}
 
-  const rootParentSessionId = () => deps.activeSession()?.id ?? deps.resolveRootConversation()?.id ?? '';
-  const rootParentSelection = () =>
-    deps.activeSession()?.selection ??
-    (deps.resolveRootConversation()
-      ? deps.conversations.get(deps.resolveRootConversation()!.id)?.selection
-      : undefined) ??
-    deps.router.resolve(deps.workspaceRoot);
-
-  hookAgentSubagents = createSubagentManager({
-    depth: 0,
-    getParentConversation: deps.resolveRootConversation,
-    getParentSessionId: rootParentSessionId,
-    getParentSelection: rootParentSelection,
-    getParentReasoningEffort: () => 'low',
-    getParentAnalysisOnly: () => true,
-    hooks: undefined,
-  });
-
-  const rootSubagents = createSubagentManager({
-    depth: 0,
-    getParentConversation: deps.resolveRootConversation,
-    getParentSessionId: rootParentSessionId,
-    getParentSelection: rootParentSelection,
-    getParentReasoningEffort: deps.statusReasoningEffort,
-    getParentAnalysisOnly: () => ['plan', 'review'].includes(deps.getMode()),
-    hooks: activeHooks,
-  });
-
-  const batchRunner = new BatchRunner({
-    subagents: rootSubagents,
-    maxThreads: () => subagentScheduler.maxThreads(),
-    isAnalysisOnly: () => ['plan', 'review'].includes(deps.getMode()),
-    redact: text => terminalText(deps.redactor.text(text)),
-  });
-
-  const sessionBusy = (sessionId: string) =>
-    Boolean(
-      deps.isClientSending() ||
-      deps.pendingPermissionsCount() ||
-      deps.pendingQuestionsCount() ||
-      deps.activeConversations.get(sessionId)?.activeTurnId(),
-    );
-
+function createSessionSchedulerRuntime(
+  deps: HooksAndAutomationDeps,
+  sessionBusy: (sessionId: string) => boolean,
+  isGoalRunning: (sessionId: string) => boolean,
+): SessionScheduler {
   const sessionScheduler = new SessionScheduler({
     isBusy: sessionId =>
       sessionBusy(sessionId) ||
       deps.runningScheduledSessions.has(sessionId) ||
-      goalRunner.isRunning(sessionId) ||
+      isGoalRunning(sessionId) ||
       deps.activeGoalRunners.has(sessionId),
     execute: async (job, iteration, signal) => {
       deps.runningScheduledSessions.add(job.sessionId);
@@ -87,7 +60,14 @@ export function createHooksAndAutomationRuntime(deps: HooksAndAutomationDeps) {
     sessionScheduler.shutdown();
     return Promise.resolve();
   });
+  return sessionScheduler;
+}
 
+function createGoalAutomation(
+  deps: HooksAndAutomationDeps,
+  sessionScheduler: SessionScheduler,
+  sessionBusy: (sessionId: string) => boolean,
+) {
   const goalBusy = (sessionId: string) =>
     sessionBusy(sessionId) ||
     deps.runningScheduledSessions.has(sessionId) ||
@@ -103,29 +83,7 @@ export function createHooksAndAutomationRuntime(deps: HooksAndAutomationDeps) {
       if (firstError) throw firstError;
       return result;
     },
-    evaluator: new ProviderGoalEvaluator({
-      redact: text => deps.redactor.text(text),
-      resolveModel: () => {
-        const session = deps.activeSession();
-        if (!session) throw new CosmewError('AUTH');
-        const {id, selection} = session;
-        const {account, info} = deps.requireSessionSelection(selection);
-        return {
-          model: deps.modelPort(account, selection, info),
-          modelId: selection.modelId,
-          recordUsage: usage =>
-            deps.conversations.addUsage(
-              id,
-              attributeUsage(usage, {
-                sessionId: id,
-                accountId: account.id,
-                providerId: account.providerId,
-                modelId: info.id,
-              }),
-            ),
-        };
-      },
-    }),
+    evaluator: createGoalEvaluator(deps),
     getSessionCostUSD: sessionId => {
       const session = deps.conversations.get(sessionId);
       return (
@@ -163,15 +121,89 @@ export function createHooksAndAutomationRuntime(deps: HooksAndAutomationDeps) {
     );
   });
 
+  return {goalRunner, runnerFor, launchGoal, assertGoalIdle};
+}
+
+function createRootSubagentRunners(params: {
+  deps: HooksAndAutomationDeps;
+  createSubagentManager: (options: SubagentManagerFactoryOptions) => SubagentManager;
+  subagentScheduler: SubagentScheduler;
+  activeHooks: ReturnType<typeof createHookRuntime>['activeHooks'];
+}) {
+  const {deps, createSubagentManager, subagentScheduler, activeHooks} = params;
+  const rootParentSessionId = () => deps.activeSession()?.id ?? deps.resolveRootConversation()?.id ?? '';
+  const rootParentSelection = () =>
+    deps.activeSession()?.selection ??
+    (deps.resolveRootConversation()
+      ? deps.conversations.get(deps.resolveRootConversation()!.id)?.selection
+      : undefined) ??
+    deps.router.resolve(deps.workspaceRoot);
+
+  const hookAgentSubagents = createSubagentManager({
+    depth: 0,
+    getParentConversation: deps.resolveRootConversation,
+    getParentSessionId: rootParentSessionId,
+    getParentSelection: rootParentSelection,
+    getParentReasoningEffort: () => 'low',
+    getParentAnalysisOnly: () => true,
+    hooks: undefined,
+  });
+
+  const rootSubagents = createSubagentManager({
+    depth: 0,
+    getParentConversation: deps.resolveRootConversation,
+    getParentSessionId: rootParentSessionId,
+    getParentSelection: rootParentSelection,
+    getParentReasoningEffort: deps.statusReasoningEffort,
+    getParentAnalysisOnly: () => ['plan', 'review'].includes(deps.getMode()),
+    hooks: activeHooks,
+  });
+
+  const batchRunner = new BatchRunner({
+    subagents: rootSubagents,
+    maxThreads: () => subagentScheduler.maxThreads(),
+    isAnalysisOnly: () => ['plan', 'review'].includes(deps.getMode()),
+    redact: text => terminalText(deps.redactor.text(text)),
+  });
+
+  return {hookAgentSubagents, rootSubagents, batchRunner};
+}
+
+export function createHooksAndAutomationRuntime(deps: HooksAndAutomationDeps) {
+  const {subagentScheduler, gitWorktrees, worktreeInfos, worktreePort} = createSubagentWorktreeRuntime(deps);
+
+  let hookAgentSubagents: SubagentManager | undefined;
+  const {hookExecutor, activeHooks} = createHookRuntime(deps, () => hookAgentSubagents);
+  const createSubagentManager = createSubagentManagerFactory({
+    deps,
+    subagentScheduler,
+    gitWorktrees,
+    worktreeInfos,
+    worktreePort,
+    activeHooks,
+  });
+  const runners = createRootSubagentRunners({deps, createSubagentManager, subagentScheduler, activeHooks});
+  hookAgentSubagents = runners.hookAgentSubagents;
+
+  const sessionBusy = (sessionId: string) =>
+    Boolean(
+      deps.isClientSending() ||
+      deps.pendingPermissionsCount() ||
+      deps.pendingQuestionsCount() ||
+      deps.activeConversations.get(sessionId)?.activeTurnId(),
+    );
+
+  let goalRunner!: GoalRunner;
+  const sessionScheduler = createSessionSchedulerRuntime(deps, sessionBusy, id => goalRunner.isRunning(id));
+  const goalAutomation = createGoalAutomation(deps, sessionScheduler, sessionBusy);
+  goalRunner = goalAutomation.goalRunner;
+
   return {
     hookExecutor,
     activeHooks,
-    rootSubagents,
-    batchRunner,
+    rootSubagents: runners.rootSubagents,
+    batchRunner: runners.batchRunner,
     sessionScheduler,
-    goalRunner,
-    runnerFor,
-    launchGoal,
-    assertGoalIdle,
+    ...goalAutomation,
   };
 }

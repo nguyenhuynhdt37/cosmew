@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
-import {execCli} from '../../apps/cli/src/cli/exec/cli';
-import {applyExecModelPreferences} from '../../apps/cli/src/cli/exec/fallback';
+import {execCli} from '../../apps/cli/src/exec/cli';
+import {applyExecModelPreferences} from '../../apps/cli/src/exec/fallback';
 
 test('blank effort is rejected before startup', async () => {
   expect(await execCli(['--effort', '', 'example task'])).toBe(64);

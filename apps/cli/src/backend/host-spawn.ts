@@ -52,6 +52,145 @@ export function buildBackendSpawnArgs(options: {
   ];
 }
 
+function createExitTracker(exitListeners: Set<(event: BackendExitedEvent) => void>) {
+  let exitedEvent: BackendExitedEvent | null = null;
+  let resolveExited!: (event: BackendExitedEvent) => void;
+  const exited = new Promise<BackendExitedEvent>(resolvePromise => {
+    resolveExited = resolvePromise;
+  });
+  let stderrTail = '';
+  return {
+    exited,
+    getExitedEvent: () => exitedEvent,
+    appendStderr(chunk: string) {
+      stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL_LIMIT);
+    },
+    notifyExit(exitCode: number | null, signalCode: string | null, reason?: string) {
+      if (exitedEvent) return;
+      const detail =
+        reason?.trim() ||
+        stderrTail.trim() ||
+        `Backend process exited (code=${exitCode ?? 'null'}, signal=${signalCode ?? 'null'}).`;
+      exitedEvent = {exitCode, signalCode, reason: detail};
+      resolveExited(exitedEvent);
+      for (const listener of exitListeners) {
+        try {
+          listener(exitedEvent);
+        } catch {
+          // Ignore listener errors.
+        }
+      }
+    },
+  };
+}
+
+function drainChildStderr(stderr: ReadableStream<Uint8Array>, appendStderr: (chunk: string) => void) {
+  // Drain stderr asynchronously so the child never blocks on a full stderr pipe.
+  const reader = stderr.getReader();
+  const drained = (async () => {
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        appendStderr(decoder.decode(value, {stream: true}));
+      }
+    } catch {
+      // Ignore stream close errors.
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+  return {drained, cancel: () => reader.cancel().catch(() => {})};
+}
+
+function createChildIpcTransport(
+  child: ReturnType<typeof Bun.spawn>,
+  messageListeners: Set<(message: RemoteBackendMessage) => void>,
+  exitListeners: Set<(event: BackendExitedEvent) => void>,
+  getExitedEvent: () => BackendExitedEvent | null,
+): RemoteClientTransport {
+  let disconnected = false;
+  return {
+    send(message: RemoteClientMessage) {
+      child.send(message);
+    },
+    onMessage(listener) {
+      messageListeners.add(listener);
+      return () => messageListeners.delete(listener);
+    },
+    onExit(listener) {
+      exitListeners.add(listener);
+      const exitedEvent = getExitedEvent();
+      if (exitedEvent) listener(exitedEvent);
+      return () => exitListeners.delete(listener);
+    },
+    close() {
+      if (disconnected) return;
+      disconnected = true;
+      messageListeners.clear();
+      exitListeners.clear();
+      child.disconnect();
+    },
+  };
+}
+
+function createChildCloser(params: {
+  client: RemoteCosmewClient;
+  transport: RemoteClientTransport;
+  exited: Promise<BackendExitedEvent>;
+  getExitedEvent: () => BackendExitedEvent | null;
+  sendSignal: (signal: NodeJS.Signals) => void;
+  stderr: {drained: Promise<void>; cancel: () => Promise<void>};
+}) {
+  let closing: Promise<void> | undefined;
+  const runClose = async (timeoutMs: number) => {
+    try {
+      await settleWithin(params.client.shutdown(timeoutMs), timeoutMs);
+    } finally {
+      params.transport.close();
+      if (!params.getExitedEvent()) await settleWithin(params.exited, POST_ACK_EXIT_WAIT_MS);
+      if (!params.getExitedEvent()) {
+        params.sendSignal('SIGTERM');
+        await settleWithin(params.exited, SIGTERM_WAIT_MS);
+      }
+      if (!params.getExitedEvent()) {
+        params.sendSignal('SIGKILL');
+        await settleWithin(params.exited, SIGKILL_WAIT_MS);
+      }
+      await params.stderr.cancel();
+      await settleWithin(params.stderr.drained, 50);
+    }
+  };
+  return (timeoutMs = DEFAULT_CLOSE_TIMEOUT_MS) => (closing ??= runClose(timeoutMs));
+}
+
+async function connectChildClient(params: {
+  transport: RemoteClientTransport;
+  handshakeTimeoutMs?: number;
+  signal?: AbortSignal;
+  killBackend: () => void;
+  exited: Promise<BackendExitedEvent>;
+  stderr: {drained: Promise<void>; cancel: () => Promise<void>};
+}): Promise<RemoteCosmewClient> {
+  try {
+    return await RemoteCosmewClient.connect(params.transport, {
+      handshakeTimeoutMs: params.handshakeTimeoutMs,
+      immutableSnapshotReads: true,
+    });
+  } catch (error) {
+    params.killBackend();
+    params.transport.close();
+    await params.exited;
+    // A descendant may still have inherited stderr. Stop reading after our child is reaped.
+    await params.stderr.cancel();
+    await params.stderr.drained;
+    throw error;
+  } finally {
+    params.signal?.removeEventListener('abort', params.killBackend);
+  }
+}
+
 /**
  * Spawns the Cosmew backend in a separate Bun child process over Bun IPC
  * and returns a connected `RemoteCosmewClient`.
@@ -71,34 +210,7 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
 
   const messageListeners = new Set<(message: RemoteBackendMessage) => void>();
   const exitListeners = new Set<(event: BackendExitedEvent) => void>();
-  let exitedEvent: BackendExitedEvent | null = null;
-  let resolveExited!: (event: BackendExitedEvent) => void;
-  const exited = new Promise<BackendExitedEvent>(resolvePromise => {
-    resolveExited = resolvePromise;
-  });
-
-  let stderrTail = '';
-  const appendStderr = (chunk: string) => {
-    stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL_LIMIT);
-  };
-
-  const notifyExit = (exitCode: number | null, signalCode: string | null, reason?: string) => {
-    if (exitedEvent) return;
-    const detail =
-      reason?.trim() ||
-      stderrTail.trim() ||
-      `Backend process exited (code=${exitCode ?? 'null'}, signal=${signalCode ?? 'null'}).`;
-    exitedEvent = {exitCode, signalCode, reason: detail};
-    resolveExited(exitedEvent);
-    for (const listener of exitListeners) {
-      try {
-        listener(exitedEvent);
-      } catch {
-        // Ignore listener errors.
-      }
-    }
-  };
-
+  const tracker = createExitTracker(exitListeners);
   const child = Bun.spawn(args, {
     cwd: workspace,
     env,
@@ -108,17 +220,15 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
     ipc(message) {
       if (!message || typeof message !== 'object' || !('type' in message)) return;
       const msg = message as RemoteBackendMessage;
-      for (const listener of messageListeners) {
-        listener(msg);
-      }
+      for (const listener of messageListeners) listener(msg);
     },
     onExit(_proc, exitCode, signalCode, error) {
-      notifyExit(exitCode ?? null, signalCode == null ? null : String(signalCode), error?.message);
+      tracker.notifyExit(exitCode ?? null, signalCode == null ? null : String(signalCode), error?.message);
     },
   });
 
   const sendSignal = (signal: NodeJS.Signals) => {
-    if (exitedEvent) return;
+    if (tracker.getExitedEvent()) return;
     try {
       child.kill(signal);
     } catch {
@@ -129,95 +239,29 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
   options.signal?.addEventListener('abort', killBackend, {once: true});
   if (options.signal?.aborted) killBackend();
 
-  // Drain stderr asynchronously so the child never blocks on a full stderr pipe.
-  const reader = child.stderr.getReader();
-  const drainedStderr = (async () => {
-    const decoder = new TextDecoder();
-    try {
-      while (true) {
-        const {value, done} = await reader.read();
-        if (done) break;
-        appendStderr(decoder.decode(value, {stream: true}));
-      }
-    } catch {
-      // Ignore stream close errors.
-    } finally {
-      reader.releaseLock();
-    }
-  })();
-  const waitForExit = async () => {
-    await exited;
-    // A descendant may still have inherited stderr. Stop reading after our child is reaped.
-    await reader.cancel().catch(() => {});
-    await drainedStderr;
-  };
+  const stderr = drainChildStderr(child.stderr, tracker.appendStderr);
+  const transport = createChildIpcTransport(child, messageListeners, exitListeners, tracker.getExitedEvent);
+  const client = await connectChildClient({
+    transport,
+    handshakeTimeoutMs: options.handshakeTimeoutMs,
+    signal: options.signal,
+    killBackend,
+    exited: tracker.exited,
+    stderr,
+  });
 
-  let disconnected = false;
-  const transport: RemoteClientTransport = {
-    send(message: RemoteClientMessage) {
-      child.send(message);
-    },
-    onMessage(listener) {
-      messageListeners.add(listener);
-      return () => messageListeners.delete(listener);
-    },
-    onExit(listener) {
-      exitListeners.add(listener);
-      if (exitedEvent) listener(exitedEvent);
-      return () => exitListeners.delete(listener);
-    },
-    close() {
-      if (disconnected) return;
-      disconnected = true;
-      messageListeners.clear();
-      exitListeners.clear();
-      child.disconnect();
-    },
-  };
-
-  let client: RemoteCosmewClient;
-  try {
-    client = await RemoteCosmewClient.connect(transport, {
-      handshakeTimeoutMs: options.handshakeTimeoutMs,
-      immutableSnapshotReads: true,
-    });
-  } catch (error) {
-    killBackend();
-    transport.close();
-    await waitForExit();
-    throw error;
-  } finally {
-    options.signal?.removeEventListener('abort', killBackend);
-  }
-
-  let closing: Promise<void> | undefined;
-  const close = async (timeoutMs: number) => {
-    try {
-      await settleWithin(client.shutdown(timeoutMs), timeoutMs);
-    } finally {
-      transport.close();
-      if (!exitedEvent) await settleWithin(exited, POST_ACK_EXIT_WAIT_MS);
-      if (!exitedEvent) {
-        sendSignal('SIGTERM');
-        await settleWithin(exited, SIGTERM_WAIT_MS);
-      }
-      if (!exitedEvent) {
-        sendSignal('SIGKILL');
-        await settleWithin(exited, SIGKILL_WAIT_MS);
-      }
-      await reader.cancel().catch(() => {});
-      await settleWithin(drainedStderr, 50);
-    }
-  };
   return {
     client,
     pid: child.pid,
-    exited,
-    kill(signal) {
-      child.kill(signal);
-    },
-    close(timeoutMs = DEFAULT_CLOSE_TIMEOUT_MS) {
-      return (closing ??= close(timeoutMs));
-    },
+    exited: tracker.exited,
+    kill: signal => child.kill(signal),
+    close: createChildCloser({
+      client,
+      transport,
+      exited: tracker.exited,
+      getExitedEvent: tracker.getExitedEvent,
+      sendSignal,
+      stderr,
+    }),
   };
 }

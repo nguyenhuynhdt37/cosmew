@@ -19,7 +19,7 @@ import {
   type DetachedBackendHandle,
 } from '../../apps/cli/src/backend-daemon';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {interactiveLaunch} from '../../apps/cli/src/cli/interactive/options';
+import {interactiveLaunch} from '../../apps/cli/src/commands/launch-options';
 import {memoryVault} from '../fixtures';
 
 const MODEL = 'fixture-model';

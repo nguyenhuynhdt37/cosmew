@@ -15,7 +15,7 @@ import {join} from 'node:path';
 import type {CredentialVault} from '@cosmew/contracts';
 import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
 import type {ManagedMcpInstallRunner} from '../../apps/cli/src/mcp/install';
-import {parseMcpCli} from '../../apps/cli/src/cli/commands/mcp-cli';
+import {parseMcpCli} from '../../apps/cli/src/mcp/cli/parse';
 
 const roots: string[] = [];
 const managers: McpManager[] = [];

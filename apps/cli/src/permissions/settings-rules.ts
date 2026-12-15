@@ -10,6 +10,7 @@ import {
   type SandboxSettingsPatch,
   type SettingsStore,
 } from '@cosmew/contracts';
+import {parseSettings} from '@cosmew/security';
 import type {SettingsFileLoader} from './settings-loader';
 
 const PROTECTED_DIRECTORY_SEGMENTS = new Set(['.git', '.cosmew', '.futryn', '.hannes']);
@@ -40,6 +41,22 @@ function ensureList(parent: Record<string, unknown>, key: string): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) throw new FutrynError('INVALID_INPUT');
   return [...(value as string[])];
+}
+
+/** Record before displaying, so successful startup never repeats the upgrade notice. */
+export function recordSandboxDefaultsNotice(loader: SettingsFileLoader): string | undefined {
+  const loaded = loader.load('user');
+  if (loaded.diagnostics.length) return undefined;
+  const raw = parseSettings(loaded.text).raw;
+  if (Object.hasOwn(raw, 'sandbox') || raw.sandboxDefaultsNoticeVersion === 1) return undefined;
+  try {
+    loader.mutate('user', value => {
+      value.sandboxDefaultsNoticeVersion = 1;
+    });
+  } catch {
+    return undefined; // Do not claim a one-time notice was recorded when persistence failed.
+  }
+  return 'Sandbox is now off by default; shell commands use regular permissions. Run /sandbox to turn it on.';
 }
 
 export function addPermissionRule(

@@ -33,7 +33,7 @@ import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
 import {cloneGitRepositoryHardened} from '../../apps/cli/src/plugins/remote/git-transport';
 import {parsePluginInstallSpec} from '../../apps/cli/src/plugins/remote/spec-parser';
 import {validateRemoteGitUrl} from '../../apps/cli/src/plugins/remote/url-guard';
-import {pluginCli} from '../../apps/cli/src/cli/commands/plugin-cli';
+import {pluginCli} from '../../apps/cli/src/plugins/cli/main';
 import {memoryVault} from '../fixtures';
 
 const cleanups: Array<() => void> = [];

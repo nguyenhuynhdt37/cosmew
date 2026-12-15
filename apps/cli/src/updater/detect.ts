@@ -151,6 +151,15 @@ function isCompiledBunfsPath(modulePath: string): boolean {
   );
 }
 
+function detectMethodFromCandidates(candidates: readonly (string | undefined)[]): InstallMethod | undefined {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const detected = classifyPackagePath(normalizePosix(candidate));
+    if (detected) return detected;
+  }
+  return undefined;
+}
+
 /** Detect how the current Cosmew binary/process was installed so self-update uses the matching channel. */
 export function detectInstallMethod(options: DetectInstallOptions = {}): DetectedInstall {
   const env = options.env ?? process.env;
@@ -162,41 +171,18 @@ export function detectInstallMethod(options: DetectInstallOptions = {}): Detecte
   const modulePath = options.modulePath ?? import.meta.path;
   const isCompiledBinary = isCompiledBunfsPath(modulePath);
 
-  const wrapperCandidates = [wrapperPath, rawWrapper].filter((v): v is string => Boolean(v));
-  for (const candidate of wrapperCandidates) {
-    const detected = classifyPackagePath(normalizePosix(candidate));
-    if (detected) {
-      return {method: detected, execPath, wrapperPath, isCompiledBinary};
-    }
-  }
+  const fromWrapper = detectMethodFromCandidates([wrapperPath, rawWrapper]);
+  if (fromWrapper) return {method: fromWrapper, execPath, wrapperPath, isCompiledBinary};
 
   if (!isCompiledBinary) {
-    const resolvedModule = safeRealpath(modulePath, resolver);
-    for (const candidate of [resolvedModule, modulePath]) {
-      const detected = classifyPackagePath(normalizePosix(candidate));
-      if (detected) {
-        return {method: detected, execPath, wrapperPath, isCompiledBinary};
-      }
-    }
-    if (wrapperPath) {
-      return {method: 'npm', execPath, wrapperPath, isCompiledBinary};
-    }
-    return {method: 'source', execPath, wrapperPath, isCompiledBinary};
+    const fromModule = detectMethodFromCandidates([safeRealpath(modulePath, resolver), modulePath]);
+    const method = fromModule ?? (wrapperPath ? 'npm' : 'source');
+    return {method, execPath, wrapperPath, isCompiledBinary};
   }
 
-  const execCandidates = [execPath, rawExec].filter((v): v is string => Boolean(v));
-  for (const candidate of execCandidates) {
-    const detected = classifyPackagePath(normalizePosix(candidate));
-    if (detected) {
-      return {method: detected, execPath, wrapperPath, isCompiledBinary};
-    }
-  }
-
-  if (wrapperPath) {
-    return {method: 'npm', execPath, wrapperPath, isCompiledBinary};
-  }
-
-  return {method: 'standalone', execPath, wrapperPath, isCompiledBinary};
+  const fromExec = detectMethodFromCandidates([execPath, rawExec]);
+  const method = fromExec ?? (wrapperPath ? 'npm' : 'standalone');
+  return {method, execPath, wrapperPath, isCompiledBinary};
 }
 
 /**

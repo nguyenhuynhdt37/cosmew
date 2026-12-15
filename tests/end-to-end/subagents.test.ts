@@ -6,7 +6,7 @@ import {dirname, join, resolve} from 'node:path';
 import {providerSchema, type CommandRuntime, type CommandSandbox, type ModelEvent} from '@cosmew/contracts';
 import {FileMemories} from '@cosmew/persistence';
 import {openSolid} from '../../apps/tui/src/testing/solid-session';
-import {runExec} from '../../apps/cli/src/cli/exec/main';
+import {runExec} from '../../apps/cli/src/exec/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
 

@@ -24,7 +24,7 @@ import {
   validateGitRef,
   validateRemoteGitUrl,
 } from '../remote/url-guard';
-import {GITHUB_SEGMENT_PATTERN, isPlainObject} from '../types';
+import {GITHUB_SEGMENT_PATTERN, failPluginError, isPlainObject} from '../types';
 import {OFFICIAL_CLAUDE_MARKETPLACE_REPO} from './curated-plugins';
 
 const FAST_FETCH_TIMEOUT_MS = 10_000;
@@ -32,31 +32,35 @@ const OFFICIAL_MEMORY_TTL_MS = 10 * 60 * 1000;
 const OFFICIAL_DISK_TTL_MS = 60 * 60 * 1000;
 const OFFICIAL_CACHE_FILENAME = '.official-catalog-cache.json';
 
-const FAST_MANIFEST_CANDIDATES: ReadonlyArray<{rel: string; format: 'cosmew' | 'claude' | 'codex'}> = [
+interface ManifestCandidate {
+  rel: string;
+  format: 'cosmew' | 'claude' | 'codex';
+}
+
+const FAST_MANIFEST_CANDIDATES: readonly ManifestCandidate[] = [
   {rel: '.claude-plugin/marketplace.json', format: 'claude'},
   {rel: '.cosmew-plugin/marketplace.json', format: 'cosmew'},
   {rel: '.agents/plugins/marketplace.json', format: 'codex'},
   {rel: 'marketplace.json', format: 'cosmew'},
 ];
 
-interface OfficialCatalogCacheEntry {
-  fetchedAt: number;
-  catalog: ParsedMarketplaceCatalog;
-}
+const officialCatalogMemoryCache = new Map<string, {fetchedAt: number; catalog: ParsedMarketplaceCatalog}>();
 
-const officialCatalogMemoryCache = new Map<string, OfficialCatalogCacheEntry>();
+function parseGithubSegmentPair(segments: string[]): {owner: string; repo: string} | undefined {
+  if (segments.length !== 2) return undefined;
+  const owner = segments[0]!;
+  const repo = segments[1]!.replace(/\.git$/i, '');
+  if (!GITHUB_SEGMENT_PATTERN.test(owner) || !GITHUB_SEGMENT_PATTERN.test(repo) || owner === '..' || repo === '..') {
+    return undefined;
+  }
+  return {owner, repo};
+}
 
 function extractGithubOwnerRepo(repoOrUrl: string): {owner: string; repo: string} | undefined {
   const trimmed = repoOrUrl.trim();
   if (!trimmed || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return undefined;
-
-  let body = trimmed;
-  const hashIdx = body.indexOf('#');
-  if (hashIdx !== -1) body = body.slice(0, hashIdx);
-
-  if (body.startsWith('github:')) {
-    body = body.slice('github:'.length);
-  }
+  let body = trimmed.split('#', 1)[0]!;
+  if (body.startsWith('github:')) body = body.slice('github:'.length);
 
   if (body.startsWith('https://')) {
     let parsed: URL;
@@ -67,28 +71,63 @@ function extractGithubOwnerRepo(repoOrUrl: string): {owner: string; repo: string
     }
     if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') return undefined;
     if (parsed.username || parsed.password) return undefined;
-    const segments = parsed.pathname.split('/').filter(Boolean);
-    if (segments.length !== 2) return undefined;
-    const owner = segments[0]!;
-    const repo = segments[1]!.replace(/\.git$/i, '');
-    if (!GITHUB_SEGMENT_PATTERN.test(owner) || !GITHUB_SEGMENT_PATTERN.test(repo) || owner === '..' || repo === '..') {
-      return undefined;
-    }
-    return {owner, repo};
+    return parseGithubSegmentPair(parsed.pathname.split('/').filter(Boolean));
   }
 
   if (body.includes('://') || body.startsWith('/') || body.startsWith('./') || body.startsWith('../')) {
     return undefined;
   }
+  return parseGithubSegmentPair(body.split('/').filter(Boolean));
+}
 
-  const segments = body.split('/').filter(Boolean);
-  if (segments.length !== 2) return undefined;
-  const owner = segments[0]!;
-  const repo = segments[1]!.replace(/\.git$/i, '');
-  if (!GITHUB_SEGMENT_PATTERN.test(owner) || !GITHUB_SEGMENT_PATTERN.test(repo) || owner === '..' || repo === '..') {
-    return undefined;
+async function fetchManifestCandidate(
+  url: string,
+  candidate: ManifestCandidate,
+  effectiveFetch: typeof fetch,
+  signal?: AbortSignal,
+): Promise<{outcome: 'found'; catalog: ParsedMarketplaceCatalog} | {outcome: 'not-found' | 'abort'}> {
+  if (signal?.aborted) failPluginError('CANCELLED', 'Marketplace manifest fetch aborted.');
+  const reqSignal = AbortSignal.any([AbortSignal.timeout(FAST_FETCH_TIMEOUT_MS), ...(signal ? [signal] : [])]);
+  let response: Response;
+  try {
+    response = await effectiveFetch(url, {
+      method: 'GET',
+      redirect: 'error',
+      signal: reqSignal,
+      headers: {Accept: 'application/json', 'User-Agent': 'cosmew-cli'},
+    });
+  } catch {
+    if (signal?.aborted) failPluginError('CANCELLED', 'Marketplace manifest fetch aborted.');
+    return {outcome: 'abort'};
   }
-  return {owner, repo};
+
+  if (response.status === 404) {
+    void response.body?.cancel?.().catch(() => {});
+    return {outcome: 'not-found'};
+  }
+  if (!response.ok) {
+    void response.body?.cancel?.().catch(() => {});
+    return {outcome: 'abort'};
+  }
+
+  let bodyBytes: Buffer;
+  try {
+    bodyBytes = await readBoundedResponseBytes(response, MAX_MARKETPLACE_MANIFEST_BYTES, reqSignal);
+  } catch {
+    if (signal?.aborted) failPluginError('CANCELLED', 'Marketplace manifest fetch aborted.');
+    return {outcome: 'abort'};
+  }
+
+  try {
+    const decoded: unknown = JSON.parse(bodyBytes.toString('utf8'));
+    const catalog = parseMarketplaceManifestJson(decoded, {
+      format: candidate.format,
+      manifestRelPath: candidate.rel,
+    });
+    return {outcome: 'found', catalog};
+  } catch {
+    return {outcome: 'abort'};
+  }
 }
 
 /**
@@ -119,11 +158,7 @@ export async function fetchMarketplaceManifestFast(
     try {
       await assertPublicRemoteGitDns(rawHostBase, options?.signal);
     } catch (error) {
-      if (options?.signal?.aborted) {
-        const err = new FutrynError('CANCELLED');
-        err.message = 'Marketplace manifest fetch aborted.';
-        throw err;
-      }
+      if (options?.signal?.aborted) failPluginError('CANCELLED', 'Marketplace manifest fetch aborted.');
       if (error instanceof FutrynError && error.code === 'POLICY') throw error;
       return undefined;
     }
@@ -136,72 +171,12 @@ export async function fetchMarketplaceManifestFast(
       .map(seg => encodeURIComponent(seg))
       .join('/');
     for (const candidate of FAST_MANIFEST_CANDIDATES) {
-      if (options?.signal?.aborted) {
-        const err = new FutrynError('CANCELLED');
-        err.message = 'Marketplace manifest fetch aborted.';
-        throw err;
-      }
       const url = `https://raw.githubusercontent.com/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/${encodedBranch}/${candidate.rel}`;
-      const reqSignal = AbortSignal.any([
-        AbortSignal.timeout(FAST_FETCH_TIMEOUT_MS),
-        ...(options?.signal ? [options.signal] : []),
-      ]);
-      let response: Response;
-      try {
-        response = await effectiveFetch(url, {
-          method: 'GET',
-          redirect: 'error',
-          signal: reqSignal,
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'cosmew-cli',
-          },
-        });
-      } catch {
-        if (options?.signal?.aborted) {
-          const err = new FutrynError('CANCELLED');
-          err.message = 'Marketplace manifest fetch aborted.';
-          throw err;
-        }
-        // Network/timeout failure: abort fast-path immediately and let caller fall back or report offline.
-        return undefined;
-      }
-
-      if (response.status === 404) {
-        void response.body?.cancel?.().catch(() => {});
-        continue;
-      }
-      if (!response.ok) {
-        void response.body?.cancel?.().catch(() => {});
-        return undefined;
-      }
-
-      let bodyBytes: Buffer;
-      try {
-        bodyBytes = await readBoundedResponseBytes(response, MAX_MARKETPLACE_MANIFEST_BYTES, reqSignal);
-      } catch {
-        if (options?.signal?.aborted) {
-          const err = new FutrynError('CANCELLED');
-          err.message = 'Marketplace manifest fetch aborted.';
-          throw err;
-        }
-        return undefined;
-      }
-
-      try {
-        const decoded: unknown = JSON.parse(bodyBytes.toString('utf8'));
-        const catalog = parseMarketplaceManifestJson(decoded, {
-          format: candidate.format,
-          manifestRelPath: candidate.rel,
-        });
-        return {catalog, resolvedRef: branch, sourceUrl: url};
-      } catch {
-        // Malformed manifest at this path; fall back to full git clone / other paths.
-        return undefined;
-      }
+      const res = await fetchManifestCandidate(url, candidate, effectiveFetch, options?.signal);
+      if (res.outcome === 'found') return {catalog: res.catalog, resolvedRef: branch, sourceUrl: url};
+      if (res.outcome === 'abort') return undefined;
     }
   }
-
   return undefined;
 }
 
@@ -222,8 +197,7 @@ function readBoundedRegularFileUtf8(filePath: string, maxBytes: number): string 
         if (!read) break;
         length += read;
       }
-      if (length > maxBytes) return undefined;
-      return buffer.subarray(0, length).toString('utf8');
+      return length > maxBytes ? undefined : buffer.subarray(0, length).toString('utf8');
     } finally {
       closeSync(fd);
     }
@@ -282,16 +256,12 @@ export async function loadOfficialMarketplaceCatalogSoft(options: {
 
   if (!isCustomFetcher) {
     const mem = officialCatalogMemoryCache.get(memKey);
-    if (mem && now - mem.fetchedAt < OFFICIAL_MEMORY_TTL_MS) {
-      return {catalog: mem.catalog};
-    }
+    if (mem && now - mem.fetchedAt < OFFICIAL_MEMORY_TTL_MS) return {catalog: mem.catalog};
   }
 
   const disk = readOfficialDiskCache(options.cacheDir, now);
   if (disk) {
-    if (!isCustomFetcher) {
-      officialCatalogMemoryCache.set(memKey, {fetchedAt: now, catalog: disk});
-    }
+    if (!isCustomFetcher) officialCatalogMemoryCache.set(memKey, {fetchedAt: now, catalog: disk});
     return {catalog: disk};
   }
 
@@ -300,14 +270,10 @@ export async function loadOfficialMarketplaceCatalogSoft(options: {
     signal: options.signal,
   });
   if (!fast) {
-    return {
-      notice: 'Official Claude marketplace is offline; showing curated catalog.',
-    };
+    return {notice: 'Official Claude marketplace is offline; showing curated catalog.'};
   }
 
-  if (!isCustomFetcher) {
-    officialCatalogMemoryCache.set(memKey, {fetchedAt: now, catalog: fast.catalog});
-  }
+  if (!isCustomFetcher) officialCatalogMemoryCache.set(memKey, {fetchedAt: now, catalog: fast.catalog});
   writeOfficialDiskCache(options.cacheDir, fast.catalog, now);
   return {catalog: fast.catalog};
 }

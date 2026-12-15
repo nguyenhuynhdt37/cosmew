@@ -12,6 +12,13 @@ import {isBareGitRepoDirectory, validateGitRef, validateRelativeSubpath, validat
 
 const NPM_PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const NPM_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const NON_HTTPS_GIT_PREFIXES = ['git@', 'ssh://', 'git://', 'http://', 'file://'] as const;
+
+interface SpecParseContext {
+  explicitRef?: string;
+  explicitSubpath?: string;
+  allowLocalGitPaths?: boolean;
+}
 
 function expandTildePath(rawPath: string, cwd: string): string {
   if (rawPath === '~') return homedir();
@@ -24,21 +31,16 @@ function looksLikeExplicitLocalPath(raw: string): boolean {
     raw === '.' ||
     raw === '..' ||
     raw === '~' ||
-    raw.startsWith('./') ||
-    raw.startsWith('../') ||
-    raw.startsWith('/') ||
-    raw.startsWith('~/') ||
+    ['./', '../', '/', '~/'].some(prefix => raw.startsWith(prefix)) ||
     (process.platform === 'win32' && /^[a-zA-Z]:[\\/]/.test(raw))
   );
 }
 
+const hasNonHttpsGitPrefix = (raw: string): boolean => NON_HTTPS_GIT_PREFIXES.some(p => raw.startsWith(p));
+
 function splitHashRef(raw: string): {base: string; ref?: string} {
   const hashIdx = raw.indexOf('#');
-  if (hashIdx === -1) return {base: raw};
-  return {
-    base: raw.slice(0, hashIdx),
-    ref: raw.slice(hashIdx + 1) || undefined,
-  };
+  return hashIdx === -1 ? {base: raw} : {base: raw.slice(0, hashIdx), ref: raw.slice(hashIdx + 1) || undefined};
 }
 
 function parseGithubRepoUrl(owner: string, repo: string): string {
@@ -57,17 +59,16 @@ function parseGithubRepoUrl(owner: string, repo: string): string {
 function parseGithubTreeUrl(url: URL): {repoUrl: string; ref?: string; subpath?: string} | undefined {
   if (url.hostname.toLowerCase() !== 'github.com') return undefined;
   const segments = url.pathname.split('/').filter(Boolean);
-  if (segments.length >= 4 && segments[2] === 'tree') {
-    const repoUrl = parseGithubRepoUrl(segments[0]!, segments[1]!);
-    const ref = validateGitRef(decodeURIComponent(segments[3]!));
-    const rawSub = segments
+  if (segments.length < 4 || segments[2] !== 'tree') return undefined;
+  const repoUrl = parseGithubRepoUrl(segments[0]!, segments[1]!);
+  const ref = validateGitRef(decodeURIComponent(segments[3]!));
+  const subpath = validateRelativeSubpath(
+    segments
       .slice(4)
       .map(s => decodeURIComponent(s))
-      .join('/');
-    const subpath = validateRelativeSubpath(rawSub || undefined);
-    return {repoUrl, ...(ref ? {ref} : {}), ...(subpath ? {subpath} : {})};
-  }
-  return undefined;
+      .join('/') || undefined,
+  );
+  return {repoUrl, ...(ref ? {ref} : {}), ...(subpath ? {subpath} : {})};
 }
 
 export function parseNpmPackageSpec(rawBody: string): {packageName: string; version?: string} {
@@ -77,33 +78,108 @@ export function parseNpmPackageSpec(rawBody: string): {packageName: string; vers
   }
   let pkgRaw = body;
   let verRaw: string | undefined;
+  let searchFrom = 0;
   if (body.startsWith('@')) {
     const slashIdx = body.indexOf('/');
-    if (slashIdx <= 1) {
-      failPluginError('INVALID_INPUT', `Invalid scoped npm package spec "npm:${rawBody}".`);
-    }
-    const atIdx = body.indexOf('@', slashIdx + 1);
-    if (atIdx > 0) {
-      pkgRaw = body.slice(0, atIdx);
-      verRaw = body.slice(atIdx + 1);
-    }
-  } else {
-    const atIdx = body.indexOf('@');
-    if (atIdx > 0) {
-      pkgRaw = body.slice(0, atIdx);
-      verRaw = body.slice(atIdx + 1);
-    }
+    if (slashIdx <= 1) failPluginError('INVALID_INPUT', `Invalid scoped npm package spec "npm:${rawBody}".`);
+    searchFrom = slashIdx + 1;
   }
+  const atIdx = body.indexOf('@', searchFrom);
+  if (atIdx > 0) [pkgRaw, verRaw] = [body.slice(0, atIdx), body.slice(atIdx + 1)];
   if (!pkgRaw || pkgRaw.length > 214 || !NPM_PACKAGE_NAME_PATTERN.test(pkgRaw) || pkgRaw.includes('..')) {
     failPluginError('INVALID_INPUT', `Invalid npm package name "${pkgRaw}".`);
   }
-  if (verRaw !== undefined) {
-    if (!verRaw || !NPM_VERSION_PATTERN.test(verRaw) || verRaw.includes('..')) {
-      failPluginError('INVALID_INPUT', `Invalid npm version "${verRaw}" for package "${pkgRaw}".`);
-    }
-    return {packageName: pkgRaw, version: verRaw};
+  if (verRaw === undefined) return {packageName: pkgRaw};
+  if (!verRaw || !NPM_VERSION_PATTERN.test(verRaw) || verRaw.includes('..')) {
+    failPluginError('INVALID_INPUT', `Invalid npm version "${verRaw}" for package "${pkgRaw}".`);
   }
-  return {packageName: pkgRaw};
+  return {packageName: pkgRaw, version: verRaw};
+}
+
+function isLocalGitCandidate(resolvedPath: string, ctx: SpecParseContext): boolean {
+  return Boolean(
+    ctx.allowLocalGitPaths &&
+    (isBareGitRepoDirectory(resolvedPath) || (ctx.explicitRef && existsSync(join(resolvedPath, '.git')))),
+  );
+}
+
+function parseLocalInstallSpec(resolvedPath: string, ctx: SpecParseContext): ParsedPluginInstallSpec {
+  const sub = ctx.explicitSubpath ? {subpath: ctx.explicitSubpath} : {};
+  if (isLocalGitCandidate(resolvedPath, ctx)) {
+    return {kind: 'git', url: resolvedPath, ...(ctx.explicitRef ? {ref: ctx.explicitRef} : {}), ...sub};
+  }
+  return {kind: 'local', path: resolvedPath, ...sub};
+}
+
+function parseNpmInstallSpec(rawBody: string): ParsedPluginInstallSpec {
+  const npm = parseNpmPackageSpec(rawBody);
+  return {kind: 'npm', packageName: npm.packageName, ...(npm.version ? {version: npm.version} : {})};
+}
+
+function parseAtSelectorSpec(trimmed: string, ctx: SpecParseContext): ParsedPluginInstallSpec {
+  const atIndex = trimmed.indexOf('@');
+  const pluginName = trimmed.slice(0, atIndex).trim();
+  const rawTarget = trimmed.slice(atIndex + 1).trim();
+  if (!PLUGIN_ID_PATTERN.test(pluginName) || !rawTarget) {
+    failPluginError(
+      'INVALID_INPUT',
+      `Invalid marketplace selector "${trimmed}". Expected "<plugin>@<marketplace-or-repo>".`,
+    );
+  }
+  const {base, ref: fragmentRef} = splitHashRef(rawTarget);
+  const effectiveRef = ctx.explicitRef ?? validateGitRef(fragmentRef);
+  return {
+    kind: 'at-selector',
+    pluginName,
+    target: base,
+    ...(effectiveRef ? {ref: effectiveRef} : {}),
+    ...(ctx.explicitSubpath ? {subpath: ctx.explicitSubpath} : {}),
+  };
+}
+
+function parseGithubSegments(
+  body: string,
+  mode: 'prefix' | 'bare-multi' | 'bare-pair',
+  ctx: SpecParseContext,
+): {url: string; rest: string[]; ref?: string} | undefined {
+  const {base, ref: fragmentRef} = splitHashRef(body);
+  const segments = base.split('/').filter(Boolean);
+  if (segments.length < 2 || (mode === 'bare-pair' && segments.length !== 2)) return undefined;
+  if (mode !== 'prefix' && (!GITHUB_SEGMENT_PATTERN.test(segments[0]!) || !GITHUB_SEGMENT_PATTERN.test(segments[1]!))) {
+    return undefined;
+  }
+  const url = parseGithubRepoUrl(segments[0]!, segments[1]!);
+  const ref = ctx.explicitRef ?? validateGitRef(fragmentRef);
+  return {url, rest: segments.slice(2), ...(ref ? {ref} : {})};
+}
+
+function parseGithubInstallSpec(
+  body: string,
+  rawForError: string | undefined,
+  ctx: SpecParseContext,
+): ParsedPluginInstallSpec | undefined {
+  const parsed = parseGithubSegments(body, rawForError ? 'prefix' : 'bare-multi', ctx);
+  if (!parsed) {
+    if (rawForError) {
+      failPluginError(
+        'INVALID_INPUT',
+        `Invalid GitHub shorthand "${rawForError}". Expected "github:owner/repo[/subpath][#ref]".`,
+      );
+    }
+    return undefined;
+  }
+  const subpath = ctx.explicitSubpath ?? validateRelativeSubpath(parsed.rest.join('/') || undefined);
+  return {kind: 'git', url: parsed.url, ...(subpath ? {subpath} : {}), ...(parsed.ref ? {ref: parsed.ref} : {})};
+}
+
+function parseHttpsInstallSpec(trimmed: string, ctx: SpecParseContext): ParsedPluginInstallSpec {
+  const {base, ref: fragmentRef} = splitHashRef(trimmed);
+  const validated = validateRemoteGitUrl(base, {allowLocalGitPaths: ctx.allowLocalGitPaths});
+  const tree = parseGithubTreeUrl(new URL(validated));
+  const url = tree ? tree.repoUrl : validated;
+  const effectiveRef = ctx.explicitRef ?? tree?.ref ?? validateGitRef(fragmentRef);
+  const subpath = ctx.explicitSubpath ?? tree?.subpath;
+  return {kind: 'git', url, ...(subpath ? {subpath} : {}), ...(effectiveRef ? {ref: effectiveRef} : {})};
 }
 
 /**
@@ -120,134 +196,41 @@ export function parsePluginInstallSpec(
     failPluginError('INVALID_INPUT', 'Plugin install target cannot be empty.');
   }
   const cwd = options?.cwd ?? process.cwd();
-  const explicitRef = validateGitRef(options?.ref);
-  const explicitSubpath = validateRelativeSubpath(options?.subpath);
+  const ctx: SpecParseContext = {
+    explicitRef: validateGitRef(options?.ref),
+    explicitSubpath: validateRelativeSubpath(options?.subpath),
+    allowLocalGitPaths: options?.allowLocalGitPaths,
+  };
 
-  if (looksLikeExplicitLocalPath(trimmed)) {
-    const resolved = expandTildePath(trimmed, cwd);
-    if (
-      options?.allowLocalGitPaths &&
-      (isBareGitRepoDirectory(resolved) || (explicitRef && existsSync(join(resolved, '.git'))))
-    ) {
-      return {
-        kind: 'git',
-        url: resolved,
-        ...(explicitRef ? {ref: explicitRef} : {}),
-        ...(explicitSubpath ? {subpath: explicitSubpath} : {}),
-      };
-    }
-    return {kind: 'local', path: resolved, ...(explicitSubpath ? {subpath: explicitSubpath} : {})};
-  }
-
-  if (trimmed.startsWith('npm:')) {
-    const npm = parseNpmPackageSpec(trimmed.slice('npm:'.length));
-    return {kind: 'npm', packageName: npm.packageName, ...(npm.version ? {version: npm.version} : {})};
-  }
-
-  if (
-    trimmed.startsWith('git@') ||
-    trimmed.startsWith('ssh://') ||
-    trimmed.startsWith('git://') ||
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('file://')
-  ) {
+  if (looksLikeExplicitLocalPath(trimmed)) return parseLocalInstallSpec(expandTildePath(trimmed, cwd), ctx);
+  if (trimmed.startsWith('npm:')) return parseNpmInstallSpec(trimmed.slice('npm:'.length));
+  if (hasNonHttpsGitPrefix(trimmed)) {
     return {
       kind: 'git',
-      url: validateRemoteGitUrl(trimmed, {allowLocalGitPaths: options?.allowLocalGitPaths}),
-      ...(explicitRef ? {ref: explicitRef} : {}),
-      ...(explicitSubpath ? {subpath: explicitSubpath} : {}),
+      url: validateRemoteGitUrl(trimmed, {allowLocalGitPaths: ctx.allowLocalGitPaths}),
+      ...(ctx.explicitRef ? {ref: ctx.explicitRef} : {}),
+      ...(ctx.explicitSubpath ? {subpath: ctx.explicitSubpath} : {}),
     };
   }
-
-  if (trimmed.includes('@') && !trimmed.includes('://')) {
-    const atIndex = trimmed.indexOf('@');
-    const pluginName = trimmed.slice(0, atIndex).trim();
-    const rawTarget = trimmed.slice(atIndex + 1).trim();
-    if (!PLUGIN_ID_PATTERN.test(pluginName) || !rawTarget) {
-      failPluginError(
-        'INVALID_INPUT',
-        `Invalid marketplace selector "${trimmed}". Expected "<plugin>@<marketplace-or-repo>".`,
-      );
-    }
-    const {base, ref: fragmentRef} = splitHashRef(rawTarget);
-    const effectiveRef = explicitRef ?? validateGitRef(fragmentRef);
-    return {
-      kind: 'at-selector',
-      pluginName,
-      target: base,
-      ...(effectiveRef ? {ref: effectiveRef} : {}),
-      ...(explicitSubpath ? {subpath: explicitSubpath} : {}),
-    };
-  }
-
-  if (trimmed.startsWith('github:')) {
-    const body = trimmed.slice('github:'.length);
-    const {base, ref: fragmentRef} = splitHashRef(body);
-    const segments = base.split('/').filter(Boolean);
-    if (segments.length < 2) {
-      failPluginError(
-        'INVALID_INPUT',
-        `Invalid GitHub shorthand "${trimmed}". Expected "github:owner/repo[/subpath][#ref]".`,
-      );
-    }
-    const url = parseGithubRepoUrl(segments[0]!, segments[1]!);
-    const restSubpath = validateRelativeSubpath(segments.slice(2).join('/') || undefined);
-    const effectiveRef = explicitRef ?? validateGitRef(fragmentRef);
-    const subpath = explicitSubpath ?? restSubpath;
-    return {kind: 'git', url, ...(subpath ? {subpath} : {}), ...(effectiveRef ? {ref: effectiveRef} : {})};
-  }
-
-  if (trimmed.startsWith('https://')) {
-    const {base, ref: fragmentRef} = splitHashRef(trimmed);
-    const validated = validateRemoteGitUrl(base, {allowLocalGitPaths: options?.allowLocalGitPaths});
-    const parsedUrl = new URL(validated);
-    const tree = parseGithubTreeUrl(parsedUrl);
-    if (tree) {
-      const effectiveRef = explicitRef ?? tree.ref ?? validateGitRef(fragmentRef);
-      const subpath = explicitSubpath ?? tree.subpath;
-      return {
-        kind: 'git',
-        url: tree.repoUrl,
-        ...(subpath ? {subpath} : {}),
-        ...(effectiveRef ? {ref: effectiveRef} : {}),
-      };
-    }
-    const effectiveRef = explicitRef ?? validateGitRef(fragmentRef);
-    return {
-      kind: 'git',
-      url: validated,
-      ...(explicitSubpath ? {subpath: explicitSubpath} : {}),
-      ...(effectiveRef ? {ref: effectiveRef} : {}),
-    };
-  }
+  if (trimmed.includes('@') && !trimmed.includes('://')) return parseAtSelectorSpec(trimmed, ctx);
+  if (trimmed.startsWith('github:')) return parseGithubInstallSpec(trimmed.slice('github:'.length), trimmed, ctx)!;
+  if (trimmed.startsWith('https://')) return parseHttpsInstallSpec(trimmed, ctx);
 
   const candidateLocal = resolve(cwd, trimmed);
-  if (existsSync(candidateLocal)) {
-    if (
-      options?.allowLocalGitPaths &&
-      (isBareGitRepoDirectory(candidateLocal) || (explicitRef && existsSync(join(candidateLocal, '.git'))))
-    ) {
-      return {
-        kind: 'git',
-        url: candidateLocal,
-        ...(explicitRef ? {ref: explicitRef} : {}),
-        ...(explicitSubpath ? {subpath: explicitSubpath} : {}),
-      };
+  if (existsSync(candidateLocal)) return parseLocalInstallSpec(candidateLocal, ctx);
+  return (
+    parseGithubInstallSpec(trimmed, undefined, ctx) ?? {
+      kind: 'local',
+      path: candidateLocal,
+      ...(ctx.explicitSubpath ? {subpath: ctx.explicitSubpath} : {}),
     }
-    return {kind: 'local', path: candidateLocal, ...(explicitSubpath ? {subpath: explicitSubpath} : {})};
-  }
+  );
+}
 
-  const {base, ref: fragmentRef} = splitHashRef(trimmed);
-  const segments = base.split('/').filter(Boolean);
-  if (segments.length >= 2 && GITHUB_SEGMENT_PATTERN.test(segments[0]!) && GITHUB_SEGMENT_PATTERN.test(segments[1]!)) {
-    const url = parseGithubRepoUrl(segments[0]!, segments[1]!);
-    const restSubpath = validateRelativeSubpath(segments.slice(2).join('/') || undefined);
-    const effectiveRef = explicitRef ?? validateGitRef(fragmentRef);
-    const subpath = explicitSubpath ?? restSubpath;
-    return {kind: 'git', url, ...(subpath ? {subpath} : {}), ...(effectiveRef ? {ref: effectiveRef} : {})};
-  }
-
-  return {kind: 'local', path: candidateLocal, ...(explicitSubpath ? {subpath: explicitSubpath} : {})};
+function parseLocalMarketplaceSpec(resolvedPath: string, ctx: SpecParseContext): ParsedMarketplaceSourceSpec {
+  return isLocalGitCandidate(resolvedPath, ctx)
+    ? {kind: 'git', url: resolvedPath, ...(ctx.explicitRef ? {ref: ctx.explicitRef} : {})}
+    : {kind: 'local', path: resolvedPath};
 }
 
 /** Parses a marketplace source (`./dir`, `/repo.git`, `owner/repo`, `github:owner/repo#ref`, or `https://...`). */
@@ -260,62 +243,29 @@ export function parseMarketplaceSourceSpec(
     failPluginError('INVALID_INPUT', 'Marketplace source cannot be empty.');
   }
   const cwd = options?.cwd ?? process.cwd();
-  const explicitRef = validateGitRef(options?.ref);
+  const ctx: SpecParseContext = {
+    explicitRef: validateGitRef(options?.ref),
+    allowLocalGitPaths: options?.allowLocalGitPaths,
+  };
 
-  if (looksLikeExplicitLocalPath(trimmed)) {
-    const resolved = expandTildePath(trimmed, cwd);
-    if (
-      options?.allowLocalGitPaths &&
-      (isBareGitRepoDirectory(resolved) || (explicitRef && existsSync(join(resolved, '.git'))))
-    ) {
-      return {kind: 'git', url: resolved, ...(explicitRef ? {ref: explicitRef} : {})};
-    }
-    return {kind: 'local', path: resolved};
-  }
-
-  if (
-    trimmed.startsWith('git@') ||
-    trimmed.startsWith('ssh://') ||
-    trimmed.startsWith('git://') ||
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('file://') ||
-    trimmed.startsWith('https://')
-  ) {
+  if (looksLikeExplicitLocalPath(trimmed)) return parseLocalMarketplaceSpec(expandTildePath(trimmed, cwd), ctx);
+  if (hasNonHttpsGitPrefix(trimmed) || trimmed.startsWith('https://')) {
     const {base, ref: fragmentRef} = splitHashRef(trimmed);
-    const validated = validateRemoteGitUrl(base, {allowLocalGitPaths: options?.allowLocalGitPaths});
-    const effectiveRef = explicitRef ?? validateGitRef(fragmentRef);
-    return {kind: 'git', url: validated, ...(effectiveRef ? {ref: effectiveRef} : {})};
+    const url = validateRemoteGitUrl(base, {allowLocalGitPaths: ctx.allowLocalGitPaths});
+    const effectiveRef = ctx.explicitRef ?? validateGitRef(fragmentRef);
+    return {kind: 'git', url, ...(effectiveRef ? {ref: effectiveRef} : {})};
   }
-
   if (trimmed.startsWith('github:')) {
-    const {base, ref: fragmentRef} = splitHashRef(trimmed.slice('github:'.length));
-    const segments = base.split('/').filter(Boolean);
-    if (segments.length < 2) {
+    const parsed = parseGithubSegments(trimmed.slice('github:'.length), 'prefix', ctx);
+    if (!parsed) {
       failPluginError('INVALID_INPUT', `Invalid GitHub marketplace "${trimmed}". Expected "github:owner/repo[#ref]".`);
     }
-    const url = parseGithubRepoUrl(segments[0]!, segments[1]!);
-    const effectiveRef = explicitRef ?? validateGitRef(fragmentRef);
-    return {kind: 'git', url, ...(effectiveRef ? {ref: effectiveRef} : {})};
+    return {kind: 'git', url: parsed.url, ...(parsed.ref ? {ref: parsed.ref} : {})};
   }
 
   const candidateLocal = resolve(cwd, trimmed);
-  if (existsSync(candidateLocal)) {
-    if (
-      options?.allowLocalGitPaths &&
-      (isBareGitRepoDirectory(candidateLocal) || (explicitRef && existsSync(join(candidateLocal, '.git'))))
-    ) {
-      return {kind: 'git', url: candidateLocal, ...(explicitRef ? {ref: explicitRef} : {})};
-    }
-    return {kind: 'local', path: candidateLocal};
-  }
-
-  const {base, ref: fragmentRef} = splitHashRef(trimmed);
-  const segments = base.split('/').filter(Boolean);
-  if (segments.length === 2 && GITHUB_SEGMENT_PATTERN.test(segments[0]!) && GITHUB_SEGMENT_PATTERN.test(segments[1]!)) {
-    const url = parseGithubRepoUrl(segments[0]!, segments[1]!);
-    const effectiveRef = explicitRef ?? validateGitRef(fragmentRef);
-    return {kind: 'git', url, ...(effectiveRef ? {ref: effectiveRef} : {})};
-  }
-
+  if (existsSync(candidateLocal)) return parseLocalMarketplaceSpec(candidateLocal, ctx);
+  const bareGithub = parseGithubSegments(trimmed, 'bare-pair', ctx);
+  if (bareGithub) return {kind: 'git', url: bareGithub.url, ...(bareGithub.ref ? {ref: bareGithub.ref} : {})};
   failPluginError('NOT_FOUND', `Marketplace source not found or invalid: "${trimmed}".`);
 }
