@@ -7,11 +7,11 @@ import {candidateFiles, compilePattern, formatGrep, grepQuery, runGlob, globInpu
 import {locateRipgrep, ripgrepSearch, visibleHits, type FileHits} from '../builtin/ripgrep';
 import type {GrepWorkerRequest} from '../builtin/grep-worker';
 import {LIMITS} from '../limits';
-import {readDecision, type ToolDispatcherOptions, type ToolOutput} from '../context';
+import {readDecision, type ToolDispatcherOptions, type ToolOutput} from '../context/main';
 import {readTargetDecision, resolveWorkspacePath} from '../working-roots';
 import {ReadLedger, type HydratedWorkspaceFile} from './read-ledger';
-import {readTextPage, type TextReadInput} from '../read-text-page';
-import {ReadCursor} from '../read-cursor';
+import {readTextPage, type TextReadInput} from '../reading/read-text-page';
+import {ReadCursor} from '../reading/read-cursor';
 
 /** Filesystem operations on workspace-checked targets; invoked after orchestration. */
 export class FileSystemRuntime {

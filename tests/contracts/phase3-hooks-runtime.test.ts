@@ -26,7 +26,7 @@ import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-se
 import {PluginManager} from '../../apps/cli/src/bootstrap/plugin-manager';
 import {createProviderRuntime} from '../../apps/cli/src/bootstrap/provider-onboarding';
 import {mapHookNotificationType, NotificationHub} from '../../packages/sdk/src/domains/notifications';
-import type {CosmewBackendPorts} from '../../packages/sdk/src/domains/types';
+import type {CosmewBackendPorts} from '../../packages/sdk/src/domains/types/ports';
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

@@ -29,8 +29,8 @@ import {
 } from '@cosmew/models';
 import {McpClient, McpHub, McpOAuthService, type McpAuthStore, type McpServerSpec} from '@cosmew/mcp';
 import {FileMcpAuthStore} from '@cosmew/persistence';
-import {clip} from '../../packages/mcp/src/client';
-import {ProcessGroupStdioTransport} from '../../packages/mcp/src/stdio-process-group';
+import {clip} from '../../packages/mcp/src/client/result-normalizer';
+import {ProcessGroupStdioTransport} from '../../packages/mcp/src/hub/stdio-process-group';
 import {memoryVault} from '../fixtures';
 
 const cleanup: Array<() => Promise<void> | void> = [];

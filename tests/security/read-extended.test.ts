@@ -16,7 +16,7 @@ import {join} from 'node:path';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher, type ApprovalRequest} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {toModelMessages} from '../../packages/models/src/adapter';
+import {toModelMessages} from '../../packages/models/src/adapter/message-mapper';
 
 /** ADR 0041: read of directories, tails, media, notebooks and did-you-mean, under the read policy. */
 

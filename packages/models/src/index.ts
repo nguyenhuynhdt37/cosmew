@@ -1,13 +1,93 @@
-export * from './registry';
-export * from './accounts';
-export * from './catalog';
-export * from './http';
-export * from './adapter';
-export * from './router';
-export * from './limits';
-export * from './host-config';
-export * from './custom-probe';
-export * from './aws-sigv4';
-export * from './aws-auth';
-export * from './google-auth';
-export * from './schema-validator';
+export {AccountManager} from './auth/accounts';
+export {parseAwsIni, resolveAwsCredentials, type ResolveAwsCredentialsOptions} from './auth/aws-auth';
+export {
+  awsUriEncode,
+  canonicalAwsQuery,
+  canonicalAwsUri,
+  signAwsSigV4,
+  type AwsSigV4Credentials,
+  type AwsSigV4SignInput,
+} from './auth/aws-sigv4';
+export {GoogleAdcTokenProvider, createGoogleServiceAccountJwt, type GoogleAdcTokenOptions} from './auth/google-auth';
+
+export {
+  bedrockControlPlaneOrigin,
+  decorate,
+  type CloudTransportOptions,
+  type TokenSource,
+} from './transport/cloud-signing';
+export {
+  FAST_MODE_REJECTION_MARKER,
+  PROMPT_CACHE_RETENTION_REJECTION_MARKER,
+  cacheControlRejectionMarker,
+  encryptedHistoryMarker,
+  fastModeRejectionMarker,
+  isCacheControlRejectionError,
+  isContextLimitError,
+  isEncryptedHistoryError,
+  isFastModeRejectionError,
+  isPromptCacheRetentionRejectionError,
+  normalizeError,
+  promptCacheRetentionRejectionMarker,
+  retryAfter,
+  retryDelay,
+  statusError,
+  wait,
+} from './transport/errors';
+export {
+  parseDurationMs,
+  parseOpenRouterKeyLimits,
+  parseRateLimitHeaders,
+  type ProviderLimitItem,
+} from './transport/limits';
+export {ProviderTransport} from './transport/main';
+
+export {ModelCatalog} from './catalog/main';
+export {
+  applyCatalogMetadata,
+  normalizeModel,
+  parseCatalogPage,
+  providerFingerprint,
+  readCatalogPages,
+} from './catalog/metadata';
+export {providerPresets, reservedProviderIds} from './catalog/provider-presets';
+export {AuthMethodRegistry, IntegrationRegistry, ModelSelector, ProviderRegistry} from './catalog/registry';
+export {ModelRouter} from './catalog/router';
+
+export {
+  applyAnthropicCacheControl,
+  applyBedrockCachePoints,
+  estimateRequestInputTokens,
+  stripProviderReplay,
+} from './wire/prompt-cache';
+
+export {ProviderAdapter} from './adapter/main';
+export {promptCacheKey, toModelMessages, type MediaOptions} from './adapter/message-mapper';
+export {compileOutputJsonSchema, extractStructuredJson, type CompiledOutputSchema} from './adapter/schema-validator';
+
+export {validateBaseURL} from './config/cloud-parser';
+export {loadHostConfig} from './config/provider-parser';
+export {appendProvider, removeProvider, renderProviderToml, replaceProvider} from './config/provider-writer';
+export {loadHostAgents, loadHostModelRouting, loadHostPermissions} from './config/sections-parser';
+export type {
+  HostAgentsLoadedConfig,
+  HostConfig,
+  HostConfigDiagnostic,
+  HostModelRoutingConfig,
+  HostPermissionConfig,
+  HostProviderEntry,
+  TokenCommand,
+} from './config/types';
+
+export {fetchCustomProviderModels} from './probe/catalog-fetch';
+export {
+  deriveProviderId,
+  formatTokenCount,
+  parseQuickProviderInput,
+  validateQuickBaseURL,
+  type FetchCustomModelsOptions,
+  type ParsedQuickProviderInput,
+  type ProbeCustomProviderOptions,
+  type ProbeCustomProviderResult,
+} from './probe/input-parser';
+export {probeCustomProvider} from './probe/main';

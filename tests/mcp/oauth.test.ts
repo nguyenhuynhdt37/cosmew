@@ -737,7 +737,7 @@ test('cross-instance logout waits for vault write lock then clears the published
 });
 
 test('pinned OAuth wire options retain public hostname and reuse only the validated DNS answer', async () => {
-  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth-network');
+  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth/network');
   const {EventEmitter} = await import('node:events');
   const root = new URL('https://good.example/mcp');
   const target = new URL('https://auth.example/token');
@@ -821,7 +821,7 @@ test('SIGKILL releases a writer kernel lock before another process logout', asyn
 });
 
 test('aborting a pending DNS lookup settles without invoking the OAuth wire factory', async () => {
-  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth-network');
+  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth/network');
   const abort = new AbortController();
   let entered!: () => void;
   const lookupStarted = new Promise<void>(resolve => {
@@ -883,7 +883,7 @@ test('re-login after dynamic registration registers a new client for the new eph
 });
 
 test('validateMcpOAuthFetchTarget prefers direct public IPv4 on dual-stack DNS64 and allows public NAT64', async () => {
-  const {validateMcpOAuthFetchTarget} = await import('../../packages/mcp/src/oauth-network');
+  const {validateMcpOAuthFetchTarget} = await import('../../packages/mcp/src/oauth/network');
   const root = new URL('https://13f.ai/api/mcp');
   const dualStack = await validateMcpOAuthFetchTarget(root, root, async () => [
     {address: '64:ff9b::d8c6:4f01', family: 6},
@@ -921,7 +921,7 @@ for (const [label, targetUrl, resolved] of [
   ['literal NAT64 IPv6 URL', 'https://[64:ff9b::d8c6:4f01]/mcp', []],
 ] as const) {
   test(`validateMcpOAuthFetchTarget rejects ${label}`, async () => {
-    const {validateMcpOAuthFetchTarget} = await import('../../packages/mcp/src/oauth-network');
+    const {validateMcpOAuthFetchTarget} = await import('../../packages/mcp/src/oauth/network');
     const target = new URL(targetUrl);
     await expect(validateMcpOAuthFetchTarget(target, target, async () => [...resolved])).rejects.toThrow(
       'MCP_OAUTH_NETWORK_DENIED',

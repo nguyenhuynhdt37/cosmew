@@ -7,7 +7,7 @@ import {ToolDispatcher, DEFAULT_SANDBOX_CONFIG, type ApprovalDecision, type Appr
 import {WorkspaceRoot, listWorkspaceFiles, locateWriteTarget} from '@cosmew/workspace';
 import {SessionGrants} from '@cosmew/security';
 import {candidateFiles} from '../../packages/tools/src/builtin/search';
-import {replaceText} from '../../packages/tools/src/handlers/file-edit';
+import {replaceText} from '../../packages/tools/src/handlers/fs/file-edit';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {

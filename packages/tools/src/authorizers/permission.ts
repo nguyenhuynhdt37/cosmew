@@ -8,7 +8,7 @@ import {
   type ApprovalRequest,
   type Audit,
   type ToolDispatcherOptions,
-} from '../context';
+} from '../context/main';
 import type {ActiveHookTurnContext, Authorization, PermissionGateway} from './types';
 
 export function readDenialMessage(reason: string): string {

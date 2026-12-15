@@ -17,8 +17,8 @@ import {
   type ToolDispatcherOptions,
 } from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {buildEditMissHint} from '../../packages/tools/src/handlers/file-edit';
-import {repairToolInput} from '../../packages/tools/src/tool-input-repair';
+import {buildEditMissHint} from '../../packages/tools/src/handlers/fs/file-edit';
+import {repairToolInput} from '../../packages/tools/src/dispatch/tool-input-repair';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {

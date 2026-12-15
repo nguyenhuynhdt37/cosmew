@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {replaceText} from '../../packages/tools/src/handlers/file-edit';
+import {replaceText} from '../../packages/tools/src/handlers/fs/file-edit';
 
 function edit(before: string, old_string: string, new_string: string, replace_all = false): string {
   return replaceText(before, {old_string, new_string, replace_all});

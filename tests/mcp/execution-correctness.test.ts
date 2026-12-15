@@ -10,7 +10,7 @@ import {DEFAULT_SANDBOX_CONFIG} from '@cosmew/tools';
 import {SessionGrants} from '@cosmew/security';
 import {SqliteToolOutputArchive} from '@cosmew/persistence';
 import {ExecutionGate} from '../../packages/core/src/agent/tool-runtime';
-import {compileMcpSchema} from '../../packages/tools/src/handlers/mcp-schema';
+import {compileMcpSchema} from '../../packages/tools/src/handlers/mcp/schema-compile';
 
 function fixture(schema: Record<string, unknown>, readOnlyHint?: boolean, validSibling = false) {
   const root = mkdtempSync(join(tmpdir(), 'mcp-correct-'));
@@ -116,7 +116,7 @@ test('MCP schema revisions release Ajv cache entries and retain working local-re
     refs: object;
     scope: {get(): {schema?: unknown[]; validate?: unknown[]}};
   };
-  const require = createRequire(import.meta.resolve('../../packages/tools/src/handlers/mcp-schema.ts'));
+  const require = createRequire(import.meta.resolve('../../packages/tools/src/handlers/mcp/schema-compile.ts'));
   const ajvCore = Object.getPrototypeOf(require('ajv').prototype) as {
     compile(this: AjvInstance, schema: Record<string, unknown>): unknown;
   };

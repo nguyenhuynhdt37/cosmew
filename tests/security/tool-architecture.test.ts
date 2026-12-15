@@ -5,9 +5,9 @@ import {join} from 'node:path';
 import {SessionGrants} from '@cosmew/security';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {ToolDispatcher, type CommandRuntime, type ToolAuditRecord} from '@cosmew/tools';
-import {ToolRegistry} from '../../packages/tools/src/registry';
-import {ToolRouter} from '../../packages/tools/src/router';
-import {createHandlers} from '../../packages/tools/src/handlers';
+import {ToolRegistry} from '../../packages/tools/src/dispatch/registry';
+import {ToolRouter} from '../../packages/tools/src/dispatch/router';
+import {createHandlers} from '../../packages/tools/src/handlers/main';
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();

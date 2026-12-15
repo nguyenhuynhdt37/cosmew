@@ -1,36 +1,31 @@
 import {
   FutrynError,
   messageSchema,
+  type Attachment,
   type CompactionOutcome,
-  type ContextSnapshot,
-  type RetractQueuedOptions,
-  type QueuedInputEntry,
   type ConversationStore,
   type ForkedPromptPrefix,
   type HookOutcome,
   type HookSessionEndReason,
   type HookSessionStartSource,
   type Message,
-  type Attachment,
   type ModelEvent,
   type ModelPort,
   type ProjectContextPort,
+  type QueuedInputEntry,
+  type RetractQueuedOptions,
   type Selection,
   type SteerOutcome,
-  type TokenOptimizationAudit,
   type ToolDescriptor,
   type ToolPort,
   type Usage,
 } from '@cosmew/contracts';
-import {auditTokenOptimization, compactModelVisibleHistory, contextSize, normalizeHistory} from '../context/builder';
-import {continuationHistory, useContextSnapshot} from '../context/compaction';
-import {deriveContinuationLedger} from '../context/continuation-ledger';
+import {normalizeHistory} from '../context/builder';
+import {ReadVisibility} from '../context/read-visibility';
 import {CacheTelemetry, type CacheRequestTelemetry} from './cache-telemetry';
 import {compactConversation} from './compact';
-import {estimateInitialContext} from './request-context';
+import {ContextPreviewCache, isLiveToolOffer} from './context-preview';
 import {TurnRun, markNonPreemptivePending} from './turn';
-import {ReadVisibility} from '../context/read-visibility';
-import {SAFETY_LIMITS} from './turn-types';
 import type {ActiveTurn, ConversationOptions, ConversationState, TurnHost, TurnLimitsSnapshot} from './turn-types';
 
 export {
@@ -42,20 +37,6 @@ export {
 } from './turn-types';
 
 const DEFAULT_STEER_DEDUP_WINDOW_MS = 1000;
-
-function liveToolOffer({name}: ToolDescriptor): boolean {
-  // MCP, skill discovery, dynamic plan-mode transitions and interactive UI state retain live availability.
-  return (
-    name.startsWith('mcp__') ||
-    name === 'tool_search' ||
-    name === 'mcp_resource' ||
-    name === 'skill' ||
-    name === 'enter_plan_mode' ||
-    name === 'write_plan' ||
-    name === 'request_user_input' ||
-    name === 'exit_plan_mode'
-  );
-}
 
 /**
  * Conversation runtime (Codex `Session`). Tools run only through the injected ToolPort; no provider
@@ -69,26 +50,13 @@ export class Conversation {
   private running = false;
   private readonly cacheTracker = new CacheTelemetry();
   private readonly readVisibility = new ReadVisibility();
+  private readonly previewCache = new ContextPreviewCache();
   private active?: ActiveTurn;
   private lastSteer?: {turnId: string; content: string; steerId: string; at: number};
   private sessionStartHooksClaimed = false;
   private readonly sessionStartSource: HookSessionStartSource;
   private sessionEnded = false;
   private builtinToolOffers?: ToolDescriptor[];
-  private previewHistory?: {
-    source: readonly Message[];
-    length: number;
-    snapshot?: ContextSnapshot;
-    count: number;
-    bytes: number;
-    media: number;
-  };
-  private lastTokenAudit?: {
-    source: readonly Message[];
-    length: number;
-    lastMessage: Message | undefined;
-    audit: TokenOptimizationAudit;
-  };
 
   constructor(
     private readonly selection: Selection,
@@ -124,76 +92,27 @@ export class Conversation {
     return this.cacheTracker.entries();
   }
 
-  private resolvePreviewHistory(messages: Message[], snapshot?: ContextSnapshot): Message[] {
-    const recovered = snapshot ? this.store.recover?.(this.id) : undefined;
-    return recovered
-      ? continuationHistory(
-          messages,
-          recovered,
-          deriveContinuationLedger(recovered),
-          this.options.contextLimit?.() ?? SAFETY_LIMITS.unknownContextTokens,
-          snapshot,
-        ).messages
-      : useContextSnapshot(messages, snapshot);
-  }
-
   previewContext(draft: Message | undefined, projectBytes: number) {
-    if (this.active?.requestContext) {
-      return {
-        ...this.active.requestContext,
-        prepared: true as const,
-        ...(this.active.tokenOptimization ? {tokenOptimization: this.active.tokenOptimization} : {}),
-      };
-    }
-    const {messages, snapshot} = this.state;
-    let prefix = this.previewHistory;
-    let resolvedHistory: Message[] | undefined;
-    if (prefix?.source !== messages || prefix.length !== messages.length || prefix.snapshot !== snapshot) {
-      resolvedHistory = this.resolvePreviewHistory(messages, snapshot);
-      prefix = {
-        source: messages,
-        length: messages.length,
-        snapshot,
-        count: resolvedHistory.length,
-        ...contextSize(resolvedHistory),
-      };
-      this.previewHistory = prefix;
-    }
-    const lastMessage = messages.at(-1);
-    let tokenOptimization: TokenOptimizationAudit;
-    if (
-      this.lastTokenAudit &&
-      this.lastTokenAudit.source === messages &&
-      this.lastTokenAudit.length === messages.length &&
-      this.lastTokenAudit.lastMessage === lastMessage
-    ) {
-      tokenOptimization = this.lastTokenAudit.audit;
-    } else {
-      const history = resolvedHistory ?? this.resolvePreviewHistory(messages, snapshot);
-      const compacted = compactModelVisibleHistory(history);
-      tokenOptimization = auditTokenOptimization(history, this.readVisibility.project(compacted, 0).messages);
-      this.lastTokenAudit = {source: messages, length: messages.length, lastMessage, audit: tokenOptimization};
-    }
-    const queued = this.state.pendingInput.map(input => input.message);
-    return {
-      ...estimateInitialContext(
-        [...queued, ...(draft ? [draft] : [])],
-        {descriptors: () => this.requestToolDescriptors(false)},
-        this.options,
-        projectBytes,
-        prefix,
-        this.selection.modelId,
-      ),
-      tokenOptimization,
-    };
+    return this.previewCache.preview({
+      active: this.active,
+      state: this.state,
+      store: this.store,
+      sessionId: this.id,
+      readVisibility: this.readVisibility,
+      draft,
+      projectBytes,
+      descriptors: () => this.requestToolDescriptors(false),
+      options: this.options,
+      modelId: this.selection.modelId,
+    });
   }
 
   private requestToolDescriptors(capture: boolean): ToolDescriptor[] {
     const live = this.tools?.descriptors() ?? [];
     // A disabled workspace or a tools-unsupported model must still get no tools.
     if (!live.length) return live;
-    if (capture) this.builtinToolOffers ??= structuredClone(live.filter(tool => !liveToolOffer(tool)));
-    return this.builtinToolOffers ? [...this.builtinToolOffers, ...live.filter(liveToolOffer)] : live;
+    if (capture) this.builtinToolOffers ??= structuredClone(live.filter(tool => !isLiveToolOffer(tool)));
+    return this.builtinToolOffers ? [...this.builtinToolOffers, ...live.filter(isLiveToolOffer)] : live;
   }
 
   /** Explicit host action on two durable requirements in the idle conversation. */
@@ -373,7 +292,7 @@ export class Conversation {
       const outcome = await compactConversation(this.host(), instructions, signal);
       if (outcome.compacted) {
         this.cacheTracker.markCompacted();
-        this.lastTokenAudit = undefined;
+        this.previewCache.invalidateAudit();
       }
       return outcome;
     } finally {
@@ -400,27 +319,13 @@ export class Conversation {
       },
       release: turn => {
         if (this.active === turn) {
-          if (turn.tokenOptimization) {
-            this.lastTokenAudit = {
-              source: this.state.messages,
-              length: this.state.messages.length,
-              lastMessage: this.state.messages.at(-1),
-              audit: turn.tokenOptimization,
-            };
-          }
+          this.previewCache.recordTurnAudit(this.state.messages, turn.tokenOptimization);
           this.active = undefined;
           this.lastSteer = undefined;
         }
       },
       refreshTokenAudit: turn => {
-        if (turn.tokenOptimization) {
-          this.lastTokenAudit = {
-            source: this.state.messages,
-            length: this.state.messages.length,
-            lastMessage: this.state.messages.at(-1),
-            audit: turn.tokenOptimization,
-          };
-        }
+        this.previewCache.recordTurnAudit(this.state.messages, turn.tokenOptimization);
       },
       claimSessionStartHooks: () => {
         if (this.sessionStartHooksClaimed) return undefined;

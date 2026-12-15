@@ -27,9 +27,10 @@ import {
   type ProxyEvent,
 } from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {guardedShellScript, reviewKnownSafePaths} from '../../packages/tools/src/exec/known-safe';
-import {initNativeSandboxEnvironment, selectScratchBaseDir} from '../../packages/tools/src/exec/native-sandbox-env';
-import {sbplRegexLiteral, SeatbeltSandbox} from '../../packages/tools/src/exec/seatbelt-profile';
+import {guardedShellScript, reviewKnownSafePaths} from '../../packages/tools/src/exec/shell/known-safe';
+import {initNativeSandboxEnvironment} from '../../packages/tools/src/exec/sandbox/env-init';
+import {selectScratchBaseDir} from '../../packages/tools/src/exec/sandbox/env-paths';
+import {sbplRegexLiteral, SeatbeltSandbox} from '../../packages/tools/src/exec/sandbox/seatbelt-profile';
 
 const cleanups: (() => void | Promise<void>)[] = [];
 

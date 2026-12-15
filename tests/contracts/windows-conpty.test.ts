@@ -13,7 +13,7 @@ import {
   windowsJobLimitInformation,
   windowsSecurityAttributes,
   windowsStartupInfoEx,
-} from '../../packages/tools/src/exec/windows-conpty';
+} from '../../packages/tools/src/exec/runtime/windows-conpty';
 
 /** Reference splitter with the documented `CommandLineToArgvW` / MSVC 2008+ rules. */
 function parseWindowsCommandLine(line: string): string[] {

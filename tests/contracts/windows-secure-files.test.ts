@@ -5,9 +5,9 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {FileLessons} from '@cosmew/persistence';
 import {SecureFiles, WorkspaceRoot} from '@cosmew/workspace';
-import {MemoryDirectory} from '../../packages/persistence/src/memory-directory';
-import * as persistence from '../../packages/persistence/src/windows-file-native';
-import * as workspace from '../../packages/workspace/src/windows-file-native';
+import {MemoryDirectory} from '../../packages/persistence/src/memory/directory';
+import * as persistence from '../../packages/persistence/src/memory/windows-file-native';
+import * as workspace from '../../packages/workspace/src/fs/windows-file-native';
 
 for (const [name, api] of Object.entries({workspace, persistence})) {
   test(`${name}: Windows component and system drive path validation`, () => {
@@ -183,7 +183,7 @@ windowsTest('Windows memory directory persists atomic edits and serializes kerne
       [
         process.execPath,
         '-e',
-        `import {MemoryDirectory} from ${JSON.stringify(pathToFileURL(join(import.meta.dir, '../../packages/persistence/src/memory-directory.ts')).href)};
+        `import {MemoryDirectory} from ${JSON.stringify(pathToFileURL(join(import.meta.dir, '../../packages/persistence/src/memory/directory.ts')).href)};
        const directory = MemoryDirectory.open(${JSON.stringify(state)}, 'id', false);
        try {
          if (directory.lock('.lock', 0) !== false) process.exitCode = 2;

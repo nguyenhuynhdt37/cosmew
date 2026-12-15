@@ -1,5 +1,3 @@
-import {homedir} from 'node:os';
-import {isAbsolute, join, resolve} from 'node:path';
 import {
   type Attachment,
   FutrynError,
@@ -17,154 +15,22 @@ import {
 } from '@cosmew/contracts';
 import type {ProgressQueue} from './progress-queue';
 import type {ReadInvocation} from '../context/read-visibility';
-import {ExecutionGate, type ExecutionLockMode} from './tool-runtime';
+import {
+  applyWriteDenial,
+  executionLockMode,
+  lockPath,
+  markUnchangedResult,
+  resolveToolRefusal,
+  stable,
+  toolErrorResult,
+  toolMessage,
+  withoutAttachments,
+  type InFlight,
+  type WriteDenialState,
+} from './tool-locks';
+import {ExecutionGate} from './tool-runtime';
 
-const UNCHANGED =
-  '[unchanged] This call returned exactly the same content as the identical call earlier in this turn. The content is not repeated; use the earlier result.';
-
-const budgetRefusal = (limit: number) =>
-  `[tool budget] The tool-call budget of ${limit} set for this turn is reached, so this call was not run. Answer from the evidence gathered and say what is still missing.`;
-
-function lockPath(input: unknown, workspaceRoot?: string): string | undefined {
-  if (typeof input !== 'string' || !input.trim() || input.includes('\0')) return undefined;
-  try {
-    // Match file tools' home-directory expansion before resolving against the workspace.
-    const path = input === '~' ? homedir() : input.startsWith('~/') ? join(homedir(), input.slice(2)) : input;
-    if (isAbsolute(path)) return resolve(path);
-    if (workspaceRoot && isAbsolute(workspaceRoot) && !workspaceRoot.includes('\0'))
-      return resolve(workspaceRoot, path);
-  } catch {
-    // Dispatch still runs normal path validation. Give uncertain targets the conservative lock.
-  }
-}
-
-const patchHeader = /^\*\*\* (Add|Delete|Update) File: (.+)$/;
-const moveHeader = '*** Move to: ';
-
-/** Recognize the dispatcher patch grammar for scheduling, without reading files or building a patch plan. */
-function patchLockKeys(input: unknown, workspaceRoot?: string): string[] | undefined {
-  if (typeof input !== 'string' || input.includes('\0')) return undefined;
-  let lines = input.trim().split(/\r?\n/);
-  if (/^<<['"]?EOF['"]?$/.test(lines[0] ?? '') && lines.at(-1) === 'EOF') lines = lines.slice(1, -1);
-  if (lines[0]?.trim() !== '*** Begin Patch' || lines.at(-1)?.trim() !== '*** End Patch') return undefined;
-
-  const keys = new Set<string>();
-  const end = lines.length - 1;
-  let operations = 0;
-  for (let i = 1; i < end;) {
-    const header = patchHeader.exec(lines[i++]!);
-    const key = lockPath(header?.[2], workspaceRoot);
-    if (!header || !key || ++operations > 32) return undefined;
-    keys.add(key);
-    if (header[1] === 'Delete') continue;
-    if (header[1] === 'Add') {
-      while (i < end && lines[i]!.startsWith('+')) i++;
-      continue;
-    }
-    if (lines[i]?.startsWith(moveHeader)) {
-      const destination = lockPath(lines[i++]!.slice(moveHeader.length), workspaceRoot);
-      if (!destination) return undefined;
-      keys.add(destination);
-    }
-    let chunks = 0;
-    while (i < end && !patchHeader.test(lines[i]!)) {
-      if (lines[i] === '@@' || lines[i]!.startsWith('@@ ')) i++;
-      else if (chunks) return undefined;
-      const start = i;
-      while (i < end && (lines[i] === '' || /^[ +\-]/.test(lines[i]!))) i++;
-      if (i === start) return undefined;
-      chunks++;
-      if (lines[i] === '*** End of File') {
-        i++;
-        break;
-      }
-    }
-    if (!chunks) return undefined;
-  }
-  return keys.size ? [...keys] : undefined;
-}
-
-function executionLockMode(call: ToolCall, descriptor?: ToolDescriptor, workspaceRoot?: string): ExecutionLockMode {
-  const args = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : undefined;
-  const shared = (path: unknown): ExecutionLockMode => {
-    const key = lockPath(path, workspaceRoot);
-    return key ? {kind: 'shared', keys: [key]} : {kind: 'shared'};
-  };
-  switch (call.name) {
-    case 'read':
-      return shared(args?.path);
-    case 'edit':
-    case 'multiedit':
-    case 'write': {
-      const key = lockPath(args?.path, workspaceRoot);
-      return key ? {kind: 'exclusive-keys', keys: [key]} : {kind: 'barrier'};
-    }
-    case 'apply_patch': {
-      const keys = patchLockKeys(args?.patch, workspaceRoot);
-      return keys ? {kind: 'exclusive-keys', keys} : {kind: 'barrier'};
-    }
-  }
-  if (!descriptor?.parallel) return {kind: 'barrier'};
-  switch (descriptor.capability) {
-    case 'code.intel':
-      return shared(args?.path);
-    case 'fs.read':
-    case 'network.search':
-    case 'network.fetch':
-    case 'agent.state':
-    case 'mcp.call':
-      return {kind: 'shared'};
-    case 'agent.spawn':
-      // Read-only and worktree-isolated children can reach the subagent scheduler concurrently.
-      if (
-        call.name === 'agent' &&
-        (args?.agent_type === 'explore' || args?.agent_type === 'plan' || args?.isolation === 'worktree')
-      ) {
-        return {kind: 'shared'};
-      }
-  }
-  return {kind: 'barrier'};
-}
-
-/** One dispatched call: `settled` never rejects; a cancellation or failure travels in `error`. */
-export interface InFlight {
-  call: ToolCall;
-  settled: Promise<{result: ToolResult; error?: unknown}>;
-}
-
-/** JSON with sorted keys, so two equal inputs never look different. */
-export function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const entries = Object.keys(value)
-      .sort()
-      .map(key => JSON.stringify(key) + ':' + stable((value as Record<string, unknown>)[key]));
-    return `{${entries.join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
-}
-
-/** The history message that answers a tool call. */
-export function toolMessage(call: ToolCall, result: ToolResult): Message {
-  const content =
-    result.status === 'ok'
-      ? result.content || '(empty)'
-      : `[${result.status}${result.code ? ': ' + result.code : ''}] ${result.content}`;
-  return {
-    role: 'tool',
-    content: result.skillDirectory ? `Skill directory: ${result.skillDirectory}\n\n${content}` : content,
-    toolCallId: call.id,
-    toolName: call.name,
-    ...(result.status === 'ok' && result.attachments?.length ? {attachments: result.attachments} : {}),
-  };
-}
-
-/** A result without its media: what the journal and the UI receive (ADR 0041). */
-export function withoutAttachments(result: ToolResult): ToolResult {
-  if (!result.attachments) return result;
-  const {attachments: _attachments, ...rest} = result;
-  return rest;
-}
+export {stable, toolMessage, withoutAttachments, type InFlight};
 
 export interface TurnToolsOptions {
   port?: ToolPort;
@@ -198,14 +64,15 @@ export class TurnTools {
   readonly journalCalls = new Set<string>();
   /** Write calls that may have changed files; an interrupted turn keeps them in history. */
   readonly appliedSteps: Message[] = [];
-  /** Global write denial (e.g. MODE_RESTRICTED or unknown target): further writes are refused without asking again. */
-  private globalWriteDenied = false;
-  /** Normalized file paths whose writes were denied in this turn; retries to those paths are refused locally. */
-  private readonly deniedWritePaths = new Set<string>();
+  /** Turn-scoped write denial tracking (global or per normalized target path). */
+  private readonly denials: WriteDenialState = {
+    globalWriteDenied: false,
+    deniedWritePaths: new Set<string>(),
+    deniedWriteTargets: new Map<string, string>(),
+  };
   /** Successful read results by tool + arguments, to spot rereads of unchanged content. */
   private readonly seen = new Map<string, {fingerprint: string; message: Message}>();
   private readonly repeatedReads = new WeakSet<ToolResult>();
-  private readonly deniedWriteTargets = new Map<string, string>();
   private readonly gate: ExecutionGate;
   private workspaceRoot?: string;
   private readonly schemaOrder = new Map<string, ToolDescriptor>();
@@ -218,20 +85,20 @@ export class TurnTools {
 
   /** True when a global (turn-wide) write denial is active. */
   get writeDenied(): boolean {
-    return this.globalWriteDenied;
+    return this.denials.globalWriteDenied;
   }
 
   /** True when at least one specific write target path was denied in this turn. */
   hasDeniedWritePaths(): boolean {
-    return this.deniedWritePaths.size > 0;
+    return this.denials.deniedWritePaths.size > 0;
   }
 
   /** True when writes to `path` are currently denied in this turn (either globally or per target). */
   isPathWriteDenied(path: string): boolean {
-    if (this.globalWriteDenied) return true;
-    if (this.deniedWritePaths.size === 0) return false;
+    if (this.denials.globalWriteDenied) return true;
+    if (this.denials.deniedWritePaths.size === 0) return false;
     const key = lockPath(path, this.workspaceRoot ?? process.cwd());
-    return key !== undefined && this.deniedWritePaths.has(key);
+    return key !== undefined && this.denials.deniedWritePaths.has(key);
   }
 
   /** Bind the root supplied by project context before dispatching the first model call. */
@@ -241,9 +108,9 @@ export class TurnTools {
 
   /** Reset turn-scoped write denial when a real user steering instruction arrives. */
   clearWriteDenial(): void {
-    this.globalWriteDenied = false;
-    this.deniedWritePaths.clear();
-    this.deniedWriteTargets.clear();
+    this.denials.globalWriteDenied = false;
+    this.denials.deniedWritePaths.clear();
+    this.denials.deniedWriteTargets.clear();
   }
 
   /** Only full evidence still present in the actual outgoing request can justify suppression.
@@ -298,7 +165,13 @@ export class TurnTools {
   async run(call: ToolCall, toolSignal?: AbortSignal, read?: ReadInvocation): Promise<ToolResult> {
     this.recordCall(call);
     const descriptor = this.descriptor(call);
-    const refusal = this.refusal(call, descriptor);
+    const refusal = resolveToolRefusal(call, descriptor, {
+      budget: this.options.budget,
+      executed: this.executed,
+      workExhausted: this.options.workExhausted,
+      denials: this.denials,
+      workspaceRoot: this.workspaceRoot,
+    });
     if (refusal) {
       this.settle(call, refusal);
       return refusal;
@@ -337,7 +210,7 @@ export class TurnTools {
       // Codex answers an aborted call "aborted by user after Xs". Cosmew cannot prove that an
       // interrupted call had no effect, so the outcome stays explicitly unknown.
       const seconds = Math.max(0.1, (Date.now() - started) / 1000).toFixed(1);
-      const unknown = this.errorResult(
+      const unknown = toolErrorResult(
         call,
         'EXECUTION_UNKNOWN',
         `Execution was interrupted after ${seconds}s without a confirmed outcome. Inspect current state before another mutation; do not replay this call or restore its approval.`,
@@ -358,27 +231,12 @@ export class TurnTools {
     }
     if (result.status === 'ok' && capability === 'fs.read' && this.repeatedRead(call, result)) {
       if (this.options.readElision && call.name === 'read') this.repeatedReads.add(result);
-      else result = this.markUnchanged(result);
+      else result = markUnchangedResult(result);
     }
     // Revocation invalidates only this approval. A new model call must go through
     // fresh dispatcher policy/approval; it does not authorize replay of this call.
     if (capability === 'fs.write' && result.status === 'denied' && result.code !== 'APPROVAL_REVOKED') {
-      const lockTarget = executionLockMode(call, descriptor, this.workspaceRoot ?? process.cwd());
-      const explicitUserDenial =
-        result.content.includes('The user denied') || result.content.includes('declined by you');
-      if (
-        result.code === 'MODE_RESTRICTED' ||
-        explicitUserDenial ||
-        lockTarget.kind !== 'exclusive-keys' ||
-        lockTarget.keys.length === 0
-      ) {
-        this.globalWriteDenied = true;
-      } else {
-        for (const key of lockTarget.keys) this.deniedWritePaths.add(key);
-      }
-      const identity = result.lessonEvidence?.identity;
-      const key = identity && this.writeTargetKey(call, descriptor);
-      if (key && identity) this.deniedWriteTargets.set(key, identity);
+      applyWriteDenial(this.denials, call, descriptor, result, this.workspaceRoot);
     }
     this.settle(call, result);
     return result;
@@ -398,7 +256,7 @@ export class TurnTools {
       if (!release || signal.aborted) {
         release?.();
         // Codex aborted_before_dispatch: nothing ran, so this outcome is confirmed, not unknown.
-        const aborted = this.errorResult(
+        const aborted = toolErrorResult(
           call,
           'CANCELLED',
           'aborted before dispatch: the turn was cancelled before this call started. Nothing was run.',
@@ -415,7 +273,7 @@ export class TurnTools {
       } catch (error) {
         const result =
           this.outcomes.get(call.id) ??
-          this.errorResult(call, 'EXECUTION_UNKNOWN', 'Execution was interrupted without a confirmed outcome.');
+          toolErrorResult(call, 'EXECUTION_UNKNOWN', 'Execution was interrupted without a confirmed outcome.');
         return {result, error};
       } finally {
         release();
@@ -453,61 +311,6 @@ export class TurnTools {
     }
   }
 
-  /** A reason not to run this call at all: a used-up budget or an earlier denied write. */
-  private refusal(call: ToolCall, descriptor?: ToolDescriptor): ToolResult | undefined {
-    const {budget} = this.options;
-    if (budget.maxToolCalls !== undefined && this.executed >= budget.maxToolCalls) {
-      return this.errorResult(call, 'TOOL_BUDGET', budgetRefusal(budget.maxToolCalls));
-    }
-    // Codex tool_start_denial: a work budget used up while the call waited for its slot refuses it.
-    const spent = this.options.workExhausted();
-    if (spent) {
-      return this.errorResult(
-        call,
-        'TOOL_BUDGET',
-        `[budget] The ${spent.replace('budget_', '')} budget set for this turn is used up, so this call was not run.`,
-      );
-    }
-    if (descriptor?.capability === 'fs.write') {
-      if (this.globalWriteDenied) {
-        const key = this.deniedWriteTargets.size ? this.writeTargetKey(call, descriptor) : undefined;
-        const identity = key ? this.deniedWriteTargets.get(key) : undefined;
-        return {
-          callId: call.id,
-          name: call.name,
-          status: 'denied',
-          code: 'DENIED',
-          content: 'A write was denied in this turn. No mutation was retried; wait for a new user instruction.',
-          ...(identity ? {lessonEvidence: {identity}} : {}),
-        };
-      }
-      if (this.deniedWritePaths.size > 0) {
-        const lockTarget = executionLockMode(call, descriptor, this.workspaceRoot ?? process.cwd());
-        if (lockTarget.kind !== 'exclusive-keys' || lockTarget.keys.some(k => this.deniedWritePaths.has(k))) {
-          const key = this.deniedWriteTargets.size ? this.writeTargetKey(call, descriptor) : undefined;
-          const identity = key ? this.deniedWriteTargets.get(key) : undefined;
-          return {
-            callId: call.id,
-            name: call.name,
-            status: 'denied',
-            code: 'DENIED',
-            content:
-              'A write to this target was already denied in this turn. Do not retry writes to denied targets; continue with authorized work or wait for a new user instruction.',
-            ...(identity ? {lessonEvidence: {identity}} : {}),
-          };
-        }
-      }
-    }
-    return undefined;
-  }
-
-  /** Reuse the dispatcher identity only for a retry with the same lexical target set. No filesystem access. */
-  private writeTargetKey(call: ToolCall, descriptor?: ToolDescriptor): string | undefined {
-    const target = executionLockMode(call, descriptor, this.workspaceRoot ?? process.cwd());
-    if (target.kind !== 'exclusive-keys') return;
-    return stable([call.name, [...new Set(target.keys)].sort()]);
-  }
-
   /** Track progress independently of how a repeated page is presented. */
   wasUnchanged(result: ToolResult): boolean {
     return this.repeatedReads.has(result) || result.content.startsWith('[unchanged]');
@@ -523,15 +326,6 @@ export class TurnTools {
     return false;
   }
 
-  /** Legacy projection for an identical reread. */
-  private markUnchanged(result: ToolResult): ToolResult {
-    const {attachments: _attachments, ...rest} = result;
-    const pointer = result.evidenceOutputId
-      ? `\n\n[tool_output output_id=${result.evidenceOutputId}; use tool_output to retrieve archived evidence]`
-      : '';
-    return {...rest, content: UNCHANGED + pointer};
-  }
-
   private settle(call: ToolCall, result: ToolResult): void {
     this.microtaskDescriptors = undefined;
     this.outcomes.set(call.id, result);
@@ -539,9 +333,5 @@ export class TurnTools {
     if (result.attachments?.length) this.options.saveAttachments?.(call.id, result.attachments);
     const sequence = this.options.record({type: 'tool.result', result: withoutAttachments(result)});
     this.options.onSettled(call, result, sequence);
-  }
-
-  private errorResult(call: ToolCall, code: string, content: string): ToolResult {
-    return {callId: call.id, name: call.name, status: 'error', code, content};
   }
 }

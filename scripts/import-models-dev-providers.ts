@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {envNameSchema, idSchema, type Provider} from '@cosmew/contracts';
 import {format, resolveConfig} from 'prettier';
-import {providerPresets, reservedProviderIds} from '../packages/models/src/provider-presets';
+import {providerPresets, reservedProviderIds} from '../packages/models/src/catalog/provider-presets';
 
 const SOURCE_URL = 'https://models.dev/api.json';
 const GENERATOR = 'bun scripts/import-models-dev-providers.ts <path-to-api.json>';

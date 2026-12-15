@@ -85,7 +85,7 @@ test('public versions and compaction match current runtime sources', () => {
   const cli = JSON.parse(source('apps/cli/package.json'));
   expect(PUBLIC_RELEASE_VERSION).toBe(cli.version);
   expect(source('CHANGELOG.md')).toContain(`## [${PUBLIC_RELEASE_VERSION}]`);
-  const contract = source('packages/contracts/src/models.ts').match(/CONTRACT_VERSION = '([^']+)'/)?.[1];
+  const contract = source('packages/contracts/src/models/provider.ts').match(/CONTRACT_VERSION = '([^']+)'/)?.[1];
   expect(PUBLIC_CONTRACT_VERSION).toBe(contract!);
   expect(PUBLIC_CONTRACT_MINOR).toBe(Number(contract!.split('.')[1]));
   expect(PUBLIC_SQLITE_SCHEMA_VERSION).toBe(
@@ -95,17 +95,19 @@ test('public versions and compaction match current runtime sources', () => {
     Number(source('packages/sdk/src/remote/protocol.ts').match(/REMOTE_IPC_PROTOCOL_VERSION = (\d+)/)?.[1]),
   );
   expect(PUBLIC_AUTO_COMPACT_PCT).toBe(
-    Number(source('packages/contracts/src/telemetry.ts').match(/CONTEXT_COMPACTION_FRACTION = ([\d.]+)/)?.[1]) * 100,
+    Number(
+      source('packages/contracts/src/telemetry/context-budget.ts').match(/CONTEXT_COMPACTION_FRACTION = ([\d.]+)/)?.[1],
+    ) * 100,
   );
 });
 
 test('hook and slash catalogs match their canonical definitions', () => {
-  const hookEvents = source('packages/contracts/src/hooks.ts')
+  const hookEvents = source('packages/contracts/src/hooks/events.ts')
     .split('export const HOOK_EVENTS = [')[1]!
     .split('] as const')[0]!;
   expect(events).toEqual([...hookEvents.matchAll(/'([^']+)'/g)].map(match => match[1]!));
   expect(PUBLIC_HOOK_EVENTS_COUNT).toBe(events.length);
-  const slashCommands = source('packages/sdk/src/commands.ts')
+  const slashCommands = source('packages/sdk/src/commands/catalog.ts')
     .split('export const SLASH_COMMANDS:')[1]!
     .split('...CLAUDE_UNAVAILABLE_COMMANDS')[0]!;
   expect(commands.map(command => command.command)).toEqual(

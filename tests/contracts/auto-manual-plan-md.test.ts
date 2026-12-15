@@ -8,7 +8,7 @@ import {explorationGuidance} from '@cosmew/core';
 import {assembleHandoff} from '../../packages/core/src/context/model-compaction';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {createHandlers} from '../../packages/tools/src/handlers/index';
+import {createHandlers} from '../../packages/tools/src/handlers/main';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {routeCommand, type CommandHost} from '../../apps/tui/src/core/features/commands';

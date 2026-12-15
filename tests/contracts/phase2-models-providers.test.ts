@@ -34,7 +34,7 @@ import {
   openPrivateDatabase,
 } from '@cosmew/persistence';
 import {ConfiguredNetworkPolicy, Redactor} from '@cosmew/security';
-import {idleDeadline} from '../../packages/models/src/protocol-wires';
+import {idleDeadline} from '../../packages/models/src/wire/usage-replay';
 import {HostConfigStore, TokenCommandRunner} from '../../apps/cli/src/bootstrap/host-config';
 import {createEphemeralTasks} from '../../apps/cli/src/bootstrap/ephemeral-tasks';
 import {createProviderRuntime} from '../../apps/cli/src/bootstrap/provider-onboarding';

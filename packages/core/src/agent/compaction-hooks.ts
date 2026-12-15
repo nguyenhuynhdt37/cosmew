@@ -1,6 +1,6 @@
 import {FutrynError, type HookPort, type ModelEvent, type Usage} from '@cosmew/contracts';
 import {summarizeWithModel, type SummarizeWithModelInput} from '../context/model-compaction';
-import {runWithModelHooks} from './turn-sampler';
+import {runWithModelHooks} from './model-hooks';
 import type {HookBasePayload} from './turn-types';
 
 export class CompactionHookBlocked extends FutrynError {

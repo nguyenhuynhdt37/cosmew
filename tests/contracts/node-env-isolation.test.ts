@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {CommandRequest, ConfiguredHook, HookInput} from '@cosmew/contracts';
 import {COSMEW_INJECTED_NODE_ENV, NativeCommandRuntime} from '@cosmew/tools';
-import {sanitizeHookEnv} from '../../packages/tools/src/hooks/executor';
+import {sanitizeHookEnv} from '../../packages/tools/src/hooks/env-and-payload';
 
 const cleanup: (() => void)[] = [];
 const saved = {nodeEnv: process.env.NODE_ENV, marker: process.env[COSMEW_INJECTED_NODE_ENV]};

@@ -1,369 +1,53 @@
-import {
-  CosmewError,
-  ProviderBillingError,
-  type ErrorCode,
-  type AppearanceConfig,
-  type Account,
-  type AgentTypesReport,
-  type BackgroundTask,
-  type CheckpointView,
-  type DesktopNotificationEvent,
-  type HooksSnapshot,
-  type Integration,
-  type McpPromptView,
-  type McpServersSnapshot,
-  type MemoryInfo,
-  type Lesson,
-  type Message,
-  type ModelInfo,
-  type PendingQuestion,
-  type PermissionMode,
-  type PermissionPromptRequest,
-  type PermissionRuleSet,
-  type PermissionSettingsSnapshot,
-  type PlanProposal,
-  type PlanState,
-  type PluginSnapshot,
-  type ProjectContextReport,
-  type Provider,
-  type ScheduledJobView,
-  type GoalView,
-  type Selection,
-  type SessionSummary,
-  type SkillsReport,
-  type SubagentSummaryView,
-  type ThemeManifest,
-  type TurnBudget,
+import type {
+  Account,
+  AgentTypesReport,
+  AppearanceConfig,
+  BackgroundTask,
+  CheckpointView,
+  DesktopNotificationEvent,
+  GoalView,
+  HooksSnapshot,
+  Integration,
+  Lesson,
+  McpPromptView,
+  McpServersSnapshot,
+  MemoryInfo,
+  Message,
+  ModelInfo,
+  PendingQuestion,
+  PermissionMode,
+  PermissionPromptRequest,
+  PermissionRuleSet,
+  PermissionSettingsSnapshot,
+  PlanProposal,
+  PlanState,
+  PluginSnapshot,
+  ProjectContextReport,
+  Provider,
+  ScheduledJobView,
+  Selection,
+  SessionSummary,
+  SkillsReport,
+  SubagentSummaryView,
+  ThemeManifest,
+  TurnBudget,
 } from '@cosmew/contracts';
+import type {FutrynClient} from '../client';
+import type {
+  AgentMode,
+  BackendCapabilitiesReport,
+  EditorMode,
+  ImageAttachmentView,
+  McpStatusReport,
+  ReactiveAgentEvent,
+  UserPreferences,
+} from '../domains/types/client-types';
 import type {AccountLimits} from '../limits';
-import {
-  McpManagementError,
-  type AgentMode,
-  type BackendCapabilitiesReport,
-  type EditorMode,
-  type FutrynClient,
-  type ImageAttachmentView,
-  type McpStatusReport,
-  type ReactiveAgentEvent,
-  type UserPreferences,
-} from '../client';
+import type {SerializedError} from './errors';
+import type {WireValue} from './wire-codec';
 
 /** Versioned IPC protocol between UI (`RemoteCosmewClient`) and backend child process (ADR 0129 §2.2). */
 export const REMOTE_IPC_PROTOCOL_VERSION = 6 as const;
-
-export type RemoteErrorCode = 'UNSUPPORTED_REMOTE' | 'BACKEND_EXITED' | 'PROTOCOL_MISMATCH' | 'REMOTE_DISCONNECTED';
-
-/** Thrown when a synchronous FutrynClient member cannot be served safely from the pushed snapshot. */
-export class UnsupportedRemoteError extends CosmewError {
-  readonly remoteCode = 'UNSUPPORTED_REMOTE' as const;
-
-  constructor(
-    readonly method: string,
-    readonly alternative: string,
-  ) {
-    super('UNSUPPORTED');
-    this.name = 'UnsupportedRemoteError';
-    this.message = `UNSUPPORTED_REMOTE: ${method}() cannot run synchronously on RemoteCosmewClient; use ${alternative}.`;
-  }
-}
-
-/** Thrown when the backend child process exits, crashes, or refuses the protocol version. */
-export class RemoteBackendError extends CosmewError {
-  constructor(
-    readonly remoteCode: Exclude<RemoteErrorCode, 'UNSUPPORTED_REMOTE'>,
-    message: string,
-    readonly exitCode: number | null = null,
-    readonly signalCode: string | null = null,
-  ) {
-    super(remoteCode === 'PROTOCOL_MISMATCH' ? 'PROTOCOL' : 'TRANSPORT');
-    this.name = 'RemoteBackendError';
-    this.message = message;
-  }
-}
-
-export interface SerializedError {
-  __cosmewWire: 'error';
-  kind:
-    | 'CosmewError'
-    | 'ProviderBillingError'
-    | 'McpManagementError'
-    | 'UnsupportedRemoteError'
-    | 'RemoteBackendError'
-    | 'Error';
-  name: string;
-  message: string;
-  code?: string;
-  retryable?: boolean;
-  retryAfterMs?: number | null;
-  providerHint?: string;
-  remoteCode?: RemoteErrorCode;
-  method?: string;
-  alternative?: string;
-  exitCode?: number | null;
-  signalCode?: string | null;
-}
-
-export type WireTaggedValue =
-  | {__cosmewWire: 'undefined'}
-  | {__cosmewWire: 'date'; ms: number}
-  | {__cosmewWire: 'map'; entries: [WireValue, WireValue][]}
-  | {__cosmewWire: 'set'; values: WireValue[]}
-  | {__cosmewWire: 'uint8array'; base64: string}
-  | {__cosmewWire: 'bigint'; value: string}
-  | {__cosmewWire: 'signal'; signalId: string}
-  | {__cosmewWire: 'callback'; callbackId: string}
-  | SerializedError;
-
-export type WireValue = null | boolean | number | string | WireTaggedValue | WireValue[] | {[key: string]: WireValue};
-
-export interface WireEncodeHooks {
-  onSignal?: (signal: AbortSignal) => string;
-  onCallback?: (fn: (...args: unknown[]) => unknown) => string;
-}
-
-export interface WireDecodeHooks {
-  onSignal?: (signalId: string) => AbortSignal;
-  onCallback?: (callbackId: string) => (...args: unknown[]) => Promise<unknown>;
-}
-
-const COSMEW_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
-  'INVALID_INPUT',
-  'AUTH',
-  'FORBIDDEN',
-  'NOT_FOUND',
-  'RATE_LIMIT',
-  'PROVIDER_BILLING',
-  'TIMEOUT',
-  'CANCELLED',
-  'TRANSPORT',
-  'PROTOCOL',
-  'POLICY',
-  'STORAGE',
-  'UNSUPPORTED',
-  'BUDGET',
-  'RUNTIME_UNAVAILABLE',
-  'CONTEXT_LIMIT',
-  'OUTPUT_LIMIT',
-  'STALLED',
-]);
-
-export function serializeError(error: unknown): SerializedError {
-  if (error instanceof UnsupportedRemoteError) {
-    return {
-      __cosmewWire: 'error',
-      kind: 'UnsupportedRemoteError',
-      name: error.name,
-      message: error.message,
-      code: error.code,
-      retryable: error.retryable,
-      retryAfterMs: error.retryAfterMs,
-      remoteCode: error.remoteCode,
-      method: error.method,
-      alternative: error.alternative,
-    };
-  }
-  if (error instanceof RemoteBackendError) {
-    return {
-      __cosmewWire: 'error',
-      kind: 'RemoteBackendError',
-      name: error.name,
-      message: error.message,
-      code: error.code,
-      retryable: error.retryable,
-      retryAfterMs: error.retryAfterMs,
-      remoteCode: error.remoteCode,
-      exitCode: error.exitCode,
-      signalCode: error.signalCode,
-    };
-  }
-  if (error instanceof ProviderBillingError) {
-    return {
-      __cosmewWire: 'error',
-      kind: 'ProviderBillingError',
-      name: error.name,
-      message: error.message,
-      code: error.code,
-      retryable: error.retryable,
-      retryAfterMs: error.retryAfterMs,
-      providerHint: error.providerHint,
-    };
-  }
-  if (error instanceof CosmewError) {
-    return {
-      __cosmewWire: 'error',
-      kind: 'CosmewError',
-      name: error.name,
-      message: error.message,
-      code: error.code,
-      retryable: error.retryable,
-      retryAfterMs: error.retryAfterMs,
-    };
-  }
-  if (error instanceof McpManagementError) {
-    return {
-      __cosmewWire: 'error',
-      kind: 'McpManagementError',
-      name: error.name,
-      message: error.message,
-      code: error.code,
-    };
-  }
-  if (error instanceof Error) {
-    return {
-      __cosmewWire: 'error',
-      kind: 'Error',
-      name: error.name || 'Error',
-      message: error.message,
-    };
-  }
-  return {
-    __cosmewWire: 'error',
-    kind: 'Error',
-    name: 'Error',
-    message: typeof error === 'string' ? error : 'Unknown remote error',
-  };
-}
-
-export function deserializeError(wire: SerializedError): Error {
-  if (wire.kind === 'UnsupportedRemoteError') {
-    const err = new UnsupportedRemoteError(wire.method ?? 'unknown', wire.alternative ?? 'client.call(...)');
-    if (wire.message) err.message = wire.message;
-    return err;
-  }
-  if (wire.kind === 'RemoteBackendError') {
-    const remoteCode =
-      wire.remoteCode === 'PROTOCOL_MISMATCH' || wire.remoteCode === 'REMOTE_DISCONNECTED'
-        ? wire.remoteCode
-        : 'BACKEND_EXITED';
-    return new RemoteBackendError(
-      remoteCode,
-      wire.message || 'Backend process exited.',
-      wire.exitCode ?? null,
-      wire.signalCode ?? null,
-    );
-  }
-  if (wire.kind === 'ProviderBillingError') {
-    const err = new ProviderBillingError(wire.providerHint);
-    if (wire.message) err.message = wire.message;
-    return err;
-  }
-  if (wire.kind === 'CosmewError' && wire.code && COSMEW_ERROR_CODES.has(wire.code)) {
-    const err = new CosmewError(wire.code as ErrorCode, Boolean(wire.retryable), wire.retryAfterMs ?? null);
-    err.message = wire.message;
-    return err;
-  }
-  if (wire.kind === 'McpManagementError') {
-    return new McpManagementError(wire.code ?? 'INTERNAL', wire.message);
-  }
-  const err = new Error(wire.message || 'Remote error');
-  err.name = wire.name || 'Error';
-  return err;
-}
-
-function isAbortSignal(value: unknown): value is AbortSignal {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'aborted' in value &&
-    typeof (value as AbortSignal).addEventListener === 'function' &&
-    typeof (value as AbortSignal).removeEventListener === 'function'
-  );
-}
-
-/**
- * Encodes any SDK argument/result into a structured-clone and JSON-safe wire value.
- * Preserves Date, Map, Set, Uint8Array/Buffer, BigInt, undefined, Errors, AbortSignals and callbacks.
- */
-export function encodeWireValue(value: unknown, hooks?: WireEncodeHooks, seen = new WeakSet<object>()): WireValue {
-  if (value === undefined) return {__cosmewWire: 'undefined'};
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'bigint') return {__cosmewWire: 'bigint', value: value.toString()};
-  if (typeof value === 'function') {
-    if (hooks?.onCallback) {
-      return {__cosmewWire: 'callback', callbackId: hooks.onCallback(value as (...args: unknown[]) => unknown)};
-    }
-    throw new CosmewError('INVALID_INPUT');
-  }
-  if (typeof value !== 'object') return null;
-
-  if (value instanceof Date) return {__cosmewWire: 'date', ms: value.getTime()};
-  if (value instanceof Uint8Array) {
-    return {
-      __cosmewWire: 'uint8array',
-      base64: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64'),
-    };
-  }
-  if (value instanceof Error) return serializeError(value);
-  if (isAbortSignal(value)) {
-    if (hooks?.onSignal) return {__cosmewWire: 'signal', signalId: hooks.onSignal(value)};
-    return {__cosmewWire: 'undefined'};
-  }
-
-  if (seen.has(value)) throw new CosmewError('INVALID_INPUT');
-  seen.add(value);
-  try {
-    if (value instanceof Map) {
-      const entries: [WireValue, WireValue][] = [];
-      for (const [k, v] of value.entries()) {
-        entries.push([encodeWireValue(k, hooks, seen), encodeWireValue(v, hooks, seen)]);
-      }
-      return {__cosmewWire: 'map', entries};
-    }
-    if (value instanceof Set) {
-      const values: WireValue[] = [];
-      for (const v of value.values()) values.push(encodeWireValue(v, hooks, seen));
-      return {__cosmewWire: 'set', values};
-    }
-    if (Array.isArray(value)) {
-      return value.map(item => encodeWireValue(item, hooks, seen));
-    }
-    const out: {[key: string]: WireValue} = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v === undefined) continue;
-      if (typeof v === 'function' && !hooks?.onCallback) continue;
-      out[k] = encodeWireValue(v, hooks, seen);
-    }
-    return out;
-  } finally {
-    seen.delete(value);
-  }
-}
-
-export function decodeWireValue(value: WireValue, hooks?: WireDecodeHooks): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(item => decodeWireValue(item, hooks));
-
-  if ('__cosmewWire' in value && typeof value.__cosmewWire === 'string') {
-    const tagged = value as WireTaggedValue;
-    switch (tagged.__cosmewWire) {
-      case 'undefined':
-        return undefined;
-      case 'date':
-        return new Date(tagged.ms);
-      case 'bigint':
-        return BigInt(tagged.value);
-      case 'uint8array':
-        return new Uint8Array(Buffer.from(tagged.base64, 'base64'));
-      case 'map':
-        return new Map(tagged.entries.map(([k, v]) => [decodeWireValue(k, hooks), decodeWireValue(v, hooks)]));
-      case 'set':
-        return new Set(tagged.values.map(v => decodeWireValue(v, hooks)));
-      case 'error':
-        return deserializeError(tagged);
-      case 'signal':
-        return hooks?.onSignal ? hooks.onSignal(tagged.signalId) : undefined;
-      case 'callback':
-        return hooks?.onCallback ? hooks.onCallback(tagged.callbackId) : undefined;
-    }
-  }
-
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) {
-    out[k] = decodeWireValue(v, hooks);
-  }
-  return out;
-}
 
 export type RemoteEventChannel =
   | 'reactive'

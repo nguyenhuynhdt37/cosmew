@@ -18,8 +18,8 @@ import {
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {NativeCommandRuntime, ToolDispatcher, type ApprovalRequest, type ApprovalDecision} from '@cosmew/tools';
-import {BubblewrapSandbox} from '../../packages/tools/src/exec/bubblewrap';
-import {SeatbeltSandbox} from '../../packages/tools/src/exec/seatbelt-profile';
+import {BubblewrapSandbox} from '../../packages/tools/src/exec/sandbox/bubblewrap';
+import {SeatbeltSandbox} from '../../packages/tools/src/exec/sandbox/seatbelt-profile';
 import {SessionGrants, evaluateExec, evaluateStdin, APPROVAL_KIND_FOR_REASON} from '@cosmew/security';
 import {permissionModeDecision, type PermissionKind, type PermissionMode} from '@cosmew/contracts';
 import {WorkspaceRoot} from '@cosmew/workspace';

@@ -5,29 +5,29 @@ export {
   looksBinary,
   type ResolvedPath,
   type WriteTarget,
-} from './paths';
+} from './fs/paths';
 export {
   parseFileLineMentions,
   resolveFileLineMentions,
   type FileLineMention,
   type ResolveFileMentionsOptions,
-} from './file-mentions';
+} from './fs/file-mentions';
 export {
   ignoredDirectories,
   ignoredDirectory,
   listWorkspaceFiles,
   VENDORED_DIRECTORIES,
   type FileListing,
-} from './files';
+} from './fs/files';
+export {ProjectContextLoader} from './context/main';
 export {
-  ProjectContextLoader,
   MAX_PROJECT_RULE_DEPTH,
   nestedLabel,
   ruleLabel,
   parseRuleFrontmatter,
   matchRuleGlob,
   extractAtImports,
-} from './project-context';
+} from './context/rules-parser';
 export {
   MAX_PATCH_FILE_BYTES,
   SecureFiles,
@@ -35,24 +35,25 @@ export {
   writePath,
   contentHash,
   type FileSnapshot,
-} from './secure-files';
-export {scanExecutionMasks, type ExecutionMasks, type MaskDecision} from './execution-masks';
-export {SkillCatalog, renderSkillCatalog, skillInvocations} from './skills';
+} from './fs/secure-files';
+export {scanExecutionMasks, type ExecutionMasks, type MaskDecision} from './fs/execution-masks';
+export {SkillCatalog} from './skills/main';
+export {renderSkillCatalog, skillInvocations} from './skills/invocations';
 export {
   parseSkillDocument,
   parseCommandDocument,
   expandCommandArguments,
   SKILL_NAME,
   SKILL_FILE_BYTES,
-} from './skill-parser';
+} from './skills/parser';
 export {
   AgentDefinitionCatalog,
   parseAgentDocument,
   AGENT_FILE_BYTES,
   AGENT_DESCRIPTION_CHARS,
-} from './agent-definitions';
+} from './skills/agent-definitions';
+export {GitWorktrees} from './git/main';
 export {
-  GitWorktrees,
   WorktreeError,
   type GitWorktreesOptions,
   type PruneOrphanWorktreesOptions,
@@ -60,17 +61,14 @@ export {
   type WorktreeFinish,
   type WorktreeInfo,
   type WorktreeRefusal,
-} from './worktrees';
-export {computeWorkspaceGitDiff, refreshWorkspaceGitDiff, type GitDiffOptions} from './git-diff';
-
-export {captureWorkspaceDiffSnapshot, type WorkspaceDiffSnapshot} from './diff-baseline';
+} from './git/worktree-types';
+export {computeWorkspaceGitDiff, refreshWorkspaceGitDiff, type GitDiffOptions} from './git/diff';
+export {captureWorkspaceDiffSnapshot, type WorkspaceDiffSnapshot} from './git/diff-baseline';
+export {computePluginDirectoryHash, resolveSafePluginSubpath} from './plugins/scanner';
+export {copyPluginDirectorySafe} from './plugins/main';
+export {parseMarketplaceDirectory, parseMarketplaceManifestJson} from './plugins/marketplace';
+export {parsePluginDirectory} from './plugins/manifest';
 export {
-  computePluginDirectoryHash,
-  copyPluginDirectorySafe,
-  parseMarketplaceDirectory,
-  parseMarketplaceManifestJson,
-  parsePluginDirectory,
-  resolveSafePluginSubpath,
   MAX_INSTALLED_PLUGINS,
   MAX_MARKETPLACE_MANIFEST_BYTES,
   MAX_MARKETPLACE_PLUGINS,
@@ -85,4 +83,4 @@ export {
   type ParsedMarketplacePluginEntry,
   type ParsedPluginPackage,
   type PluginOverlayManifest,
-} from './plugins';
+} from './plugins/types';

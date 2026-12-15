@@ -1,7 +1,14 @@
 import type {LspDiagnostic} from '@cosmew/code-intel';
 import type {HookRanEvent, PermissionDecision, SubagentEvent, ToolCall, ToolResult} from '@cosmew/contracts';
 import type {ResolvedPath} from '@cosmew/workspace';
-import type {ApprovalDecision, ApprovalRequest, Audit, ToolDispatcherOptions, ToolOutput} from '../context';
+import type {
+  ApprovalDecision,
+  ApprovalRequest,
+  Audit,
+  SandboxConfig,
+  ToolDispatcherOptions,
+  ToolOutput,
+} from '../context/types';
 import type {PreparedTool, ToolHandler} from '../handlers/types';
 import type {PatchFormatter} from '../runtimes/format-patch';
 
@@ -53,7 +60,7 @@ export interface AuthRuntime {
 }
 
 export interface CheckpointWritePolicySnapshot {
-  mode: ReturnType<typeof import('../context').sandboxConfig>['permissionMode'];
+  mode: SandboxConfig['permissionMode'];
   roots: string;
   effects: (('allow' | 'ask' | 'deny') | undefined)[];
 }

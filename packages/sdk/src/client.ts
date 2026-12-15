@@ -94,39 +94,37 @@ import {
 } from '@cosmew/contracts';
 import type {AccountLimits} from './limits';
 import {backgroundTurnStreams} from './remote/background-turn-stream';
-import {AccountsAndModelsController} from './domains/accounts-and-models';
-import {AutomationAndExportsController} from './domains/automation-and-exports';
+import {AccountsAndModelsController} from './domains/accounts/main';
+import {AutomationAndExportsController} from './domains/automation/main';
+import {PlanAndQuestionsController} from './domains/interactions/main';
 import {NotificationHub} from './domains/notifications';
 import {
   PermissionGateController,
   type EnqueuePermissionInput,
   type RequestPermissionInput,
-} from './domains/permission-gate';
-import {PlanAndQuestionsController} from './domains/plan-and-questions';
-import {SessionTurnsController} from './domains/session-turns';
-import {
-  type AccountVerification,
-  type AgentMode,
-  type BackendCapabilitiesReport,
-  type ClientSessionState,
-  type ConnectAccountInput,
-  type CosmewBackendPorts,
-  type EditorMode,
-  type FetchCustomModelsInput,
-  type GoalTurnExecutionResult,
-  type ImageAttachmentInput,
-  type ImageAttachmentView,
-  type McpStatusReport,
-  type QuickConnectProviderInput,
-  type QuickConnectProviderResult,
-  type ReactiveAgentEvent,
-  type ReactiveAgentEventKind,
-  type UserPreferences,
-  type VerifyAccountOptions,
-} from './domains/types';
-import {WorkspaceResourcesController} from './domains/workspace-resources';
-
-export * from './domains/types';
+} from './domains/permissions/main';
+import {SessionTurnsController} from './domains/sessions/main';
+import type {
+  AccountVerification,
+  AgentMode,
+  BackendCapabilitiesReport,
+  ClientSessionState,
+  ConnectAccountInput,
+  EditorMode,
+  FetchCustomModelsInput,
+  GoalTurnExecutionResult,
+  ImageAttachmentInput,
+  ImageAttachmentView,
+  McpStatusReport,
+  QuickConnectProviderInput,
+  QuickConnectProviderResult,
+  ReactiveAgentEvent,
+  ReactiveAgentEventKind,
+  UserPreferences,
+  VerifyAccountOptions,
+} from './domains/types/client-types';
+import type {CosmewBackendPorts} from './domains/types/ports';
+import {WorkspaceResourcesController} from './domains/workspace/main';
 
 export interface FutrynBackendPorts extends CosmewBackendPorts {}
 

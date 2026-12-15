@@ -9,7 +9,7 @@ import {
   type ApprovalRequest,
   type Audit,
   type ToolDispatcherOptions,
-} from '../context';
+} from '../context/main';
 import type {PreparedTool} from '../handlers/types';
 import {
   affectsFormatterCode,

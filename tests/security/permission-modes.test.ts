@@ -29,7 +29,7 @@ import {FileMemories} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
 import {sandboxConfigFromSettings} from '../../apps/cli/src/bootstrap/permission-settings';
-import {ensureShellParser} from '../../packages/tools/src/exec/shell-parse';
+import {ensureShellParser} from '../../packages/tools/src/exec/shell/shell-parse';
 import {memoryVault} from '../fixtures';
 import {collectSession} from '../process-fixtures/collect-session';
 

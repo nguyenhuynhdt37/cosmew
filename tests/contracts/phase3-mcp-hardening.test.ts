@@ -26,8 +26,8 @@ import {
   parseElicitationRequest,
   validateElicitationUrl,
 } from '@cosmew/mcp';
-import {pinnedMcpOAuthFetch} from '../../packages/mcp/src/oauth-network';
-import {ProcessGroupStdioTransport} from '../../packages/mcp/src/stdio-process-group';
+import {pinnedMcpOAuthFetch} from '../../packages/mcp/src/oauth/network';
+import {ProcessGroupStdioTransport} from '../../packages/mcp/src/hub/stdio-process-group';
 import {FileMcpAuthStore} from '@cosmew/persistence';
 import {Redactor, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher} from '@cosmew/tools';

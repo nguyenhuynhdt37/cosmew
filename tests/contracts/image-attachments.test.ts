@@ -6,7 +6,7 @@ import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 import {providerSchema} from '@cosmew/contracts';
 import {validateImageAttachment} from '@cosmew/tools';
-import {toModelMessages} from '../../packages/models/src/adapter';
+import {toModelMessages} from '../../packages/models/src/adapter/message-mapper';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV0sAAAAASUVORK5CYII=';
 

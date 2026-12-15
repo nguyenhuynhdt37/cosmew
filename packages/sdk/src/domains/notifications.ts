@@ -8,7 +8,8 @@ import {
   type PermissionPromptRequest,
 } from '@cosmew/contracts';
 import {basename} from 'node:path';
-import type {CosmewBackendPorts, ReactiveAgentEvent, ReactiveAgentEventKind, UserPreferences} from './types';
+import type {ReactiveAgentEvent, ReactiveAgentEventKind, UserPreferences} from './types/client-types';
+import type {CosmewBackendPorts} from './types/ports';
 
 const APPROVAL_NOTIFICATION_LABELS = {
   'fs.read': 'Read',

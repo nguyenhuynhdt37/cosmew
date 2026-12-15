@@ -10,7 +10,7 @@ import {
   validateTurn,
   type EventRow,
   type TurnRow,
-} from '../../packages/persistence/src/journal-reconstruction';
+} from '../../packages/persistence/src/journal/reconstruction';
 import {computeWorkspaceGitDiff} from '@cosmew/workspace';
 import {FileAppearanceStore} from '../../apps/cli/src/bootstrap/user-settings';
 import {testSummary} from '../../packages/tools/src/exec/test-summary';

@@ -18,7 +18,7 @@ import {
 } from '@cosmew/tools';
 import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
 import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
-import {runProcess} from '../../packages/tools/src/exec/process';
+import {runProcess} from '../../packages/tools/src/exec/runtime/process';
 import {waitFor, observe, live, current, dispose, type Observation} from '../process-fixtures/observe';
 const cleanup: (() => void)[] = [];
 afterEach(() => {

@@ -22,11 +22,11 @@ import {MAX_PATCH_FILE_BYTES, SecureFiles, WorkspaceRoot} from '@cosmew/workspac
 import {runRead} from '../../packages/tools/src/builtin/read';
 import type {GrepWorkerRequest} from '../../packages/tools/src/builtin/grep-worker';
 import type {FileHits} from '../../packages/tools/src/builtin/ripgrep';
-import {createSession, finishSession, recordOutput} from '../../packages/tools/src/exec/native-session';
-import {replaceText} from '../../packages/tools/src/handlers/file-edit';
+import {createSession, finishSession, recordOutput} from '../../packages/tools/src/exec/runtime/native-session';
+import {replaceText} from '../../packages/tools/src/handlers/fs/file-edit';
 import {LIMITS} from '../../packages/tools/src/limits';
 import {PatchError, parsePatch, updateFile} from '../../packages/tools/src/patch/parser';
-import {readTextPage} from '../../packages/tools/src/read-text-page';
+import {readTextPage} from '../../packages/tools/src/reading/read-text-page';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -393,7 +393,9 @@ describe('4. exec_command non-TTY budget, UTF-8 tail & timer hygiene', () => {
     'NativeCommandRuntime unrefs lease timers and clears STOP_TIMEOUT_MS so process exits promptly',
     () => {
       const {root} = tempWorkspace('cosmew-timer-hygiene-');
-      const nativeModuleUrl = pathToFileURL(join(import.meta.dir, '../../packages/tools/src/exec/native.ts')).href;
+      const nativeModuleUrl = pathToFileURL(
+        join(import.meta.dir, '../../packages/tools/src/exec/runtime/native.ts'),
+      ).href;
       const script = `
         import {NativeCommandRuntime} from ${JSON.stringify(nativeModuleUrl)};
         const runtime = new NativeCommandRuntime({workspaceRoot: ${JSON.stringify(root)}});

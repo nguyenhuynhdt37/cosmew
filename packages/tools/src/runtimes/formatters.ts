@@ -2,8 +2,8 @@ import {accessSync, constants, lstatSync, realpathSync, statSync} from 'node:fs'
 import {createHash} from 'node:crypto';
 import {basename, dirname, extname, isAbsolute, join, posix} from 'node:path';
 import {MAX_PATCH_FILE_BYTES, SecureFiles} from '@cosmew/workspace';
-import {readDecision, type FormatterConfig, type FormatterOverride, type ToolDispatcherOptions} from '../context';
-import {findExecutable, trustedFormatterPath} from '../exec/native-sandbox-env';
+import {readDecision, type FormatterConfig, type FormatterOverride, type ToolDispatcherOptions} from '../context/main';
+import {findExecutable, trustedFormatterPath} from '../exec/sandbox/env-paths';
 
 export type {FormatterConfig, FormatterOverride};
 

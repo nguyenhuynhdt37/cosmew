@@ -14,7 +14,7 @@ import {tmpdir} from 'node:os';
 import {ToolDispatcher, DEFAULT_SANDBOX_CONFIG, NativeCommandRuntime} from '@cosmew/tools';
 import {SessionGrants} from '@cosmew/security';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import type {ApprovalRequest, ToolDispatcherOptions} from '../../packages/tools/src/context';
+import type {ApprovalRequest, ToolDispatcherOptions} from '../../packages/tools/src/context/types';
 import {collectSession} from '../process-fixtures/collect-session';
 
 const cleanup: (() => void | Promise<void>)[] = [];

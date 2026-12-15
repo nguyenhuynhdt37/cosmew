@@ -1,6 +1,6 @@
 import {realpathSync} from 'node:fs';
 import {isAbsolute, relative} from 'node:path';
-import {readDecision, type ToolDispatcherOptions} from '../context';
+import {readDecision, type ToolDispatcherOptions} from '../context/main';
 import type {ResolvedPath, WorkspaceRoot} from '@cosmew/workspace';
 import {FutrynError} from '@cosmew/contracts';
 import {LIMITS} from '../limits';

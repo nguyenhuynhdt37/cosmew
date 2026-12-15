@@ -6,7 +6,7 @@ import {
   suggestPermissionRule,
 } from '@cosmew/contracts';
 import {classifyCommand, dangerousCommandMatch, evaluateExec} from '@cosmew/security';
-import {ensureShellParser, parsePlainCommands, shellParsers} from '../../packages/tools/src/exec/shell-parse';
+import {ensureShellParser, parsePlainCommands, shellParsers} from '../../packages/tools/src/exec/shell/shell-parse';
 
 /**
  * Command classification (ADR 0040, kept by ADR 0061): the Codex allowlist parser and the dangerous

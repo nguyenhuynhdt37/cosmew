@@ -14,7 +14,7 @@ import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {runRead} from '../../packages/tools/src/builtin/read';
 import {formatGrep} from '../../packages/tools/src/builtin/search';
-import {replaceText} from '../../packages/tools/src/handlers/file-edit';
+import {replaceText} from '../../packages/tools/src/handlers/fs/file-edit';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

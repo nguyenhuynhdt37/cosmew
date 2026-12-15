@@ -1,0 +1,354 @@
+import {extname} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {FutrynError, type ServiceProcess} from '@cosmew/contracts';
+import type {ResolvedPath} from '@cosmew/workspace';
+import {LspClient} from './client';
+import {SERVERS, projectRoot, specFor} from './servers';
+import {
+  LSP_LIMITS,
+  diffNewErrors,
+  raceAbort,
+  type LspDiagnostic,
+  type LspManagerOptions,
+  type LspStatus,
+  type ServerSpec,
+} from './types';
+import {LspDocumentWatcher} from './watcher';
+
+const MAX_WARM_SERVERS = 3;
+
+interface Entry {
+  spec: ServerSpec;
+  root: string;
+  workingRoot: string;
+  client?: LspClient;
+  starting?: Promise<LspClient>;
+  startingClient?: LspClient;
+  restarts: number;
+  startFailures: number;
+  failed?: string;
+  failedUntil?: number;
+  idle?: ReturnType<typeof setTimeout>;
+  users: number;
+  lastUsed: number;
+  stopping?: Promise<void>;
+}
+
+/**
+ * Language servers for one workspace (ADR 0043): started lazily per (language, project root),
+ * at most one each; restarted with backoff at most 3 times; stopped after 10 idle minutes.
+ * Authorized open files are re-synced before requests and by a coalesced recursive watcher.
+ * Missing watcher support falls back to request-time synchronization.
+ */
+export class LspManager {
+  private readonly slots = new Set<Entry>();
+  private slotChanged = Promise.withResolvers<void>();
+  private readonly entries = new Map<string, Entry>();
+  private closed = false;
+  private readonly lifetime = new AbortController();
+  private readonly documentWatcher: LspDocumentWatcher;
+
+  constructor(private readonly options: LspManagerOptions) {
+    this.documentWatcher = new LspDocumentWatcher(options);
+  }
+
+  available(): boolean {
+    return !this.closed && !!this.options.launch && this.options.available?.() !== false;
+  }
+
+  /** Which server would answer for a file, without starting it. */
+  status(file: ResolvedPath): LspStatus {
+    const spec = specFor(file.relative, this.options.servers ?? SERVERS);
+    if (!spec)
+      return {
+        ok: false,
+        reason: 'no-server-for-language',
+        message: `No language server is configured for ${extname(file.relative) || 'this file'}.`,
+      };
+    if (!this.available())
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: 'Language servers need the native command sandbox, which is not available on this host.',
+      };
+    const workingRoot = file.root || this.options.workspace.root;
+    const root = projectRoot(file.absolute, this.options.workspace.root, spec, workingRoot);
+    const entry = this.entries.get(`${spec.id}\0${root}`);
+    if (entry?.failed) {
+      if (entry.failedUntil !== undefined && Date.now() >= entry.failedUntil) {
+        entry.failed = undefined;
+        entry.failedUntil = undefined;
+        entry.restarts = 0;
+        entry.startFailures = 0;
+      } else {
+        return {ok: false, reason: 'crashed', message: entry.failed};
+      }
+    }
+    if (!entry?.client && !spec.commands(root, this.options.workspace.root, workingRoot).length)
+      return {
+        ok: false,
+        reason: 'not-installed',
+        message: `No ${spec.id} language server found. Install it: ${spec.install}.`,
+      };
+    return {ok: true, spec, root};
+  }
+
+  private async useClient<T>(
+    file: ResolvedPath,
+    signal: AbortSignal | undefined,
+    use: (client: LspClient, spec: ServerSpec) => Promise<T>,
+  ): Promise<T> {
+    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    const status = this.status(file);
+    if (!status.ok) throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: status.message});
+    const workingRoot = file.root || this.options.workspace.root;
+    const key = `${status.spec.id}\0${status.root}`;
+    let entry = this.entries.get(key);
+    if (!entry)
+      this.entries.set(
+        key,
+        (entry = {
+          spec: status.spec,
+          root: status.root,
+          workingRoot,
+          restarts: 0,
+          startFailures: 0,
+          users: 0,
+          lastUsed: 0,
+        }),
+      );
+    entry.users++;
+    try {
+      let client = entry.client;
+      if (client && !client.connection.closed) this.touch(entry);
+      else {
+        const target = entry;
+        target.starting ??= this.start(target).finally(() => {
+          target.starting = undefined;
+          if (!target.client) this.releaseSlot(target);
+        });
+        client = await raceAbort(target.starting, signal);
+      }
+      return await use(client, entry.spec);
+    } finally {
+      if (--entry.users === 0) {
+        if (entry.client && !entry.client.connection.closed && !this.closed) this.touch(entry);
+        else if (entry.client?.connection.closed && !entry.starting && !entry.stopping) {
+          clearTimeout(entry.idle);
+          entry.idle = undefined;
+          this.releaseSlot(entry);
+        }
+        this.notifySlotChanged();
+      }
+    }
+  }
+
+  private notifySlotChanged(): void {
+    this.slotChanged.resolve();
+    this.slotChanged = Promise.withResolvers<void>();
+  }
+
+  private releaseSlot(entry: Entry): void {
+    if (this.slots.delete(entry)) this.notifySlotChanged();
+  }
+
+  private reserveSlot(entry: Entry): Promise<void> | undefined {
+    if (this.closed || entry.users === 0) throw new FutrynError('CANCELLED');
+    if (entry.stopping) return entry.stopping.then(() => this.reserveSlot(entry));
+    if (this.slots.has(entry) || this.slots.size < MAX_WARM_SERVERS) {
+      this.slots.add(entry);
+      return;
+    }
+    const victim = [...this.slots]
+      .filter(slot => slot.users === 0 && !slot.starting && !slot.stopping)
+      .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+    const ready = victim ? this.retire(victim) : this.slotChanged.promise;
+    return ready.then(() => this.reserveSlot(entry));
+  }
+
+  private retire(entry: Entry): Promise<void> {
+    const client = entry.client;
+    clearTimeout(entry.idle);
+    entry.idle = undefined;
+    entry.client = undefined;
+    entry.restarts = 0;
+    entry.startFailures = 0;
+    entry.failed = undefined;
+    entry.failedUntil = undefined;
+    if (client) this.documentWatcher.unwatchClient(client);
+    const stopping = Promise.resolve(client?.shutdown()).finally(() => {
+      entry.stopping = undefined;
+      this.releaseSlot(entry);
+    });
+    entry.stopping = stopping;
+    return stopping;
+  }
+
+  private async start(entry: Entry): Promise<LspClient> {
+    const signal = this.lifetime.signal;
+    const restartBaseMs = this.options.restartBaseMs ?? LSP_LIMITS.restartBaseMs;
+    const failedCooldownMs = this.options.failedCooldownMs ?? LSP_LIMITS.failedCooldownMs;
+    const admitted = this.reserveSlot(entry);
+    if (admitted) await admitted;
+    signal.throwIfAborted();
+    if (entry.client) {
+      const dead = entry.client;
+      clearTimeout(entry.idle);
+      entry.idle = undefined;
+      this.documentWatcher.unwatchClient(dead);
+      // A crash: back off, then try again within the restart budget.
+      if (entry.restarts >= LSP_LIMITS.maxRestarts) {
+        entry.client = undefined;
+        entry.failed = `The ${entry.spec.id} language server crashed ${entry.restarts + 1} times and was not restarted.`;
+        entry.failedUntil = Date.now() + failedCooldownMs;
+        throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: entry.failed});
+      }
+      entry.client = undefined;
+      await Bun.sleep(restartBaseMs * 2 ** entry.restarts);
+      signal.throwIfAborted();
+      entry.restarts++;
+    } else if (entry.startFailures > 0) {
+      await Bun.sleep(restartBaseMs * 2 ** (entry.startFailures - 1));
+      signal.throwIfAborted();
+    }
+    const commands = entry.spec.commands(entry.root, this.options.workspace.root, entry.workingRoot);
+    let lastError: unknown;
+    for (const argv of commands) {
+      signal.throwIfAborted();
+      let process: ServiceProcess;
+      try {
+        process = this.options.launch!(argv, entry.root);
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
+      const client = new LspClient(process, entry.root);
+      entry.startingClient = client;
+      if (this.options.requestTimeoutMs) client.timeoutMs = this.options.requestTimeoutMs;
+      try {
+        await client.initialize(signal);
+        signal.throwIfAborted();
+        if (this.closed) throw new FutrynError('CANCELLED');
+        entry.startingClient = undefined;
+        entry.client = client;
+        entry.startFailures = 0;
+        entry.failed = undefined;
+        entry.failedUntil = undefined;
+        client.connection.onClose(() => {
+          this.documentWatcher.unwatchClient(client);
+          if (entry.client === client && entry.users === 0 && !entry.starting && !entry.stopping) {
+            clearTimeout(entry.idle);
+            entry.idle = undefined;
+            this.releaseSlot(entry);
+          }
+        });
+        this.touch(entry);
+        return client;
+      } catch (error) {
+        lastError = error;
+        entry.startingClient = undefined;
+        if (signal?.aborted) client.terminate();
+        else await client.shutdown();
+        if (signal?.aborted) throw new FutrynError('CANCELLED');
+      }
+    }
+    if (lastError instanceof FutrynError && lastError.code === 'CANCELLED') throw lastError;
+    entry.startFailures++;
+    const message = `The ${entry.spec.id} language server did not start.`;
+    if (entry.startFailures > LSP_LIMITS.maxRestarts) {
+      entry.failed = message;
+      entry.failedUntil = Date.now() + failedCooldownMs;
+    }
+    throw Object.assign(new FutrynError('RUNTIME_UNAVAILABLE'), {lspMessage: message});
+  }
+
+  private touch(entry: Entry): void {
+    if (entry.idle) clearTimeout(entry.idle);
+    entry.lastUsed = performance.now();
+    entry.idle = setTimeout(() => {
+      if (entry.users === 0 && !entry.starting) void this.retire(entry);
+    }, this.options.idleMs ?? LSP_LIMITS.idleMs);
+    (entry.idle as {unref?: () => void}).unref?.();
+  }
+
+  /** One request about a file (already authorized by the dispatcher). */
+  async request<T>(
+    file: ResolvedPath,
+    method: string,
+    params: (uri: string, text: string) => unknown,
+    signal?: AbortSignal,
+  ): Promise<{result: T; text: string}> {
+    return this.useClient(file, signal, async (client, spec) => {
+      const {uri, text} = this.documentWatcher.syncFile(client, spec, file);
+      const result = await client.request<T>(method, params(uri, text), signal);
+      return {result, text};
+    });
+  }
+
+  /** A workspace-wide request answered by the server for `anchor`'s language. */
+  async workspaceRequest<T>(anchor: ResolvedPath, method: string, params: unknown, signal?: AbortSignal): Promise<T> {
+    return this.useClient(anchor, signal, (client, spec) => {
+      this.documentWatcher.syncFile(client, spec, anchor);
+      return client.request<T>(method, params, signal);
+    });
+  }
+
+  /** Last synced document snapshot held by the server for `anchor`, without starting anything. */
+  syncedDocument(anchor: ResolvedPath, targetAbsolute: string): {version: number; text: string} | undefined {
+    const status = this.status(anchor);
+    if (!status.ok) return undefined;
+    const client = this.entries.get(`${status.spec.id}\0${status.root}`)?.client;
+    if (!client || client.connection.closed) return undefined;
+    return client.documentState(pathToFileURL(targetAbsolute).href);
+  }
+
+  /** Diagnostics the server already published for a file, without starting anything. */
+  knownErrors(file: ResolvedPath): LspDiagnostic[] | undefined {
+    const status = this.status(file);
+    if (!status.ok) return undefined;
+    const client = this.entries.get(`${status.spec.id}\0${status.root}`)?.client;
+    return client?.knownDiagnostics(pathToFileURL(file.absolute).href)?.filter(d => (d.severity ?? 1) === 1);
+  }
+
+  /**
+   * Errors after a change (plan W4, OpenCode v1 `edit.ts`): sync the new text, wait for the
+   * server's push (debounced, at most 3 s) and return ERROR diagnostics not in `before` (compared
+   * by message, source and code, so errors that only moved lines are not new). At most 20.
+   * Undefined when no server answers for the file.
+   */
+  async newErrors(file: ResolvedPath, before: LspDiagnostic[] | undefined, signal?: AbortSignal) {
+    if (!this.status(file).ok) return undefined;
+    let acquired = false;
+    const found = await this.useClient(file, signal, async (client, spec) => {
+      acquired = true;
+      const since = client.seq;
+      const {uri, text, changed} = this.documentWatcher.syncFile(client, spec, file);
+      const after =
+        (!changed ? client.knownDiagnostics(uri) : undefined) ?? (await client.waitForDiagnostics(uri, since, signal));
+      return {after, text};
+    }).catch(error => {
+      if (!acquired) return undefined;
+      throw error;
+    });
+    if (!found) return undefined;
+    const {after, text} = found;
+    if (!after) return undefined;
+    const {errors, more} = diffNewErrors(after, before);
+    return {errors, more, text};
+  }
+
+  async shutdown(): Promise<void> {
+    this.closed = true;
+    this.lifetime.abort();
+    this.notifySlotChanged();
+    this.documentWatcher.close();
+    for (const entry of this.entries.values()) entry.startingClient?.terminate();
+    await Promise.allSettled(
+      [...this.entries.values()].map(entry => {
+        if (entry.idle) clearTimeout(entry.idle);
+        return Promise.allSettled([entry.client?.shutdown(), entry.starting, entry.stopping]);
+      }),
+    );
+    this.entries.clear();
+  }
+}

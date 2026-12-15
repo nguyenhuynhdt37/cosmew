@@ -23,12 +23,12 @@ import {
 } from '@cosmew/contracts';
 import {Conversation, GoalRunner, SessionScheduler} from '@cosmew/core';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {extractTranscriptSteps} from '../../packages/agents/src/transcript-format';
+import {extractTranscriptSteps} from '../../packages/agents/src/transcript/format';
 import {ProgressQueue} from '../../packages/core/src/agent/progress-queue';
 import {TurnTools} from '../../packages/core/src/agent/turn-tools';
 import {deriveContinuationLedger, hideSuperseded} from '../../packages/core/src/context/continuation-ledger';
 import {summarizeWithModel} from '../../packages/core/src/context/model-compaction';
-import {type GoalTurnResult} from '../../packages/core/src/automation/goal-runner';
+import {type GoalTurnResult} from '../../packages/core/src/automation/goal/main';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

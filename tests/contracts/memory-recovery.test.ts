@@ -3,7 +3,7 @@ import {mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSyn
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {FileMemories} from '@cosmew/persistence';
-import {MemoryDirectory} from '../../packages/persistence/src/memory-directory';
+import {MemoryDirectory} from '../../packages/persistence/src/memory/directory';
 import {createHash} from 'node:crypto';
 
 const roots: string[] = [];
@@ -23,8 +23,8 @@ function fixture() {
 async function pausedChild(state: string, project: string, boundary: string, action = 'write') {
   const script = `
 import {writeSync} from 'node:fs';
-import {FileMemories} from ${JSON.stringify(resolve('packages/persistence/src/memories.ts'))};
-import {MemoryDirectory} from ${JSON.stringify(resolve('packages/persistence/src/memory-directory.ts'))};
+import {FileMemories} from ${JSON.stringify(resolve('packages/persistence/src/memory/memories.ts'))};
+import {MemoryDirectory} from ${JSON.stringify(resolve('packages/persistence/src/memory/directory.ts'))};
 const pause = () => { writeSync(1, 'ready\\n'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
 const atomic = MemoryDirectory.prototype.atomic;
 MemoryDirectory.prototype.atomic = function(name, text) { atomic.call(this, name, text); if (name === ${JSON.stringify(boundary)}) pause(); };
@@ -203,7 +203,7 @@ test('a killed subprocess leaving more than 264 temporary files does not wedge r
   store.write(entry);
   const script = `
 import {writeFileSync,writeSync} from 'node:fs';
-import {MemoryDirectory} from ${JSON.stringify(resolve('packages/persistence/src/memory-directory.ts'))};
+import {MemoryDirectory} from ${JSON.stringify(resolve('packages/persistence/src/memory/directory.ts'))};
 import {createHash} from 'node:crypto';
 const directory = ${JSON.stringify(store.directory)};
 const d = MemoryDirectory.open(${JSON.stringify(state)}, createHash('sha256').update(${JSON.stringify(project)}).digest('hex'), false);
@@ -228,7 +228,7 @@ for (const action of ['read', 'write'] as const)
     store.write(entry);
     const script = `
 import {writeSync} from 'node:fs';
-import {MemoryDirectory} from ${JSON.stringify(resolve('packages/persistence/src/memory-directory.ts'))};
+import {MemoryDirectory} from ${JSON.stringify(resolve('packages/persistence/src/memory/directory.ts'))};
 import {createHash} from 'node:crypto';
 const d = MemoryDirectory.open(${JSON.stringify(state)}, createHash('sha256').update(${JSON.stringify(project)}).digest('hex'), false);
 d.lock(); writeSync(1,'ready');

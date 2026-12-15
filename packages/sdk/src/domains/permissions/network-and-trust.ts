@@ -1,0 +1,259 @@
+import {
+  COMMAND_RULE_TOOLS,
+  CosmewError,
+  domainAllowed,
+  permissionModeDecision,
+  permissionRuleDecision,
+  type PermissionKind,
+  type PermissionResolutionScope,
+  type PermissionRuleEffect,
+  type PermissionRuleSet,
+  type PermissionRuleTool,
+} from '@cosmew/contracts';
+import {askPermission, enqueuePermissionRequest, expireStaleRequests, prunePermissions} from './prompt-queue';
+import {permissionRules, workspaceRelative} from './settings-and-rules';
+import {
+  NETWORK_ANSWER_TTL_MS,
+  PLAN_REFUSED_KINDS,
+  strongest,
+  type PermissionGateHost,
+  type PermissionGateState,
+  type RequestPermissionInput,
+} from './types';
+
+/** Allow or withhold workspace tools for this client (the TUI enables them after folder consent). */
+export function setToolsEnabled(host: PermissionGateHost, state: PermissionGateState, enabled: boolean): void {
+  if (!enabled) {
+    host.cancelPlanApproval();
+    state.workspacePrepAbort?.abort();
+    state.workspacePrepAbort = null;
+    state.workspacePrep = null;
+  }
+  state.toolsAllowed = enabled;
+  if (enabled && host.ports.prepareWorkspace && !state.workspacePrep) {
+    const controller = new AbortController();
+    state.workspacePrepAbort = controller;
+    const prep = Promise.resolve()
+      .then(() =>
+        host.ports.prepareWorkspace!(controller.signal, () => {
+          if (!controller.signal.aborted && state.toolsAllowed) host.notifyStateChange();
+        }),
+      )
+      .catch(() => undefined);
+    state.workspacePrep = prep;
+  }
+  host.notifyStateChange();
+  if (enabled) reviewSettingsTrust(host, state);
+}
+
+export async function awaitWorkspacePrep(state: PermissionGateState, signal: AbortSignal): Promise<void> {
+  if (!state.toolsAllowed || !state.workspacePrep) return;
+  const prep = state.workspacePrep;
+  if (signal.aborted) throw new CosmewError('CANCELLED');
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(new CosmewError('CANCELLED'));
+    signal.addEventListener('abort', onAbort, {once: true});
+    prep.then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Whether this canonical workspace has already received persistent interactive folder consent. */
+export function workspaceTrusted(host: PermissionGateHost): boolean {
+  return host.ports.settings.read().trustedWorkspaces?.includes(host.ports.workspace) ?? false;
+}
+
+/** Persist explicit folder consent and enable workspace tools for this launch. */
+export function trustWorkspace(host: PermissionGateHost, state: PermissionGateState): void {
+  const workspace = host.ports.workspace;
+  host.ports.settings.update(settings => {
+    const trusted = new Set(settings.trustedWorkspaces ?? []);
+    trusted.add(workspace);
+    settings.trustedWorkspaces = [...trusted].sort();
+  });
+  setToolsEnabled(host, state, true);
+}
+
+/** Approve a pending repository settings file after the user reviewed it (`/permissions`). */
+export function approvePendingSettings(
+  host: PermissionGateHost,
+  state: PermissionGateState,
+  path: string,
+  persist: boolean,
+): void {
+  const pending = state.settingsPort.snapshot().pendingTrust.find(entry => entry.path === path);
+  if (!pending) throw new CosmewError('NOT_FOUND');
+  state.settingsPort.trust(pending.path, pending.hash, persist);
+  host.notifyStateChange();
+}
+
+/**
+ * Offer every repository settings file that would loosen something, once per exact content (ADR 0061).
+ */
+export function reviewSettingsTrust(host: PermissionGateHost, state: PermissionGateState): void {
+  if (!state.toolsAllowed || !state.trustPromptsEnabled) return;
+  if (expireStaleRequests(state)) prunePermissions(state);
+  for (const pending of state.settingsPort.snapshot().pendingTrust) {
+    const key = `${pending.path}\0${pending.hash}`;
+    if (state.trustOffered.has(key)) continue;
+    state.trustOffered.add(key);
+    const grants = pending.grants.join('; ');
+    const request = enqueuePermissionRequest(host, state, {
+      capability: 'settings.trust',
+      action: `Trust repository ${pending.scope} settings`,
+      target: pending.path,
+      reason: `Repository settings are untrusted until you approve them. This file would: ${grants}`.slice(0, 400),
+      review: {arguments: pending.grants.join('\n')},
+      riskLevel: 'high',
+      scopeKey: `settings:${pending.hash}`,
+      decisions: ['session', 'always'],
+    });
+    state.trustPrompts.set(request.approvalId, {path: pending.path, hash: pending.hash, key});
+  }
+}
+
+/**
+ * Decide one request (ADR 0061): deny rules, then `plan` (refuses writes and execution), then
+ * ask/allow rules, then the permission mode; whatever remains `ask` goes to the user.
+ */
+export function requestPermission(
+  host: PermissionGateHost,
+  state: PermissionGateState,
+  input: RequestPermissionInput,
+  signal?: AbortSignal,
+  onPromptUnavailable?: () => void,
+): Promise<PermissionResolutionScope> {
+  if (signal?.aborted) return Promise.resolve('deny');
+  reviewSettingsTrust(host, state);
+  // The mode answers only what policy left as `ask`; a fs.read that reaches here is a secret file.
+  const {kind: explicitKind, ruleTarget, ruleSegments, ruleTool, ignoreAllowRules, requiresApproval, ...prompt} = input;
+  const kind: PermissionKind =
+    explicitKind ??
+    (
+      {'fs.read': 'secret', 'fs.write': 'edit', 'process.execute': 'command', 'network.connect': 'network'} as Record<
+        string,
+        PermissionKind
+      >
+    )[input.capability] ??
+    'other';
+  const tool: PermissionRuleTool =
+    ruleTool ??
+    (
+      {
+        'process.execute': 'Bash',
+        'fs.write': 'Edit',
+        'fs.read': 'Read',
+        'network.connect': 'WebFetch',
+        'network.search': 'WebSearch',
+        'mcp.call': 'Mcp',
+      } as Record<string, PermissionRuleTool>
+    )[input.capability] ??
+    'Tool';
+  const commandRule = COMMAND_RULE_TOOLS.includes(tool);
+  // Allow rules judge only structured targets (a real command or real paths), never display labels.
+  const rules = permissionRules(state);
+  const judged: PermissionRuleSet = ignoreAllowRules ? {allow: [], ask: rules.ask, deny: rules.deny} : rules;
+  const target =
+    ruleTarget === null || (tool === 'Tool' && ruleTarget === undefined) ? null : (ruleTarget ?? input.target);
+  const relative = (value: string) => (tool === 'Read' || tool === 'Edit' ? workspaceRelative(host, value) : value);
+  let ruled: PermissionRuleEffect | undefined;
+  if (target !== null) {
+    ruled = permissionRuleDecision(judged, {
+      tool,
+      target: relative(target),
+      ...(commandRule && ruleSegments !== undefined ? {segments: ruleSegments} : {}),
+    });
+  } else {
+    // Fail closed: deny/ask rules still apply to the best text we have, and an unverifiable request
+    // never slips past a deny/ask rule of its tool through a permissive mode such as bypass.
+    ruled =
+      permissionRuleDecision({allow: [], ask: rules.ask, deny: rules.deny}, {tool, target: relative(input.target)}) ??
+      ([...rules.deny, ...rules.ask].some(rule => rule === tool || rule.startsWith(tool + '(')) ? 'ask' : undefined);
+  }
+  // Rules saved before `WebSearch` existed name the tool as `Tool(web_search)`; they keep working.
+  if (input.capability === 'network.search' && target !== null)
+    ruled = strongest(ruled, permissionRuleDecision(judged, {tool: 'Tool', target: 'web_search'}));
+  const mode = state.permissionModeValue;
+  const explicitCommandApproval = input.capability === 'process.execute' && requiresApproval && ignoreAllowRules;
+  let decision: 'allow' | 'ask' | 'deny';
+  if (ruled === 'deny') decision = 'deny';
+  // Plan mode refuses writes and execution whatever an allow rule says.
+  else if (mode === 'plan' && PLAN_REFUSED_KINDS.has(kind)) decision = 'deny';
+  else if (explicitCommandApproval) decision = 'ask';
+  else {
+    decision = ruled ?? (requiresApproval ? 'ask' : permissionModeDecision(mode, kind));
+    if (decision === 'ask' && mode === 'bypassPermissions' && ruled !== 'ask') decision = 'allow';
+  }
+  if (decision !== 'ask') {
+    host.emitReactiveEvent(
+      decision === 'allow' ? 'done' : 'error',
+      `Permission ${decision === 'allow' ? 'approved' : 'denied'} by ${ruled ? 'rule' : `${mode} mode`}: ${input.action}`,
+    );
+    return Promise.resolve(decision === 'allow' ? 'once' : 'deny');
+  }
+  if (!state.promptsAvailable) {
+    onPromptUnavailable?.();
+    return Promise.resolve('deny');
+  }
+  // For a command preview, sanitize the full text so a truncation cannot split a secret.
+  if (commandRule && ruleTarget && ruleTarget.length > 1024 && prompt.target === `${ruleTarget.slice(0, 1023)}…`)
+    prompt.target = ruleTarget;
+  return askPermission(host, state, prompt, signal);
+}
+
+/**
+ * The sandbox network gate (ADR 0061): may a command reach this host?
+ */
+export function authorizeNetwork(
+  host: PermissionGateHost,
+  state: PermissionGateState,
+  hostName: string,
+  port: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const name = hostName.toLowerCase().replace(/\.$/, '');
+  const snapshot = state.settingsPort.snapshot();
+  const verdict = permissionRuleDecision(snapshot.rules, {tool: 'WebFetch', target: name});
+  if (verdict === 'deny' || state.permissionModeValue === 'plan') return Promise.resolve(false);
+  if (verdict !== 'ask' && (verdict === 'allow' || domainAllowed(name, snapshot.sandbox.allowedDomains)))
+    return Promise.resolve(true);
+  const cached = state.networkOnce.get(name);
+  if (cached && Date.now() - cached.at < NETWORK_ANSWER_TTL_MS) return Promise.resolve(cached.allowed);
+  const pending = state.networkAsks.get(name);
+  if (pending) return pending;
+  const ask = requestPermission(
+    host,
+    state,
+    {
+      capability: 'network.connect',
+      kind: 'network',
+      action: `Allow network access to ${name}`,
+      target: `${name}:${port}`,
+      reason:
+        'A sandboxed command is connecting to this host through the Cosmew proxy. "Always" saves it to sandbox.network.allowedDomains of the local settings.',
+      riskLevel: 'medium',
+      scopeKey: `network:${name}`,
+      decisions: ['once', 'session', 'always'],
+      alwaysRule: `domain:${name}`,
+      ruleTool: 'WebFetch',
+      ruleTarget: name,
+    },
+    signal,
+  )
+    .then(answer => {
+      const allowed = answer !== 'deny';
+      if (answer === 'once' || answer === 'deny') state.networkOnce.set(name, {allowed, at: Date.now()});
+      return allowed;
+    })
+    .finally(() => state.networkAsks.delete(name));
+  state.networkAsks.set(name, ask);
+  return ask;
+}

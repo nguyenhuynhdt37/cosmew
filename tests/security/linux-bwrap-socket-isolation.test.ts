@@ -29,7 +29,7 @@ import {createServer, type Server} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {BWRAP_PROXY_SOCKET_GUEST, BubblewrapSandbox, NativeCommandRuntime, findExecutable} from '@cosmew/tools';
-import {SeatbeltSandbox} from '../../packages/tools/src/exec/seatbelt-profile';
+import {SeatbeltSandbox} from '../../packages/tools/src/exec/sandbox/seatbelt-profile';
 
 const cleanups: (() => void | Promise<void>)[] = [];
 

@@ -43,9 +43,9 @@ import {
   finishSession,
   recordOutput,
   type NativeSession,
-} from '../../packages/tools/src/exec/native-session';
-import {SeatbeltSandbox} from '../../packages/tools/src/exec/seatbelt-profile';
-import {replaceText} from '../../packages/tools/src/handlers/file-edit';
+} from '../../packages/tools/src/exec/runtime/native-session';
+import {SeatbeltSandbox} from '../../packages/tools/src/exec/sandbox/seatbelt-profile';
+import {replaceText} from '../../packages/tools/src/handlers/fs/file-edit';
 import {parsePatch, updateFile} from '../../packages/tools/src/patch/parser';
 import {ApplyPatchRuntime} from '../../packages/tools/src/runtimes/apply-patch';
 import {ReadLedger} from '../../packages/tools/src/runtimes/read-ledger';

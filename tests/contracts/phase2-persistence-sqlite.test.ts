@@ -11,7 +11,7 @@ import {
   ToolAuditStore,
   openPrivateDatabase,
 } from '@cosmew/persistence';
-import {ExecutionJournal} from '../../packages/persistence/src/event-store';
+import {ExecutionJournal} from '../../packages/persistence/src/journal/main';
 
 const roots: string[] = [];
 function makeRoot(prefix = 'cosmew-phase2-sqlite-'): string {

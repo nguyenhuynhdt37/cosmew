@@ -13,7 +13,7 @@ import {
 } from '@cosmew/contracts';
 import {normalizeHistory} from '@cosmew/core';
 import {CheckpointStore, SqliteConversations, SqliteToolOutputArchive, openPrivateDatabase} from '@cosmew/persistence';
-import {reconstructTurn} from '../../packages/persistence/src/journal-reconstruction';
+import {reconstructTurn} from '../../packages/persistence/src/journal/reconstruction';
 import {
   COSMEW_CLIENT_SURFACE,
   CosmewIpcHost,

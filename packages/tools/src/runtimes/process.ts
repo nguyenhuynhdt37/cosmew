@@ -1,5 +1,5 @@
 import {FutrynError, type CommandOutcome, type CommandRequest, type CommandRuntime} from '@cosmew/contracts';
-import type {ToolOutput} from '../context';
+import type {ToolOutput} from '../context/types';
 import {formatOutcome} from '../exec/command';
 
 /**

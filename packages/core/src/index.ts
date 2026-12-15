@@ -12,7 +12,7 @@ export {resolvePromptFamily, type PromptModelFamily} from './agent/prompt-profil
 export {ExecutionGate} from './agent/tool-runtime';
 export {estimateInitialContext, requestInstructions} from './agent/request-context';
 
-export * from './context/optimization-flags';
+export {DEFAULT_OPTIMIZATION_FLAGS, readOptimizationFlags, type OptimizationFlags} from '@cosmew/contracts';
 export {
   auditTokenOptimization,
   compactCommandResultForModel,
@@ -51,4 +51,4 @@ export {
   type ParsedAutomationCommand,
   type SessionSchedulerOptions,
 } from './automation/scheduler';
-export {GoalRunner, type GoalRunnerOptions, type GoalTurnResult} from './automation/goal-runner';
+export {GoalRunner, type GoalRunnerOptions, type GoalTurnResult} from './automation/goal/main';

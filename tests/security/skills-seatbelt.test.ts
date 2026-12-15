@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {SeatbeltSandbox} from '../../packages/tools/src/exec/seatbelt-profile';
+import {SeatbeltSandbox} from '../../packages/tools/src/exec/sandbox/seatbelt-profile';
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();

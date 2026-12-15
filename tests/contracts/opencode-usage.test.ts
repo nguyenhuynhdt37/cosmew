@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import type {ContextSnapshot, TurnReceipt} from '@cosmew/contracts';
 import {summarizeUsage} from '../../packages/sdk/src/telemetry';
-import {estimateUsageCost} from '../../packages/models/src/usage-pricing';
+import {estimateUsageCost} from '../../packages/models/src/wire/usage-pricing';
 
 const rates = {currency: 'USD' as const, inputPerMillion: 2, outputPerMillion: 8};
 const usage = {

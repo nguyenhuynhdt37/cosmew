@@ -1,7 +1,7 @@
 import {lstatSync, readdirSync} from 'node:fs';
 import {isAbsolute, join, relative, sep} from 'node:path';
 import {z} from 'zod';
-import {readDecision, type ToolDispatcherOptions} from '../context';
+import {readDecision, type ToolDispatcherOptions} from '../context/main';
 import {listWorkspaceFiles, type ResolvedPath, type WorkspaceRoot} from '@cosmew/workspace';
 import {LIMITS, clipBytes} from '../limits';
 import type {FileHits, GrepQuery} from './ripgrep';

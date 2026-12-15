@@ -1,10 +1,97 @@
-export * from './client';
-export * from './remote';
+export {FutrynClient, HannesClient, type CosmewClient, type FutrynBackendPorts} from './client';
+
+export type {CosmewBackendPorts} from './domains/types/ports';
+export type {
+  AccountVerification,
+  AccountVerificationFailure,
+  AgentMode,
+  AppearanceStore,
+  BackendCapabilitiesReport,
+  ClientSessionState,
+  ConnectAccountInput,
+  DisplayMode,
+  EditorMode,
+  FetchCustomModelsInput,
+  GoalTurnExecutionResult,
+  ImageAttachmentInput,
+  ImageAttachmentView,
+  McpStatusReport,
+  QuickConnectProviderInput,
+  QuickConnectProviderResult,
+  ReactiveAgentEvent,
+  ReactiveAgentEventKind,
+  TerminalRuntimeReport,
+  UiLanguage,
+  UserPreferences,
+  UserPreferencesStore,
+  VerifyAccountOptions,
+} from './domains/types/client-types';
+export {
+  DEFAULT_USER_PREFERENCES,
+  McpManagementError,
+  accountVerificationFailure,
+  committedSessionMessages,
+  isDisplayMode,
+  isUiLanguage,
+  pickSync,
+  visibleMessage,
+} from './domains/types/helpers';
+
+export {
+  RemoteBackendError,
+  UnsupportedRemoteError,
+  deserializeError,
+  serializeError,
+  type RemoteErrorCode,
+  type SerializedError,
+} from './remote/errors';
+export {
+  decodeWireValue,
+  encodeWireValue,
+  type WireDecodeHooks,
+  type WireEncodeHooks,
+  type WireTaggedValue,
+  type WireValue,
+} from './remote/wire-codec';
+export {
+  REMOTE_IPC_PROTOCOL_VERSION,
+  type BackendExitedEvent,
+  type RemoteBackendMessage,
+  type RemoteClientMessage,
+  type RemoteClientTransport,
+  type RemoteEventChannel,
+  type RemoteHostTransport,
+  type RemoteStateSnapshot,
+} from './remote/protocol';
+export {
+  COSMEW_CLIENT_SURFACE,
+  UNSUPPORTED_REMOTE_METHODS,
+  summarizeRemoteSurface,
+  type CosmewClientMethodName,
+  type RemoteSurfaceCategory,
+  type RemoteSurfaceEntry,
+} from './remote/surface';
+export {buildRemoteSnapshot} from './remote/host/snapshot-builder';
+export {CosmewIpcHost, type CosmewIpcHostOptions} from './remote/host/main';
+export {
+  RemoteCosmewClient,
+  type RemoteCosmewClientOptions,
+  type RemoteStreamOptions,
+  type RemoteUiHandlers,
+} from './remote/client/main';
 export {connectUnixSocketClient, createUnixSocketServer, ensurePrivateRunDirectory} from './remote/unix-socket';
 
-export * from './commands';
-export * from './limits';
+export {SLASH_COMMANDS} from './commands/catalog';
+export {
+  acceptSlashSelection,
+  commandForShortcut,
+  isSlashCommandInput,
+  normalizeSlashCommandName,
+  parseSlashCommand,
+} from './commands/parser';
+export type {CommandHandler, CommandOverlay, ParsedSlashCommand, SlashCommandDef} from './commands/types';
 
+export {quotaItems, type AccountLimits, type FetchAccountLimits, type LimitItem} from './limits';
 export {parseMemoryCitations} from './memory-citations';
 
 export type {PlanProposal, PlanApprovalResolution, PlanApprovalOutcome} from '@cosmew/contracts';

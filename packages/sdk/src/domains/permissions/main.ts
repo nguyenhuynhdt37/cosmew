@@ -1,0 +1,265 @@
+import type {
+  PermissionMode,
+  PermissionPromptRequest,
+  PermissionPromptResolution,
+  PermissionResolutionScope,
+  PermissionRuleEffect,
+  PermissionRuleSet,
+  PermissionSettingsScope,
+  PermissionSettingsSnapshot,
+  SandboxDependenciesReport,
+  SandboxSettingsPatch,
+  ToolResult,
+} from '@cosmew/contracts';
+import {
+  approvePendingSettings,
+  authorizeNetwork,
+  awaitWorkspacePrep,
+  requestPermission,
+  reviewSettingsTrust,
+  setToolsEnabled,
+  trustWorkspace,
+  workspaceTrusted,
+} from './network-and-trust';
+import {
+  deleteSessionPermissions,
+  denyPendingPermissions,
+  dismissPermissionDialog,
+  enqueuePermissionRequest,
+  listPendingPermissions,
+  listPermissions,
+  resolvePermission,
+} from './prompt-queue';
+import {
+  addAdditionalDirectory,
+  addPermissionRule,
+  clearAuthorization,
+  cyclePermissionMode,
+  guardElevation,
+  initialPermissionMode,
+  invalidateMcpPermissions,
+  listToolGrants,
+  memoryPermissionSettings,
+  permissionRules,
+  permissionSettings,
+  recordSandboxDenied,
+  removePermissionRule,
+  resetSandboxStats,
+  revokeToolGrants,
+  sandboxDependencies,
+  sandboxSummary,
+  setPermissionMode,
+  updateSandbox,
+} from './settings-and-rules';
+import type {EnqueuePermissionInput, PermissionGateHost, PermissionGateState, RequestPermissionInput} from './types';
+
+export type {EnqueuePermissionInput, PermissionGateHost, RequestPermissionInput};
+
+/**
+ * Owns session permission mode, rule persistence, OS sandbox settings,
+ * repository settings SHA-256 trust prompts, tool grants, and the network domain gate.
+ */
+export class PermissionGateController {
+  private readonly state: PermissionGateState;
+
+  constructor(private readonly host: PermissionGateHost) {
+    const settingsPort = host.ports.permissionSettings ?? memoryPermissionSettings();
+    this.state = {
+      permissionModeValue: 'default',
+      settingsPort,
+      trustOffered: new Set(),
+      networkOnce: new Map(),
+      networkAsks: new Map(),
+      trustPrompts: new Map(),
+      trustPromptsEnabled: true,
+      promptsAvailable: true,
+      sandboxBlockedOperations: 0,
+      sandboxDeniedCalls: new Set(),
+      permissions: new Map(),
+      sessionGrants: new Map(),
+      permissionWaiters: new Map(),
+      toolsAllowed: false,
+      workspacePrep: null,
+      workspacePrepAbort: null,
+      elevatedFor: undefined,
+      guarding: false,
+    };
+    this.state.permissionModeValue = initialPermissionMode(host, this.state);
+  }
+
+  initialPermissionMode(): PermissionMode {
+    return initialPermissionMode(this.host, this.state);
+  }
+
+  permissionMode(): PermissionMode {
+    return this.state.permissionModeValue;
+  }
+
+  /** Restore mode in place when history rollback preserves the prior mode. */
+  restorePermissionMode(mode: PermissionMode): void {
+    this.state.permissionModeValue = mode;
+  }
+
+  setPermissionMode(mode: PermissionMode): PermissionMode {
+    return setPermissionMode(this.host, this.state, mode);
+  }
+
+  cyclePermissionMode(): PermissionMode {
+    return cyclePermissionMode(this.host, this.state);
+  }
+
+  permissionSettings(): PermissionSettingsSnapshot {
+    return permissionSettings(this.state);
+  }
+
+  sandboxSummary() {
+    return sandboxSummary(this.state);
+  }
+
+  updateSandbox(patch: SandboxSettingsPatch): PermissionSettingsSnapshot {
+    return updateSandbox(this.host, this.state, patch);
+  }
+
+  addAdditionalDirectory(directory: string, options: {persist?: boolean} = {}): string {
+    return addAdditionalDirectory(this.host, this.state, directory, options);
+  }
+
+  sandboxDependencies(): Promise<SandboxDependenciesReport> {
+    return sandboxDependencies(this.host);
+  }
+
+  resetSandboxStats(): void {
+    resetSandboxStats(this.state);
+  }
+
+  getSandboxBlockedOperations(): number {
+    return this.state.sandboxBlockedOperations;
+  }
+
+  recordSandboxDenied(result: ToolResult): void {
+    recordSandboxDenied(this.state, result);
+  }
+
+  permissionRules(): PermissionRuleSet {
+    return permissionRules(this.state);
+  }
+
+  addPermissionRule(
+    effect: PermissionRuleEffect,
+    rule: string,
+    scope: PermissionSettingsScope = 'local',
+  ): PermissionRuleSet {
+    return addPermissionRule(this.host, this.state, effect, rule, scope);
+  }
+
+  removePermissionRule(
+    effect: PermissionRuleEffect,
+    rule: string,
+    scope: PermissionSettingsScope = 'local',
+  ): PermissionRuleSet {
+    return removePermissionRule(this.host, this.state, effect, rule, scope);
+  }
+
+  clearAuthorization(): void {
+    clearAuthorization(this.host, this.state);
+  }
+
+  denyPendingPermissions(capability?: string): void {
+    denyPendingPermissions(this.host, this.state, capability);
+  }
+
+  deleteSessionPermissions(sessionId: string): void {
+    deleteSessionPermissions(this.state, sessionId);
+  }
+
+  setToolsEnabled(enabled: boolean): void {
+    setToolsEnabled(this.host, this.state, enabled);
+  }
+
+  toolsEnabled(): boolean {
+    return this.state.toolsAllowed;
+  }
+
+  awaitWorkspacePrep(signal: AbortSignal): Promise<void> {
+    return awaitWorkspacePrep(this.state, signal);
+  }
+
+  workspaceTrusted(): boolean {
+    return workspaceTrusted(this.host);
+  }
+
+  trustWorkspace(): void {
+    trustWorkspace(this.host, this.state);
+  }
+
+  listToolGrants(): string[] {
+    return listToolGrants(this.host);
+  }
+
+  revokeToolGrants(): void {
+    revokeToolGrants(this.host, this.state);
+  }
+
+  invalidateMcpPermissions(): void {
+    invalidateMcpPermissions(this.host, this.state);
+  }
+
+  guardElevation(): void {
+    guardElevation(this.host, this.state);
+  }
+
+  listPermissions(): PermissionPromptRequest[] {
+    return listPermissions(this.host, this.state);
+  }
+
+  listPendingPermissions(): PermissionPromptRequest[] {
+    return listPendingPermissions(this.host, this.state);
+  }
+
+  enqueuePermissionRequest(input: EnqueuePermissionInput): PermissionPromptRequest {
+    return enqueuePermissionRequest(this.host, this.state, input);
+  }
+
+  resolvePermission(
+    approvalId: string,
+    scopeHash: string,
+    decision: PermissionResolutionScope,
+  ): PermissionPromptResolution {
+    return resolvePermission(this.host, this.state, approvalId, scopeHash, decision, rule =>
+      addPermissionRule(this.host, this.state, 'allow', rule),
+    );
+  }
+
+  requestPermission(
+    input: RequestPermissionInput,
+    signal?: AbortSignal,
+    onPromptUnavailable?: () => void,
+  ): Promise<PermissionResolutionScope> {
+    return requestPermission(this.host, this.state, input, signal, onPromptUnavailable);
+  }
+
+  authorizeNetwork(host: string, port: number, signal?: AbortSignal): Promise<boolean> {
+    return authorizeNetwork(this.host, this.state, host, port, signal);
+  }
+
+  approvePendingSettings(path: string, persist: boolean): void {
+    approvePendingSettings(this.host, this.state, path, persist);
+  }
+
+  setPromptsAvailable(available: boolean): void {
+    this.state.promptsAvailable = available;
+  }
+
+  /** Headless runs never ask about repository settings; they stay untrusted (loosening ignored). */
+  setSettingsTrustPrompts(enabled: boolean): void {
+    this.state.trustPromptsEnabled = enabled;
+  }
+
+  reviewSettingsTrust(): void {
+    reviewSettingsTrust(this.host, this.state);
+  }
+
+  dismissPermissionDialog(approvalId: string): PermissionPromptResolution {
+    return dismissPermissionDialog(this.host, this.state, approvalId);
+  }
+}

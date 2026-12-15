@@ -1,7 +1,7 @@
 import type {Message} from '@cosmew/contracts';
 import {contentHash} from '@cosmew/workspace';
-import type {TextReadPage} from '../read-text-page';
-import {projectRead, readEvidence, type ReadEvidence, type ReadVisibilitySnapshot} from '../read-visibility';
+import type {TextReadPage} from '../reading/read-text-page';
+import {projectRead, readEvidence, type ReadEvidence, type ReadVisibilitySnapshot} from '../reading/read-visibility';
 
 export interface HydratedWorkspaceFile {
   key: string;

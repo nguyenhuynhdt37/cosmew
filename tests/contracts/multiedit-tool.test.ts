@@ -9,7 +9,7 @@ import {WorkspaceRoot} from '@cosmew/workspace';
 import {toolDisplay} from '../../apps/tui/src/core/features/transcript/logic';
 import {ProgressQueue} from '../../packages/core/src/agent/progress-queue';
 import {TurnTools} from '../../packages/core/src/agent/turn-tools';
-import {applyMultiEdit} from '../../packages/tools/src/handlers/file-edit';
+import {applyMultiEdit} from '../../packages/tools/src/handlers/fs/file-edit';
 import {PatchError} from '../../packages/tools/src/patch/parser';
 
 test('applyMultiEdit changes three non-adjacent regions and preserves CRLF with fuzzy matching', () => {

@@ -2,7 +2,7 @@ import {realpathSync, statSync} from 'node:fs';
 import {basename, dirname, join, resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {locateWriteTarget, WorkspaceDenied, type ResolvedPath, type WriteTarget} from '@cosmew/workspace';
-import {readDecision, sandboxConfig, type ToolDispatcherOptions} from './context';
+import {readDecision, sandboxConfig, type ToolDispatcherOptions} from './context/main';
 
 export const OUTSIDE_WORKING_DIRECTORIES_MESSAGE =
   'Access outside the working directories needs permission. Deny rules and protected paths still apply.';

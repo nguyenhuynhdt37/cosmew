@@ -3,8 +3,8 @@ import {join, posix, win32} from 'node:path';
 import {FutrynError, type ProjectInstructionKind, type ProjectInstructionReadResult} from '@cosmew/contracts';
 import {SENSITIVE_HOME_PATHS} from '@cosmew/security';
 import {MAX_PROJECT_RULE_DEPTH, WorkspaceDenied} from '@cosmew/workspace';
-import {readDecision, type ToolAuditRecord, type ToolDispatcherOptions} from '../context';
-import {ToolOrchestrator} from '../orchestrator';
+import {readDecision, type ToolAuditRecord, type ToolDispatcherOptions} from '../context/main';
+import {ToolOrchestrator} from '../dispatch/orchestrator';
 import {FileSystemRuntime} from '../runtimes/filesystem';
 
 const INSTRUCTION_PATH = /(^|\/)(?:AGENTS(?:\.override)?|CLAUDE)\.md$/;

@@ -11,7 +11,7 @@ import type {
 } from '@cosmew/contracts';
 import type {ResolvedPath} from '@cosmew/workspace';
 import type {PatchPlan, ApplyPatchRuntime} from '../runtimes/apply-patch';
-import type {SettingsViewSection, ToolOutput} from '../context';
+import type {SettingsViewSection, ToolOutput} from '../context/types';
 
 /** Only the execution shapes needed by the registered built-ins. No plugin or arbitrary runtime port. */
 export type PreparedTool = {
