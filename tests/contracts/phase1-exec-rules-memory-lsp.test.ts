@@ -33,9 +33,9 @@ import {
 import {extractAutoMemories, looksLikeSensitiveMemory, parseExtractedMemories} from '@cosmew/core';
 import {SERVERS, buildServerSpecs, specFor, trustedServerProgram} from '@cosmew/code-intel';
 import {compileOutputJsonSchema, extractStructuredJson} from '@cosmew/models';
-import {HostConfigStore} from '../../apps/cli/src/bootstrap/host-config';
+import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {runExec} from '../../apps/cli/src/exec';
+import {runExec} from '../../apps/cli/src/cli/exec/main';
 import {memoryVault} from '../fixtures';
 
 const cleanups: (() => void | Promise<void>)[] = [];

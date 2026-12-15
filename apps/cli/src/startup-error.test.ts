@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import {CosmewError} from '@cosmew/contracts';
 import {RemoteBackendError} from '@cosmew/sdk';
-import {startupFailureLines} from './startup-error';
+import {startupFailureLines} from './shared/startup-error';
 
 test('STORAGE identifies the configured state directory and gives concrete recovery steps', () => {
   const lines = startupFailureLines(new CosmewError('STORAGE'), '/tmp/cosmew-state');
@@ -33,7 +33,7 @@ test('the fatal CLI reporter drains its diagnostic and exits even with an active
       process.execPath,
       '--config=/dev/null',
       '-e',
-      `import {reportCliFailure} from './apps/cli/src/startup-error';
+      `import {reportCliFailure} from './apps/cli/src/shared/startup-error';
        import {CosmewError} from '@cosmew/contracts';
        setInterval(() => {}, 1000);
        await reportCliFailure(new CosmewError('CANCELLED'));`,

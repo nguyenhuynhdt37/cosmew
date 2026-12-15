@@ -29,11 +29,11 @@ import {
 } from '@cosmew/sdk';
 import {parseHooksSnippet, Redactor, settingsHash} from '@cosmew/security';
 import {buildSampleHookInput, CURATED_HOOK_TEMPLATES, HookExecutor, searchHookTemplates} from '@cosmew/tools';
-import {discoverHookImports} from '../../apps/cli/src/bootstrap/hooks-import';
-import {HooksManager, type PluginHooksEntry} from '../../apps/cli/src/bootstrap/hooks-manager';
-import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
+import {discoverHookImports} from '../../apps/cli/src/hooks/import';
+import {HooksManager, type PluginHooksEntry} from '../../apps/cli/src/hooks/main';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {hooksCli} from '../../apps/cli/src/hooks-cli';
+import {hooksCli} from '../../apps/cli/src/cli/commands/hooks-cli';
 import {memoryVault} from '../fixtures';
 
 // Hook commands run through cmd.exe on Windows and /bin/sh elsewhere (HookExecutor). Node escapes double quotes

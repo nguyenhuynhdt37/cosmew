@@ -3,7 +3,7 @@ import {Database} from 'bun:sqlite';
 import {PassThrough} from 'node:stream';
 import type {BackgroundTask, CommandRuntime} from '@cosmew/contracts';
 import {SqliteBackgroundTaskHistory} from '@cosmew/persistence';
-import {BackgroundTasks} from '../../apps/cli/src/bootstrap/background-tasks';
+import {BackgroundTasks} from '../../apps/cli/src/runtime/background-tasks';
 import {TerminalStringFilter} from '../../apps/tui/src/input/terminal-input';
 import {observeTerminalBackground, queryTerminalBackground} from '../../apps/tui/src/theme/terminal-background';
 

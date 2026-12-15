@@ -6,7 +6,7 @@ import type {CommandRequest, CommandRuntime} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
+import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
 import {dialogFixture} from '../../apps/tui/src/core/features/picker/test-fixture';
 import {openSolid, type SolidSession} from '../../apps/tui/src/solid/testing/solid-session';
 import {waitForFrame} from '../../apps/tui/src/solid/testing/wait';

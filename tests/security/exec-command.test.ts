@@ -16,7 +16,7 @@ import {
   DEFAULT_SANDBOX_CONFIG,
   EXEC_LIMITS,
 } from '@cosmew/tools';
-import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
+import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
 import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 import {runProcess} from '../../packages/tools/src/exec/runtime/process';
 import {waitFor, observe, live, current, dispose, type Observation} from '../process-fixtures/observe';

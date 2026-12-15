@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {parseMcpCli, readMcpLockfile, safeMcpOutput} from '../../apps/cli/src/mcp-cli';
+import {parseMcpCli, readMcpLockfile, safeMcpOutput} from '../../apps/cli/src/cli/commands/mcp-cli';
 
 const roots: string[] = [];
 afterEach(() => {

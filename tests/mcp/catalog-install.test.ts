@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {McpCatalog, publicMcpMetadataUrl, recommendedMcpRecipes} from '@cosmew/mcp';
 import {FileMcpInstallStore} from '@cosmew/persistence';
-import {createManagedMcpInstaller, type ManagedMcpInstallRunner} from '../../apps/cli/src/bootstrap/mcp-install';
+import {createManagedMcpInstaller, type ManagedMcpInstallRunner} from '../../apps/cli/src/mcp/install';
 const roots: string[] = [];
 const root = () => {
   const path = mkdtempSync(join(realpathSync(tmpdir()), 'cosmew-install-'));

@@ -3,7 +3,7 @@ import {
   parsePermissionFlags,
   permissionFlagsToCliArgs,
   resolvePermissionFlags,
-} from '../../apps/cli/src/bootstrap/commands';
+} from '../../apps/cli/src/permissions/commands';
 
 // The backend child re-parses forwarded flags; nothing the parent resolved may be lost (fail closed).
 test('forwarded permission flags keep kebab-case deny and allow rules', () => {

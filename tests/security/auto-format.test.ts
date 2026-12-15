@@ -22,8 +22,8 @@ import {
   type ApprovalRequest,
 } from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {HostConfigStore} from '../../apps/cli/src/bootstrap/host-config';
-import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
+import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
+import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
 import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 import {permissionRuleDecision, type PermissionRuleSet} from '@cosmew/contracts';
 import {detectFormatters, formatterFor} from '../../packages/tools/src/runtimes/formatters';

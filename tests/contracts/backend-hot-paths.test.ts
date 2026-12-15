@@ -21,8 +21,9 @@ import {
   openPrivateDatabase,
 } from '@cosmew/persistence';
 import {FutrynClient} from '@cosmew/sdk';
-import {BackgroundTasks} from '../../apps/cli/src/bootstrap/background-tasks';
-import {FilePermissionSettings, sandboxConfigFromSettings} from '../../apps/cli/src/bootstrap/permission-settings';
+import {BackgroundTasks} from '../../apps/cli/src/runtime/background-tasks';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
+import {sandboxConfigFromSettings} from '../../apps/cli/src/permissions/sandbox-config';
 import {memoryVault} from '../fixtures';
 
 const tempDirs: string[] = [];

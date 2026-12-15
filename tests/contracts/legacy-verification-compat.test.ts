@@ -12,7 +12,7 @@ import {
   type TurnRow,
 } from '../../packages/persistence/src/journal/reconstruction';
 import {computeWorkspaceGitDiff} from '@cosmew/workspace';
-import {FileAppearanceStore} from '../../apps/cli/src/bootstrap/user-settings';
+import {FileAppearanceStore} from '../../apps/cli/src/config/user-settings';
 import {testSummary} from '../../packages/tools/src/exec/test-summary';
 
 const cleanups: (() => void)[] = [];

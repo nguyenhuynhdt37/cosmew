@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import {APPROVAL_KIND_FOR_REASON} from '@cosmew/security';
-import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
-import {fitUtf8Prefix} from '../../apps/cli/src/bootstrap/utf8';
+import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
+import {fitUtf8Prefix} from '../../apps/cli/src/shared/utf8';
 
 test('every ask reason the policy can emit is shown as a sentence, never as a raw reason code', () => {
   const reasons = new Set([...Object.keys(APPROVAL_KIND_FOR_REASON), 'project-read-rule', 'web-fetch']);

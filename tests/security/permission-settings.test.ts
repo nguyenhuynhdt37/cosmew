@@ -25,9 +25,9 @@ import {
   type SettingsLayer,
 } from '@cosmew/security';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {parsePermissionFlags} from '../../apps/cli/src/bootstrap/commands';
-import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
-import {grantLabel} from '../../apps/cli/src/bootstrap/approvals';
+import {parsePermissionFlags} from '../../apps/cli/src/permissions/commands';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
+import {grantLabel} from '../../apps/cli/src/permissions/approvals';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {memoryVault} from '../fixtures';
 

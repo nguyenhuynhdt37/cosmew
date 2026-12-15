@@ -22,7 +22,7 @@ import {
   type RemoteBackendMessage,
   type RemoteClientMessage,
 } from '@cosmew/sdk';
-import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {dialogFixture, selection} from '../../apps/tui/src/core/features/picker/test-fixture';
 
 const cleanup: (() => void | Promise<void>)[] = [];

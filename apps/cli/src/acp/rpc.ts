@@ -1,6 +1,6 @@
 import {once} from 'node:events';
 import type {Readable, Writable} from 'node:stream';
-import {redactJsonValue} from '../bootstrap/headless';
+import {redactJsonValue} from '../shared/headless';
 
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 const MAX_ACTIVE_REQUESTS = 64;

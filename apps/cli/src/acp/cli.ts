@@ -1,5 +1,5 @@
-import {withApplication} from '../bootstrap/app-lifecycle';
-import {serveAcp} from './server';
+import {withApplication} from '../app/app-lifecycle';
+import {serveAcp} from './main';
 
 export async function acpCli(args: string[]): Promise<number> {
   if (args.length) {

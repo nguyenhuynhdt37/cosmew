@@ -6,7 +6,7 @@ import {modelSchema, providerSchema, type Account} from '@cosmew/contracts';
 import {ProviderAdapter, providerPresets} from '@cosmew/models';
 import {SqliteAccountVerifications} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {execCli} from '../../apps/cli/src/exec';
+import {execCli} from '../../apps/cli/src/cli/exec/cli';
 import {memoryVault} from '../fixtures';
 
 test.each([

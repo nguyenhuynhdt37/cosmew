@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {extractSubcommand, interactiveLaunch} from './interactive-options';
+import {extractSubcommand, interactiveLaunch} from './cli/interactive/options';
 
 test('split-process launch normalizes permission aliases without loading backend composition', () => {
   const launch = interactiveLaunch(

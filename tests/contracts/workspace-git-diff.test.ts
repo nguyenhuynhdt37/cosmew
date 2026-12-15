@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {existsSync, mkdtempSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {computeWorkspaceGitDiff} from '../../apps/cli/src/bootstrap/workspace-info';
+import {computeWorkspaceGitDiff} from '../../apps/cli/src/shared/workspace-info';
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach(root => rmSync(root, {recursive: true, force: true})));
 function repo() {

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openPrivateDatabase} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {adoptLegacyStateDirectory, takeStateMigrationNotices} from '../../apps/cli/src/bootstrap/paths';
+import {adoptLegacyStateDirectory, takeStateMigrationNotices} from '../../apps/cli/src/shared/paths';
 import {memoryVault} from '../fixtures';
 
 const cleanups: (() => void)[] = [];

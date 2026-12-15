@@ -3,8 +3,8 @@ import {existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CONTRACT_VERSION, CosmewError, FutrynError, HannesError} from '@cosmew/contracts';
-import {defaultStateDirectory} from '../../apps/cli/src/bootstrap/paths';
-import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
+import {defaultStateDirectory} from '../../apps/cli/src/shared/paths';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {SENSITIVE_HOME_PATHS} from '@cosmew/security';
 
 test('only COSMEW_HOME overrides the state directory', () => {

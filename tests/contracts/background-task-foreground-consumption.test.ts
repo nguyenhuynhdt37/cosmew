@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {BackgroundTask, BackgroundTaskEvent, CommandRuntime} from '@cosmew/contracts';
 import {NativeCommandRuntime} from '@cosmew/tools';
-import {BackgroundTasks} from '../../apps/cli/src/bootstrap/background-tasks';
+import {BackgroundTasks} from '../../apps/cli/src/runtime/background-tasks';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

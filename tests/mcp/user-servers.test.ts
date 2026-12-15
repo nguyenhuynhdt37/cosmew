@@ -6,7 +6,7 @@ import {McpHub, parseMcpConfig} from '@cosmew/mcp';
 import {Redactor, SessionGrants, registerConfigSecrets} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ApprovalRequest} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {openUserMcp} from '../../apps/cli/src/bootstrap/mcp';
+import {openUserMcp} from '../../apps/cli/src/mcp/user-mcp';
 
 const SECRET = 'fixture-token-value';
 const FIXTURE = resolve('tests/fixtures/mcp-stdio-server.ts');

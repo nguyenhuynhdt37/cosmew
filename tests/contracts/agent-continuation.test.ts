@@ -19,7 +19,7 @@ import {
 } from '@cosmew/contracts';
 import {Conversation, SAFETY_LIMITS} from '@cosmew/core';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {runExec} from '../../apps/cli/src/exec';
+import {runExec} from '../../apps/cli/src/cli/exec/main';
 import {hasEnabledTools, memoryVault} from '../fixtures';
 
 const cleanup: (() => void)[] = [];

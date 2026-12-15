@@ -6,7 +6,7 @@ import {SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ToolAuditRecord} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
-import {toolPermissionRequest} from '../../apps/cli/src/bootstrap/approvals';
+import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 

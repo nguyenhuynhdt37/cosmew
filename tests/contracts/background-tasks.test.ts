@@ -2,7 +2,7 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {BackgroundTasks} from '../../apps/cli/src/bootstrap/background-tasks';
+import {BackgroundTasks} from '../../apps/cli/src/runtime/background-tasks';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import type {BackgroundTask, BackgroundTaskEvent, CommandRuntime} from '@cosmew/contracts';
 

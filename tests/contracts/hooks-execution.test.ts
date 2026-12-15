@@ -32,8 +32,8 @@ import {
 import {FutrynClient} from '@cosmew/sdk';
 import {HookExecutor, ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot, parsePluginDirectory} from '@cosmew/workspace';
-import {ProviderHookPromptEvaluator, SubagentHookAgentEvaluator} from '../../apps/cli/src/bootstrap/hook-evaluators';
-import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
+import {ProviderHookPromptEvaluator, SubagentHookAgentEvaluator} from '../../apps/cli/src/hooks/evaluators';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

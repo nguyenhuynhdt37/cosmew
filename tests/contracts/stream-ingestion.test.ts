@@ -7,7 +7,7 @@ import {accountSchema, providerSchema, settingsSchema, type ModelEvent, type Mod
 import {ProviderAdapter, ProviderTransport} from '@cosmew/models';
 import {ConfiguredNetworkPolicy} from '@cosmew/security';
 import {openPrivateDatabase, SqliteSettings} from '@cosmew/persistence';
-import {providerAccessPolicy} from '../../apps/cli/src/bootstrap/provider-access';
+import {providerAccessPolicy} from '../../apps/cli/src/providers/provider-access';
 import {memoryVault} from '../fixtures';
 
 const provider = providerSchema.parse({

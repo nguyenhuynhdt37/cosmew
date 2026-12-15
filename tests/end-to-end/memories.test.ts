@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {providerSchema} from '@cosmew/contracts';
 import {FileMemories} from '@cosmew/persistence';
 import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
-import {runExec} from '../../apps/cli/src/exec';
+import {runExec} from '../../apps/cli/src/cli/exec/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, probeResponse} from '../fixtures';
 

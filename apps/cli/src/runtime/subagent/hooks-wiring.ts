@@ -1,0 +1,204 @@
+import {basename, dirname, join} from 'node:path';
+import {
+  CosmewError,
+  attributeUsage,
+  permissionRuleDecision,
+  type HookPort,
+  type SubagentWorktreePort,
+} from '@cosmew/contracts';
+import {SubagentScheduler, type SubagentManager} from '@cosmew/agents';
+import {terminalText} from '@cosmew/security';
+import {HookExecutor} from '@cosmew/tools';
+import {GitWorktrees, WorktreeError, type WorktreeInfo} from '@cosmew/workspace';
+import {ProviderHookPromptEvaluator, SubagentHookAgentEvaluator} from '../../hooks/evaluators';
+import type {HooksAndAutomationDeps} from './types';
+
+export function createSubagentWorktreeRuntime(deps: HooksAndAutomationDeps) {
+  const subagentScheduler = new SubagentScheduler(() => deps.currentAgentsConfig().maxThreads);
+
+  const gitWorktrees = new GitWorktrees({
+    workspaceRoot: deps.workspaceRoot,
+    baseDirectory: join(dirname(deps.stateDirectory), `${basename(deps.stateDirectory)}-worktrees`),
+  });
+  const worktreeInfos = new Map<string, WorktreeInfo>();
+  deps.subagentShutdowns.add(async () => {
+    await subagentScheduler.shutdown();
+    try {
+      gitWorktrees.pruneOrphanWorktrees({activeAgentIds: new Set(worktreeInfos.keys())});
+    } catch {
+      /* best-effort orphan cleanup on shutdown */
+    }
+  });
+  const worktreePort: SubagentWorktreePort = {
+    acquire: agentId => {
+      if (deps.sandboxConfigNow().readOnly || deps.getPermissionMode() === 'plan')
+        return {
+          ok: false,
+          code: 'MODE_RESTRICTED',
+          message: 'Plan mode does not allow creating worktrees. Nothing was executed.',
+        };
+      try {
+        let info = worktreeInfos.get(agentId);
+        if (!info || !gitWorktrees.exists(info)) info = gitWorktrees.open(agentId) ?? gitWorktrees.create(agentId);
+        worktreeInfos.set(agentId, info);
+        return {ok: true, worktree: {path: info.path, branch: info.branch, gitCommonDir: info.gitCommonDir}};
+      } catch (error) {
+        const reason = error instanceof WorktreeError ? error.reason : 'create-failed';
+        return {
+          ok: false,
+          code: reason === 'create-failed' ? 'EXECUTION_FAILED' : 'UNSUPPORTED',
+          message:
+            reason === 'not-a-repository'
+              ? 'isolation "worktree" needs a Git repository; this workspace is not one. Run the subagent without isolation.'
+              : reason === 'git-unavailable'
+                ? 'isolation "worktree" needs Git, which could not be started.'
+                : reason === 'no-commit'
+                  ? 'isolation "worktree" needs at least one commit in the repository.'
+                  : 'The Git worktree could not be created.',
+        };
+      }
+    },
+    finish: agentId => {
+      let info = worktreeInfos.get(agentId);
+      if (!info) {
+        try {
+          info = gitWorktrees.open(agentId);
+        } catch {
+          return undefined;
+        }
+        if (!info) return undefined;
+        worktreeInfos.set(agentId, info);
+      }
+      const outcome = gitWorktrees.finish(info);
+      if (outcome.removed) worktreeInfos.delete(agentId);
+      return {
+        changed: outcome.changed,
+        worktree: {path: info.path, branch: info.branch, gitCommonDir: info.gitCommonDir},
+      };
+    },
+  };
+
+  return {subagentScheduler, gitWorktrees, worktreeInfos, worktreePort};
+}
+
+export function createHookRuntime(
+  deps: HooksAndAutomationDeps,
+  getHookAgentSubagents: () => SubagentManager | undefined,
+) {
+  const hookPromptEvaluator = new ProviderHookPromptEvaluator({
+    redact: text => terminalText(deps.redactor.text(text)),
+    resolveModel: requestedModel => {
+      const session = deps.activeSession();
+      const rootConv = deps.resolveRootConversation();
+      const baseSelection =
+        session?.selection ??
+        (rootConv ? deps.conversations.get(rootConv.id)?.selection : undefined) ??
+        deps.router.resolve(deps.workspaceRoot);
+      const resolvedOverride = requestedModel
+        ? deps.resolveSubagentModel(requestedModel, baseSelection.accountId)
+        : undefined;
+      const targetSelection = resolvedOverride?.selection ?? baseSelection;
+      const {account, info} = deps.requireSessionSelection(targetSelection);
+      const usageSessionId = session?.id ?? rootConv?.id;
+      return {
+        model: deps.modelPort(account, targetSelection, info),
+        modelId: targetSelection.modelId,
+        recordUsage: usage => {
+          if (!usageSessionId) return;
+          deps.conversations.addUsage(
+            usageSessionId,
+            attributeUsage(usage, {
+              sessionId: usageSessionId,
+              accountId: account.id,
+              providerId: account.providerId,
+              modelId: info.id,
+            }),
+          );
+        },
+      };
+    },
+  });
+
+  const hookAgentEvaluator = new SubagentHookAgentEvaluator({
+    fallbackPromptEvaluator: hookPromptEvaluator,
+    redact: text => terminalText(deps.redactor.text(text)),
+    runExplore: async (agentPrompt, requestedModel, agentSignal) => {
+      const hookAgentSubagents = getHookAgentSubagents();
+      if (!hookAgentSubagents) throw new CosmewError('RUNTIME_UNAVAILABLE');
+      const outcome = await hookAgentSubagents.run(
+        crypto.randomUUID(),
+        {
+          agent_type: 'explore',
+          description: 'Evaluate read-only hook policy',
+          prompt: agentPrompt,
+          ...(requestedModel ? {model: requestedModel} : {}),
+        },
+        agentSignal,
+      );
+      if (outcome.status !== 'ok') {
+        const error = new CosmewError('EXECUTION_FAILED' as never);
+        error.message = outcome.content || 'Read-only hook evaluation subagent failed.';
+        throw error;
+      }
+      return outcome.content;
+    },
+  });
+
+  const hookExecutor = new HookExecutor({
+    workspace: deps.canonicalWorkspace,
+    stateDirectory: deps.directory,
+    getSettings: () => deps.permissionSettings.snapshot(),
+    getPermissionMode: () => (['plan', 'review'].includes(deps.getMode()) ? 'plan' : deps.getPermissionMode()),
+    redact: text => terminalText(deps.redactor.text(text)),
+    commands: () => (deps.commandRuntimesClosed() ? undefined : deps.commands()),
+    getSandboxConfig: deps.sandboxConfigNow,
+    beforeCommand: deps.untrackedEffect,
+    extraHooks: deps.extraHooks,
+    extraUntrustedHooksCount: deps.extraUntrustedHooksCount,
+    extraInstalledHooksByEvent: deps.extraInstalledHooksByEvent,
+    extraDiagnostics: deps.extraHookDiagnostics,
+    isMcpToolDenied: qualified =>
+      permissionRuleDecision(deps.getPermissionRules(), {tool: 'Tool', target: qualified}) === 'deny',
+    promptEvaluator: hookPromptEvaluator,
+    agentEvaluator: hookAgentEvaluator,
+    mcp: {
+      callTool: async (server, tool, input, signal) => {
+        if (!deps.toolsEnabled()) {
+          const err = new CosmewError('POLICY');
+          err.message = 'Workspace tools are disabled.';
+          throw err;
+        }
+        const qualified = `mcp__${server}__${tool}`;
+        if (permissionRuleDecision(deps.getPermissionRules(), {tool: 'Tool', target: qualified}) === 'deny') {
+          const err = new CosmewError('POLICY');
+          err.message = 'MCP hook tool is denied by permission rules.';
+          throw err;
+        }
+        const raw = await deps.userMcp.call(qualified, input, signal);
+        if (typeof raw === 'string') return {text: raw};
+        return {
+          text: raw.text,
+          ...(raw.isError ? {isError: true} : {}),
+        };
+      },
+    },
+  });
+
+  const activeHooks: HookPort = {
+    snapshot: () => hookExecutor.snapshot(),
+    run: (input, signal) =>
+      deps.toolsEnabled() ? hookExecutor.run(input, signal) : Promise.resolve({action: 'continue', events: []}),
+    shutdown: () => hookExecutor.shutdown(),
+  };
+  deps.activeHooksRef.current = activeHooks;
+
+  deps.sessionHookShutdowns.add(async () => {
+    const rootConvs = [...deps.activeConversations.values()].filter(conv => !deps.subagentConversationIds.has(conv.id));
+    if (deps.toolsEnabled() && rootConvs.length > 0) {
+      await Promise.allSettled(rootConvs.map(conv => conv.endSession('exit')));
+    }
+    await hookExecutor.shutdown();
+  });
+
+  return {hookExecutor, activeHooks};
+}

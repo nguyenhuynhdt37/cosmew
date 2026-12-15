@@ -34,7 +34,7 @@ test('cosmew resolves from another project and display Cosmew help', () => {
 });
 
 test('new storage uses .cosmew and ignores legacy environment overrides', async () => {
-  const {defaultStateDirectory} = await import('../../apps/cli/src/bootstrap/paths');
+  const {defaultStateDirectory} = await import('../../apps/cli/src/shared/paths');
   const {existsSync, mkdirSync} = await import('node:fs');
   const home = mkdtempSync(join(tmpdir(), 'futryn-state-home-'));
   cleanup.push(home);

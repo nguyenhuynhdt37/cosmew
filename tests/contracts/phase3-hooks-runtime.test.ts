@@ -21,10 +21,10 @@ import {openPrivateDatabase, SqliteAccountVerifications, SqliteSettings} from '@
 import {Redactor, SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, HookExecutor, ToolDispatcher, type ApprovalRequest} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {ProviderHookPromptEvaluator} from '../../apps/cli/src/bootstrap/hook-evaluators';
-import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
-import {PluginManager} from '../../apps/cli/src/bootstrap/plugin-manager';
-import {createProviderRuntime} from '../../apps/cli/src/bootstrap/provider-onboarding';
+import {ProviderHookPromptEvaluator} from '../../apps/cli/src/hooks/evaluators';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
+import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
+import {createProviderRuntime} from '../../apps/cli/src/providers/main';
 import {mapHookNotificationType, NotificationHub} from '../../packages/sdk/src/domains/notifications';
 import type {CosmewBackendPorts} from '../../packages/sdk/src/domains/types/ports';
 

@@ -1,0 +1,223 @@
+import {mkdir} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {
+  RemoteCosmewClient,
+  type BackendExitedEvent,
+  type RemoteBackendMessage,
+  type RemoteClientMessage,
+  type RemoteClientTransport,
+} from '@cosmew/sdk';
+import {
+  DEFAULT_CLOSE_TIMEOUT_MS,
+  isCompiledBunfsPath,
+  settleWithin,
+  type BackendProcessHandle,
+  type SpawnBackendProcessOptions,
+} from './shared';
+
+const STDERR_TAIL_LIMIT = 4096;
+const POST_ACK_EXIT_WAIT_MS = 100;
+const SIGTERM_WAIT_MS = 200;
+const SIGKILL_WAIT_MS = 150;
+
+/** Build launcher arguments for spawning `__backend` from either source or a compiled Bun binary. */
+export function buildBackendSpawnArgs(options: {
+  execPath?: string;
+  cliEntryPath?: string;
+  modulePath?: string;
+  profileDirectory?: string;
+  workspace: string;
+  connectMcp?: boolean;
+  permissionArgs?: readonly string[];
+}): string[] {
+  const execPath = options.execPath ?? process.execPath;
+  const modulePath = options.modulePath ?? import.meta.path;
+  const isCompiledBinary = !options.cliEntryPath && isCompiledBunfsPath(modulePath);
+  const cliEntryPath = options.cliEntryPath ?? resolve(import.meta.dir, '..', 'index.ts');
+  return [
+    execPath,
+    ...(isCompiledBinary
+      ? []
+      : [
+          ...(options.profileDirectory ? ['--cpu-prof', `--cpu-prof-dir=${options.profileDirectory}`] : []),
+          '--config=/dev/null',
+          '--no-env-file',
+          cliEntryPath,
+        ]),
+    '__backend',
+    '--workspace',
+    resolve(options.workspace),
+    ...(options.connectMcp ? ['--connect-mcp'] : []),
+    ...(options.permissionArgs ?? []),
+  ];
+}
+
+/**
+ * Spawns the Cosmew backend in a separate Bun child process over Bun IPC
+ * and returns a connected `RemoteCosmewClient`.
+ */
+export async function spawnBackendProcess(options: SpawnBackendProcessOptions): Promise<BackendProcessHandle> {
+  const workspace = resolve(options.workspace);
+  const env = options.env ?? process.env;
+  const profileDirectory = env.COSMEW_BACKEND_CPU_PROF && resolve(workspace, env.COSMEW_BACKEND_CPU_PROF);
+  if (profileDirectory) await mkdir(profileDirectory, {recursive: true, mode: 0o700});
+  const args = buildBackendSpawnArgs({
+    cliEntryPath: options.cliEntryPath,
+    profileDirectory: profileDirectory || undefined,
+    workspace,
+    connectMcp: options.connectMcp,
+    permissionArgs: options.permissionArgs,
+  });
+
+  const messageListeners = new Set<(message: RemoteBackendMessage) => void>();
+  const exitListeners = new Set<(event: BackendExitedEvent) => void>();
+  let exitedEvent: BackendExitedEvent | null = null;
+  let resolveExited!: (event: BackendExitedEvent) => void;
+  const exited = new Promise<BackendExitedEvent>(resolvePromise => {
+    resolveExited = resolvePromise;
+  });
+
+  let stderrTail = '';
+  const appendStderr = (chunk: string) => {
+    stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL_LIMIT);
+  };
+
+  const notifyExit = (exitCode: number | null, signalCode: string | null, reason?: string) => {
+    if (exitedEvent) return;
+    const detail =
+      reason?.trim() ||
+      stderrTail.trim() ||
+      `Backend process exited (code=${exitCode ?? 'null'}, signal=${signalCode ?? 'null'}).`;
+    exitedEvent = {exitCode, signalCode, reason: detail};
+    resolveExited(exitedEvent);
+    for (const listener of exitListeners) {
+      try {
+        listener(exitedEvent);
+      } catch {
+        // Ignore listener errors.
+      }
+    }
+  };
+
+  const child = Bun.spawn(args, {
+    cwd: workspace,
+    env,
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'pipe',
+    ipc(message) {
+      if (!message || typeof message !== 'object' || !('type' in message)) return;
+      const msg = message as RemoteBackendMessage;
+      for (const listener of messageListeners) {
+        listener(msg);
+      }
+    },
+    onExit(_proc, exitCode, signalCode, error) {
+      notifyExit(exitCode ?? null, signalCode == null ? null : String(signalCode), error?.message);
+    },
+  });
+
+  const sendSignal = (signal: NodeJS.Signals) => {
+    if (exitedEvent) return;
+    try {
+      child.kill(signal);
+    } catch {
+      /* Child already exited. */
+    }
+  };
+  const killBackend = () => sendSignal('SIGKILL');
+  options.signal?.addEventListener('abort', killBackend, {once: true});
+  if (options.signal?.aborted) killBackend();
+
+  // Drain stderr asynchronously so the child never blocks on a full stderr pipe.
+  const reader = child.stderr.getReader();
+  const drainedStderr = (async () => {
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        appendStderr(decoder.decode(value, {stream: true}));
+      }
+    } catch {
+      // Ignore stream close errors.
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+  const waitForExit = async () => {
+    await exited;
+    // A descendant may still have inherited stderr. Stop reading after our child is reaped.
+    await reader.cancel().catch(() => {});
+    await drainedStderr;
+  };
+
+  let disconnected = false;
+  const transport: RemoteClientTransport = {
+    send(message: RemoteClientMessage) {
+      child.send(message);
+    },
+    onMessage(listener) {
+      messageListeners.add(listener);
+      return () => messageListeners.delete(listener);
+    },
+    onExit(listener) {
+      exitListeners.add(listener);
+      if (exitedEvent) listener(exitedEvent);
+      return () => exitListeners.delete(listener);
+    },
+    close() {
+      if (disconnected) return;
+      disconnected = true;
+      messageListeners.clear();
+      exitListeners.clear();
+      child.disconnect();
+    },
+  };
+
+  let client: RemoteCosmewClient;
+  try {
+    client = await RemoteCosmewClient.connect(transport, {
+      handshakeTimeoutMs: options.handshakeTimeoutMs,
+      immutableSnapshotReads: true,
+    });
+  } catch (error) {
+    killBackend();
+    transport.close();
+    await waitForExit();
+    throw error;
+  } finally {
+    options.signal?.removeEventListener('abort', killBackend);
+  }
+
+  let closing: Promise<void> | undefined;
+  const close = async (timeoutMs: number) => {
+    try {
+      await settleWithin(client.shutdown(timeoutMs), timeoutMs);
+    } finally {
+      transport.close();
+      if (!exitedEvent) await settleWithin(exited, POST_ACK_EXIT_WAIT_MS);
+      if (!exitedEvent) {
+        sendSignal('SIGTERM');
+        await settleWithin(exited, SIGTERM_WAIT_MS);
+      }
+      if (!exitedEvent) {
+        sendSignal('SIGKILL');
+        await settleWithin(exited, SIGKILL_WAIT_MS);
+      }
+      await reader.cancel().catch(() => {});
+      await settleWithin(drainedStderr, 50);
+    }
+  };
+  return {
+    client,
+    pid: child.pid,
+    exited,
+    kill(signal) {
+      child.kill(signal);
+    },
+    close(timeoutMs = DEFAULT_CLOSE_TIMEOUT_MS) {
+      return (closing ??= close(timeoutMs));
+    },
+  };
+}

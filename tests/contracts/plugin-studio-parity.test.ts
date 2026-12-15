@@ -30,12 +30,13 @@ import {
   type PluginOverlayManifest,
 } from '@cosmew/workspace';
 import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
-import {CURATED_PLUGINS} from '../../apps/cli/src/bootstrap/plugin-catalog';
-import {discoverPluginImports} from '../../apps/cli/src/bootstrap/plugin-import';
-import {PluginManager} from '../../apps/cli/src/bootstrap/plugin-manager';
-import {parsePluginInstallSpec, resolveSafeHttpsRedirectUrl} from '../../apps/cli/src/bootstrap/plugin-remote';
+import {CURATED_PLUGINS} from '../../apps/cli/src/plugins/catalog/curated-plugins';
+import {discoverPluginImports} from '../../apps/cli/src/plugins/import/scanners';
+import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
+import {parsePluginInstallSpec} from '../../apps/cli/src/plugins/remote/spec-parser';
+import {resolveSafeHttpsRedirectUrl} from '../../apps/cli/src/plugins/remote/git-transport';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {pluginCli} from '../../apps/cli/src/plugin-cli';
+import {pluginCli} from '../../apps/cli/src/cli/commands/plugin-cli';
 import {memoryVault} from '../fixtures';
 
 const cleanups: Array<() => void | Promise<void>> = [];

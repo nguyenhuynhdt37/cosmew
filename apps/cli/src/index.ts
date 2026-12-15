@@ -81,14 +81,14 @@ try {
     const {CLI_HELP} = await import('./help-text');
     if (!stdoutBroken) process.stdout.write(CLI_HELP);
   } else {
-    const {extractSubcommand, interactiveLaunch} = await import('./interactive-options');
+    const {extractSubcommand, interactiveLaunch} = await import('./cli/interactive/options');
     const subcommand = extractSubcommand(process.argv.slice(2));
     if (subcommand?.name === 'update' || subcommand?.name === 'upgrade') {
       const {updateCli} = await import('./updater/cli');
       process.exitCode = await updateCli(subcommand.args);
     } else if (subcommand?.name === 'exec') {
       (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
-      const {execCli} = await import('./exec');
+      const {execCli} = await import('./cli/exec/cli');
       process.exitCode = await execCli(subcommand.args);
     } else if (subcommand) {
       await import('./main');
@@ -115,7 +115,7 @@ try {
   ) {
     process.exitCode = 0;
   } else {
-    const {reportCliFailure} = await import('./startup-error');
+    const {reportCliFailure} = await import('./shared/startup-error');
     await reportCliFailure(error);
   }
 }

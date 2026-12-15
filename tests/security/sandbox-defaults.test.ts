@@ -3,7 +3,7 @@ import {chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} 
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {mergeSettings, parseSettings} from '@cosmew/security';
-import {FilePermissionSettings} from '../../apps/cli/src/bootstrap/permission-settings';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 

@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {PassThrough, Writable} from 'node:stream';
 import {providerSchema, type PermissionPromptRequest, type WorkspaceDiffReport} from '@cosmew/contracts';
 import {Redactor} from '@cosmew/security';
-import {serveAcp} from '../../apps/cli/src/acp/server';
+import {serveAcp} from '../../apps/cli/src/acp/main';
 import {TurnUpdates} from '../../apps/cli/src/acp/updates';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';

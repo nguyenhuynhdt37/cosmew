@@ -10,7 +10,7 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {CONTRACT_VERSION, type PermissionPromptRequest, type PlanState, type UserAnswers} from '@cosmew/contracts';
-import {defaultStateDirectory} from '../../apps/cli/src/bootstrap/paths';
+import {defaultStateDirectory} from '../../apps/cli/src/shared/paths';
 import {startup, type Application} from '../../apps/cli/src/bootstrap/startup';
 import {collectTurnEvidence, type TurnEvidence} from './evidence';
 

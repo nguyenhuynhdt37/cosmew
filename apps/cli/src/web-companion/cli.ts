@@ -1,8 +1,8 @@
 import {realpathSync, statSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {withApplication} from '../bootstrap/app-lifecycle';
-import {startWebCompanionServer, type WebPermissionMode} from './server';
+import {withApplication} from '../app/app-lifecycle';
+import {startWebCompanionServer, type WebPermissionMode} from './server/main';
 
 export const WEB_HELP = `Usage: cosmew web [--port <0..65535>] [--cd <dir>] [--permission-mode default|acceptEdits|plan]
 

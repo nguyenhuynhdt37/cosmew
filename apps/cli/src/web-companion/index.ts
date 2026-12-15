@@ -6,5 +6,5 @@ export {
   type WebCompanionHandle,
   type WebCompanionOptions,
   type WebPermissionMode,
-} from './server';
-export {renderWebCompanionHtml, type RenderWebCompanionHtmlOptions} from './ui';
+} from './server/main';
+export {renderWebCompanionHtml, type RenderWebCompanionHtmlOptions} from './ui/main';

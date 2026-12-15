@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {OpenRouterPKCE, Redactor} from '@cosmew/security';
 import {FutrynError, type Account, type CredentialRef, type CredentialVault} from '@cosmew/contracts';
-import {ChatGPTOAuth} from '../../apps/cli/src/subscriptions/chatgpt-oauth';
+import {ChatGPTOAuth} from '../../apps/cli/src/providers/chatgpt-oauth-flow';
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();

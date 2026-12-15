@@ -905,7 +905,7 @@ test.each(['length', 'stream-error', 'cancelled', 'success'] as const)(
   async mode => {
     const {summarizeCheckpointSpan} = await import('@cosmew/core');
     const {attributeUsage} = await import('@cosmew/contracts');
-    const {accountModelUsage} = await import('../../apps/cli/src/bootstrap/usage-model');
+    const {accountModelUsage} = await import('../../apps/cli/src/shared/usage-model');
     const h = harness({contextLimit: 100_000});
     await h.send('original request');
     const controller = new AbortController();

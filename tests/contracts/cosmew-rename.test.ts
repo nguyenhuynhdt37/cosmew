@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test';
 import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {defaultStateDirectory} from '../../apps/cli/src/bootstrap/paths';
+import {defaultStateDirectory} from '../../apps/cli/src/shared/paths';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 import {providerPresets} from '@cosmew/models';

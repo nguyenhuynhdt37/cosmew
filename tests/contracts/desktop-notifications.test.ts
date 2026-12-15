@@ -15,7 +15,7 @@ import {
   type RemoteClientMessage,
 } from '@cosmew/sdk';
 import {Redactor} from '@cosmew/security';
-import {sendOsDesktopNotification} from '../../apps/cli/src/bootstrap/desktop-notifier';
+import {sendOsDesktopNotification} from '../../apps/cli/src/shared/desktop-notifier';
 import {dialogFixture, selection, session} from '../../apps/tui/src/core/features/picker/test-fixture';
 
 const completed = {

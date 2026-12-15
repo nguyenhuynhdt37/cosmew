@@ -5,14 +5,14 @@ import {join, resolve} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {CosmewError, providerSchema} from '@cosmew/contracts';
 import {Redactor} from '@cosmew/security';
-import {serveAcp} from '../../apps/cli/src/acp/server';
-import {TokenCommandRunner} from '../../apps/cli/src/bootstrap/host-config';
+import {serveAcp} from '../../apps/cli/src/acp/main';
+import {TokenCommandRunner} from '../../apps/cli/src/config/host-config-store';
 import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {readBoundedStdin} from '../../apps/cli/src/exec';
+import {readBoundedStdin} from '../../apps/cli/src/cli/exec/format';
 import {MCP_HELP} from '../../apps/cli/src/help-text';
-import {extractSubcommand} from '../../apps/cli/src/interactive-options';
-import {installStdoutEpipeGuard, isBrokenPipeError} from '../../apps/cli/src/startup-error';
+import {extractSubcommand} from '../../apps/cli/src/cli/interactive/options';
+import {installStdoutEpipeGuard, isBrokenPipeError} from '../../apps/cli/src/shared/startup-error';
 import {detectInstallMethod} from '../../apps/cli/src/updater/detect';
 import {
   packageManagerUpgradeCommand,

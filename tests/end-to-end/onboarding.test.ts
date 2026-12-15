@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test';
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {FileAppearanceStore} from '../../apps/cli/src/bootstrap/user-settings';
+import {FileAppearanceStore} from '../../apps/cli/src/config/user-settings';
 
 test('onboarding checkpoints survive reopening the isolated user settings file', () => {
   const home = mkdtempSync(join(tmpdir(), 'fyn-onboarding-'));

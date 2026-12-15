@@ -5,7 +5,9 @@ import {join} from 'node:path';
 import {providerSchema, ProviderBillingError, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
 import {NativeCommandRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {execCli, redactJsonValue, runExec} from '../../apps/cli/src/exec';
+import {execCli} from '../../apps/cli/src/cli/exec/cli';
+import {redactJsonValue} from '../../apps/cli/src/shared/headless';
+import {runExec} from '../../apps/cli/src/cli/exec/main';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
 
 const cleanup: (() => Promise<void>)[] = [];

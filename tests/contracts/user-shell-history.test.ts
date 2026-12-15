@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import type {ToolResult} from '@cosmew/contracts';
-import {runUserShellCommand} from '../../apps/cli/src/bootstrap/user-shell';
+import {runUserShellCommand} from '../../apps/cli/src/shared/user-shell';
 
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), 'futryn-shell-history-'));

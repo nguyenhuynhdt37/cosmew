@@ -12,16 +12,11 @@ export {
   type ProductionRuntimeOptions,
 } from './detect';
 export {
-  buildReleaseUrl,
-  checkForUpdate,
-  checkForUpdateQuietly,
   COSMEW_NPM_PACKAGE,
   DEFAULT_CHECK_TTL_MS,
   DEFAULT_NPM_REGISTRY,
-  fetchRegistryDistTagVersion,
   isAllowedRegistryUrl,
   MAX_PEEK_CACHE_AGE_MS,
-  peekCachedUpdate,
   readUpdateCache,
   readUserUpdatePreferences,
   updateCachePath,
@@ -30,18 +25,21 @@ export {
   type UpdateCacheRecord,
   type UpdateCheckResult,
   type UserUpdatePreferences,
+} from './check-cache';
+export {
+  buildReleaseUrl,
+  checkForUpdate,
+  checkForUpdateQuietly,
+  fetchRegistryDistTagVersion,
+  peekCachedUpdate,
 } from './check';
 export {
   buildCommandSpawnInvocation,
   defaultRunCommand,
   packageManagerUpgradeCommand,
-  parseSha256Sums,
-  replaceStandaloneBinary,
   resolvePackageManagerExecutable,
-  retireIdleDetachedBackends,
-  runSelfUpdate,
   type CommandRunner,
-  type RunSelfUpdateOptions,
-  type RunSelfUpdateResult,
-} from './install';
+} from './install-package-manager';
+export {parseSha256Sums, replaceStandaloneBinary, retireIdleDetachedBackends} from './install-binary';
+export {runSelfUpdate, type RunSelfUpdateOptions, type RunSelfUpdateResult} from './install';
 export {UPDATE_HELP, updateCli} from './cli';

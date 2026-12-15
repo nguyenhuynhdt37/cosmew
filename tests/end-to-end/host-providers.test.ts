@@ -362,7 +362,7 @@ test('the /login form saves a custom provider and /model shows its selected mode
 });
 
 test('a cached command token is bound to its destination: changed base_url, command or removal never reuses it', async () => {
-  const {TokenCommandRunner} = await import('../../apps/cli/src/bootstrap/host-config');
+  const {TokenCommandRunner} = await import('../../apps/cli/src/config/host-config-store');
   const {providerSchema} = await import('@cosmew/contracts');
   const base = {
     id: 'cmd',

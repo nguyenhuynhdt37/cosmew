@@ -16,7 +16,7 @@ import {
 import {COMPACTION_PROMPT, Conversation} from '@cosmew/core';
 import {loadHostModelRouting} from '@cosmew/models';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {HostConfigStore} from '../../apps/cli/src/bootstrap/host-config';
+import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView} from '../fixtures';
 

@@ -29,13 +29,11 @@ import {parseSlashCommand} from '@cosmew/sdk';
 import {HookExecutor} from '@cosmew/tools';
 import {computePluginDirectoryHash, parseMarketplaceDirectory, parsePluginDirectory} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {PluginManager} from '../../apps/cli/src/bootstrap/plugin-manager';
-import {
-  cloneGitRepositoryHardened,
-  parsePluginInstallSpec,
-  validateRemoteGitUrl,
-} from '../../apps/cli/src/bootstrap/plugin-remote';
-import {pluginCli} from '../../apps/cli/src/plugin-cli';
+import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
+import {cloneGitRepositoryHardened} from '../../apps/cli/src/plugins/remote/git-transport';
+import {parsePluginInstallSpec} from '../../apps/cli/src/plugins/remote/spec-parser';
+import {validateRemoteGitUrl} from '../../apps/cli/src/plugins/remote/url-guard';
+import {pluginCli} from '../../apps/cli/src/cli/commands/plugin-cli';
 import {memoryVault} from '../fixtures';
 
 const cleanups: Array<() => void> = [];

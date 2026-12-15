@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {providerSchema} from '@cosmew/contracts';
-import {serveAcp} from '../../apps/cli/src/acp/server';
+import {serveAcp} from '../../apps/cli/src/acp/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView} from '../fixtures';
 

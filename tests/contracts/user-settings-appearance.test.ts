@@ -6,7 +6,7 @@ import {openPrivateDatabase, SqliteSettings, importLegacyAppearance} from '@cosm
 import {parseSettings} from '@cosmew/security';
 import {defaultAppearance} from '@cosmew/contracts';
 import type {UiLanguage} from '@cosmew/sdk';
-import {FileAppearanceStore} from '../../apps/cli/src/bootstrap/user-settings';
+import {FileAppearanceStore} from '../../apps/cli/src/config/user-settings';
 import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
 const roots: string[] = [];
 const originalHome = process.env.HOME;

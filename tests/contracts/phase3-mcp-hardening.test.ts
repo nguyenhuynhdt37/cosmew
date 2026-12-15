@@ -36,8 +36,9 @@ import {
   createManagedMcpInstaller,
   resolveEmptyNpmConfig,
   type ManagedMcpInstallRunner,
-} from '../../apps/cli/src/bootstrap/mcp-install';
-import {createMcpInteractionHandlers, type McpClientLike} from '../../apps/cli/src/bootstrap/mcp-interactions';
+} from '../../apps/cli/src/mcp/install';
+import {createMcpInteractionHandlers} from '../../apps/cli/src/mcp/interactions-handlers';
+import type {McpClientLike} from '../../apps/cli/src/mcp/interactions-roots';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 

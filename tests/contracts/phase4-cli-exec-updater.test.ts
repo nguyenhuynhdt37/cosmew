@@ -24,8 +24,9 @@ import {
   spawnBackendProcess,
 } from '../../apps/cli/src/backend-host';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {execCli, runExec} from '../../apps/cli/src/exec';
-import {extractSubcommand} from '../../apps/cli/src/interactive-options';
+import {execCli} from '../../apps/cli/src/cli/exec/cli';
+import {runExec} from '../../apps/cli/src/cli/exec/main';
+import {extractSubcommand} from '../../apps/cli/src/cli/interactive/options';
 import {
   buildCommandSpawnInvocation,
   compareSemver,

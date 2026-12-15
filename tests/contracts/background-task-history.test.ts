@@ -10,7 +10,7 @@ import {
   type CommandRuntime,
 } from '@cosmew/contracts';
 import {openPrivateDatabase, SqliteBackgroundTaskHistory, SqliteConversations} from '@cosmew/persistence';
-import {BackgroundTasks} from '../../apps/cli/src/bootstrap/background-tasks';
+import {BackgroundTasks} from '../../apps/cli/src/runtime/background-tasks';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
