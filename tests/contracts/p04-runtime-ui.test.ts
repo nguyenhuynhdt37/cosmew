@@ -4,7 +4,7 @@ import {PassThrough} from 'node:stream';
 import type {BackgroundTask, CommandRuntime} from '@cosmew/contracts';
 import {SqliteBackgroundTaskHistory} from '@cosmew/persistence';
 import {BackgroundTasks} from '../../apps/cli/src/runtime/background-tasks';
-import {TerminalStringFilter} from '../../apps/tui/src/input/terminal-input';
+import {TerminalStringFilter} from '../../apps/tui/src/platform/input/terminal-input';
 import {observeTerminalBackground, queryTerminalBackground} from '../../apps/tui/src/theme/terminal-background';
 
 test('the renderer owns OSC replies and a late background report still updates the theme once', () => {

@@ -3,8 +3,9 @@ import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync} from 'nod
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import type {CommandRuntime, CommandOutcome} from '@cosmew/contracts';
-import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
-import {messagesToTranscript, toolState} from '../../apps/tui/src/core/features/transcript/logic';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {messagesToTranscript} from '../../apps/tui/src/features/transcript/model';
+import {toolState} from '../../apps/tui/src/features/transcript/tool-display';
 import {SeatbeltRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';

@@ -6,8 +6,8 @@ import {providerSchema} from '@cosmew/contracts';
 import {evaluateRead, Redactor} from '@cosmew/security';
 import {parseFileLineMentions, resolveFileLineMentions, WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {completionContext, getCompletions} from '../../apps/tui/src/core/features/autocomplete/logic';
-import {promptRuns} from '../../apps/tui/src/core/features/transcript/presentation';
+import {completionContext, getCompletions} from '../../apps/tui/src/features/autocomplete/logic';
+import {promptRuns} from '../../apps/tui/src/features/transcript/presentation';
 import {memoryVault, probeResponse} from '../fixtures';
 
 test.each([

@@ -1,0 +1,22 @@
+/** @jsxImportSource @opentui/solid */
+import {Match, Switch} from 'solid-js';
+import type {RewindDialogProps} from './types';
+import {useRewind} from './use-rewind';
+import {RewindCheckpointListView} from './views/checkpoint-list-view';
+import {RewindConfirmDialogView, RewindConfirmSplitView} from './views/confirm-view';
+
+/** SDK owns restore policy, conflict checks, dispatcher writes and conversation forks. */
+export function RewindDialog(props: RewindDialogProps) {
+  const controller = useRewind(props);
+
+  return (
+    <Switch fallback={<RewindCheckpointListView controller={controller} />}>
+      <Match when={controller.canConfirmSplit()}>
+        <RewindConfirmSplitView controller={controller} />
+      </Match>
+      <Match when={controller.confirm() && !controller.summaryFocus()}>
+        <RewindConfirmDialogView controller={controller} />
+      </Match>
+    </Switch>
+  );
+}

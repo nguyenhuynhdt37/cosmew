@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import type {PlanState} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';

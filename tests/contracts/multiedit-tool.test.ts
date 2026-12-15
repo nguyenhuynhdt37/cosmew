@@ -6,7 +6,7 @@ import {isFileChangeTool, type ToolPort} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ApprovalDecision, type ApprovalRequest} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import {toolDisplay} from '../../apps/tui/src/core/features/transcript/logic';
+import {toolDisplay} from '../../apps/tui/src/features/transcript/tool-display';
 import {ProgressQueue} from '../../packages/core/src/agent/progress-queue';
 import {TurnTools} from '../../packages/core/src/agent/turn-tools';
 import {applyMultiEdit} from '../../packages/tools/src/handlers/fs/file-edit';

@@ -11,7 +11,7 @@ import {ToolDispatcher} from '@cosmew/tools';
 import {createHandlers} from '../../packages/tools/src/handlers/main';
 import {WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {routeCommand, type CommandHost} from '../../apps/tui/src/core/features/commands';
+import {routeCommand, type CommandHost} from '../../apps/tui/src/shell/commands/main';
 import {fixtureServer, memoryVault, type ScriptedView} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {GLOBAL_WORKSPACE_ID, isSessionInScope} from '@cosmew/contracts';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {selection} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {selection} from '../../apps/tui/src/testing/dialog-fixture';
 
 function withStore(run: (store: SqliteConversations) => void) {
   const root = mkdtempSync(join(tmpdir(), 'session-projects-'));

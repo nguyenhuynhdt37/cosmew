@@ -4,7 +4,7 @@ import {existsSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {SeatbeltRuntime} from '@cosmew/tools';
-import {toolState} from '../../apps/tui/src/core/features/transcript/logic';
+import {toolState} from '../../apps/tui/src/features/transcript/tool-display';
 import {ProcessSupervisor, runProcess} from '../../packages/tools/src/exec/runtime/process';
 import {formatOutcome} from '../../packages/tools/src/exec/command';
 import {observe, current, live, same, waitFor, dispose, type Observation} from '../process-fixtures/observe';

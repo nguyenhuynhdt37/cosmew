@@ -14,7 +14,7 @@ for (const nodeEnv of [undefined, 'production', 'test']) {
       const script = `
       process.argv = [process.execPath, 'apps/cli/src/index.ts', '--version'];
       await import(${JSON.stringify(new URL('apps/cli/src/index.ts', root).href)});
-      const {dialogFixture} = await import(${JSON.stringify(new URL('apps/tui/src/core/features/picker/test-fixture.ts', root).href)});
+      const {dialogFixture} = await import(${JSON.stringify(new URL('apps/tui/src/testing/dialog-fixture.ts', root).href)});
       const {runInteractiveTui} = await import(${JSON.stringify(new URL('apps/tui/src/runtime.tsx', root).href)});
       await runInteractiveTui({client: dialogFixture().client});
       console.log(JSON.stringify({env: process.env.NODE_ENV, modules: Object.keys(require.cache).filter(path => /(?:react|react-reconciler)\\/cjs\\//.test(path))}));

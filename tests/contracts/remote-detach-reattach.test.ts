@@ -3,8 +3,8 @@ import {
   messagesToTranscript,
   transcriptPlainText,
   type TranscriptState,
-} from '../../apps/tui/src/core/features/transcript/logic';
-import {createTranscriptBatcher} from '../../apps/tui/src/core/features/transcript/stream-batch';
+} from '../../apps/tui/src/features/transcript/model';
+import {createTranscriptBatcher} from '../../apps/tui/src/features/transcript/stream-batch';
 import type {DesktopNotificationEvent, ModelEvent, PermissionPromptRequest, ToolResult} from '@cosmew/contracts';
 import {
   CosmewIpcHost,
@@ -13,7 +13,7 @@ import {
   type RemoteBackendMessage,
   type RemoteClientMessage,
 } from '@cosmew/sdk';
-import {dialogFixture, selection, session} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {dialogFixture, selection, session} from '../../apps/tui/src/testing/dialog-fixture';
 
 const completed = {
   type: 'completed',
@@ -270,9 +270,9 @@ test('return detaches one subscriber and AbortSignal from another subscriber can
 });
 
 test('the Solid shell reopens an existing approval and unmounts without dismissing it', async () => {
-  const {SolidShell} = await import('../../apps/tui/src/solid/shell');
-  const {renderSolid} = await import('../../apps/tui/src/solid/testing/render-solid');
-  const {waitForFrame, settle} = await import('../../apps/tui/src/solid/testing/wait');
+  const {SolidShell} = await import('../../apps/tui/src/shell/shell');
+  const {renderSolid} = await import('../../apps/tui/src/testing/render-solid');
+  const {waitForFrame, settle} = await import('../../apps/tui/src/testing/wait');
   const asking = Promise.withResolvers<void>();
   const cancelled = Promise.withResolvers<void>();
   const {client, host, connect} = fixture(async function* (_id, _text, signal) {

@@ -23,7 +23,7 @@ import {
   type RemoteClientMessage,
 } from '@cosmew/sdk';
 import {ConfiguredNetworkPolicy} from '@cosmew/security';
-import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
+import {createClientFixture} from '../../apps/tui/src/testing/client-fixture';
 import {memoryVault} from '../fixtures';
 
 test('Fast Mode is gated by the provider protocol and model family', () => {

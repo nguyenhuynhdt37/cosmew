@@ -2,7 +2,7 @@ import {expect, spyOn, test} from 'bun:test';
 import {Socket} from 'node:net';
 import {CosmewIpcHost, RemoteCosmewClient, type RemoteBackendMessage, type RemoteClientMessage} from '@cosmew/sdk';
 import type {Message} from '@cosmew/contracts';
-import {dialogFixture, selection, session} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {dialogFixture, selection, session} from '../../apps/tui/src/testing/dialog-fixture';
 import {frameSocket} from '../../packages/sdk/src/remote/unix-socket';
 
 async function fixture(messages: Message[]) {

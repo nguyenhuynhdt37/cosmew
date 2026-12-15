@@ -7,7 +7,7 @@ import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, 
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {parseSlashCommand} from '@cosmew/sdk';
-import {routeCommand, type CommandHost} from '../../apps/tui/src/core/features/commands';
+import {routeCommand, type CommandHost} from '../../apps/tui/src/shell/commands/main';
 import {
   checkForUpdate,
   checkForUpdateQuietly,

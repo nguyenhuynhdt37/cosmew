@@ -13,7 +13,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import type {CommandRuntime, PermissionMode} from '@cosmew/contracts';
 import {SeatbeltRuntime} from '@cosmew/tools';
-import {openSolid} from '../../apps/tui/src/solid/testing/solid-session';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 

@@ -1,5 +1,5 @@
 import type {CosmewClient, DisplayMode} from '@cosmew/sdk';
-import type {ThemeEngine} from './theme/theme';
+import type {ThemeEngine} from './theme/engine';
 
 export interface TuiUpdateCheck {
   currentVersion: string;

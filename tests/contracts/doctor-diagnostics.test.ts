@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {FutrynError, type Account, type ModelEvent, type SessionRecord} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {createClientFixture} from '../../apps/tui/src/core/testing/client-fixture';
+import {createClientFixture} from '../../apps/tui/src/testing/client-fixture';
 import {fixtureServer, memoryVault} from '../fixtures';
 
 setDefaultTimeout(30_000);

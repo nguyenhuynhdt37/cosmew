@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {resolve} from 'node:path';
-import {settle, trackFrames, waitForCondition, waitForFrame} from '../../apps/tui/src/solid/testing/wait';
+import {settle, trackFrames, waitForCondition, waitForFrame} from '../../apps/tui/src/testing/wait';
 
 import {TerminalScreen} from '../fixtures/terminal-screen';
 
@@ -26,7 +26,7 @@ test.skipIf(process.platform === 'win32')(
       },
     });
     const child = Bun.spawn(
-      [process.execPath, resolve(import.meta.dir, '../../apps/tui/src/solid/testing/native-fixture.ts')],
+      [process.execPath, resolve(import.meta.dir, '../../apps/tui/src/testing/native-fixture.ts')],
       {
         terminal,
         env: {...process.env, NO_COLOR: '1', TERM: 'xterm-256color'},

@@ -42,7 +42,7 @@ test('GitHub palettes match Primer anchors and record their source', () => {
 });
 
 test('GitHub themes paint their own canvas except on 16-colour and colourless terminals', async () => {
-  const {paintsCanvas} = await import('./theme');
+  const {paintsCanvas} = await import('./resolve');
   expect(paintsCanvas('github-dark', 'truecolor')).toBe(true);
   expect(paintsCanvas('github-light', '256')).toBe(true);
   expect(paintsCanvas('github-dark', '16')).toBe(false);

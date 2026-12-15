@@ -9,10 +9,10 @@ import {
   type RemoteBackendMessage,
   type RemoteClientMessage,
 } from '@cosmew/sdk';
-import {account, dialogFixture, model, selection, session} from '../../apps/tui/src/core/features/picker/test-fixture';
-import {ModelsDialog} from '../../apps/tui/src/solid/features/models';
-import {routed} from '../../apps/tui/src/solid/features/models/testing';
-import {captureBackendExit} from '../../apps/tui/src/solid/testing/ux-audit-backend';
+import {account, dialogFixture, model, selection, session} from '../../apps/tui/src/testing/dialog-fixture';
+import {ModelsDialog} from '../../apps/tui/src/features/models/main';
+import {routed} from '../../apps/tui/src/testing/feature-harnesses/models-testing';
+import {captureBackendExit} from '../../apps/tui/src/testing/ux-audit-backend';
 import {frameSocket} from '../../packages/sdk/src/remote/unix-socket';
 
 const cleanups: (() => void | Promise<void>)[] = [];

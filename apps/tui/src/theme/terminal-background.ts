@@ -1,4 +1,4 @@
-import {TerminalStringFilter} from '../input/terminal-input';
+import {TerminalStringFilter} from '../platform/input/terminal-input';
 
 /** Terminal background detection for theme `auto` (ADR 0066): OSC 11, never the host OS appearance. */
 export type Rgb = readonly [number, number, number];

@@ -2,14 +2,14 @@ import {describe, expect, spyOn, test} from 'bun:test';
 import {createComponent} from 'solid-js';
 import {THEME_TOKEN_KEYS, type ThemeTokens} from '@cosmew/contracts';
 import {ALL_BUILTIN_THEMES, BUILTIN_COLOR_THEMES, contrastRatio, resolveReadableRuleColor} from './presets';
-import {ThemeEngine} from './theme';
-import {createClientFixture} from '../core/testing/client-fixture';
-import {renderSolid} from '../solid/testing/render-solid';
-import {Panel} from '../solid/ui/panel';
-import {PanelTabs} from '../solid/ui/panel-tabs';
-import {TextEntry} from '../solid/ui/picker-dialog';
-import {ListPicker, type ListPickerProps, type PickerItem} from '../solid/ui/list-picker';
-import {Notices, useNotices} from '../solid/ui/notices';
+import {ThemeEngine} from './engine';
+import {createClientFixture} from '../testing/client-fixture';
+import {renderSolid} from '../testing/render-solid';
+import {Panel} from '../ui/layout/panel';
+import {PanelTabs} from '../ui/layout/panel-tabs';
+import {TextEntry} from '../ui/dialog/picker-dialog';
+import {ListPicker, type ListPickerProps, type PickerItem} from '../ui/input/list-picker';
+import {Notices, useNotices} from '../ui/feedback/notices';
 
 const ANSI_16_HEX = new Set([
   '#000000',

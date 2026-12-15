@@ -23,7 +23,7 @@ import {
   type RemoteClientMessage,
 } from '@cosmew/sdk';
 import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
-import {dialogFixture, selection} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {dialogFixture, selection} from '../../apps/tui/src/testing/dialog-fixture';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

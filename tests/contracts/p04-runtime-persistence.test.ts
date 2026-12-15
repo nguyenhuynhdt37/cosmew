@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CheckpointStore, openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {selection} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {selection} from '../../apps/tui/src/testing/dialog-fixture';
 
 test('session summaries preserve ordering, title and state with one SELECT for 40 sessions', () => {
   using db = new Database(':memory:');

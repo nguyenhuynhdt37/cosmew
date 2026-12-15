@@ -17,7 +17,7 @@ import {Conversation, estimateTokens} from '@cosmew/core';
 import {estimateRequestInputTokens, ProviderAdapter, ProviderTransport} from '@cosmew/models';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {ConfiguredNetworkPolicy} from '@cosmew/security';
-import {dialogFixture} from '../../apps/tui/src/core/features/picker/test-fixture';
+import {dialogFixture} from '../../apps/tui/src/testing/dialog-fixture';
 import {contextSize, snapshotSourceHash} from '../../packages/core/src/context/builder';
 import {memoryVault} from '../fixtures';
 

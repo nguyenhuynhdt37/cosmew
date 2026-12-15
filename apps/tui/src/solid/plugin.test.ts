@@ -133,7 +133,7 @@ test('Solid compiler failures are never cached as executable source and reposito
 test('prebuilt views launch from a new COSMEW_HOME without Babel or the eager code highlighter', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cosmew-solid-startup-'));
   const plugin = import.meta.resolve('./plugin');
-  const app = import.meta.resolve('./app');
+  const app = import.meta.resolve('../shell/app');
   const compiler = import.meta.resolve('./compiler');
   const build = fileURLToPath(new URL('./build-tui.ts', import.meta.url));
   const script = `

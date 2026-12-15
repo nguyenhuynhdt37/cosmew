@@ -24,26 +24,26 @@ import {
   type RemoteClientTransport,
   type RemoteHostTransport,
 } from '@cosmew/sdk';
-import {callClient} from '../../apps/tui/src/client-call';
-import {routeCommand, type CommandHost} from '../../apps/tui/src/core/features/commands';
-import {dialogFixture, model, selection} from '../../apps/tui/src/core/features/picker/test-fixture';
-import {contextBlock, reportRows} from '../../apps/tui/src/core/features/usage/logic';
-import {LEAVE_ALTERNATE_SCREEN, RESET_TERMINAL, restoreTerminal} from '../../apps/tui/src/input/terminal-exit';
-import {AgentConversation} from '../../apps/tui/src/solid/features/background-tasks/conversation';
-import {ExtensionsDialog} from '../../apps/tui/src/solid/features/extensions';
-import {HooksManagerDialog} from '../../apps/tui/src/solid/features/hooks-manager';
-import {McpManagerDialog} from '../../apps/tui/src/solid/features/mcp-manager';
-import {PluginsDialog} from '../../apps/tui/src/solid/features/panels/plugins-dialog';
-import {contextLeft} from '../../apps/tui/src/solid/features/status/logic';
-import {installRemotePrompts} from '../../apps/tui/src/solid/hooks/remote-prompts';
-import {watchOutputResize} from '../../apps/tui/src/solid/runtime';
-import {SolidShell} from '../../apps/tui/src/solid/shell';
-import {openCommandChoiceDialog} from '../../apps/tui/src/solid/shell/command-choice-dialog';
-import {createComponent, createSignal, renderSolid} from '../../apps/tui/src/solid/testing/render-solid';
-import {LiveDialog} from '../../apps/tui/src/solid/ui/dialog-layout';
-import {OpenDialogConfirm} from '../../apps/tui/src/solid/ui/open-dialog-confirm';
-import {OpenDialogPrompt} from '../../apps/tui/src/solid/ui/open-dialog-prompt';
-import {OpenDialogSelect} from '../../apps/tui/src/solid/ui/open-dialog-select';
+import {callClient} from '../../apps/tui/src/platform/client-call';
+import {routeCommand, type CommandHost} from '../../apps/tui/src/shell/commands/main';
+import {dialogFixture, model, selection} from '../../apps/tui/src/testing/dialog-fixture';
+import {contextBlock, reportRows} from '../../apps/tui/src/features/usage/logic';
+import {LEAVE_ALTERNATE_SCREEN, RESET_TERMINAL, restoreTerminal} from '../../apps/tui/src/platform/input/terminal-exit';
+import {AgentConversation} from '../../apps/tui/src/features/background-tasks/conversation/main';
+import {ExtensionsDialog} from '../../apps/tui/src/features/extensions/main';
+import {HooksManagerDialog} from '../../apps/tui/src/features/hooks-manager/main';
+import {McpManagerDialog} from '../../apps/tui/src/features/mcp-manager/main';
+import {PluginsDialog} from '../../apps/tui/src/features/plugins/main';
+import {contextLeft} from '../../apps/tui/src/features/status/logic';
+import {installRemotePrompts} from '../../apps/tui/src/contexts/remote-prompts';
+import {watchOutputResize} from '../../apps/tui/src/platform/solid-runtime';
+import {SolidShell} from '../../apps/tui/src/shell/shell';
+import {openCommandChoiceDialog} from '../../apps/tui/src/shell/command-choice-dialog';
+import {createComponent, createSignal, renderSolid} from '../../apps/tui/src/testing/render-solid';
+import {LiveDialog} from '../../apps/tui/src/ui/dialog/dialog-layout';
+import {OpenDialogConfirm} from '../../apps/tui/src/ui/dialog/open-dialog-confirm';
+import {OpenDialogPrompt} from '../../apps/tui/src/ui/dialog/open-dialog-prompt';
+import {OpenDialogSelect} from '../../apps/tui/src/ui/dialog/open-dialog-select/main';
 
 const sessionPort = () => ({
   startSession: () => ({id: 'phase4-session', selection, messages: []}),
