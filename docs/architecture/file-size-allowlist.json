@@ -1,0 +1,67 @@
+{
+  "softLimit": 350,
+  "hardLimit": 450,
+  "entries": [
+    {
+      "path": "packages/models/src/models-dev-providers.ts",
+      "category": "generated-data",
+      "maxLines": 3000,
+      "generatedHeader": "// Generated from https://models.dev/api.json",
+      "reason": "Auto-generated provider catalog imported from models.dev API snapshot."
+    },
+    {
+      "path": "packages/sdk/src/client.ts",
+      "category": "facade-contract",
+      "maxLines": 1150,
+      "reason": "Public CosmewClient facade surface and SDK method dispatch contract."
+    },
+    {
+      "path": "packages/sdk/src/commands/catalog.ts",
+      "category": "static-catalog",
+      "maxLines": 700,
+      "reason": "Declarative slash-command metadata catalog."
+    },
+    {
+      "path": "packages/contracts/src/index.ts",
+      "category": "facade-contract",
+      "maxLines": 650,
+      "reason": "Explicit public re-export facade for @cosmew/contracts without wildcard exports."
+    },
+    {
+      "path": "apps/tui/src/features/composer/vim.ts",
+      "category": "state-machine",
+      "maxLines": 780,
+      "reason": "Cohesive Vim modal editing state machine and motion transitions."
+    },
+    {
+      "path": "packages/tools/src/exec/runtime/terminal-screen.ts",
+      "category": "state-machine",
+      "maxLines": 520,
+      "reason": "VT100/ANSI terminal screen buffer state machine."
+    },
+    {
+      "path": "apps/tui/src/platform/frame-output.ts",
+      "category": "state-machine",
+      "maxLines": 500,
+      "reason": "Terminal frame diffing and escape-sequence output state machine."
+    },
+    {
+      "path": "packages/core/src/agent/turn-projector.ts",
+      "category": "legacy-ratchet",
+      "maxLines": 1750,
+      "reason": "Legacy turn event projector held under line-count ratchet pending decomposition."
+    },
+    {
+      "path": "packages/core/src/context/prune-recall.ts",
+      "category": "legacy-ratchet",
+      "maxLines": 520,
+      "reason": "Pruned-output recall context module held under line-count ratchet pending decomposition."
+    }
+  ],
+  "legacyBarrels": [
+    {
+      "path": "apps/cli/src/updater/index.ts",
+      "reason": "Imported by unstaged dirty apps/cli/src/interactive-entry.ts; remove in Phase 7A."
+    }
+  ]
+}

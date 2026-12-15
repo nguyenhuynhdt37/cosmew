@@ -9,6 +9,7 @@ import {
   formatArchitectureReport,
   isDependencyDocumentedInCatalog,
 } from '../../scripts/check-architecture';
+import {analyzeModuleAst} from '../../scripts/architecture/ast';
 
 const repoRoot = resolve(import.meta.dir, '../..');
 
@@ -113,13 +114,27 @@ function withCleanFixture<T>(fn: (rootDir: string) => T): T {
 }
 
 describe('architecture guardrails unit tests', () => {
-  test('passes on a clean fixture repository adhering to all 5 rules', () => {
+  test('passes on a clean fixture repository adhering to all 7 rules', () => {
     withCleanFixture(dir => {
       const report = checkArchitecture(dir);
       expect(report.violations, formatArchitectureReport(report)).toEqual([]);
+      expect(report.warnings).toEqual([]);
       expect(report.ok).toBe(true);
       expect(report.summary.workspacesScanned).toBe(6);
       expect(report.summary.filesScanned).toBe(7);
+      expect(Object.keys(report.summary.violationsByRule).sort()).toEqual([
+        'anti-barrel-abuse',
+        'circular-dependency',
+        'deep-import',
+        'dependency-catalog',
+        'file-size-budget',
+        'package-dag',
+        'tests-boundary',
+        'version-sync',
+      ]);
+      expect(formatArchitectureReport(report)).toBe(
+        'Architecture guardrails passed (6 workspaces, 7 files, 0 violations).',
+      );
     });
   });
 
@@ -310,6 +325,238 @@ describe('architecture guardrails unit tests', () => {
       ['d', ['a']],
     ]);
     expect(findCycles(graph)).toEqual([['a', 'b', 'c', 'a']]);
+  });
+
+  test('analyzeModuleAst classifies pure barrels and business logic only for TS module files', () => {
+    const tsReExport = "export {foo} from './foo';\nexport type {Bar} from './bar';\n";
+    const jsReExport = "export {foo} from './foo';\n";
+    expect(analyzeModuleAst(tsReExport, 'pkg/src/sub/index.ts')).toMatchObject({
+      exportAllLines: [],
+      isPureBarrel: true,
+      hasBusinessLogic: false,
+    });
+    expect(analyzeModuleAst(jsReExport, 'pkg/src/sub/index.js')).toMatchObject({
+      exportAllLines: [],
+      isPureBarrel: false,
+      hasBusinessLogic: false,
+    });
+    expect(analyzeModuleAst("---\nexport {foo} from './foo';\n---\n<div />\n", 'apps/web/src/x.astro')).toMatchObject({
+      isPureBarrel: false,
+      hasBusinessLogic: false,
+    });
+    expect(analyzeModuleAst("import {x} from './x';\nexport const y = x + 1;\n", 'pkg/src/index.ts')).toMatchObject({
+      isPureBarrel: false,
+      hasBusinessLogic: true,
+    });
+  });
+
+  test('Rule 6 (file-size-budget): enforces soft warning (351..450), hard ceiling (>450), and scope exclusions', () => {
+    const makeLines = (count: number, prefix = '') =>
+      `${prefix}${Array.from({length: count}, (_, i) => `export const line_${i} = ${i};`).join('\n')}\n`;
+
+    withCleanFixture(dir => {
+      // Exactly 350 lines -> no warning, no violation
+      writeText(dir, 'packages/workspace/src/at-soft.ts', makeLines(350));
+      // 380 lines -> warning only, report remains ok
+      writeText(dir, 'packages/workspace/src/soft-warn.ts', makeLines(380));
+      // Excluded scopes > 450 lines must NOT trigger warnings or violations
+      writeText(dir, 'packages/workspace/src/large.test.ts', makeLines(500));
+      writeText(
+        dir,
+        'packages/workspace/src/types.d.ts',
+        Array.from({length: 500}, (_, i) => `export type T${i} = number;`).join('\n') + '\n',
+      );
+      writeText(dir, 'apps/tui/src/testing/harness.ts', makeLines(500));
+      writeText(dir, 'apps/cli/scripts/helper.ts', makeLines(500));
+
+      const warnReport = checkArchitecture(dir);
+      expect(warnReport.ok, formatArchitectureReport(warnReport)).toBe(true);
+      expect(warnReport.violations).toEqual([]);
+      expect(warnReport.warnings).toHaveLength(1);
+      expect(warnReport.warnings[0]).toMatchObject({
+        rule: 'file-size-budget',
+        file: 'packages/workspace/src/soft-warn.ts',
+      });
+      expect(formatArchitectureReport(warnReport).split('\n')[0]).toBe(
+        `Architecture guardrails passed (${warnReport.summary.workspacesScanned} workspaces, ${warnReport.summary.filesScanned} files, 0 violations).`,
+      );
+
+      // 451 lines without allowlist -> hard violation
+      writeText(dir, 'packages/workspace/src/too-big.ts', makeLines(451));
+      const failReport = checkArchitecture(dir);
+      expect(failReport.ok).toBe(false);
+      expect(failReport.summary.violationsByRule['file-size-budget']).toBe(1);
+      expect(failReport.violations[0]).toMatchObject({
+        rule: 'file-size-budget',
+        file: 'packages/workspace/src/too-big.ts',
+      });
+    });
+  });
+
+  test('Rule 6 (file-size-budget): validates allowlist categories, maxLines, generatedHeader, and stale entries', () => {
+    const makeLines = (count: number) =>
+      Array.from({length: count}, (_, i) => `export const v_${i} = ${i};`).join('\n') + '\n';
+
+    withCleanFixture(dir => {
+      // Valid allowlisted generated file (500 lines, header on line 1)
+      writeText(dir, 'packages/workspace/src/gen-ok.ts', `// Generated from test-spec\n${makeLines(499)}`);
+      // Allowlisted file exceeding maxLines (520 > 500)
+      writeText(dir, 'packages/workspace/src/over-cap.ts', makeLines(520));
+      // Allowlisted file whose generatedHeader appears after line 10 (on line 12)
+      writeText(dir, 'packages/workspace/src/late-header.ts', `${makeLines(11)}// Generated late\n${makeLines(460)}`);
+      // Stale allowlisted file that shrank below hardLimit (200 <= 450)
+      writeText(dir, 'packages/workspace/src/shrunk.ts', makeLines(200));
+
+      writeJson(dir, 'docs/architecture/file-size-allowlist.json', {
+        softLimit: 350,
+        hardLimit: 450,
+        entries: [
+          {
+            path: 'packages/workspace/src/gen-ok.ts',
+            category: 'generated-data',
+            maxLines: 600,
+            generatedHeader: '// Generated from test-spec',
+            reason: 'Generated fixture',
+          },
+          {
+            path: 'packages/workspace/src/over-cap.ts',
+            category: 'state-machine',
+            maxLines: 500,
+            reason: 'Exceeds own cap',
+          },
+          {
+            path: 'packages/workspace/src/late-header.ts',
+            category: 'generated-data',
+            maxLines: 600,
+            generatedHeader: '// Generated late',
+            reason: 'Header placed past line 10',
+          },
+          {
+            path: 'packages/workspace/src/shrunk.ts',
+            category: 'legacy-ratchet',
+            maxLines: 600,
+            reason: 'Shrank under hard limit',
+          },
+          {
+            path: 'packages/workspace/src/deleted.ts',
+            category: 'legacy-ratchet',
+            maxLines: 600,
+            reason: 'No longer exists',
+          },
+          {
+            path: 'packages/workspace/src/bad-cat.ts',
+            category: 'not-a-valid-category',
+            maxLines: 600,
+            reason: 'Invalid category',
+          },
+        ],
+        legacyBarrels: [],
+      });
+
+      const report = checkArchitecture(dir);
+      expect(report.ok).toBe(false);
+      const sizeViolations = report.violations.filter(v => v.rule === 'file-size-budget');
+      expect(sizeViolations.some(v => v.file === 'packages/workspace/src/gen-ok.ts')).toBe(false);
+      expect(
+        sizeViolations.some(v => v.file === 'packages/workspace/src/over-cap.ts' && v.message.includes('maxLines')),
+      ).toBe(true);
+      expect(
+        sizeViolations.some(
+          v => v.file === 'packages/workspace/src/late-header.ts' && v.message.includes('generatedHeader'),
+        ),
+      ).toBe(true);
+      expect(
+        sizeViolations.some(v => v.file === 'packages/workspace/src/shrunk.ts' && v.message.includes('Stale')),
+      ).toBe(true);
+      expect(
+        sizeViolations.some(v => v.file === 'packages/workspace/src/deleted.ts' && v.message.includes('Stale')),
+      ).toBe(true);
+      expect(sizeViolations.some(v => v.message.includes('invalid category'))).toBe(true);
+    });
+  });
+
+  test('Rule 7 (anti-barrel-abuse): forbids export *, nested pure barrels, stale legacyBarrels, and warns on thick root facades', () => {
+    withCleanFixture(dir => {
+      // 7a: export * forbidden (with line number); comment/string ignored
+      writeText(dir, 'packages/workspace/src/leaf.ts', 'export const leaf = 1;\n');
+      writeText(
+        dir,
+        'packages/workspace/src/star.ts',
+        "// export * from './leaf';\nexport const msg = \"export * from './leaf'\";\nexport * from './leaf';\n",
+      );
+
+      // 7b: nested pure barrel forbidden; nested index with logic allowed; allowlisted legacy barrel allowed
+      writeText(dir, 'packages/workspace/src/nested/a.ts', 'export const a = 1;\n');
+      writeText(dir, 'packages/workspace/src/nested/index.ts', "export {a} from './a';\n");
+      writeText(dir, 'packages/workspace/src/with-logic/index.ts', 'export const compute = () => 42;\n');
+      writeText(dir, 'packages/workspace/src/legacy/item.ts', 'export const item = 1;\n');
+      writeText(dir, 'packages/workspace/src/legacy/index.ts', "export {item} from './item';\n");
+      writeText(dir, 'packages/workspace/src/reformed/index.ts', 'export const logicNow = true;\n');
+
+      // Excluded test/testing files may use export * and nested barrels
+      writeText(dir, 'apps/tui/src/testing/nested/index.ts', "export * from '../x';\n");
+      writeText(dir, 'apps/tui/src/testing/x.ts', 'export const x = 1;\n');
+      writeText(dir, 'packages/workspace/src/ok.test.ts', "export * from './leaf';\n");
+
+      // 7d: root workspace index.ts with business logic and >100 lines triggers warning (except apps/cli/src/index.ts)
+      const logicLines = Array.from({length: 110}, (_, i) => `export const fn_${i} = () => ${i};`).join('\n') + '\n';
+      writeText(dir, 'packages/workspace/src/index.ts', logicLines);
+      writeText(dir, 'apps/cli/src/index.ts', logicLines);
+      // Pure facade root index > 100 lines must NOT warn
+      writeText(
+        dir,
+        'packages/sdk/src/symbols.ts',
+        Array.from({length: 110}, (_, i) => `export const s_${i} = ${i};`).join('\n') + '\n',
+      );
+      writeText(
+        dir,
+        'packages/sdk/src/index.ts',
+        `export {\n${Array.from({length: 110}, (_, i) => `  s_${i},`).join('\n')}\n} from './symbols';\n`,
+      );
+
+      writeJson(dir, 'docs/architecture/file-size-allowlist.json', {
+        softLimit: 350,
+        hardLimit: 450,
+        entries: [],
+        legacyBarrels: [
+          {path: 'packages/workspace/src/legacy/index.ts', reason: 'Still a legacy barrel'},
+          {path: 'packages/workspace/src/reformed/index.ts', reason: 'No longer a pure barrel (stale)'},
+          {path: 'packages/workspace/src/missing/index.ts', reason: 'Deleted barrel (stale)'},
+        ],
+      });
+
+      const report = checkArchitecture(dir);
+      expect(report.ok).toBe(false);
+      const barrelViolations = report.violations.filter(v => v.rule === 'anti-barrel-abuse');
+      expect(
+        barrelViolations.some(
+          v => v.file === 'packages/workspace/src/star.ts' && v.line === 3 && v.message.includes('export *'),
+        ),
+      ).toBe(true);
+      expect(
+        barrelViolations.some(
+          v => v.file === 'packages/workspace/src/nested/index.ts' && v.message.includes('subfolder pure-barrel'),
+        ),
+      ).toBe(true);
+      expect(barrelViolations.some(v => v.file === 'packages/workspace/src/with-logic/index.ts')).toBe(false);
+      expect(barrelViolations.some(v => v.file === 'packages/workspace/src/legacy/index.ts')).toBe(false);
+      expect(barrelViolations.some(v => v.file === 'apps/tui/src/testing/nested/index.ts')).toBe(false);
+      expect(barrelViolations.some(v => v.file === 'packages/workspace/src/ok.test.ts')).toBe(false);
+      expect(
+        barrelViolations.some(
+          v => v.file === 'packages/workspace/src/reformed/index.ts' && v.message.includes('Stale legacyBarrels'),
+        ),
+      ).toBe(true);
+      expect(
+        barrelViolations.some(
+          v => v.file === 'packages/workspace/src/missing/index.ts' && v.message.includes('Stale legacyBarrels'),
+        ),
+      ).toBe(true);
+
+      const barrelWarnings = report.warnings.filter(w => w.rule === 'anti-barrel-abuse');
+      expect(barrelWarnings).toHaveLength(1);
+      expect(barrelWarnings[0]?.file).toBe('packages/workspace/src/index.ts');
+    });
   });
 });
 

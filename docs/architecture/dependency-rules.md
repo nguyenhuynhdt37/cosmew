@@ -1,6 +1,6 @@
 # Quy tắc phụ thuộc kiến trúc
 
-> Trạng thái hiện hành (2026-12-09, [ADR 0002](../adr/0002-contracts-first.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)): Đồ thị phụ thuộc monorepo là một **DAG nghiêm ngặt** gồm 14 workspace packages và được **kiểm tra tự động bằng `scripts/check-architecture.ts`** (không còn chỉ dựa vào review thủ công). Các package placeholder 0-byte thời Phase 0 (`extensions`, `compat-opencode`, `compat-deepseek`, `testkit`, `apps/server`, `apps/desktop`) đã được gỡ bỏ; riêng `apps/web` đã được triển khai làm cổng website công khai và tài liệu song ngữ độc lập ([ADR 0172](../adr/0172-public-website-and-bilingual-docs.md)).
+> Trạng thái hiện hành (2026-12-15, [ADR 0002](../adr/0002-contracts-first.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)): Đồ thị phụ thuộc monorepo là một **DAG nghiêm ngặt** gồm 14 workspace packages và được **kiểm tra tự động bằng `scripts/check-architecture.ts`** (gồm cả 5 quy tắc ranh giới DAG/import/phiên bản/catalog lẫn 2 hàng rào tổ chức mã nguồn nội bộ Rule 6 `file-size-budget` và Rule 7 `anti-barrel-abuse`, không còn chỉ dựa vào review thủ công). Các package placeholder 0-byte thời Phase 0 (`extensions`, `compat-opencode`, `compat-deepseek`, `testkit`, `apps/server`, `apps/desktop`) đã được gỡ bỏ; riêng `apps/web` đã được triển khai làm cổng website công khai và tài liệu song ngữ độc lập ([ADR 0172](../adr/0172-public-website-and-bilingual-docs.md)).
 
 ## Đồ thị DAG được phép (14 workspace packages)
 
@@ -59,6 +59,48 @@ Các quy tắc sau là **bắt buộc** và được kiểm định tự động
    - `@cosmew/contracts` chỉ được phép giữ ngoại lệ external dependency duy nhất là `zod`.
    - Mọi external runtime dependency khai báo trong `dependencies` của tất cả `packages/*/package.json` và `apps/*/package.json` phải được ghi danh đầy đủ (tên, phiên bản, license) trong [docs/delivery/dependency-catalog.md](../delivery/dependency-catalog.md).
 5. **Quy trình thay đổi kiến trúc:** Mọi dependency edge mới giữa các package, thay đổi public contract/version, thay đổi ranh giới tiến trình hoặc mô hình bảo mật đều bắt buộc phải có ADR đi kèm và cập nhật bảng này cùng `scripts/check-architecture.ts`.
+
+## Quy tắc tổ chức nội bộ & Guardrails tự động (Rule 6 & Rule 7)
+
+Song song với các quy tắc liên package ở trên, mã nguồn bên trong từng package và app áp dụng kiến trúc mô-đun gọn, tường minh và được kiểm tra tự động bởi `scripts/check-architecture.ts`:
+
+### Kiến trúc Feature/Domain-first & quy ước `main.ts` / `main.tsx` mỏng
+
+- **Phân cấp theo miền nghiệp vụ (Feature/Domain-first):** Tổ chức thư mục con theo chức năng hoặc miền sở hữu (ví dụ `packages/tools/src/handlers/mcp/`, `apps/cli/src/web-companion/server/`, `apps/tui/src/features/<domain>/`, `apps/web/src/components/landing/<widget>/`) thay vì gom toàn bộ tệp phẳng vào các thư mục tầng kỹ thuật chung.
+- **Tách rạch ròi vai trò bên trong mỗi feature/domain:**
+  - `types.ts`: định nghĩa kiểu dữ liệu, props, state và giao diện cục bộ của domain.
+  - Pure logic (`logic.ts`): hàm thuần xử lý dữ liệu, định dạng, lọc, máy trạng thái; riêng trong `apps/tui`, `logic.ts` phải giữ **0 UI framework imports** (không import `solid-js`, `@opentui/*` hay runtime terminal) để dễ kiểm thử đơn vị và tách biệt hoàn toàn khỏi lớp hiển thị.
+  - State & hooks (`use-*.ts`): hook reactive, controller quản lý trạng thái, vòng đời và side effects.
+  - Services / operations: tách riêng thao tác IO, gọi client, hành động đột biến hoặc adapter (`*-actions.ts`, `*-ops.ts`, `*-store.ts`, `client.ts`…).
+  - Trình bày giao diện (`views/`): các component hiển thị nhỏ, chỉ nhận dữ liệu và callback từ lớp điều phối.
+- **Quy ước `main.ts` / `main.tsx` mỏng:** Điểm điều phối chính của mỗi feature/domain đặt tên là `main.ts` (miền logic/runtime/CLI/package) hoặc `main.tsx` (feature UI trong `apps/tui` và `apps/web`). File `main.*` chỉ nối hook/state/logic với `views/` hoặc lắp ghép thành phần con, không ôm trực tiếp logic nghiệp vụ cồng kềnh.
+
+### Rule 6 — `file-size-budget`
+
+Kiểm soát kích thước file mã nguồn sản phẩm nhằm ngăn hình thành "god files" khó bảo trì và khó review:
+
+- **Vùng mục tiêu:** **200–350 dòng** cho mỗi file production thông thường.
+- **Ngưỡng mềm (`softLimit = 350` dòng):** File vượt quá 350 dòng sẽ phát sinh cảnh báo **`warnings`** (không chặn cứng, đóng vai trò tín hiệu nên tách module sớm).
+- **Trần cứng (`hardLimit = 450` dòng):** File vượt quá 450 dòng sẽ phát sinh lỗi chặn CI **`violations`**, trừ khi được đăng ký ngoại lệ hợp lệ.
+- **Ngoại lệ có kiểm soát ([`docs/architecture/file-size-allowlist.json`](file-size-allowlist.json)):** Mọi file vượt trần cứng bắt buộc phải khai báo tường minh trong `docs/architecture/file-size-allowlist.json` kèm lý do, giới hạn `maxLines` và phân loại theo đúng **6 category**:
+  1. `generated-data` — mã hoặc dữ liệu sinh tự động từ script/upstream (ví dụ danh mục provider, bảng token/theme).
+  2. `static-catalog` — bảng tra cứu, catalog hoặc metadata tĩnh có cấu trúc lớn.
+  3. `facade-contract` — facade public contract hoặc lớp định nghĩa/export giao diện cần giữ tập trung để bảo toàn tính nhất quán API.
+  4. `state-machine` — bộ điều phối chuyển trạng thái chặt chẽ mà việc cắt vụn làm phân tán bất biến chuyển tiếp.
+  5. `os-ffi-abi` — lớp liên kết FFI/ABI đặc thù hệ điều hành (ví dụ Win32 file ABI, Windows ConPTY, sandbox profile).
+  6. `legacy-ratchet` — file kế thừa chưa tách xong, khóa trần theo cơ chế ratchet (chỉ giảm dần qua từng đợt refactor, cấm phình thêm).
+- **Kiểm định phụ trợ:**
+  - **`generatedHeader`:** Các mục `generated-data` phải có header đánh dấu file sinh tự động hợp lệ ở đầu file để đảm bảo không gắn nhãn sai cho mã viết tay.
+  - **`stale-entry detection`:** `scripts/check-architecture.ts` tự động phát hiện và báo lỗi đối với entry lỗi thời trong `docs/architecture/file-size-allowlist.json` (file đã bị xóa, đổi đường dẫn hoặc đã rút gọn xuống dưới ngưỡng `hardLimit = 450`), tránh tích tụ ngoại lệ rác.
+
+### Rule 7 — `anti-barrel-abuse`
+
+Giữ đồ thị import tường minh, tránh rò rỉ phụ thuộc vòng ngầm và giữ tốc độ typecheck/bundling ổn định:
+
+- **Cấm tuyệt đối `export * from ...`:** Không dùng wildcard re-export ở bất kỳ file mã nguồn sản phẩm nào.
+- **Cấm subfolder pure-barrel `index.ts` / `index.tsx`:** Không tạo file `index.ts` hoặc `index.tsx` bên trong thư mục con chỉ để gom và re-export lại các file lân cận; các consumer nội bộ phải import trực tiếp từ module đích hoặc từ file điều phối `main.ts` / `main.tsx` của domain.
+- **Chỉ giữ duy nhất root `src/index.ts`:** Ở gốc mỗi package/app (`packages/<pkg>/src/index.ts`, `apps/<app>/src/index.ts`), chỉ dùng **explicit named exports** làm ranh giới public API duy nhất.
+- **Cảnh báo root `src/index.ts` ôm business logic (>100 dòng):** `scripts/check-architecture.ts` phát cảnh báo nếu root `src/index.ts` chứa trên 100 dòng logic nghiệp vụ thay vì chỉ làm bề mặt export tường minh — **ngoại trừ `apps/cli/src/index.ts`**, vốn là binary entrypoint mỏng thực hiện rẽ nhánh fast-path (`__backend`, `--version`, `--help`, `update`, `exec`, TUI) trước khi tải phần còn lại của CLI.
 
 ## Bất biến quyền thực thi (Permission Invariant)
 
