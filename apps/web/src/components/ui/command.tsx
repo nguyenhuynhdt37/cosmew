@@ -55,7 +55,7 @@ function CommandInput({className, ...props}: React.ComponentProps<typeof Command
       <CommandPrimitive.Input
         data-slot="command-input"
         className={cn(
-          'flex h-10 w-full rounded-md bg-transparent py-3 text-base outline-hidden placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm',
+          'flex h-10 w-full rounded-md bg-transparent py-3 pr-7 text-base outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm',
           className,
         )}
         {...props}

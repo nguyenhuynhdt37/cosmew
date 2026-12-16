@@ -7,6 +7,34 @@ export type TuiModelId = (typeof TUI_MODELS)[number];
 export const TUI_EFFORTS = ['low', 'medium', 'high'] as const;
 export type TuiEffortLevel = (typeof TUI_EFFORTS)[number];
 
+export type WebSearchProviderId = 'exa' | 'tavily' | 'firecrawl' | 'parallel';
+export type WebSearchPreference = 'auto' | WebSearchProviderId;
+export type HistoryScopeId = 'session' | 'project' | 'all';
+
+export interface WebSearchDemoProvider {
+  readonly id: WebSearchProviderId;
+  readonly label: string;
+  readonly endpoint: string;
+  readonly envVar: string;
+  readonly keylessFreeTier: boolean;
+  readonly hasVaultKey: boolean;
+  readonly hasEnvKey: boolean;
+  readonly lastTest?: {readonly ok: boolean; readonly latencyMs: number; readonly message: Record<Locale, string>};
+}
+
+export interface WebSearchDemoState {
+  readonly preference: WebSearchPreference;
+  readonly providers: readonly WebSearchDemoProvider[];
+}
+
+export interface HistoryDemoItem {
+  readonly id: string;
+  readonly text: string;
+  readonly scope: HistoryScopeId;
+  readonly kind: 'prompt' | 'command' | 'shell';
+  readonly age: Record<Locale, string>;
+}
+
 export interface CompletionItem {
   readonly value: string;
   readonly label: string;
@@ -92,6 +120,7 @@ export interface TuiRuntimeState {
   readonly effort: TuiEffortLevel;
   readonly sandboxEnabled: boolean;
   readonly detailsOpen: boolean;
+  readonly diffOpen: boolean;
   readonly promptKb: number;
   readonly turnCount: number;
   readonly inputTokens: number;
@@ -103,6 +132,8 @@ export interface TuiRuntimeState {
   readonly mcpServers: readonly McpServerItem[];
   readonly mcpDoctorReport: McpDoctorReport;
   readonly tasks: readonly TaskItem[];
+  readonly webSearch: WebSearchDemoState;
+  readonly historyItems: readonly HistoryDemoItem[];
 }
 
 export interface CommandExecutionContext {
@@ -121,8 +152,9 @@ export interface CommandExecutionResult {
   readonly nextModelId?: TuiModelId;
   readonly nextEffort?: TuiEffortLevel;
   readonly nextSandboxEnabled?: boolean;
-  readonly nextDetailsOpen?: boolean;
+  readonly nextDiffOpen?: boolean;
   readonly nextPromptKb?: number;
+  readonly nextWebSearch?: WebSearchDemoState;
   readonly clearSessionGrants?: boolean;
   readonly pendingApproval?: PendingApproval | null;
   readonly addTasks?: readonly TaskItem[];
@@ -136,7 +168,7 @@ export interface PromptTurnPlan {
   readonly toolEntry: TranscriptEntry;
   readonly diffEntry?: TranscriptEntry;
   readonly outcomeEntry?: TranscriptEntry;
-  readonly nextPendingApproval?: PendingApproval | null;
+  readonly nextPendingApproval: PendingApproval | null;
   readonly nextPromptKb: number;
   readonly tokenDelta: {readonly input: number; readonly output: number};
 }
@@ -148,16 +180,16 @@ export interface SlashCommandSpec {
   readonly summary: Record<Locale, string>;
 }
 
+export interface QuickTryChip {
+  readonly label: string;
+  readonly value: string;
+  readonly runNow: boolean;
+}
+
 export interface TargetScenario {
   readonly file: string;
   readonly command: string;
   readonly removed: readonly string[];
   readonly added: readonly string[];
   readonly explanation: Record<Locale, string>;
-}
-
-export interface QuickTryChip {
-  readonly label: string;
-  readonly value: string;
-  readonly runNow: boolean;
 }

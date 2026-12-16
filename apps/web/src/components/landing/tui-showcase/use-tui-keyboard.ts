@@ -34,6 +34,8 @@ export interface TuiKeyboardDeps {
   cyclePermissionMode: () => void;
   toggleDetails: () => void;
   spawnBackgroundShell: () => void;
+  openHistory: () => void;
+  openPalette: () => void;
   submitInput: (rawText: string) => void;
   cancelStream: () => void;
   handleApproval: (action: ApprovalDecision) => void;
@@ -64,6 +66,8 @@ export function useTuiKeyboard(deps: TuiKeyboardDeps) {
     cyclePermissionMode,
     toggleDetails,
     spawnBackgroundShell,
+    openHistory,
+    openPalette,
     submitInput,
     cancelStream,
     handleApproval,
@@ -169,6 +173,16 @@ export function useTuiKeyboard(deps: TuiKeyboardDeps) {
         return;
       }
       const lowerKey = event.key.toLowerCase();
+      if (event.altKey && lowerKey === 'k') {
+        event.preventDefault();
+        openPalette();
+        return;
+      }
+      if (event.ctrlKey && !event.metaKey && lowerKey === 'r') {
+        event.preventDefault();
+        openHistory();
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && (lowerKey === 'o' || lowerKey === 'b')) {
         event.preventDefault();
         if (lowerKey === 'o') toggleDetails();

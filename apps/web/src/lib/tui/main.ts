@@ -46,6 +46,7 @@ export function createInitialTuiState(locale: Locale): TuiRuntimeState {
     effort: 'high',
     sandboxEnabled: false,
     detailsOpen: false,
+    diffOpen: true,
     promptKb: 14.5,
     turnCount: 1,
     inputTokens: 3840,

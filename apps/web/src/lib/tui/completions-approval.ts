@@ -58,6 +58,10 @@ export function getTuiCompletions(input: string, locale: Locale): CompletionItem
         );
       case '/sandbox':
         return mapArgItems(['on', 'off'], argNeedle, () => txt(locale, 'OS sandbox toggle', 'trạng thái Sandbox OS'));
+      case '/search':
+        return mapArgItems(['status', 'auto', 'test'], argNeedle, () =>
+          txt(locale, 'Web Search action', 'thao tác Web Search'),
+        );
       case '/extensions':
         return mapArgItems(['mcp', 'plugins', 'hooks', 'skills', 'agents'], argNeedle, () =>
           txt(locale, 'Extensions Hub tab', 'tab trong Extensions Hub'),

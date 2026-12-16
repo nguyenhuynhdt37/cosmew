@@ -10,7 +10,7 @@ import {
 import type {Locale} from '@/lib/site-config';
 import {getQuickTryChips} from '@/lib/tui-scenarios';
 import {createInitialTuiState, getTuiCompletions, type TuiRuntimeState} from '@/lib/tui/main';
-import {DECODED_MASCOT_FRAMES, buildTuiStyle, getGateMessage} from './constants';
+import {DECODED_MASCOT_FRAMES, buildTuiStyle} from './constants';
 import type {FollowUpNotice, ShowcaseStateSnapshot} from './types';
 import {createMcpTasksActions} from './use-mcp-tasks-actions';
 import {createTuiActions} from './use-tui-actions';
@@ -22,7 +22,7 @@ export function useTuiShowcase(locale: Locale) {
   const [themeId, setThemeId] = useState<TuiThemePresetId>('cosmew-dark');
   const [modeId, setModeId] = useState<PermissionModeId>('default');
   const [scene, setScene] = useState<TuiSceneId>('session');
-  const [starsOn, setStarsOn] = useState(true);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [mascotFrame, setMascotFrame] = useState(0);
 
   const [runtime, setRuntime] = useState<TuiRuntimeState>(() => createInitialTuiState(locale));
@@ -185,6 +185,22 @@ export function useTuiShowcase(locale: Locale) {
     }),
   };
 
+  const acceptHistoryText = (text: string) => {
+    setScene('session');
+    setPromptInput(text);
+    window.setTimeout(() => promptInputRef.current?.focus(), 20);
+  };
+
+  const runPaletteCommand = (cmd: string) => {
+    if (cmd.endsWith(' ')) {
+      setScene('session');
+      setPromptInput(cmd);
+      window.setTimeout(() => promptInputRef.current?.focus(), 20);
+      return;
+    }
+    actions.submitInput(cmd);
+  };
+
   const keyboard = useTuiKeyboard({
     locale,
     promptInput,
@@ -209,21 +225,23 @@ export function useTuiShowcase(locale: Locale) {
     cyclePermissionMode: actions.cyclePermissionMode,
     toggleDetails: actions.toggleDetails,
     spawnBackgroundShell: actions.spawnBackgroundShell,
+    openHistory: () => setScene('history'),
+    openPalette: () => setPaletteOpen(true),
     submitInput: actions.submitInput,
     cancelStream: actions.cancelStream,
     handleApproval: actions.handleApproval,
   });
 
-  const gateMessage = getGateMessage(modeId, runtime.pendingApproval, locale);
   const tuiStyle = buildTuiStyle(activeTheme, activeMode);
 
   return {
     themeId,
     setThemeId,
+    activeTheme,
     scene,
     setScene,
-    starsOn,
-    toggleStars: () => setStarsOn(s => !s),
+    paletteOpen,
+    setPaletteOpen,
     runtime,
     promptInput,
     setPromptInput,
@@ -245,9 +263,10 @@ export function useTuiShowcase(locale: Locale) {
     mascotPixels,
     completions,
     quickChips,
-    gateMessage,
     tuiStyle,
     actions,
+    acceptHistoryText,
+    runPaletteCommand,
     keyboard,
   };
 }

@@ -6,6 +6,10 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Website Cosmew (`apps/web`) sát thực tế TUI `v0.5.4` & bỏ khối 3D sai luồng:** đại tu trình mô phỏng *"Try Cosmew in your browser"* theo đúng khung TUI thật (thanh ngữ cảnh, mascot header gọn, Split Transcript + bảng Diff tô màu bằng `shiki`, hộp thoại duyệt quyền dọc với `Sandbox off` mặc định, trải nghiệm `/search`, `Ctrl+R`, `/tasks`, `/mcp` và Command Palette `Alt+K` bằng `cmdk`); gỡ bỏ toàn bộ khối 3D Three.js tự vẽ (`three`, `cobe`, `canvas-confetti`) để thay bằng **Interactive ToolDispatcher Inspector** (5 tình huống bảo mật thật × 3 chế độ quyền × công tắc OS Sandbox qua đúng 9 chặng `ToolDispatcher`) và thêm `InstallCommandTabs` (`npm`/`bun`/`pnpm`/`source`) dùng `radix-ui` + `motion` trên nền giao diện cổ điển giữ nguyên.
+
 ## [0.5.4] - 2026-12-16
 
 ### Thêm

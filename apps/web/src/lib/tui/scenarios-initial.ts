@@ -1,8 +1,16 @@
 import type {Locale} from '../site-config';
-import type {McpDoctorReport, McpServerItem, PendingApproval, TaskItem, TranscriptEntry} from '../tui-types';
+import type {
+  HistoryDemoItem,
+  McpDoctorReport,
+  McpServerItem,
+  PendingApproval,
+  TaskItem,
+  TranscriptEntry,
+  WebSearchDemoState,
+} from '../tui-types';
 
 export const DEFAULT_POLICY_DIFF = {
-  file: 'packages/security/src/tool-policy.ts',
+  file: 'packages/security/src/policy/main.ts',
   removed: ['91 - const resolved = resolve(workspaceRoot, targetPath);'],
   added: [
     '91 + const canonical = realpathSync(resolve(workspaceRoot, targetPath));',
@@ -10,12 +18,105 @@ export const DEFAULT_POLICY_DIFF = {
   ],
 } as const;
 
+export function createInitialWebSearchState(): WebSearchDemoState {
+  return {
+    preference: 'auto',
+    providers: [
+      {
+        id: 'exa',
+        label: 'Exa',
+        endpoint: 'https://mcp.exa.ai/mcp',
+        envVar: 'EXA_API_KEY',
+        keylessFreeTier: true,
+        hasVaultKey: false,
+        hasEnvKey: false,
+      },
+      {
+        id: 'tavily',
+        label: 'Tavily',
+        endpoint: 'https://api.tavily.com/search',
+        envVar: 'TAVILY_API_KEY',
+        keylessFreeTier: false,
+        hasVaultKey: true,
+        hasEnvKey: false,
+      },
+      {
+        id: 'firecrawl',
+        label: 'Firecrawl',
+        endpoint: 'https://api.firecrawl.dev/v1/search',
+        envVar: 'FIRECRAWL_API_KEY',
+        keylessFreeTier: false,
+        hasVaultKey: false,
+        hasEnvKey: false,
+      },
+      {
+        id: 'parallel',
+        label: 'Parallel',
+        endpoint: 'https://mcp.parallel.ai/v1/search_mcp',
+        envVar: 'PARALLEL_API_KEY',
+        keylessFreeTier: false,
+        hasVaultKey: false,
+        hasEnvKey: false,
+      },
+    ],
+  };
+}
+
+export function createInitialHistoryItems(): readonly HistoryDemoItem[] {
+  return [
+    {
+      id: 'h-1',
+      text: 'Harden outside-workspace symlink checks in @packages/security/src/policy/main.ts',
+      scope: 'session',
+      kind: 'prompt',
+      age: {en: 'now', vi: 'vừa xong'},
+    },
+    {
+      id: 'h-2',
+      text: '/search status',
+      scope: 'session',
+      kind: 'command',
+      age: {en: '2m ago', vi: '2 phút trước'},
+    },
+    {
+      id: 'h-3',
+      text: '!bun test tests/security/permission-settings.test.ts',
+      scope: 'session',
+      kind: 'shell',
+      age: {en: '5m ago', vi: '5 phút trước'},
+    },
+    {
+      id: 'h-4',
+      text: 'Review DNS rebinding checks in @packages/security/src/policy/network-policy.ts\nand verify private CIDR ranges are blocked before connect()',
+      scope: 'project',
+      kind: 'prompt',
+      age: {en: '18m ago', vi: '18 phút trước'},
+    },
+    {
+      id: 'h-5',
+      text: '/sandbox on',
+      scope: 'project',
+      kind: 'command',
+      age: {en: '1h ago', vi: '1 giờ trước'},
+    },
+    {
+      id: 'h-6',
+      text: 'Check SQLite v17 WAL compaction threshold in @packages/persistence/src/database.ts',
+      scope: 'all',
+      kind: 'prompt',
+      age: {en: '2d ago', vi: '2 ngày trước'},
+    },
+  ];
+}
+
 export function createInitialScenarioData(locale: Locale): {
   entries: TranscriptEntry[];
   pendingApproval: PendingApproval;
   mcpServers: McpServerItem[];
   mcpDoctorReport: McpDoctorReport;
   tasks: TaskItem[];
+  webSearch: WebSearchDemoState;
+  historyItems: readonly HistoryDemoItem[];
 } {
   const isVi = locale === 'vi';
   return {
@@ -31,21 +132,21 @@ export function createInitialScenarioData(locale: Locale): {
         id: 'init-think',
         kind: 'thinking',
         summary: isVi
-          ? 'Suy luận · effort: high · đang kiểm tra packages/security/src/tool-policy.ts'
-          : 'Thinking · effort: high · checking packages/security/src/tool-policy.ts',
+          ? 'Suy luận · effort: high · đang kiểm tra packages/security/src/policy/main.ts'
+          : 'Thinking · effort: high · checking packages/security/src/policy/main.ts',
         detail: isVi
-          ? 'Xác minh realpathSync() chạy trước khi so sánh với trustedRoots và không lộ path .git.'
-          : 'Verifies realpathSync() runs before trustedRoots prefix boundary checks and .git guards.',
+          ? 'Xác minh realpathSync() chạy trước khi so sánh với trustedRoots và bảo vệ .git / .cosmew.'
+          : 'Verifies realpathSync() runs before trustedRoots prefix boundary checks and .git / .cosmew guards.',
       },
       {
         id: 'init-tool',
         kind: 'tool',
         badge: '[read]',
         summary: isVi
-          ? 'packages/security/src/tool-policy.ts (dòng 88-96)'
-          : 'packages/security/src/tool-policy.ts (lines 88-96)',
+          ? 'packages/security/src/policy/main.ts (dòng 88-96)'
+          : 'packages/security/src/policy/main.ts (lines 88-96)',
         latency: '2.1ms',
-        dispatcherTrace: 'ToolDispatcher: validate(schema) ✓ -> realpath(cwd) ✓ -> policy(allow Read) ✓ -> redact(0) ✓',
+        dispatcherTrace: 'ToolDispatcher: validate ✓ -> normalize(realpath) ✓ -> policy(allow Read) ✓ -> redact(0) ✓',
       },
       {id: 'init-diff', kind: 'diff', ...DEFAULT_POLICY_DIFF},
     ],
@@ -53,16 +154,16 @@ export function createInitialScenarioData(locale: Locale): {
       id: 'init-gate',
       capability: 'patch+bash',
       baseCapability: 'patch+bash',
-      file: 'packages/security/src/tool-policy.ts',
-      command: 'bun test packages/security',
-      alwaysRule: 'Edit(packages/security/src/tool-policy.ts)+Bash(bun test packages/security)',
+      file: 'packages/security/src/policy/main.ts',
+      command: 'bun test tests/security/permission-settings.test.ts',
+      alwaysRule: 'Bash(bun test tests/security/permission-settings.test.ts)',
       summary: {
-        en: 'Awaiting confirmation for patch + command: bun test packages/security',
-        vi: 'Yêu cầu duyệt patch & lệnh: bun test packages/security',
+        en: 'Verify symlink & rule precedence tests after patching packages/security/src/policy/main.ts',
+        vi: 'Chạy kiểm thử symlink & thứ tự luật sau khi vá packages/security/src/policy/main.ts',
       },
       passOutput: {
-        en: '$ bun test packages/security  ->  38 pass, 0 fail [184ms]',
-        vi: '$ bun test packages/security  ->  38 đạt, 0 lỗi [184ms]',
+        en: '$ bun test tests/security/permission-settings.test.ts  ->  38 pass, 0 fail [184ms]',
+        vi: '$ bun test tests/security/permission-settings.test.ts  ->  38 đạt, 0 lỗi [184ms]',
       },
     },
     mcpServers: [
@@ -99,27 +200,27 @@ export function createInitialScenarioData(locale: Locale): {
       server: 'github',
       ok: true,
       line: isVi
-        ? 'OAuth token hợp lệ · OS Keyring OK · schema giới hạn (<= 8 KiB)'
-        : 'OAuth token valid · keyring backend ok · schema bounded (<= 8 KiB)',
+        ? 'OAuth token hợp lệ · SecureVault (vault.v1.enc) OK · schema giới hạn (<= 8 KiB)'
+        : 'OAuth token valid · SecureVault (vault.v1.enc) ok · schema bounded (<= 8 KiB)',
     },
     tasks: [
       {
         id: 'bg-01',
         kind: 'shell',
         label: isVi ? 'shell (nền Ctrl+B)' : 'shell (Ctrl+B)',
-        target: 'bun test packages/security',
+        target: 'bun test tests/security/permission-settings.test.ts',
         status: 'running',
         elapsedSec: 1.8,
         logs: isVi
           ? [
-              '$ bun test packages/security',
+              '$ bun test tests/security/permission-settings.test.ts',
               '[ToolDispatcher] capability=exec_command · cwd=~/workspace/api-service',
-              'đang chạy: tool-policy.test.ts (24/38)...',
+              'đang chạy: permission-settings.test.ts (24/38)...',
             ]
           : [
-              '$ bun test packages/security',
+              '$ bun test tests/security/permission-settings.test.ts',
               '[ToolDispatcher] capability=exec_command · cwd=~/workspace/api-service',
-              'running: tool-policy.test.ts (24/38)...',
+              'running: permission-settings.test.ts (24/38)...',
             ],
         rawPayload: '{"tool":"exec_command","background":true,"cwd":"/Users/dev/workspace/api-service"}',
       },
@@ -132,13 +233,13 @@ export function createInitialScenarioData(locale: Locale): {
         elapsedSec: 4.2,
         logs: isVi
           ? [
-              '[subagent:ag-01] mode=plan (chỉ đọc) · mục tiêu=packages/security',
-              '[read] packages/security/src/sandbox-proxy.ts (dòng 1-85)',
+              '[subagent:ag-01] mode=plan (chỉ đọc) · mục tiêu=packages/security/src/policy',
+              '[read] packages/security/src/policy/network-policy.ts (dòng 1-85)',
               'Đang kiểm tra chống DNS rebinding & danh sách chặn CIDR nội bộ...',
             ]
           : [
-              '[subagent:ag-01] mode=plan (read-only) · target=packages/security',
-              '[read] packages/security/src/sandbox-proxy.ts (lines 1-85)',
+              '[subagent:ag-01] mode=plan (read-only) · target=packages/security/src/policy',
+              '[read] packages/security/src/policy/network-policy.ts (lines 1-85)',
               'Checking DNS rebinding protection & private CIDR blacklist...',
             ],
         rawPayload: '{"conversationId":"ag-01","mode":"plan","tools":["Read","Grep","Glob"]}',
@@ -152,15 +253,17 @@ export function createInitialScenarioData(locale: Locale): {
         elapsedSec: 2.6,
         logs: isVi
           ? [
-              '[subagent:ag-02] mode=plan · đã đối chiếu ADR-0061 & bảng phân quyền CLI',
+              '[subagent:ag-02] mode=plan · đã đối chiếu ADR 0061 & ADR 0201',
               'Kết quả: 0 sai lệch giữa docs/contracts và luật ToolDispatcher.',
             ]
           : [
-              '[subagent:ag-02] mode=plan · verified ADR-0061 & CLI permissions table',
+              '[subagent:ag-02] mode=plan · verified ADR 0061 & ADR 0201',
               'Result: 0 drift between docs/contracts and ToolDispatcher rules.',
             ],
         rawPayload: '{"conversationId":"ag-02","mode":"plan","status":"completed","findings":0}',
       },
     ],
+    webSearch: createInitialWebSearchState(),
+    historyItems: createInitialHistoryItems(),
   };
 }

@@ -31,13 +31,13 @@ const SLASH_HANDLERS: Record<string, SlashHandler> = {
     slashReply(userEntry, 'neutral', [
       txt(
         locale,
-        'Commands: /sandbox · /permissions · /model · /effort · /theme · /plan · /review · /mcp · /extensions · /hooks · /tasks · /agents · /compact · /usage · /doctor · /clear',
-        'Lệnh nhanh: /sandbox · /permissions · /model · /effort · /theme · /plan · /review · /mcp · /extensions · /hooks · /tasks · /agents · /compact · /usage · /doctor · /clear',
+        'Commands: /search · /sandbox · /permissions · /model · /effort · /theme · /plan · /diff · /review · /mcp · /extensions · /hooks · /tasks · /agents · /compact · /usage · /doctor · /clear',
+        'Lệnh nhanh: /search · /sandbox · /permissions · /model · /effort · /theme · /plan · /diff · /review · /mcp · /extensions · /hooks · /tasks · /agents · /compact · /usage · /doctor · /clear',
       ),
       txt(
         locale,
-        'Shortcuts: Tab complete · Shift+Tab mode · Ctrl+O details · Ctrl+B background · Ctrl+L clear · 1/2/3/4 gate · @file · $skill',
-        'Phím tắt: Tab gợi ý · Shift+Tab đổi mode · Ctrl+O trace · Ctrl+B nền · Ctrl+L xóa · 1/2/3/4 duyệt · @file · $skill',
+        'Shortcuts: Tab complete · Shift+Tab mode · Alt+K palette · Ctrl+R history · Ctrl+O details · Ctrl+B background · 1/2/3/4 gate',
+        'Phím tắt: Tab gợi ý · Shift+Tab đổi mode · Alt+K bảng lệnh · Ctrl+R lịch sử · Ctrl+O trace · Ctrl+B nền · 1/2/3/4 duyệt',
       ),
     ]),
 

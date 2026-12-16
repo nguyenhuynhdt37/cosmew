@@ -16,6 +16,85 @@ import {
 } from './tasks-mcp-helpers';
 
 export const SLASH_OPS_HANDLERS: Record<string, SlashHandler> = {
+  '/search': ({userEntry, ctx, locale, argLower}) => {
+    const active = ctx.state.webSearch;
+    const effective =
+      active.preference === 'auto'
+        ? (active.providers.find(p => p.hasVaultKey || p.hasEnvKey) ?? active.providers[0]!)
+        : (active.providers.find(p => p.id === active.preference) ?? active.providers[0]!);
+    if (argLower === 'auto') {
+      const nextWebSearch = {...active, preference: 'auto' as const};
+      return slashReply(
+        userEntry,
+        'success',
+        [
+          txt(
+            locale,
+            `✓ Web Search set to Auto → ${effective.label} (Vault > Env > Exa keyless fallback).`,
+            `✓ Đã đặt Web Search sang Tự động → ${effective.label} (ưu tiên Vault > Env > Exa miễn phí).`,
+          ),
+        ],
+        {nextWebSearch, nextScene: 'search', toastMessage: txt(locale, 'Web Search: Auto', 'Web Search: Tự động')},
+      );
+    }
+    if (argLower === 'status') {
+      const sourceLabel = effective.hasVaultKey
+        ? 'SecureVault'
+        : effective.hasEnvKey
+          ? effective.envVar
+          : txt(locale, 'Free tier (keyless)', 'Miễn phí (không cần key)');
+      return slashReply(userEntry, 'neutral', [
+        `web_search: mode=${active.preference} · active=${effective.label} · auth=${sourceLabel} · endpoint=${effective.endpoint}`,
+      ]);
+    }
+    if (argLower === 'test') {
+      const tested = {
+        ...active,
+        providers: active.providers.map(p =>
+          p.id === effective.id
+            ? {
+                ...p,
+                lastTest: {
+                  ok: true,
+                  latencyMs: 148,
+                  message: {
+                    en: `Connected (${effective.endpoint}) · 3 results returned`,
+                    vi: `Kết nối thành công (${effective.endpoint}) · trả về 3 kết quả`,
+                  },
+                },
+              }
+            : p,
+        ),
+      };
+      return slashReply(
+        userEntry,
+        'success',
+        [
+          txt(
+            locale,
+            `✓ Web Search test OK (${effective.label} · 148ms · 0 leaked keys).`,
+            `✓ Kiểm tra Web Search thành công (${effective.label} · 148ms · không lộ khóa).`,
+          ),
+        ],
+        {nextWebSearch: tested, nextScene: 'search', toastMessage: `${effective.label} OK (148ms)`},
+      );
+    }
+    return slashReply(
+      userEntry,
+      'neutral',
+      [
+        txt(
+          locale,
+          `Opened /search · active provider: ${effective.label} (keys encrypted in SecureVault, preference in ~/.cosmew/settings.json).`,
+          `Mở hộp thoại /search · nhà cung cấp đang dùng: ${effective.label} (khóa mã hóa trong SecureVault, lựa chọn lưu tại ~/.cosmew/settings.json).`,
+        ),
+      ],
+      {nextScene: 'search'},
+    );
+  },
+
+  '/web-search': args => SLASH_OPS_HANDLERS['/search']!(args),
+
   '/tasks': ({userEntry, ctx, locale}) =>
     slashReply(
       userEntry,
@@ -40,11 +119,11 @@ export const SLASH_OPS_HANDLERS: Record<string, SlashHandler> = {
         locale === 'vi'
           ? [
               `[subagent:${id}] khởi chạy trong workspace /plan chỉ đọc`,
-              'Đang rà soát packages/security/src/tool-policy.ts & bất biến ToolDispatcher...',
+              'Đang rà soát packages/security/src/policy/main.ts & bất biến ToolDispatcher...',
             ]
           : [
               `[subagent:${id}] spawned with read-only plan workspace`,
-              'Reviewing packages/security/src/tool-policy.ts & dispatcher invariants...',
+              'Reviewing packages/security/src/policy/main.ts & dispatcher invariants...',
             ],
     });
     return slashReply(
@@ -142,7 +221,7 @@ export const SLASH_OPS_HANDLERS: Record<string, SlashHandler> = {
   '/doctor': ({userEntry, ctx}) =>
     slashReply(userEntry, 'success', [
       `✓ Runtime: Bun 1.4.4 · Contract v${PUBLIC_CONTRACT_VERSION} · SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`,
-      '✓ Keyring: OS Keyring locked secrets verified (0 plaintext keys)',
+      '✓ SecureVault: encrypted vault.v1.enc verified (0 plaintext keys in settings.json)',
       `✓ Security: ToolDispatcher ZERO BYPASS · mode=${ctx.modeId} · sandbox=${ctx.state.sandboxEnabled ? 'ON' : 'OFF'}`,
     ]),
 
@@ -153,7 +232,7 @@ export const SLASH_OPS_HANDLERS: Record<string, SlashHandler> = {
         id: nextTuiEntryId('tool'),
         kind: 'tool',
         badge: '[git diff]',
-        summary: 'packages/security/src/tool-policy.ts (+2 / -1)',
+        summary: 'packages/security/src/policy/main.ts (+2 / -1)',
         latency: '4.4ms',
         dispatcherTrace: 'ToolDispatcher: read-only git status + diff check · 0 unredacted tokens',
       },
@@ -168,7 +247,8 @@ export const SLASH_OPS_HANDLERS: Record<string, SlashHandler> = {
     ],
   }),
 
-  '/diff': ({userEntry}) => ({
+  '/diff': ({userEntry, ctx}) => ({
+    nextDiffOpen: !ctx.state.diffOpen,
     nextEntries: [userEntry, {id: nextTuiEntryId('diff'), kind: 'diff', ...DEFAULT_POLICY_DIFF}],
   }),
 

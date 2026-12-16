@@ -1,5 +1,6 @@
 import type {KeyboardEvent as ReactKeyboardEvent, RefObject} from 'react';
 import type {PermissionModeId, PermissionModeSpec, TuiSceneId, TuiThemePresetId} from '@/lib/cosmew-theme';
+import type {ShikiMode} from '@/lib/shiki-highlight';
 import type {Locale} from '@/lib/site-config';
 import type {QuickTryChip} from '@/lib/tui-scenarios';
 import type {
@@ -36,33 +37,42 @@ export interface ShowcaseStateSnapshot {
 export interface TranscriptEntryRowProps {
   entry: TranscriptEntry;
   detailsOpen: boolean;
+  themeMode: ShikiMode;
 }
 
-export interface ShowcaseTopBarProps {
+export interface ExternalControlBarProps {
   locale: Locale;
-  promptKb: number;
-  turnCount: number;
-  starsOn: boolean;
+  scene: TuiSceneId;
   themeId: TuiThemePresetId;
-  onResetAll: () => void;
-  onToggleStars: () => void;
+  onSelectScene: (scene: TuiSceneId) => void;
   onSelectTheme: (themeId: TuiThemePresetId) => void;
+  onOpenPalette: () => void;
+  onResetAll: () => void;
 }
 
-export interface ShowcaseMascotHeaderProps {
+export interface TerminalContextBarProps {
+  locale: Locale;
+  diffOpen: boolean;
+  addedCount: number;
+  removedCount: number;
+  onToggleDiff: () => void;
+}
+
+export interface TerminalMascotHeaderProps {
   locale: Locale;
   mascotPixels: readonly MascotPixel[];
   runtime: TuiRuntimeState;
   onCycleModel: () => void;
   onCycleEffort: () => void;
   onToggleSandbox: () => void;
+  onRunQuickCommand: (cmd: string) => void;
 }
 
 export interface SessionScenePanelProps {
   locale: Locale;
   runtime: TuiRuntimeState;
   activeMode: PermissionModeSpec;
-  gateMessage: string;
+  themeMode: ShikiMode;
   isStreaming: boolean;
   promptInput: string;
   showCompletions: boolean;
@@ -74,6 +84,7 @@ export interface SessionScenePanelProps {
   autocompletePopupRef: RefObject<HTMLDivElement | null>;
   onCancelStream: () => void;
   onApproval: (action: ApprovalDecision) => void;
+  onToggleDiff: () => void;
   onPromptChange: (value: string) => void;
   onPromptFocus: () => void;
   onPromptBlur: (relatedTarget: EventTarget | null) => void;

@@ -5,13 +5,13 @@ import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal
 import interVietnamese from '@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2?url';
 import displayLatin from '@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2?url';
 import displayVietnamese from '@fontsource-variable/space-grotesk/files/space-grotesk-vietnamese-wght-normal.woff2?url';
-import {TaskFlowThreeSection} from './landing/task-flow/main';
+import {InstallCommandTabs} from './landing/InstallCommandTabs';
+import {PolicyPlaygroundSection} from './landing/policy-playground/main';
 import {TuiShowcaseSection} from './landing/tui-showcase/main';
 import {LANDING_COPY} from '../lib/landing-copy';
 import {buildLandingJsonLd} from '../lib/seo-schema';
 import {
   GITHUB_REPO_URL,
-  INSTALL_METHODS,
   NPM_PACKAGE_URL,
   PUBLIC_RELEASE_VERSION,
   getEnvSiteConfig,
@@ -37,7 +37,6 @@ const vietnamese = url(getLocaleHref('vi', '/', base));
 const canonical = url(home);
 const doc = (slug: string) => asset(`${vi ? '/vi' : ''}/docs/${slug}/`);
 const docs = doc('overview');
-const command = INSTALL_METHODS.find(method => method.id === 'npm')!.command;
 const socialImage = url(asset('/social.png'));
 const jsonLd = buildLandingJsonLd({
   locale,
@@ -131,17 +130,14 @@ const jsonLd = buildLandingJsonLd({
           <a class="release-tag" href={doc('changelog')}>v{PUBLIC_RELEASE_VERSION}</a>
           <h1>{t.heading}</h1>
           <p class="lead">{t.intro}</p>
-          <div class="install-command">
-            <span aria-hidden="true">$</span>
-            <code id="install-command">{command}</code>
-            <button data-copy type="button" aria-label={t.copy} data-success={t.copied} data-failure={t.copyFailed} hidden>
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                <rect x="8" y="8" width="12" height="12" rx="2"></rect>
-                <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path>
-              </svg>
-            </button>
-          </div>
-          <p class="install-caption" role="status" data-copy-status>{t.platforms}</p>
+          <InstallCommandTabs
+            client:load
+            locale={locale}
+            copyLabel={t.copy}
+            copiedLabel={t.copied}
+            copyFailedLabel={t.copyFailed}
+            platformsCaption={t.platforms}
+          />
           <div class="hero-actions">
             <a class="site-button primary-button" href={doc('getting-started')}>{t.install}</a>
             <a class="site-button outline-button" href="#terminal">{t.try}</a>
@@ -195,10 +191,7 @@ const jsonLd = buildLandingJsonLd({
               {t.safetyPoints.map(point => <div><dt>{point.title}</dt><dd>{point.text}</dd></div>)}
             </dl>
           </div>
-          <details class="visual-disclosure">
-            <summary>{t.trace}</summary>
-            <TaskFlowThreeSection locale={locale} client:visible />
-          </details>
+          <PolicyPlaygroundSection locale={locale} client:visible={{rootMargin: '140px'}} />
         </div>
       </section>
 
@@ -242,20 +235,6 @@ const jsonLd = buildLandingJsonLd({
           try {
             localStorage.setItem('starlight-theme', theme);
           } catch {}
-        });
-      }
-      const copy = document.querySelector<HTMLButtonElement>('[data-copy]');
-      const status = document.querySelector('[data-copy-status]');
-      const command = document.querySelector('#install-command');
-      if (copy && status && command && navigator.clipboard) {
-        copy.hidden = false;
-        copy.addEventListener('click', async () => {
-          try {
-            await navigator.clipboard.writeText(command.textContent);
-            status.textContent = copy.dataset.success ?? '';
-          } catch {
-            status.textContent = copy.dataset.failure ?? '';
-          }
         });
       }
     </script>

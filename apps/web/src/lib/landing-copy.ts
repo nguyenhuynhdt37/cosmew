@@ -24,7 +24,7 @@ export const LANDING_COPY = {
     terminalComposer: 'Type a prompt or /help',
     terminalTitle: 'Try Cosmew in your browser',
     terminalDescription:
-      'An interactive simulation. Try /help, inspect a permission prompt, or open the tasks panel. The demo uses sample data and runs in this page.',
+      'An interactive simulation modeled on Cosmew v0.5.4. Inspect the live split diff, test /search, press Ctrl+R for history or Alt+K for the command palette.',
     features: 'What you can do',
     featureList: [
       {
@@ -76,7 +76,6 @@ export const LANDING_COPY = {
       },
     ],
     safetyLink: 'Read permissions and sandbox docs',
-    trace: 'Explore the tool lifecycle in 3D',
     providers: 'Use your model account.',
     providerIntro:
       'Connect an API key, a supported OAuth account, or a compatible endpoint. Cosmew makes model requests directly and runs its own tool loop.',
@@ -121,7 +120,7 @@ export const LANDING_COPY = {
     terminalComposer: 'Nhập yêu cầu hoặc /help',
     terminalTitle: 'Thử Cosmew trong trình duyệt',
     terminalDescription:
-      'Thử gõ /help, xem lời nhắc cấp quyền hoặc mở bảng tác vụ. Bản mô phỏng dùng dữ liệu mẫu và chạy ngay trên trang này.',
+      'Mô phỏng tương tác sát giao diện Cosmew v0.5.4 thật. Xem bảng diff chia đôi, cấu hình /search, nhấn Ctrl+R tìm lịch sử hoặc Alt+K mở bảng lệnh.',
     features: 'Bạn có thể làm gì',
     featureList: [
       {
@@ -170,7 +169,6 @@ export const LANDING_COPY = {
       {title: 'Duyệt thiết lập của dự án', text: 'Mọi thiết lập nới quyền cần được duyệt theo đúng nội dung tệp.'},
     ],
     safetyLink: 'Đọc về phân quyền và sandbox',
-    trace: 'Xem vòng đời công cụ dưới dạng 3D',
     providers: 'Dùng tài khoản mô hình của bạn.',
     providerIntro:
       'Kết nối bằng khóa API, tài khoản OAuth được hỗ trợ hoặc điểm cuối tương thích. Cosmew gọi thẳng API mô hình và tự điều phối công cụ.',

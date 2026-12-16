@@ -18,6 +18,7 @@ import {
   type TuiRuntimeState,
 } from '@/lib/tui/main';
 import type {FollowUpNotice, ShowcaseStateSnapshot} from './types';
+import {createWebSearchActions} from './use-web-search-actions';
 
 export interface TuiActionsDeps {
   locale: Locale;
@@ -104,6 +105,11 @@ export function createTuiActions(deps: TuiActionsDeps) {
     });
   };
 
+  const toggleDiff = () => {
+    setScene('session');
+    setRuntime(prev => ({...prev, diffOpen: !prev.diffOpen}));
+  };
+
   const spawnBackgroundShell = () => {
     const newTask = createShellTask(
       stateRef.current.runtime.tasks,
@@ -119,7 +125,7 @@ export function createTuiActions(deps: TuiActionsDeps) {
         outEntry(
           'neutral',
           isVi
-            ? `Ctrl+B: Đã đẩy lệnh '${newTask.target}' xuống nền (${newTask.id}). Mở tab /tasks để theo dõi.`
+            ? `Ctrl+B: Đã đẩy lệnh '${newTask.target}' xuống nền (${newTask.id}). Mở /tasks để theo dõi.`
             : `Ctrl+B: Moved '${newTask.target}' to background (${newTask.id}). Open /tasks to inspect.`,
         ),
       ],
@@ -209,8 +215,9 @@ export function createTuiActions(deps: TuiActionsDeps) {
         modelId: res.nextModelId ?? prev.modelId,
         effort: res.nextEffort ?? prev.effort,
         sandboxEnabled: res.nextSandboxEnabled ?? prev.sandboxEnabled,
-        detailsOpen: res.nextDetailsOpen ?? prev.detailsOpen,
+        diffOpen: res.nextDiffOpen ?? prev.diffOpen,
         promptKb: res.nextPromptKb ?? prev.promptKb,
+        webSearch: res.nextWebSearch ?? prev.webSearch,
         sessionGrants: res.clearSessionGrants ? [] : prev.sessionGrants,
         pendingApproval: res.pendingApproval !== undefined ? res.pendingApproval : prev.pendingApproval,
         mcpDoctorReport: res.mcpDoctorReport ?? prev.mcpDoctorReport,
@@ -230,6 +237,10 @@ export function createTuiActions(deps: TuiActionsDeps) {
       turnCount: prev.turnCount + 1,
       promptKb: plan.nextPromptKb,
       inputTokens: prev.inputTokens + plan.tokenDelta.input,
+      historyItems: [
+        {id: `h-${Date.now()}`, text: trimmed, scope: 'session', kind: 'prompt', age: {en: 'now', vi: 'vừa xong'}},
+        ...prev.historyItems,
+      ],
       entries: [...prev.entries, plan.userEntry],
     }));
 
@@ -242,6 +253,7 @@ export function createTuiActions(deps: TuiActionsDeps) {
         setRuntime(prev => ({
           ...prev,
           outputTokens: prev.outputTokens + plan.tokenDelta.output,
+          diffOpen: plan.diffEntry ? true : prev.diffOpen,
           pendingApproval: plan.nextPendingApproval !== undefined ? plan.nextPendingApproval : prev.pendingApproval,
           entries: [
             ...prev.entries,
@@ -283,6 +295,7 @@ export function createTuiActions(deps: TuiActionsDeps) {
   return {
     cyclePermissionMode,
     toggleDetails,
+    toggleDiff,
     spawnBackgroundShell,
     handleApproval,
     cancelStream,
@@ -290,5 +303,6 @@ export function createTuiActions(deps: TuiActionsDeps) {
     handleResetAll,
     cycleModel,
     cycleEffort,
+    ...createWebSearchActions({locale, setRuntime}),
   };
 }

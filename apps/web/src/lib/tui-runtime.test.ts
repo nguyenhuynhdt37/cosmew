@@ -46,10 +46,10 @@ describe('tui-runtime interactive engine', () => {
     expect(modelArgs.map(i => i.value)).toContain('gpt-5.2');
     expect(applyTuiCompletion('/model gp', modelArgs[0]!)).toBe('/model gpt-5.2');
 
-    const fileMatches = getTuiCompletions('Fix @packages/security/src/tool', 'en');
-    expect(fileMatches.some(f => f.value === '@packages/security/src/tool-policy.ts')).toBe(true);
-    expect(applyTuiCompletion('Fix @packages/security/src/tool', fileMatches[0]!)).toBe(
-      'Fix @packages/security/src/tool-policy.ts ',
+    const fileMatches = getTuiCompletions('Fix @packages/security/src/policy/ma', 'en');
+    expect(fileMatches.some(f => f.value === '@packages/security/src/policy/main.ts')).toBe(true);
+    expect(applyTuiCompletion('Fix @packages/security/src/policy/ma', fileMatches[0]!)).toBe(
+      'Fix @packages/security/src/policy/main.ts ',
     );
 
     const skillMatches = getTuiCompletions('Use $td', 'vi');
@@ -128,6 +128,13 @@ describe('tui-runtime interactive engine', () => {
     expect(agentsRes.addTasks?.length).toBe(1);
     expect(agentsRes.addTasks?.[0]?.kind).toBe('subagent');
 
+    const searchRes = executeSlashCommand('/search', baseCtx, 'en');
+    expect(searchRes.nextScene).toBe('search');
+
+    const searchTest = executeSlashCommand('/search test', baseCtx, 'vi');
+    expect(searchTest.nextScene).toBe('search');
+    expect(searchTest.nextWebSearch?.providers.some(p => p.lastTest?.ok)).toBe(true);
+
     const clearRes = executeSlashCommand('/clear', baseCtx, 'en');
     expect(clearRes.clearEntries).toBe(true);
     expect(clearRes.pendingApproval).toBeNull();
@@ -136,26 +143,26 @@ describe('tui-runtime interactive engine', () => {
   test('buildPromptTurn enforces plan, acceptEdits, default, and session grants', () => {
     // 1. Read-only question succeeds even in plan mode
     const planCtx = makeContext({modeId: 'plan'});
-    const explainTurn = buildPromptTurn('Explain @packages/security/src/tool-policy.ts?', planCtx, 'en');
+    const explainTurn = buildPromptTurn('Explain @packages/security/src/policy/main.ts?', planCtx, 'en');
     expect(explainTurn.diffEntry).toBeUndefined();
     expect(explainTurn.outcomeEntry?.kind).toBe('output');
     expect(explainTurn.outcomeEntry?.kind === 'output' ? explainTurn.outcomeEntry.tone : '').toBe('neutral');
 
     // 2. Mutation prompt is blocked in plan mode with no pending approval
-    const blockedTurn = buildPromptTurn('Patch DNS check in sandbox-proxy.ts', planCtx, 'vi');
+    const blockedTurn = buildPromptTurn('Patch DNS check in network-policy.ts', planCtx, 'vi');
     expect(blockedTurn.diffEntry).toBeUndefined();
     expect(blockedTurn.nextPendingApproval).toBeNull();
     expect(blockedTurn.outcomeEntry?.kind === 'output' ? blockedTurn.outcomeEntry.tone : '').toBe('error');
 
     // 3. acceptEdits auto-approves file diff and prompts only for bash execution
     const acceptCtx = makeContext({modeId: 'acceptEdits'});
-    const acceptTurn = buildPromptTurn('Patch DNS check in sandbox-proxy.ts', acceptCtx, 'en');
+    const acceptTurn = buildPromptTurn('Patch DNS check in network-policy.ts', acceptCtx, 'en');
     expect(acceptTurn.diffEntry?.kind).toBe('diff');
     expect(acceptTurn.nextPendingApproval?.capability).toBe('bash');
 
     // 4. default prompts for patch+bash, then auto-runs once session grant is recorded
     const defaultCtx = makeContext({modeId: 'default'});
-    const gatedTurn = buildPromptTurn('Harden symlink check in tool-policy.ts', defaultCtx, 'en');
+    const gatedTurn = buildPromptTurn('Harden symlink check in policy/main.ts', defaultCtx, 'en');
     expect(gatedTurn.nextPendingApproval?.capability).toBe('patch+bash');
 
     const grantedOutcome = resolvePendingApproval(gatedTurn.nextPendingApproval!, 'session', true, 'en');
@@ -166,7 +173,7 @@ describe('tui-runtime interactive engine', () => {
       modeId: 'default',
       state: {...defaultCtx.state, sandboxEnabled: true, sessionGrants: ['patch+bash']},
     });
-    const autoTurn = buildPromptTurn('Harden symlink check in tool-policy.ts', grantedCtx, 'en');
+    const autoTurn = buildPromptTurn('Harden symlink check in policy/main.ts', grantedCtx, 'en');
     expect(autoTurn.nextPendingApproval).toBeNull();
     expect(autoTurn.outcomeEntry?.kind === 'output' ? autoTurn.outcomeEntry.tone : '').toBe('success');
     expect(autoTurn.outcomeEntry?.kind === 'output' ? autoTurn.outcomeEntry.lines[1] : '').toContain(
@@ -182,15 +189,15 @@ describe('tui-runtime interactive engine', () => {
     expect(switchRes.nextModeId).toBe('acceptEdits');
     expect(switchRes.clearSessionGrants).toBe(true);
     expect(switchRes.pendingApproval?.capability).toBe('bash');
-    expect(switchRes.pendingApproval?.alwaysRule).toBe('Bash(bun test packages/security)');
+    expect(switchRes.pendingApproval?.alwaysRule).toBe('Bash(bun test tests/security/permission-settings.test.ts)');
 
     const acceptCtx = makeContext({modeId: 'acceptEdits'});
-    const turn = buildPromptTurn('Patch DNS check in sandbox-proxy.ts', acceptCtx, 'vi');
+    const turn = buildPromptTurn('Patch DNS check in network-policy.ts', acceptCtx, 'vi');
     expect(turn.diffEntry?.kind).toBe('diff');
     expect(turn.outcomeEntry?.kind).toBe('output');
     expect(turn.outcomeEntry?.kind === 'output' ? turn.outcomeEntry.tone : '').toBe('neutral');
     expect(turn.nextPendingApproval?.capability).toBe('bash');
-    expect(turn.nextPendingApproval?.command).toBe('bun test packages/security');
+    expect(turn.nextPendingApproval?.command).toBe('bun test tests/security/sandbox-proxy.test.ts');
 
     const backToDefault = adaptPendingApprovalForMode(switchRes.pendingApproval ?? null, 'default');
     expect(backToDefault?.capability).toBe('patch+bash');
@@ -199,12 +206,14 @@ describe('tui-runtime interactive engine', () => {
 
   test('always approval saves an allow rule that persists across mode transitions except plan', () => {
     const defaultCtx = makeContext({modeId: 'default'});
-    const gatedTurn = buildPromptTurn('Harden symlink check in tool-policy.ts', defaultCtx, 'en');
+    const gatedTurn = buildPromptTurn('Harden symlink check in policy/main.ts', defaultCtx, 'en');
     const approval = gatedTurn.nextPendingApproval!;
 
     const alwaysOutcome = resolvePendingApproval(approval, 'always', false, 'en');
     expect(alwaysOutcome.granted).toBeUndefined();
-    expect(alwaysOutcome.allowRule).toBe('Edit(packages/security/src/tool-policy.ts)+Bash(bun test packages/security)');
+    expect(alwaysOutcome.allowRule).toBe(
+      'Edit(packages/security/src/policy/main.ts)+Bash(bun test tests/security/permission-settings.test.ts)',
+    );
     expect(alwaysOutcome.entry.kind === 'output' ? alwaysOutcome.entry.lines[1] : '').toContain('settings.local.json');
 
     const savedRules = [alwaysOutcome.allowRule!];
@@ -212,7 +221,7 @@ describe('tui-runtime interactive engine', () => {
       modeId: 'default',
       state: {...defaultCtx.state, allowRules: savedRules},
     });
-    const autoDefault = buildPromptTurn('Harden symlink check in tool-policy.ts', defaultWithRule, 'en');
+    const autoDefault = buildPromptTurn('Harden symlink check in policy/main.ts', defaultWithRule, 'en');
     expect(autoDefault.nextPendingApproval).toBeNull();
     expect(autoDefault.outcomeEntry?.kind === 'output' ? autoDefault.outcomeEntry.tone : '').toBe('success');
 
@@ -221,7 +230,7 @@ describe('tui-runtime interactive engine', () => {
       modeId: 'acceptEdits',
       state: {...defaultCtx.state, sessionGrants: [], allowRules: savedRules},
     });
-    const autoAccept = buildPromptTurn('Harden symlink check in tool-policy.ts', acceptWithRule, 'vi');
+    const autoAccept = buildPromptTurn('Harden symlink check in policy/main.ts', acceptWithRule, 'vi');
     expect(autoAccept.nextPendingApproval).toBeNull();
     expect(autoAccept.outcomeEntry?.kind === 'output' ? autoAccept.outcomeEntry.tone : '').toBe('success');
 
@@ -230,7 +239,7 @@ describe('tui-runtime interactive engine', () => {
       modeId: 'plan',
       state: {...defaultCtx.state, allowRules: savedRules},
     });
-    const blockedPlan = buildPromptTurn('Harden symlink check in tool-policy.ts', planWithRule, 'en');
+    const blockedPlan = buildPromptTurn('Harden symlink check in policy/main.ts', planWithRule, 'en');
     expect(blockedPlan.diffEntry).toBeUndefined();
     expect(blockedPlan.nextPendingApproval).toBeNull();
     expect(blockedPlan.outcomeEntry?.kind === 'output' ? blockedPlan.outcomeEntry.tone : '').toBe('error');

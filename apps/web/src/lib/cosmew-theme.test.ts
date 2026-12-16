@@ -1,14 +1,6 @@
 import {describe, expect, test} from 'bun:test';
-import {
-  COSMEW_MASCOT_FRAMES,
-  LONG_TASK_STAGES,
-  PERMISSION_MODES,
-  SECURITY_PIPELINE_STEPS,
-  TUI_THEME_PRESETS,
-  nextPermissionModeId,
-} from './cosmew-theme';
+import {COSMEW_MASCOT_FRAMES, PERMISSION_MODES, TUI_THEME_PRESETS, nextPermissionModeId} from './cosmew-theme';
 import {TRANSLATIONS} from './i18n';
-import {PUBLIC_CONTRACT_VERSION, PUBLIC_SQLITE_SCHEMA_VERSION} from './site-config';
 import {LANDING_COPY} from './landing-copy';
 
 const VIETNAMESE_DIACRITIC_RE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
@@ -81,32 +73,6 @@ describe('cosmew-theme and bilingual translations', () => {
     }
   });
 
-  test('ToolDispatcher security pipeline defines all 6 bilingual stages', () => {
-    expect(SECURITY_PIPELINE_STEPS).toHaveLength(6);
-    for (const step of SECURITY_PIPELINE_STEPS) {
-      expect(step.title.en.trim().length).toBeGreaterThan(0);
-      expect(step.title.vi.trim().length).toBeGreaterThan(0);
-      expect(step.detail.en.trim().length).toBeGreaterThan(10);
-      expect(step.detail.vi.trim().length).toBeGreaterThan(10);
-    }
-  });
-
-  test('Long-running task lifecycle defines 6 sequential bilingual stages', () => {
-    expect(LONG_TASK_STAGES).toHaveLength(6);
-    expect(LONG_TASK_STAGES.map(stage => stage.code)).toEqual(['01', '02', '03', '04', '05', '06']);
-    for (const stage of LONG_TASK_STAGES) {
-      expect(stage.elapsed.trim().length).toBeGreaterThan(0);
-      expect(stage.eventTag.trim().length).toBeGreaterThan(0);
-      expect(stage.terminalLog.trim().length).toBeGreaterThan(10);
-      expect(stage.title.en.trim().length).toBeGreaterThan(0);
-      expect(stage.title.vi.trim().length).toBeGreaterThan(0);
-      expect(stage.shortLabel.en.trim().length).toBeGreaterThan(0);
-      expect(stage.shortLabel.vi.trim().length).toBeGreaterThan(0);
-      expect(stage.detail.en.trim().length).toBeGreaterThan(15);
-      expect(stage.detail.vi.trim().length).toBeGreaterThan(15);
-    }
-  });
-
   test('English and Vietnamese translation bundles have identical key structure and non-empty values', () => {
     const enKeys = collectNonEmptyLeafKeys(TRANSLATIONS.en);
     const viKeys = collectNonEmptyLeafKeys(TRANSLATIONS.vi);
@@ -114,25 +80,16 @@ describe('cosmew-theme and bilingual translations', () => {
     expect(collectNonEmptyLeafKeys(LANDING_COPY.vi)).toEqual(collectNonEmptyLeafKeys(LANDING_COPY.en));
   });
 
-  test('English copy contains zero leaked Vietnamese diacritics and keeps simulator metadata in sync', () => {
-    const allowedSwitchPaths = new Set(['commandPalette.switchLanguage']);
-    const enLeaks = collectStringLeaves(TRANSLATIONS.en).filter(
-      ({path, text}) => !allowedSwitchPaths.has(path) && VIETNAMESE_DIACRITIC_RE.test(text),
-    );
+  test('English copy contains zero leaked Vietnamese diacritics', () => {
+    const allowedSwitchPaths = new Set(['language']);
+    const enLeaks = collectStringLeaves(TRANSLATIONS.en).filter(({text}) => VIETNAMESE_DIACRITIC_RE.test(text));
     expect(enLeaks, JSON.stringify(enLeaks)).toEqual([]);
 
-    for (const mode of PERMISSION_MODES) expect(VIETNAMESE_DIACRITIC_RE.test(mode.summary.en)).toBe(false);
-    for (const stage of LONG_TASK_STAGES) {
-      expect(VIETNAMESE_DIACRITIC_RE.test(stage.title.en)).toBe(false);
-      expect(VIETNAMESE_DIACRITIC_RE.test(stage.shortLabel.en)).toBe(false);
-      expect(VIETNAMESE_DIACRITIC_RE.test(stage.detail.en)).toBe(false);
-    }
-    for (const step of SECURITY_PIPELINE_STEPS) {
-      expect(VIETNAMESE_DIACRITIC_RE.test(step.title.en)).toBe(false);
-      expect(VIETNAMESE_DIACRITIC_RE.test(step.detail.en)).toBe(false);
-    }
+    const landingLeaks = collectStringLeaves(LANDING_COPY.en).filter(
+      ({path, text}) => !allowedSwitchPaths.has(path) && VIETNAMESE_DIACRITIC_RE.test(text),
+    );
+    expect(landingLeaks, JSON.stringify(landingLeaks)).toEqual([]);
 
-    expect(LONG_TASK_STAGES[1]?.detail.en).toContain(`v${PUBLIC_CONTRACT_VERSION}`);
-    expect(LONG_TASK_STAGES[5]?.title.en).toContain(`SQLite v${PUBLIC_SQLITE_SCHEMA_VERSION}`);
+    for (const mode of PERMISSION_MODES) expect(VIETNAMESE_DIACRITIC_RE.test(mode.summary.en)).toBe(false);
   });
 });

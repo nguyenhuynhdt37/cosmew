@@ -1,6 +1,5 @@
 import {useMemo} from 'react';
 import {Plus, Search, X} from 'lucide-react';
-import {TabsContent} from '@/components/ui/tabs';
 import {REGISTRY_CANDIDATES} from '@/lib/tui/main';
 import {MCP_GRID_COLS, MINI_BTN_CLS} from '../constants';
 import type {McpScenePanelProps} from '../types';
@@ -29,7 +28,7 @@ export function McpScenePanel({
   }, [runtime.mcpServers, mcpQuery]);
 
   return (
-    <TabsContent value="mcp" className="mt-0 space-y-3">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-(--tui-info)">/mcp</span>
@@ -170,6 +169,6 @@ export function McpScenePanel({
           · {runtime.mcpDoctorReport.line}
         </span>
       </div>
-    </TabsContent>
+    </div>
   );
 }

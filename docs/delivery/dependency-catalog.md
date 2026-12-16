@@ -52,17 +52,15 @@ Mọi gói dưới đây chỉ thuộc `apps/web/package.json` phục vụ build
 | `tailwind-merge` | `^3.7.3` | `3.7.3` | MIT | Hợp nhất class Tailwind CSS tránh xung đột |
 | `lucide-react` | `^1.87.0` | `1.87.0` | ISC | Bộ icon vector cho React landing islands |
 | `motion` | `^15.0.1` | `15.0.1` | MIT | Hiệu ứng chuyển động tăng tốc phần cứng cho landing components |
-| `cobe` | `^2.1.0` | `2.1.0` | MIT | WebGL dotted globe visualization trên trang chủ |
-| `three` | `^0.187.0` | `0.187.0` | MIT | Đồ thị thực thi WebGL 3D tương tác trên trang chủ |
+| `shiki` | `^4.6.0` | `4.6.0` | MIT | Tô màu cú pháp mã nguồn & diff chuẩn IDE (JS RegExp engine, không WASM) cho TUI Showcase & Policy Playground |
 | `sonner` | `^2.0.8` | `2.0.8` | MIT | Toast notifications cho tương tác demo & sao chép lệnh |
-| `cmdk` | `^1.1.1` | `1.1.1` | MIT | Hộp thoại tìm kiếm Command+K |
-| `canvas-confetti` | `^1.9.4` | `1.9.4` | ISC | Hiệu ứng confetti cho demo tương tác |
+| `cmdk` | `^1.1.1` | `1.1.1` | MIT | Hộp thoại tìm kiếm Command+K / Alt+K cho TUI Showcase |
 | `@fontsource-variable/inter` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ biến đổi UI không chân hỗ trợ đầy đủ tiếng Việt |
 | `@fontsource-variable/jetbrains-mono` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ monospace cho terminal UI và đoạn mã |
 | `@fontsource-variable/space-grotesk` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ biến đổi tiêu đề hỗ trợ tiếng Việt |
 | `@fontsource/silkscreen` | `^5.3.0` | `5.3.0` | OFL-1.1 | Phông chữ pixel đồng bộ với linh vật Cosmew |
 
-*(Dev-only dependencies đã tách sang `devDependencies` trong `apps/web/package.json`: `@types/canvas-confetti@^1.9.0`, `@types/react@^19.0.0`, `@types/react-dom@^19.0.0`, `@types/three@^0.187.0` — đều MIT.)*
+*(Dev-only dependencies đã tách sang `devDependencies` trong `apps/web/package.json`: `@types/react@^19.0.0`, `@types/react-dom@^19.0.0` — đều MIT.)*
 
 ---
 
@@ -327,7 +325,7 @@ Nguồn: `apps/tui/package.json`, package.json/README của các package đã c�
 
 ## Public Website & Bilingual Docs (`@cosmew/web`, ADR 0172, cập nhật 2026-12-09 theo ADR 0194)
 
-Direct dependencies declared in `apps/web/package.json` (static site build only; never imported by CLI, TUI, core, or security packages; `@types/canvas-confetti`, `@types/react`, `@types/react-dom`, `@types/three` moved to `devDependencies`):
+Direct dependencies declared in `apps/web/package.json` (static site build only; never imported by CLI, TUI, core, or security packages; `@types/react`, `@types/react-dom` moved to `devDependencies`):
 
 | Package | Version range | Resolved | License | Role / source |
 | --- | --- | --- | --- | --- |
@@ -346,12 +344,10 @@ Direct dependencies declared in `apps/web/package.json` (static site build only;
 | `clsx` | `^2.1.1` | `2.1.1` | MIT | Conditional className helper; <https://github.com/lukeed/clsx> |
 | `tailwind-merge` | `^3.7.3` | `3.7.3` | MIT | Tailwind class conflict merger; <https://github.com/dcastil/tailwind-merge> |
 | `lucide-react` | `^1.87.0` | `1.87.0` | ISC | Vector iconography for React landing islands; <https://github.com/lucide-icons/lucide> |
-| `motion` | `^15.0.1` | `15.0.1` | MIT | Hardware-accelerated animations for Magic UI components and split-shutter boot intro; <https://github.com/motiondivision/motion> |
-| `cobe` | `^2.1.0` | `2.1.0` | MIT | Lightweight WebGL dotted globe visualization for multi-platform global release targets; <https://github.com/shuding/cobe> |
-| `three` | `^0.187.0` | `0.187.0` | MIT | Interactive 3D WebGL execution graph visualizing long-running task lifecycle and ToolDispatcher guardrails; <https://github.com/mrdoob/three.js> |
+| `motion` | `^15.0.1` | `15.0.1` | MIT | Hardware-accelerated animations for interactive TUI showcase and ToolDispatcher Policy Playground; <https://github.com/motiondivision/motion> |
+| `shiki` | `^4.6.0` | `4.6.0` | MIT | Fine-grained syntax highlighting (JS RegExp engine, zero WASM) for TypeScript/Bash/JSON diffs and policy traces; <https://github.com/shikijs/shiki> |
 | `sonner` | `^2.0.8` | `2.0.8` | MIT | Toast notifications for interactive clipboard copy, permission mode changes, and demo test feedback; <https://github.com/emilkowalski/sonner> |
-| `cmdk` | `^1.1.1` | `1.1.1` | MIT | Accessible Command+K palette powering `CommandDialog` search across docs and actions; <https://github.com/pacocoursey/cmdk> |
-| `canvas-confetti` | `^1.9.4` | `1.9.4` | ISC | Hardware-accelerated confetti celebration for interactive TUI test approvals; <https://github.com/catdad/canvas-confetti> |
+| `cmdk` | `^1.1.1` | `1.1.1` | MIT | Accessible Command Palette (`Alt+K`) powering slash commands and action search in the TUI showcase; <https://github.com/pacocoursey/cmdk> |
 | `@fontsource-variable/space-grotesk` | `^5.3.0` | `5.3.0` | OFL-1.1 | Self-hosted variable display font with full Vietnamese diacritics; <https://github.com/fontsource/font-files> |
 | `@fontsource-variable/inter` | `^5.3.0` | `5.3.0` | OFL-1.1 | Self-hosted variable UI sans-serif font with Vietnamese support; <https://github.com/fontsource/font-files> |
 | `@fontsource-variable/jetbrains-mono` | `^5.3.0` | `5.3.0` | OFL-1.1 | Self-hosted variable monospace font for terminal UI and code; <https://github.com/fontsource/font-files> |

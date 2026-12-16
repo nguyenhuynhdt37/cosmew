@@ -1,6 +1,5 @@
 import {Plus, Square, Terminal as TerminalIcon} from 'lucide-react';
 import {Button} from '@/components/ui/button';
-import {TabsContent} from '@/components/ui/tabs';
 import {TERMINAL_TASK_STATUSES} from '@/lib/tui/main';
 import {TASKS_GRID_COLS, TASK_STATUS_COLORS, TASK_STATUS_LABELS} from '../constants';
 import type {TasksScenePanelProps} from '../types';
@@ -23,7 +22,7 @@ export function TasksScenePanel({
   const isSelectedTerminal = selectedTask ? TERMINAL_TASK_STATUSES.has(selectedTask.status) : false;
 
   return (
-    <TabsContent value="tasks" className="mt-0 space-y-3">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-(--tui-info)">/tasks</span>
@@ -172,6 +171,6 @@ export function TasksScenePanel({
           ) : null}
         </div>
       ) : null}
-    </TabsContent>
+    </div>
   );
 }
