@@ -5,68 +5,52 @@
 :root {
   --sl-font: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --sl-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sl-color-accent-low: #2b1912;
+  --sl-color-accent-low: #2b1a14;
   --sl-color-accent: #d77757;
   --sl-color-accent-high: #f2bba6;
-  --sl-color-white: #f4f5f7;
+  --sl-color-white: #f3f4f6;
   --sl-color-gray-1: #e4e6eb;
   --sl-color-gray-2: #b4bac5;
-  --sl-color-gray-3: #8d94a3;
+  --sl-color-gray-3: #8a919e;
   --sl-color-gray-4: #545b68;
-  --sl-color-gray-5: #222632;
-  --sl-color-gray-6: #11141c;
+  --sl-color-gray-5: #232732;
+  --sl-color-gray-6: #111318;
   --sl-color-black: #0a0b0e;
   --sl-color-bg: #0a0b0e;
-  --sl-color-bg-nav: rgba(10, 11, 14, 0.84);
-  --sl-color-bg-sidebar: #0e1117;
-  --sl-color-hairline-light: rgba(255, 255, 255, 0.085);
-  --sl-color-hairline-shade: rgba(255, 255, 255, 0.14);
+  --sl-color-bg-nav: rgba(10, 11, 14, 0.88);
+  --sl-color-bg-sidebar: #0e1015;
+  --sl-color-hairline-light: rgba(255, 255, 255, 0.08);
+  --sl-color-hairline-shade: rgba(255, 255, 255, 0.13);
   --sl-shadow-sm: none;
   --sl-shadow-md: none;
-  --sl-shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.24);
+  --sl-shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.12);
 }
 
 :root[data-theme='light'] {
-  --sl-color-accent-low: #f8eae3;
+  --sl-color-accent-low: #f9ebe5;
   --sl-color-accent: #a34729;
   --sl-color-accent-high: #682b18;
-  --sl-color-text-accent: #8f3c21;
-  --sl-color-white: #14161b;
+  --sl-color-text-accent: #943d21;
+  --sl-color-white: #14161a;
   --sl-color-gray-1: #1f2329;
-  --sl-color-gray-2: #484f5c;
+  --sl-color-gray-2: #4b525e;
   --sl-color-gray-3: #575f6d;
-  --sl-color-gray-4: #8d94a3;
-  --sl-color-gray-5: #e6e3da;
-  --sl-color-gray-6: #eeece5;
-  --sl-color-black: #f7f6f2;
-  --sl-color-bg: #f7f6f2;
-  --sl-color-bg-nav: rgba(247, 246, 242, 0.88);
+  --sl-color-gray-4: #949ba7;
+  --sl-color-gray-5: #e5e5df;
+  --sl-color-gray-6: #f0f0ec;
+  --sl-color-black: #f7f7f5;
+  --sl-color-bg: #f7f7f5;
+  --sl-color-bg-nav: rgba(247, 247, 245, 0.9);
   --sl-color-bg-sidebar: #ffffff;
-  --sl-color-hairline-light: rgba(20, 22, 27, 0.09);
-  --sl-color-hairline-shade: rgba(20, 22, 27, 0.14);
+  --sl-color-hairline-light: rgba(20, 22, 26, 0.08);
+  --sl-color-hairline-shade: rgba(20, 22, 26, 0.12);
   --sl-shadow-sm: none;
   --sl-shadow-md: none;
-  --sl-shadow-lg: 0 12px 30px rgba(20, 22, 27, 0.12);
+  --sl-shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.12);
 }
 
 .header {
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border-bottom: 1px solid var(--sl-color-hairline-light);
-}
-
-.header::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent 8%,
-    color-mix(in srgb, var(--sl-color-accent) 32%, transparent) 50%,
-    transparent 92%
-  );
+  backdrop-filter: blur(12px);
 }
 
 .content-panel {
@@ -79,30 +63,29 @@ h1[data-page-title],
 .site-title,
 .sl-markdown-content :is(h1, h2, h3, h4) {
   font-family: 'Space Grotesk Variable', var(--sl-font);
-  letter-spacing: -0.028em;
+  letter-spacing: -0.025em;
 }
 
-/* Crisp Dark Atelier & Warm Ivory Surfaces across Docs */
+/* Crisp Rounded Surfaces & Restrained Elevation across Docs */
 .expressive-code .frame,
 .sl-markdown-content pre {
-  border-radius: 14px !important;
+  border-radius: 16px !important;
   overflow: hidden;
   box-shadow: none !important;
   border: 1px solid var(--sl-color-hairline-shade);
 }
 
 .sl-markdown-content :not(pre) > code {
-  border-radius: 7px !important;
-  padding: 0.16rem 0.46rem;
+  border-radius: 8px !important;
+  padding: 0.18rem 0.48rem;
 }
 
 .card,
 .starlight-aside,
 .pagination-links a {
-  border-radius: 14px !important;
-  padding: 1.25rem 1.45rem !important;
+  border-radius: 16px !important;
+  padding: 1.25rem 1.5rem !important;
   box-shadow: none !important;
-  border-color: var(--sl-color-hairline-shade);
 }
 
 .sl-link-button,
@@ -114,13 +97,7 @@ site-search button[data-open-modal] {
 nav.sidebar a,
 starlight-toc a {
   border-radius: 10px !important;
-  padding: 0.44rem 0.72rem;
-}
-
-nav.sidebar a[aria-current='page'] {
-  background: color-mix(in srgb, var(--sl-color-accent) 16%, transparent) !important;
-  color: var(--sl-color-accent-high) !important;
-  border: 1px solid color-mix(in srgb, var(--sl-color-accent) 35%, transparent);
+  padding: 0.45rem 0.75rem;
 }
 
 .sl-markdown-content table {

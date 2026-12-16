@@ -46,22 +46,18 @@ export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
 
   return (
     <div ref={sectionRef} className="space-y-5">
-      <Card className="relative gap-0 overflow-hidden rounded-2xl border border-border bg-card/95 py-0 shadow-[0_18px_48px_-24px_rgba(20,22,26,0.14)] ring-1 ring-black/[0.03] ring-inset dark:bg-[#0e1117] dark:shadow-[0_24px_64px_-28px_rgba(0,0,0,0.75)] dark:ring-white/[0.05]">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/55 to-transparent"
-        />
+      <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card py-0 shadow-none">
         {/* Top HUD Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/65 px-5 py-3.5 backdrop-blur-xs dark:bg-[#131722]/90">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/50 px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5 font-mono text-xs">
-            <span className="size-2 rounded-full bg-primary shadow-[0_0_8px_var(--primary)]" aria-hidden="true" />
+            <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
             <span className="font-semibold tracking-wider text-foreground">{t.securitySection.liveBadge}</span>
-            <Badge variant="outline" className="rounded-full border-border bg-background/90 px-2.5 py-0.5 text-[11px]">
+            <Badge variant="outline" className="rounded-full border-border bg-background px-2.5 py-0.5 text-[11px]">
               {currentStage.elapsed}
             </Badge>
             <Badge
               variant="outline"
-              className="rounded-full border-primary/40 bg-primary/12 px-2.5 py-0.5 text-[11px] text-primary"
+              className="rounded-full border-primary/35 bg-primary/10 px-2.5 py-0.5 text-[11px] text-primary"
             >
               {currentStage.eventTag}
             </Badge>
@@ -206,7 +202,7 @@ export function TaskFlowThreeSection({locale}: TaskFlowThreeSectionProps) {
       </Card>
 
       {/* Active Phase Narrative + ToolDispatcher 6 Guardrails */}
-      <Card className="gap-0 rounded-2xl border border-border bg-card/95 p-6 shadow-[0_12px_36px_-24px_rgba(20,22,26,0.12)] ring-1 ring-black/[0.03] ring-inset sm:p-7 dark:bg-[#0e1117] dark:shadow-[0_20px_52px_-28px_rgba(0,0,0,0.65)] dark:ring-white/[0.05]">
+      <Card className="gap-0 rounded-2xl border border-border bg-card p-6 shadow-none sm:p-7">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.05fr_1.25fr]">
           <div>
             <p className="mb-2 font-mono text-[11px] font-semibold tracking-wider text-primary uppercase">
