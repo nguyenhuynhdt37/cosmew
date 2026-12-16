@@ -2,13 +2,17 @@
 import DefaultHead from '@astrojs/starlight/components/Head.astro';
 import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 import interVietnamese from '@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2?url';
+import displayLatin from '@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2?url';
+import displayVietnamese from '@fontsource-variable/space-grotesk/files/space-grotesk-vietnamese-wght-normal.woff2?url';
 
 const vi = Astro.locals.starlightRoute.lang === 'vi';
 ---
 
 <DefaultHead />
 <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin="anonymous" />
+<link rel="preload" href={displayLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 {vi && <link rel="preload" href={interVietnamese} as="font" type="font/woff2" crossorigin="anonymous" />}
+{vi && <link rel="preload" href={displayVietnamese} as="font" type="font/woff2" crossorigin="anonymous" />}
 <script>
   if (new URLSearchParams(window.location.search).has('search')) {
     const button = document.querySelector<HTMLButtonElement>('site-search button[data-open-modal]');

@@ -1,21 +1,23 @@
 ---
 title: 'Tổng quan'
-description: 'Tìm hiểu Cosmew, trợ lý lập trình mã nguồn mở chạy trong terminal và kết nối trực tiếp với API mô hình.'
+description: 'Khám phá Cosmew: trợ lý lập trình mã nguồn mở trong terminal kết nối trực tiếp API mô hình, 30 công cụ tích hợp, tạo ảnh đa tài khoản và phân quyền an toàn.'
 ---
 
-Cosmew giúp bạn đọc hiểu mã nguồn, đề xuất thay đổi và chạy các bước kiểm tra đã được cấp quyền ngay trong một cuộc trò chuyện. Cosmew tự điều phối công cụ và kết nối với tài khoản mô hình bạn chọn. Bạn có thể làm việc trong terminal, mở giao diện web cục bộ, dùng trình khách ACP hoặc chạy một tác vụ tự động.
+Cosmew giúp bạn đọc hiểu mã nguồn, đề xuất thay đổi, tạo tài nguyên hình ảnh và chạy các bước kiểm tra đã được cấp quyền ngay trong cùng một cuộc trò chuyện. Cosmew tự vận hành vòng lặp công cụ cục bộ (`Contract 1.116`) và kết nối trực tiếp với tài khoản mô hình bạn chọn — không bao giờ bọc CLI agent bên ngoài. Terminal là giao diện chính, bên cạnh giao diện web cục bộ, máy chủ ACP qua stdio và các tác vụ chạy tự động với `cosmew exec`.
 
 ```sh
 cosmew --help
 ```
 
-- **Khảo sát** mã nguồn bằng tìm kiếm tệp, đọc nội dung theo phần và tra cứu ký hiệu.
-- **Triển khai** thay đổi với lời nhắc cấp quyền và bản diff để rà soát.
-- **Tiếp tục** một phiên đã lưu hoặc giao việc độc lập cho trợ lý chạy nền.
-- **Mở rộng** bằng máy chủ MCP, kỹ năng, hook và plugin do bạn quản lý.
+- **Khảo sát** mã nguồn bằng đọc tệp giới hạn dung lượng, tìm kiếm `grep`/`glob` và bản đồ ký hiệu LSP/tĩnh.
+- **Triển khai** qua **30 công cụ tích hợp** với theo dõi thay đổi, lời nhắc cấp quyền tương thích Claude Code và bản diff để rà soát.
+- **Tạo hình ảnh đa tài khoản** với công cụ [`generate_image`](../tools/) và định tuyến 4 tầng [`/image-model`](../models-and-effort/) xuyên suốt Google Gemini, OpenAI, OpenRouter, custom gateway và xAI.
+- **Tiếp tục & ủy quyền** từ điểm lưu SQLite v17 bền vững hoặc giao việc độc lập cho trợ lý phụ và tác vụ shell chạy nền.
+- **Bảo vệ khóa & workspace** với [kho lưu trữ khóa tệp `0600` AES-256-GCM trên macOS](../providers-and-auth/), cơ chế duyệt tin cậy SHA-256 cho cấu hình repo và sandbox hệ điều hành tùy chọn.
+- **Mở rộng** bằng máy chủ MCP, kỹ năng, hook vòng đời và plugin đã xác minh do người dùng quản lý.
 
 :::note[Quyền truy cập thư mục]
-Bạn quyết định phiên có được truy cập thư mục hiện tại hay không. Mỗi lượt gọi công cụ vẫn tuân theo quy tắc cấp quyền. Sandbox cho lệnh shell được tắt mặc định.
+Bạn quyết định phiên có được truy cập thư mục hiện tại hay không. Mọi lượt gọi công cụ sau đó đều đi qua [cổng phân quyền `ToolDispatcher`](../permissions-and-sandbox/). Sandbox cho lệnh shell là tùy chọn và tắt theo mặc định.
 :::
 
 [Cài Cosmew](../getting-started/) hoặc làm theo hướng dẫn [mở phiên đầu tiên](../quickstart/).

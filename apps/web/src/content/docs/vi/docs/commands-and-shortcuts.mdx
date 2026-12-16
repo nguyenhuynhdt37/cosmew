@@ -1,6 +1,6 @@
 ---
 title: Lệnh dấu gạch chéo
-description: Tài liệu tra cứu đầy đủ các lệnh slash, tiền tố khung nhập liệu, phím tắt bàn phím và trình kiểm tra subagents của Cosmew.
+description: Tra cứu đầy đủ lệnh slash của Cosmew gồm /model và /image-model (/imgmodel), tiền tố khung nhập, phím tắt, trình soi subagent và tự động nén ngữ cảnh.
 ---
 
 import SlashReference from '@/components/docs/SlashReference.astro';
@@ -19,6 +19,8 @@ Các lệnh được nhóm theo chức năng. Một số lệnh chỉ xuất hi�
 
 ```text
 /help
+/model
+/image-model
 /context
 /permissions
 ```
@@ -26,6 +28,20 @@ Các lệnh được nhóm theo chức năng. Một số lệnh chỉ xuất hi�
 <SlashReference locale="vi" />
 
 `/accounts` là lệnh cũ để quản lý tài khoản.
+
+### Lệnh chọn mô hình hội thoại và mô hình tạo ảnh (`/model`, `/image-model`)
+
+Dùng `/model` để đổi mô hình và tài khoản hội thoại đang hoạt động, và dùng `/image-model` (alias `/imgmodel`) để kiểm tra hoặc ghim mô hình tạo ảnh ưu tiên cho công cụ [`generate_image`](../tools/) trên toàn bộ tài khoản đã đăng nhập (ADR 0200):
+
+```text
+/image-model
+/imgmodel status
+/image-model list
+/image-model work:gpt-image-1.5
+/image-model clear
+```
+
+Gõ `/image-model` không kèm tham số để mở hộp thoại tương tác `ImageModelDialog` hiển thị các ứng viên theo từng tầng ưu tiên và trạng thái fallback. Xem thêm [Mô hình và mức suy luận](../models-and-effort/) để biết đầy đủ 4 tầng xếp hạng, cấu hình `[model_routing]` và lệnh CLI `cosmew models image`.
 
 ## Phím tắt thiết yếu
 

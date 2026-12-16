@@ -1,0 +1,41 @@
+---
+import {LANDING_COPY} from '../../lib/landing-copy';
+import type {Locale} from '../../lib/site-config';
+
+interface Props {
+  locale: Locale;
+}
+
+const {locale} = Astro.props;
+const {faqSection, faqs} = LANDING_COPY[locale];
+---
+
+<section id="faq" class="site-section">
+  <div class="site-width faq-layout">
+    <div class="faq-intro">
+      <p class="section-eyebrow">{faqSection.eyebrow}</p>
+      <h2>{faqSection.title}</h2>
+      <p class="section-lead">{faqSection.subtitle}</p>
+    </div>
+
+    <div class="faq-list">
+      {
+        faqs.map((item, idx) => (
+          <details class="faq-item" open={idx === 0}>
+            <summary class="faq-summary">
+              <span class="faq-question">{item.question}</span>
+              <span class="faq-toggle-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </span>
+            </summary>
+            <div class="faq-answer">
+              <p>{item.answer}</p>
+            </div>
+          </details>
+        ))
+      }
+    </div>
+  </div>
+</section>

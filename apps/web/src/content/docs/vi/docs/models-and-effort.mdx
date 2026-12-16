@@ -1,6 +1,6 @@
 ---
 title: 'Mô hình và mức suy luận'
-description: 'Chọn mô hình, chỉnh mức suy luận và hiểu chế độ nhanh và định tuyến.'
+description: 'Chọn mô hình hội thoại, chỉnh mức suy luận, chế độ nhanh và cấu hình định tuyến tạo ảnh đa tài khoản 4 tầng bằng /image-model và ~/.cosmew/config.toml.'
 ---
 
 Gõ `/model` để tìm mô hình trong các tài khoản đã kết nối. Hãy chọn đúng tài khoản nếu nhiều nơi dùng cùng một mã mô hình. `/effort` hiển thị các mức của mô hình hiện tại. `/fast` điều khiển chế độ nhanh khi mô hình hỗ trợ.
@@ -18,3 +18,51 @@ Tùy nhà cung cấp và mô hình, các mức có thể gồm `none`, `minimal`
 :::note
 Đổi tài khoản có thể thay đổi danh sách mô hình và khả năng sử dụng. Xem [định tuyến mô hình](../providers-and-auth/) để dùng mô hình riêng cho nén ngữ cảnh, tiêu đề hoặc trợ lý chỉ đọc.
 :::
+
+## Tạo ảnh đa tài khoản (`generate_image`)
+
+Ngay cả khi tài khoản hội thoại đang bật không hỗ trợ tạo ảnh (ví dụ Anthropic Claude), Cosmew vẫn tự động phát hiện các mô hình tạo ảnh trên toàn bộ tài khoản đã đăng nhập để phục vụ công cụ tích hợp [`generate_image`](../tools/) (ADR 0200).
+
+### Thứ tự ưu tiên 4 tầng tất định
+
+Khi `generate_image` được gọi, Cosmew chọn tài khoản và mô hình đích theo trình tự tất định gồm 4 tầng:
+
+1. **Tham số tường minh (`explicit`) &rarr; ghim (`/image-model`) &rarr; cấu hình (`[model_routing].image_model`):** Tham số `account`/`model` truyền trực tiếp trong lượt gọi công cụ có độ ưu tiên cao nhất, tiếp theo là cặp `{account, model}` đã ghim qua `/image-model` (hoặc `cosmew models image use`), rồi tới khóa `[model_routing].image_model` trong `~/.cosmew/config.toml`.
+2. **Tài khoản đang hoạt động (`active-account`):** Nếu không có ghi đè, ghim hay cấu hình nào khớp và tài khoản đang bật của phiên hỗ trợ tạo ảnh, Cosmew ưu tiên mô hình tạo ảnh có thứ hạng cao nhất trên chính tài khoản đó.
+3. **Xếp hạng Tier 1–4 trên toàn bộ tài khoản đã đăng nhập:** Trường hợp còn lại, các ứng viên hợp lệ được xếp hạng tất định qua 4 tầng:
+   - **Tier 1 — Google Gemini & Vertex:** Gemini Nano Banana (`gemini-3+ pro image`, `gemini-3+ image`, `gemini-2.5 image`) và Imagen (`imagen-4+`, `imagen-3`).
+   - **Tier 2 — OpenAI / ChatGPT API / Azure:** `gpt-image-1.5+`, `gpt-image`, `gpt-image-1-mini` và `dall-e-3`.
+   - **Tier 3 — OpenRouter & custom OpenAI-compatible gateways:** Các gateway như **9Router** hoặc LiteLLM (ví dụ Gemini image `ag/gemini-3-pro-image` / `ag/gemini-3.1-flash-image`, `gpt-image`, `imagen`, Flux, Ideogram, Seedream, Recraft, SDXL/SD3).
+   - **Tier 4 — xAI Grok Image:** `grok-imagine` và `grok-2-image`.
+4. **Dừng báo lỗi tường minh mặc định (`fail-explicit`, opt-in `image_fallback`):** Khi ứng viên được chọn gặp lỗi (HTTP 429, hết hạn mức, lỗi mạng hoặc giao thức), Cosmew dừng ngay và thông báo rõ `tài khoản (provider/model)` gặp sự cố kèm tối đa 3 ứng viên khả dụng khác — tuyệt đối không âm thầm tính phí tài khoản khác hay chuyển prompt sang nhà cung cấp khác. Bật `image_fallback = true` trong `[model_routing]` nếu bạn chủ động muốn tự động fallback sang các ứng viên kế tiếp (lời gọi chỉ định tường minh `explicit` vẫn luôn dừng ngay khi lỗi).
+
+### Kiểm tra và chọn mô hình tạo ảnh
+
+Dùng lệnh `/image-model` (alias `/imgmodel`) ngay trong TUI, hoặc thao tác qua CLI:
+
+```sh
+# Liệt kê toàn bộ mô hình tạo ảnh phát hiện được và xem ứng viên đang dùng
+cosmew models image list
+
+# Ghim một mô hình cụ thể (có thể kèm alias hoặc ID tài khoản)
+cosmew models image use gpt-image-1.5 --account work
+cosmew models image use ag/gemini-3.1-flash-image --account 9router
+
+# Bỏ ghim để quay về xếp hạng ưu tiên tự động
+cosmew models image clear
+```
+
+Trong phiên hội thoại, gõ `/image-model` để mở danh sách chọn tương tác, hoặc truyền trực tiếp tham số như `/image-model status`, `/image-model list`, `/image-model clear` hoặc `/image-model work:gpt-image-1.5`.
+
+### Cấu hình `[model_routing]` trong `~/.cosmew/config.toml`
+
+Cấu hình định tuyến ảnh chỉ đọc từ file cấp người dùng `~/.cosmew/config.toml` (không bao giờ đọc từ repository) và có hiệu lực ngay mà không cần khởi động lại Cosmew:
+
+```toml
+[model_routing]
+small_model = "gpt-5-mini"
+image_model = "9router:ag/gemini-3.1-flash-image" # hoặc chỉ "<modelId>"
+image_fallback = false                            # đặt true để bật tự động fallback theo thứ hạng
+```
+
+Xem thêm trang [Phân quyền](../permissions-and-sandbox/) về cách `generate_image` thực thi các chế độ ghi, cổng `secret-file-write` và luật `Tool(generate_image)`.

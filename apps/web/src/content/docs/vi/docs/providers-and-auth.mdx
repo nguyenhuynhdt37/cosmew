@@ -1,6 +1,6 @@
 ---
 title: Nhà cung cấp và xác thực
-description: Kết nối trực tiếp tới API các model, khai báo custom gateway trong config.toml, quản lý đa tài khoản và bảo vệ key bằng OS keyring.
+description: Kết nối API nhà cung cấp trực tiếp, custom gateway như 9Router trong config.toml, quản lý đa tài khoản và kho lưu trữ khóa 0600 AES-256-GCM trên macOS.
 ---
 
 Cosmew không bao giờ gọi hay bọc các CLI coding agent bên ngoài. Mọi lượt hội thoại giao tiếp trực tiếp với API của nhà cung cấp do bạn chọn, trong khi Cosmew tự vận hành toàn bộ bộ điều phối tool, kiểm soát quyền và quản lý ngữ cảnh ngay trên máy bạn.
@@ -21,7 +21,7 @@ Qua lệnh `/login` trong TUI hoặc `cosmew providers add` trên terminal, Cosm
 
 ## Quy tắc an toàn thông tin xác thực
 
-- API key nhập trực tiếp được che ký tự và lưu vào **OS keyring** của hệ điều hành — tuyệt đối không ghi dạng chữ thường ra file config hay cơ sở dữ liệu SQLite.
+- API key nhập trực tiếp được che ký tự và lưu vào kho khóa mã hóa của Cosmew (mặc định là kho khóa tệp `0600` AES-256-GCM trên macOS, Secret Service trên Linux và Credential Manager trên Windows) — tuyệt đối không ghi dạng chữ thường ra file config hay cơ sở dữ liệu SQLite.
 - Khi dùng cho script hoặc CI/CD, hãy tham chiếu theo tên biến môi trường thay vì truyền giá trị key:
 
 ```sh
@@ -57,11 +57,40 @@ Các giá trị `--protocol` hợp lệ:
 
 > Lưu ý: Kiểm tra kết nối khi khởi động và lệnh `cosmew model doctor --generate` sẽ gửi một yêu cầu tạo văn bản nhỏ (có thể phát sinh chi phí token với nhà cung cấp). Việc lấy danh sách model (`GET /models`) tách biệt hoàn toàn với quyền gọi API sinh nội dung.
 
-## OAuth và kho khóa
+### Custom OpenAI-compatible gateways & định tuyến ảnh (ví dụ 9Router)
+
+Các custom OpenAI-compatible gateway khai báo dưới mục `[model_providers.<id>]` trong `~/.cosmew/config.toml` — như **9Router** hoặc LiteLLM — hoạt động đồng thời cho cả hội thoại lẫn công cụ [`generate_image`](../tools/) qua `POST /v1/images/generations` (nhận `b64_json` nội tuyến). Bạn có thể khai báo trực tiếp các model tạo ảnh trên gateway như `ag/gemini-3.1-flash-image` hoặc combo `image-auto` trong `[model_providers.<id>]`, và Cosmew sẽ tự động xếp chúng vào Tier 3 của [`/image-model`](../models-and-effort/):
+
+```toml
+[model_providers.my-9router]
+name = "9Router"
+base_url = "https://your-9router.example/v1"
+protocol = "chat"
+catalog = "openai"
+models = ["ag/gemini-3.1-flash-image", "image-auto"]
+```
+
+Giống mọi custom endpoint khác, địa chỉ từ xa bắt buộc dùng HTTPS; HTTP thường chỉ được phép trên địa chỉ loopback tường minh (`localhost`, `127.0.0.1`, `[::1]`).
+
+## OAuth và kho khóa bảo mật
 
 Khi nhà cung cấp hỗ trợ, `/login` có thể mở luồng đăng nhập trên trình duyệt. ChatGPT dùng OAuth để Cosmew gọi API trực tiếp. OpenRouter dùng OAuth cùng số dư API của OpenRouter. Azure, Bedrock và Vertex có tùy chọn xác thực riêng tùy cấu hình. Việc đăng nhập hoặc xem danh mục chưa xác nhận rằng tài khoản được phép tạo nội dung bằng một mô hình cụ thể.
 
-Trên macOS, Cosmew dùng Keychain. Trên Linux cần dịch vụ Secret Service. Trên Windows dùng kho thông tin xác thực của hệ điều hành. Nếu không dùng được kho khóa, hãy dùng tham chiếu biến môi trường.
+### Kho lưu trữ khóa tệp `0600` trên macOS (ADR 0199)
+
+Trên macOS, Cosmew mặc định dùng **kho khóa tệp mã hóa** (`COSMEW_VAULT_BACKEND=file`) để chấm dứt hoàn toàn tình trạng hộp thoại mật khẩu lặp lại của Apple Keychain khi chuyển đổi giữa các binary (`cosmew`, `cosmew-dev`, `bun`), sau khi nâng cấp, hoặc khi chạy nền/SSH:
+
+- Toàn bộ secret được mã hóa **AES-256-GCM** (thẻ xác thực 16 byte, AAD cố định) trong `~/.cosmew/vault.v1.enc` (`0600`, ghi nguyên tử).
+- Khóa master 32 byte lưu tại `~/.cosmew/vault.key` (quyền `0600` trong `~/.cosmew` quyền `0700`, tạo nguyên tử với `O_EXCL`; từ chối cứng symlink, quyền POSIX mở hoặc nội dung sai độ dài). Cả `~/.cosmew` lẫn tệp `*.key` đều được bảo vệ bởi OS sandbox và bộ quy tắc tệp bí mật.
+- **Nâng cấp tự động một lần & di trú thủ công:** Nếu phát hiện `vault.v1.enc` cũ nhưng chưa có `vault.key`, Cosmew đọc khóa master từ Keychain tối đa một lần (có circuit-breaker toàn phiên chống bão hộp thoại nếu người dùng hủy) rồi ghi nguyên tử ra `vault.key`. Quá trình khởi động không bao giờ tự quét các mục Keychain cũ; khi cần chuyển dữ liệu cũ sang vault mới, chạy tường minh:
+
+```sh
+cosmew auth migrate-vault --dry-run
+cosmew auth migrate-vault
+cosmew auth migrate-vault --delete-legacy
+```
+
+- **Quay lại Keychain hệ điều hành khi cần:** Đặt `COSMEW_VAULT_BACKEND=keychain` (một khóa master trong macOS Keychain kèm circuit-breaker) hoặc `COSMEW_VAULT_BACKEND=keyring` (lưu từng mục trong OS keyring). Linux (Secret Service) và Windows (Credential Manager) giữ nguyên mặc định hệ điều hành và cũng hỗ trợ opt-in `COSMEW_VAULT_BACKEND=file`. Nếu môi trường không dùng được kho khóa, hãy dùng tham chiếu biến môi trường (`--env`).
 
 ## Đa tài khoản & cấu hình theo dự án
 
@@ -85,12 +114,14 @@ Trong file cấp người dùng `~/.cosmew/config.toml` (tuyệt đối không �
 small_model = "gpt-5-mini"
 compact = "gpt-5-mini"
 title = "gpt-5-mini"
+image_model = "gpt-image-1.5"
+image_fallback = false
 
 [agents.explore]
 model = "gpt-5-mini"
 ```
 
-Khai báo tường minh `[agents.<role>].model` luôn ưu tiên hơn `small_model`; nếu model phụ không khả dụng trên tài khoản hiện tại, không hỗ trợ mức reasoning effort yêu cầu, có cửa sổ nhỏ hơn lịch sử khi nén, hoặc gặp lỗi khi compaction / sinh tiêu đề, Cosmew tự động fallback êm về model chính của phiên mà không làm gián đoạn lượt chạy.
+Khai báo tường minh `[agents.<role>].model` luôn ưu tiên hơn `small_model`; nếu model phụ không khả dụng trên tài khoản hiện tại, không hỗ trợ mức reasoning effort yêu cầu, có cửa sổ nhỏ hơn lịch sử khi nén, hoặc gặp lỗi khi compaction / sinh tiêu đề, Cosmew tự động fallback êm về model chính của phiên mà không làm gián đoạn lượt chạy. Xem thêm [Mô hình và mức suy luận](../models-and-effort/) cho quy tắc định tuyến 4 tầng của `image_model` và `image_fallback`.
 
 :::note
 Cần kiểm chứng: tạo nội dung trực tiếp qua API có xác thực, quyền sử dụng mô hình theo tài khoản OAuth và hoạt động keyring trên các hệ điều hành.

@@ -1,6 +1,6 @@
 ---
 title: 'Models & effort'
-description: 'Choose a model, change its reasoning effort and understand fast mode and routing.'
+description: 'Select chat models, tune reasoning effort and fast mode, and configure 4-tier multi-account image generation routing with /image-model and config.toml.'
 ---
 
 Open `/model` to search models and connected accounts. Pick an account explicitly when multiple accounts provide similar IDs. `/effort` shows levels resolved for the selected model, and `/fast` controls fast mode when supported.
@@ -18,3 +18,51 @@ Levels vary by provider and model and may include `none`, `minimal`, `low`, `med
 :::note
 Switching accounts may change the models and capabilities available. Use [provider routing](../providers-and-auth/) for compaction, titles or a read-only subagent role.
 :::
+
+## Multi-account image generation (`generate_image`)
+
+Even when your active chat account does not offer image synthesis (for example Anthropic Claude), Cosmew discovers image-capable models across all signed-in accounts and exposes them to the built-in [`generate_image`](../tools/) tool (ADR 0200).
+
+### Deterministic 4-stage resolution & 4-tier ranking
+
+When `generate_image` runs, Cosmew resolves the target account and model in strict, deterministic order:
+
+1. **Explicit override &rarr; pinned (`/image-model`) &rarr; config (`[model_routing].image_model`):** An explicit `account`/`model` argument on the tool call wins first, followed by the `{account, model}` pair pinned via `/image-model` (or `cosmew models image use`), then `[model_routing].image_model` in `~/.cosmew/config.toml`.
+2. **Active account:** If no override, pin, or config entry applies and the active session account supports image generation, Cosmew prefers that account's highest-ranked image model.
+3. **Tier 1–4 ranked selection across all signed-in accounts:** Otherwise, eligible accounts are ranked deterministically across four priority tiers:
+   - **Tier 1 — Google Gemini & Vertex:** Gemini Nano Banana (`gemini-3+ pro image`, `gemini-3+ image`, `gemini-2.5 image`) and Imagen (`imagen-4+`, `imagen-3`).
+   - **Tier 2 — OpenAI / ChatGPT API / Azure:** `gpt-image-1.5+`, `gpt-image`, `gpt-image-1-mini`, and `dall-e-3`.
+   - **Tier 3 — OpenRouter & custom OpenAI-compatible gateways:** Gateways such as **9Router** or LiteLLM (for example Gemini image routes like `ag/gemini-3-pro-image` / `ag/gemini-3.1-flash-image`, `gpt-image`, `imagen`, Flux, Ideogram, Seedream, Recraft, SDXL/SD3).
+   - **Tier 4 — xAI Grok Image:** `grok-imagine` and `grok-2-image`.
+4. **Fail-explicit by default (opt-in `image_fallback`):** If the selected model fails (HTTP 429, quota exhausted, network or protocol error), Cosmew stops immediately and reports the failing `account (provider/model)` alongside up to three alternative candidates — never silently billing another account or forwarding your prompt to another vendor. Set `image_fallback = true` under `[model_routing]` to opt in to automatic fallback across ranked candidates (explicit tool overrides still fail fast).
+
+### Inspecting and selecting an image model
+
+Use `/image-model` (alias `/imgmodel`) inside the TUI, or manage the pinned selection from the CLI:
+
+```sh
+# List discovered image models and see which candidate is currently active
+cosmew models image list
+
+# Pin a specific model (optionally scoped to an account alias or ID)
+cosmew models image use gpt-image-1.5 --account work
+cosmew models image use ag/gemini-3.1-flash-image --account 9router
+
+# Clear the pin and return to automatic priority ranking
+cosmew models image clear
+```
+
+Inside a session, run `/image-model` to open the interactive picker, or pass an inline subcommand such as `/image-model status`, `/image-model list`, `/image-model clear`, or `/image-model work:gpt-image-1.5`.
+
+### Configuring `[model_routing]` in `~/.cosmew/config.toml`
+
+Image routing settings live strictly in user-owned `~/.cosmew/config.toml` (never read from repository files) and apply live without restarting Cosmew:
+
+```toml
+[model_routing]
+small_model = "gpt-5-mini"
+image_model = "9router:ag/gemini-3.1-flash-image" # or bare "<modelId>"
+image_fallback = false                            # set true to opt in to automatic ranked fallback
+```
+
+See [Permissions](../permissions-and-sandbox/) for how `generate_image` enforces write modes, `secret-file-write` gates, and `Tool(generate_image)` rules.

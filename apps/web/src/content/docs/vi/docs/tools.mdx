@@ -1,18 +1,29 @@
 ---
 title: 'Danh mục công cụ'
-description: 'Tra toàn bộ công cụ đã đăng ký, tham số chính, điều kiện xuất hiện và các bước cấp quyền.'
+description: 'Tra cứu đầy đủ 30 công cụ tích hợp của Cosmew, nổi bật generate_image với xác thực magic bytes, chống SSRF, ghi nguyên tử và kiểm soát ToolDispatcher.'
 ---
 
 import ToolReference from '@/components/docs/ToolReference.astro';
 
-Mô hình hoặc một tính năng của Cosmew gửi yêu cầu qua bộ điều phối công cụ. Danh sách có thể thay đổi theo vai trò, chế độ, khả năng của tài khoản, workspace và các tích hợp đang bật.
+Cosmew đăng ký **30 công cụ tích hợp sẵn** (`Contract 1.116`, bao gồm thao tác nội bộ `restore_checkpoint`). Mọi yêu cầu gọi công cụ — từ mô hình hay từ tính năng nội bộ — đều bắt buộc đi qua `ToolDispatcher`. Tập công cụ hiển thị cho mô hình thay đổi linh hoạt theo vai trò, chế độ quyền, khả năng của tài khoản đang kết nối, độ tin cậy của workspace và các tích hợp đang bật.
 
 ```text
 Đọc tệp khai báo gói chính và tìm lệnh kiểm thử. Chỉ dùng công cụ đọc.
 ```
 
+## Nổi bật: `generate_image` (ADR 0200)
+
+`generate_image` tạo ảnh raster (**PNG, JPEG hoặc WebP**, giới hạn giải mã tối đa **20 MiB**) từ bất kỳ tài khoản hỗ trợ tạo ảnh nào đã đăng nhập thông qua [bộ định tuyến đa tài khoản 4 tầng](../models-and-effort/). Công cụ tự động ẩn khỏi danh sách gửi mô hình khi chưa có tài khoản tạo ảnh nào đăng nhập hoặc khi bị chặn bởi luật `Tool(generate_image)` deny.
+
+- **Chống SSRF tuyệt đối — chỉ nhận inline base64:** Các adapter chỉ chấp nhận dữ liệu ảnh nội tuyến (`b64_json`, `inlineData` hoặc `data:image/*;base64,...`) và từ chối cứng mọi URL `http(s)://` bên ngoài bằng lỗi giao thức — Cosmew không bao giờ tự `fetch` đường dẫn từ phản hồi provider.
+- **Xác thực Magic Bytes hai lớp:** Dữ liệu sau khi giải mã được kiểm tra header nhị phân thực sự của PNG, JPEG, WebP hoặc GIF ở cả wire adapter lẫn trước khi chạm đĩa, chặn hoàn toàn payload giả mạo dạng text/HTML/JSON.
+- **Ghi tệp nhị phân nguyên tử chống symlink escape:** Dữ liệu ghi qua chuỗi syscall descriptor-relative `openat` (`O_NOFOLLOW`) vào tệp tạm `.cosmew-img-*` (`0600`), gọi `fsync` rồi xuất bản nguyên tử bằng `linkat` / `renameat`, đồng thời giữ nguyên quyền tệp gốc khi ghi đè.
+- **Tuân thủ trọn vẹn `ToolDispatcher`:** Áp dụng đầy đủ chặn cứng ở chế độ `plan`/`review`, hộp thoại xác nhận ở chế độ `default`, cổng `secret-file-write` và `outside-writable-roots`, luật `Tool(generate_image)` và hậu kiểm `revalidateBeforeWrite` sau khi nhận ảnh (xem [Phân quyền](../permissions-and-sandbox/)).
+
+## Toàn bộ 30 công cụ tích hợp
+
 <ToolReference locale="vi" />
 
 :::note
-`restore_checkpoint` là thao tác nội bộ. Công cụ MCP đã kết nối có tên dạng `mcp__server__tool` và cũng qua quy trình kiểm tra quyền.
+`restore_checkpoint` là thao tác nội bộ của bộ điều phối. Công cụ MCP đã kết nối có tên dạng `mcp__server__tool` và đi qua cùng quy trình kiểm tra quyền.
 :::

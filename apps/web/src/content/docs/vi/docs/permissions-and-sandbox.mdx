@@ -1,6 +1,6 @@
 ---
 title: Phân quyền
-description: Hiểu rõ các chế độ quyền tương thích Claude Code, cơ chế kiểm duyệt SHA-256 cho cấu hình repository và cô lập macOS Seatbelt / Linux Bubblewrap.
+description: Chế độ phân quyền tương thích Claude Code, cổng duyệt generate_image, kiểm duyệt SHA-256 cấu hình repo và sandbox macOS Seatbelt / Linux Bubblewrap.
 ---
 
 Mọi lời gọi tool trong Cosmew — từ đọc file, vá code, chạy shell, truy vấn LSP, gọi web đến công cụ MCP — đều bắt buộc đi qua cùng một chốt kiểm soát `ToolDispatcher`. Không tồn tại bất kỳ đường đi vòng nào.
@@ -29,7 +29,20 @@ Thao tác ghi hoặc vá các tệp khớp `SECRET_FILE_RULES` (như `.env`, `.n
 - Cả hai chế độ `default` và `acceptEdits` đều luôn hỏi (`acceptEdits` và allow rule `Edit(...)` không bao giờ tự duyệt `secret-file-write`).
 - Chế độ `plan` từ chối mọi thao tác ghi, và hộp thoại không bao giờ đề nghị nút `Always` cho lý do này.
 - Grant phiên gắn chặt với đúng đường dẫn và mã băm nội dung (`scopeKey`), đồng thời nội dung cũ của tệp bí mật không bao giờ bị lưu dạng plaintext vào checkpoint SQLite.
-- Lệnh `deny` cứng vẫn giữ nguyên cho `.git`, `.cosmew` (kể cả `.cosmew/.env`), thư mục state của Cosmew, tệp tạm `*-patch-*`, luật `deny` tường minh và tệp bí mật nằm ngoài các root được phép ghi.
+- Lệnh `deny` cứng vẫn giữ nguyên cho `.git`, `.cosmew` (kể cả `.cosmew/.env`), thư mục state của Cosmew, tệp tạm `*-patch-*` và `.cosmew-img-*`, luật `deny` tường minh và tệp bí mật nằm ngoài các root được phép ghi.
+
+## Quy tắc ghi ảnh cho `generate_image`
+
+`generate_image` nằm trong `WRITE_RULE_TOOL_NAMES` (`capability: 'fs.write'`) và tuân thủ trọn vẹn các bất biến ghi của `ToolDispatcher` ở cả hai thời điểm: trước khi gọi API provider và trước khi ghi xuống đĩa (ADR 0200):
+
+- **Chế độ `plan` và `review` (cùng subagent chỉ đọc):** Từ chối cứng với `MODE_RESTRICTED` ngay tại cổng quyền — 0 yêu cầu mạng, 0 hộp thoại hỏi duyệt và 0 byte ghi đĩa.
+- **Chế độ `default`:** Mở hộp thoại duyệt quyền riêng **`Generate image and write file`** hiển thị đường dẫn đích, chế độ `overwrite`, tài khoản/nhà cung cấp/mô hình đã phân giải (`[source]`), trạng thái fallback nếu `[model_routing].image_fallback` đang bật qua nhiều mô hình, cùng trích đoạn prompt đã lọc ký tự điều khiển. Nếu từ chối, Cosmew dừng ngay trước khi gọi API.
+- **Chế độ `acceptEdits`:** Tự duyệt ghi ảnh vào đường dẫn thông thường trong các thư mục làm việc tin cậy, nhưng **vẫn giữ nguyên toàn bộ rào chắn bảo mật cốt lõi**:
+  - `.git`, `.cosmew`, thư mục state của Cosmew và tệp tạm `.cosmew-img-*` luôn bị từ chối cứng.
+  - Tệp có tên bí mật trong workspace (`secret-file-write`) luôn bắt buộc hỏi xác nhận — không bị `acceptEdits` hay luật allow bỏ qua.
+  - Đường dẫn nằm ngoài các thư mục làm việc tin cậy (`outside-writable-roots`) vẫn hỏi duyệt riêng trừ khi khớp luật `Edit(...)` allow tường minh.
+- **Luật `Tool(generate_image)`:** Luật `deny` chặn cứng và ẩn công cụ khỏi danh mục gửi mô hình; luật `ask` ép hỏi xác nhận **kể cả trong `acceptEdits` lẫn `bypassPermissions`**.
+- **Hậu kiểm hai chặng `revalidateBeforeWrite`:** Sau khi nhận ảnh từ provider và xác thực magic bytes thành công, Cosmew kiểm tra lại lần hai qua `revalidateBeforeWrite` để bảo đảm chế độ quyền, luật hoặc grant phiên chưa bị thay đổi trong lúc chờ mạng trước khi ghi nguyên tử xuống đĩa.
 
 ## Thứ tự ưu tiên & Bảo vệ trước Repo không tin cậy
 

@@ -1,6 +1,6 @@
 ---
 title: Providers & authentication
-description: Connect direct model APIs, configure custom gateways in config.toml, manage multiple accounts, and keep secrets in the OS keyring.
+description: Connect direct provider APIs, custom gateways like 9Router in config.toml, multi-account routing, and the macOS 0600 AES-256-GCM credential vault.
 ---
 
 Cosmew never launches or wraps external coding agent CLIs. Every conversation turn communicates directly with the provider API of your choice while Cosmew runs its own tool dispatcher, permission gates, and context compaction locally.
@@ -21,7 +21,7 @@ Through `/login` or `cosmew providers add`, Cosmew supports:
 
 ## Credential security rules
 
-- API keys entered interactively are masked and stored in the **OS keyring** — never written in plaintext to config files or SQLite.
+- API keys entered interactively are masked and stored in Cosmew's encrypted credential storage (a `0600` file-key AES-256-GCM vault by default on macOS, Secret Service on Linux, and Credential Manager on Windows) — never written in plaintext to config files or SQLite.
 - For automated pipelines, reference an environment variable name instead of pasting a key value:
 
 ```sh
@@ -57,11 +57,40 @@ Supported `--protocol` values:
 
 > Note: Startup checks and `cosmew model doctor --generate` send a small billable generation request to validate credentials. Non-billable catalog discovery (`GET /models`) reports discovery health separately from generation entitlement.
 
-## OAuth and keyring
+### Custom OpenAI-compatible gateways & image routes (e.g. 9Router)
+
+Custom OpenAI-compatible gateways declared under `[model_providers.<id>]` in user-owned `~/.cosmew/config.toml` — such as **9Router** or LiteLLM — work for both chat turns and multi-account [`generate_image`](../tools/) calls (`POST /v1/images/generations` returning inline `b64_json`). You can advertise gateway image models such as `ag/gemini-3.1-flash-image` or a routed combo like `image-auto` directly in `[model_providers.<id>]`, and Cosmew ranks them in Tier 3 of [`/image-model`](../models-and-effort/):
+
+```toml
+[model_providers.my-9router]
+name = "9Router"
+base_url = "https://your-9router.example/v1"
+protocol = "chat"
+catalog = "openai"
+models = ["ag/gemini-3.1-flash-image", "image-auto"]
+```
+
+As with every custom endpoint, remote URLs must use HTTPS while plain HTTP is allowed only on loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
+
+## OAuth & credential vault
 
 Where supported, `/login` can open a browser sign-in flow. ChatGPT OAuth authorizes direct API requests. OpenRouter's OAuth uses OpenRouter API credits. Azure, Bedrock and Vertex can use provider-specific authentication as configured. Sign-in or catalog access alone does not establish generation entitlement.
 
-Cosmew uses Keychain on macOS, Secret Service on Linux and the platform credential store on Windows. Use an environment variable reference if keyring storage is unavailable.
+### macOS `0600` file-key credential vault (ADR 0199)
+
+On macOS, Cosmew defaults to a **file-key encrypted vault** (`COSMEW_VAULT_BACKEND=file`) to eliminate repeated Apple Keychain password prompts when switching between binaries (`cosmew`, `cosmew-dev`, `bun`), upgrading releases, or running headless/SSH sessions:
+
+- Secrets are encrypted with **AES-256-GCM** (16-byte auth tag, fixed AAD) in `~/.cosmew/vault.v1.enc` (`0600`, written atomically).
+- The 32-byte master key is stored at `~/.cosmew/vault.key` (mode `0600` inside `~/.cosmew` mode `0700`, created atomically with `O_EXCL`; symlinks, loose POSIX permissions, or wrong key lengths are rejected fail-closed). Both `~/.cosmew` and `*.key` are protected by the OS sandbox and secret-file rules.
+- **Automatic one-time upgrade & manual migration:** If an existing `vault.v1.enc` from an earlier Keychain-backed master key is detected without `vault.key`, Cosmew reads the master key once (guarded by a session circuit-breaker so denials never trigger prompt storms) and writes `vault.key` atomically. Startup never auto-scans legacy Keychain items; migrate legacy credentials explicitly whenever needed:
+
+```sh
+cosmew auth migrate-vault --dry-run
+cosmew auth migrate-vault
+cosmew auth migrate-vault --delete-legacy
+```
+
+- **Opting back into OS Keychain:** Set `COSMEW_VAULT_BACKEND=keychain` to store a single master key in macOS Keychain (with the session circuit-breaker enabled), or `COSMEW_VAULT_BACKEND=keyring` for per-entry OS keyring storage. Linux (Secret Service) and Windows (Credential Manager) keep their native defaults and also support opting into `COSMEW_VAULT_BACKEND=file`. Use an environment variable reference (`--env`) whenever vault or keyring storage is unavailable.
 
 ## Multi-account & project selection
 
@@ -85,12 +114,14 @@ In user-owned `~/.cosmew/config.toml` (never read from repository files), you ca
 small_model = "gpt-5-mini"
 compact = "gpt-5-mini"
 title = "gpt-5-mini"
+image_model = "gpt-image-1.5"
+image_fallback = false
 
 [agents.explore]
 model = "gpt-5-mini"
 ```
 
-Explicit `[agents.<role>].model` overrides `small_model`, and if a routed model is unavailable on the active account, lacks the requested reasoning effort, has too small a context window during compaction, or errors out during compaction/title generation, Cosmew automatically falls back to the active session model without breaking the turn.
+Explicit `[agents.<role>].model` overrides `small_model`, and if a routed model is unavailable on the active account, lacks the requested reasoning effort, has too small a context window during compaction, or errors out during compaction/title generation, Cosmew automatically falls back to the active session model without breaking the turn. See [Models & effort](../models-and-effort/) for the 4-tier `generate_image` routing rules behind `image_model` and `image_fallback`.
 
 :::note
 Needs verification: live authenticated generation, OAuth model entitlement and cross-platform keyring behavior.

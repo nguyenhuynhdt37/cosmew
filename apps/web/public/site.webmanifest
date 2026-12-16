@@ -1,6 +1,7 @@
 {
   "name": "Cosmew",
   "short_name": "Cosmew",
+  "description": "Open-source TypeScript & Bun AI coding agent harness right in your terminal with explicit permissions, OS sandboxing, MCP, and multi-provider APIs.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0a0b0e",

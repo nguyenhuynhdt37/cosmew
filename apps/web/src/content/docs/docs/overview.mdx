@@ -1,21 +1,23 @@
 ---
 title: 'Overview'
-description: 'Meet Cosmew, an open-source coding agent that runs in your terminal and connects directly to model APIs.'
+description: 'Meet Cosmew: an open-source terminal coding agent with direct provider APIs, 30 built-in tools, multi-account image generation, and sandboxed permissions.'
 ---
 
-Cosmew helps you inspect a codebase, propose changes, and run authorized checks from the same conversation. It runs its own tool loop and connects directly to the model account you select. The terminal is the main interface. You can also use the local browser companion, connect an ACP client, or run a headless job.
+Cosmew helps you inspect a codebase, propose changes, generate visual assets, and run authorized checks from the same conversation. It runs its own local tool loop (`Contract 1.116`) and connects directly to the model accounts you choose — never wrapping external agent CLIs. The terminal is the main interface, alongside the local browser companion, ACP stdio server, and headless `cosmew exec` jobs.
 
 ```sh
 cosmew --help
 ```
 
-- **Explore** a codebase with file search, bounded reads and language-aware navigation.
-- **Implement** with tracked edits, permission prompts and a reviewable diff.
-- **Continue** from saved sessions or delegate independent work to background agents.
-- **Extend** with user-managed MCP servers, skills, hooks and plugins.
+- **Explore** a codebase with bounded file reads, grep/glob search, and language-aware LSP/static symbol maps.
+- **Implement** across **30 built-in tools** with tracked edits, Claude-compatible permission prompts, and reviewable diffs.
+- **Create visual assets** with multi-account [`generate_image`](../tools/) and [`/image-model`](../models-and-effort/) 4-tier routing across Google Gemini, OpenAI, OpenRouter, custom gateways, and xAI.
+- **Continue & delegate** from durable SQLite v17 checkpoints or offload independent work to background subagents and shell tasks.
+- **Protect credentials & workspaces** with the macOS `0600` file-key AES-256-GCM [credential vault](../providers-and-auth/), SHA-256 repository trust guards, and optional OS sandboxing.
+- **Extend** with user-managed MCP servers, skills, lifecycle hooks, and verified plugins.
 
 :::note[Folder access]
-You choose whether to give a session access to the current folder. Tool permissions apply after that choice. The command sandbox is optional and off by default.
+You choose whether to give a session access to the current folder. Every tool call passes through `ToolDispatcher` [permission checks](../permissions-and-sandbox/) after that choice. The OS command sandbox is optional and off by default.
 :::
 
 [Install Cosmew](../getting-started/) or follow the [first session walkthrough](../quickstart/).

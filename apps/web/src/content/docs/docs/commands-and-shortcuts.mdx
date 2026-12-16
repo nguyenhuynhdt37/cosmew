@@ -1,6 +1,6 @@
 ---
 title: Slash commands
-description: Full reference for Cosmew slash commands, composer prefixes, keyboard bindings, and inspector navigation.
+description: Complete reference for Cosmew slash commands including /model and /image-model, composer prefixes, keyboard shortcuts, background tasks, and compaction.
 ---
 
 import SlashReference from '@/components/docs/SlashReference.astro';
@@ -19,6 +19,8 @@ Commands are grouped by purpose. Some require a workspace or a connected model. 
 
 ```text
 /help
+/model
+/image-model
 /context
 /permissions
 ```
@@ -26,6 +28,20 @@ Commands are grouped by purpose. Some require a workspace or a connected model. 
 <SlashReference locale="en" />
 
 `/accounts` is a legacy account-management command.
+
+### Model & image model commands (`/model`, `/image-model`)
+
+Use `/model` to switch the active conversation model and account, and `/image-model` (alias `/imgmodel`) to inspect or pin the prioritized image generation model used by [`generate_image`](../tools/) across all signed-in accounts (ADR 0200):
+
+```text
+/image-model
+/imgmodel status
+/image-model list
+/image-model work:gpt-image-1.5
+/image-model clear
+```
+
+Passing no arguments opens the interactive `ImageModelDialog` showing discovered candidates by tier and fallback status. See [Models & effort](../models-and-effort/) for the 4-tier priority order, `[model_routing]` configuration, and `cosmew models image` CLI commands.
 
 ## Essential keyboard shortcuts
 

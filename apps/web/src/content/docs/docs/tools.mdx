@@ -1,18 +1,29 @@
 ---
 title: 'Tool reference'
-description: 'Find every registered Cosmew tool, key arguments, availability and permission checks.'
+description: 'Reference for all 30 built-in Cosmew tools, including generate_image, key arguments, magic-byte validation, atomic writes, and ToolDispatcher checks.'
 ---
 
 import ToolReference from '@/components/docs/ToolReference.astro';
 
-Tool calls come from the model or a Cosmew feature. All pass through the dispatcher. The available subset depends on the active role, mode, account capabilities, workspace and enabled integrations.
+Cosmew registers **30 built-in tools** (`Contract 1.116`, including the internal `restore_checkpoint` operation). Every tool call — whether issued by the model or an internal feature — passes through `ToolDispatcher`. The active subset exposed to the model depends on the current role, permission mode, connected account capabilities, workspace trust, and enabled integrations.
 
 ```text
 Read the main package manifest and identify its test script. Use read-only tools.
 ```
 
+## Highlight: `generate_image` (ADR 0200)
+
+`generate_image` creates raster assets (**PNG, JPEG, or WebP**, up to **20 MiB** decoded) from any signed-in image-capable account using Cosmew's [4-tier multi-account router](../models-and-effort/). It is automatically omitted from the model's tool list when no image-capable account is signed in or when `Tool(generate_image)` is denied.
+
+- **SSRF-safe inline payloads only:** Adapters accept only inline base64 data (`b64_json`, `inlineData`, or `data:image/*;base64,...`) and fail closed with a protocol error on external `http(s)://` image URLs — Cosmew never auto-fetches URLs returned by a provider.
+- **Two-layer magic-byte validation:** Decoded bytes are verified against real PNG, JPEG, WebP, or GIF magic headers both in the wire adapter and before touching disk, rejecting spoofed text/HTML/JSON payloads.
+- **Atomic descriptor-relative writes:** Binary files are written via `openat` (`O_NOFOLLOW`) to a `0600` `.cosmew-img-*` temporary file, `fsync`ed, and published atomically with `linkat` / `renameat` to prevent symlink escape while preserving original file modes on overwrite.
+- **Full `ToolDispatcher` enforcement:** Respects `plan`/`review` hard denials, `default` confirmation dialogs, `secret-file-write` and `outside-writable-roots` prompts, `Tool(generate_image)` rules, and post-generation `revalidateBeforeWrite` checks (see [Permissions](../permissions-and-sandbox/)).
+
+## All 30 built-in tools
+
 <ToolReference locale="en" />
 
 :::note
-`restore_checkpoint` is an internal dispatcher operation. Connected MCP tools have separate names such as `mcp__server__tool` and the same policy pipeline.
+`restore_checkpoint` is an internal dispatcher operation. Connected MCP tools have separate names such as `mcp__server__tool` and go through the same policy pipeline.
 :::

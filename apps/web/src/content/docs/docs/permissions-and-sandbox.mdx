@@ -1,6 +1,6 @@
 ---
 title: Permissions
-description: Understand Claude-compatible permission modes, SHA-256 trust checks for repository settings, and optional macOS Seatbelt / Linux Bubblewrap containment.
+description: Claude-compatible permission modes, generate_image write gates, SHA-256 repository trust checks, and optional macOS Seatbelt / Linux Bubblewrap sandbox.
 ---
 
 Every tool execution in Cosmew — file reads, patches, shell commands, LSP queries, web tools, and MCP calls — passes sequentially through `ToolDispatcher`. No plugin or subagent can bypass it.
@@ -29,7 +29,20 @@ Writing or patching secret-named files matching `SECRET_FILE_RULES` (such as `.e
 - Both `default` and `acceptEdits` always prompt (`acceptEdits` and `Edit(...)` allow rules never auto-approve `secret-file-write`).
 - `plan` denies all writes unconditionally, and `Always` is never offered for secret-file writes.
 - Session grants bind to the exact target path and content hash (`scopeKey`), and prior secret file contents are never stored in plaintext inside SQLite turn checkpoints.
-- Hard `deny` remains unconditional for `.git`, `.cosmew` (including `.cosmew/.env`), Cosmew state directories, temporary `*-patch-*` files, explicit `deny` rules, and secret-named files outside writable roots.
+- Hard `deny` remains unconditional for `.git`, `.cosmew` (including `.cosmew/.env`), Cosmew state directories, temporary `*-patch-*` and `.cosmew-img-*` files, explicit `deny` rules, and secret-named files outside writable roots.
+
+## Image generation writes (`generate_image`)
+
+`generate_image` is included in `WRITE_RULE_TOOL_NAMES` (`capability: 'fs.write'`) and follows every `ToolDispatcher` write invariant before calling an image provider and before writing bytes to disk (ADR 0200):
+
+- **`plan` and `review` modes (plus read-only subagents):** Hard-denied with `MODE_RESTRICTED` before any provider request — zero network calls, zero approval prompts, and zero bytes written.
+- **`default` mode:** Displays a dedicated **`Generate image and write file`** approval dialog showing the destination path, `overwrite` behavior, resolved account/provider/model (`[source]`), fallback status if `[model_routing].image_fallback` is enabled across multiple models, and a sanitized prompt preview. Declining aborts before calling the API.
+- **`acceptEdits` mode:** Auto-approves normal image paths inside trusted working directories while keeping every core boundary intact:
+  - `.git`, `.cosmew`, Cosmew state directories, and temporary `.cosmew-img-*` paths remain unconditionally denied.
+  - Secret-named targets (`secret-file-write`) always prompt — never waived by `acceptEdits` or allow rules.
+  - Destinations outside trusted working directories (`outside-writable-roots`) still prompt unless explicitly matched by an `Edit(...)` allow rule.
+- **`Tool(generate_image)` rules:** `deny` blocks execution and removes the tool from model descriptors; `ask` enforces an interactive confirmation prompt even under `acceptEdits` and `bypassPermissions`.
+- **Two-stage `revalidateBeforeWrite`:** After the provider returns the image and magic-byte validation succeeds, Cosmew re-checks the active mode, rules, target path, and session grant via `revalidateBeforeWrite` right before atomic disk publication so mid-flight permission changes cannot be bypassed.
 
 ## Settings precedence & untrusted repository guard
 
