@@ -1,20 +1,30 @@
 /** @jsxImportSource @opentui/solid */
 import {For, Show} from 'solid-js';
-import {Box, Text} from '../../ui/primitives/primitives';
+import {Box} from '../../ui/primitives/primitives';
 import {Rule} from '../../ui/primitives/rule';
 import {TextLine} from '../../ui/primitives/text-line';
 import type {HistoryProps} from './types';
 import {useHistoryView} from './use-history';
+import {HistoryFilterBox, HistoryHeader} from './views/history-header';
 import {HistoryPreview} from './views/history-preview';
 import {HistoryRow} from './views/history-row';
 
-export {filterHistory, historyAge, recordHistory, searchHistory, splitQueryMatches} from './logic';
+export {
+  filterHistory,
+  historyAge,
+  historyEntryBadge,
+  historyScopeLabel,
+  recordHistory,
+  searchHistory,
+  splitQueryMatches,
+} from './logic';
 export {useHistory} from './use-history';
-export type {HistoryProps, HistoryScope} from './types';
+export {HISTORY_SCOPES, type HistoryProps, type HistoryScope} from './types';
 
 /**
- * Bảng Ctrl+R bố cục giống /resume: đường kẻ `▔`, tiêu đề, ô lọc bo góc, hàng một dòng, xem trước không khung
- * chỉ hiện cho prompt quá dài không vừa hàng, mốc thời gian tương đối và phạm vi lịch sử hiện tại.
+ * Bảng tìm kiếm lịch sử Ctrl+R đồng nhất thiết kế Cosmew: thanh tiêu đề kèm pill phạm vi bấm được
+ * và bộ đếm `1/N`, ô lọc bo góc căn khít không tràn lề có con trỏ đầy đủ, danh sách tô nền dòng chọn
+ * kèm badge phân loại và mốc thời gian bản địa hóa, cùng khung xem trước cho prompt dài/nhiều dòng.
  */
 export function History(props: HistoryProps) {
   const vm = useHistoryView(props);
@@ -22,38 +32,27 @@ export function History(props: HistoryProps) {
   return (
     <Box flexDirection="column" width={vm.total()} minWidth={0}>
       <Rule width={vm.total()} glyph="▔" />
-      <Box paddingLeft={2}>
-        <Text bold wrap="truncate-end">
-          {vm.headerText()}
-        </Text>
-      </Box>
-      <Box paddingLeft={2} width={vm.total()} minWidth={0}>
-        <Box
-          borderStyle="round"
-          borderColor={props.query ? vm.ui.color('selected') : vm.ui.color('dim')}
-          width={vm.rowWidth()}
-          paddingX={1}
-          minWidth={0}
-        >
-          <Text color={vm.ui.color('dim')}>{'⌕ '}</Text>
-          <Show
-            when={props.query}
-            fallback={
-              <Text color={vm.ui.color('dim')} wrap="truncate-end">
-                {vm.tr('Filter history…', 'Lọc lịch sử…')}
-              </Text>
-            }
-          >
-            <Text wrap="truncate-start" flexGrow={1} minWidth={0}>
-              {vm.queryDisplay()}
-            </Text>
-          </Show>
-        </Box>
-      </Box>
-      <Box paddingLeft={2} flexDirection="column" minWidth={0}>
+      <Box flexDirection="column" paddingX={2} width={vm.total()} minWidth={0}>
+        <HistoryHeader
+          title={vm.tr('Search prompts', 'Tìm lời nhắc')}
+          scope={vm.scope()}
+          counter={vm.counterText()}
+          language={vm.language()}
+          width={vm.contentWidth()}
+          onScopeChange={props.onScopeChange}
+        />
+        <HistoryFilterBox
+          query={props.query}
+          rendered={vm.queryRendered()}
+          placeholder={vm.tr('Filter history…', 'Gõ để lọc lịch sử…')}
+          clearLabel={vm.tr('× Ctrl+U', '× Ctrl+U')}
+          showClear={vm.showClearHint()}
+          width={vm.contentWidth()}
+          onClear={props.onClearQuery}
+        />
         <Box
           flexDirection="column"
-          width={vm.rowWidth()}
+          width={vm.contentWidth()}
           minWidth={0}
           onMouseScroll={event => {
             if (event.scroll) props.onScroll?.(event.scroll.direction === 'up' ? -1 : 1);
@@ -62,8 +61,13 @@ export function History(props: HistoryProps) {
           <Show
             when={props.matches.length > 0}
             fallback={
-              <TextLine width={vm.rowWidth()} color={vm.ui.color('dim')}>
-                {vm.tr('No match', 'Không có kết quả')}
+              <TextLine width={vm.contentWidth()} color={vm.ui.color('dim')}>
+                {props.query
+                  ? vm.tr(
+                      'No matching prompts — press Tab to switch scope',
+                      'Không có kết quả — nhấn Tab để đổi phạm vi',
+                    )
+                  : vm.tr('No prompt history in this scope', 'Chưa có lịch sử lời nhắc trong phạm vi này')}
               </TextLine>
             }
           >
@@ -78,7 +82,8 @@ export function History(props: HistoryProps) {
                     query={props.query}
                     hasTimestamps={Boolean(props.timestamps)}
                     timestamp={props.timestamps?.[itemIndex()]}
-                    width={vm.rowWidth()}
+                    width={vm.contentWidth()}
+                    language={vm.language()}
                     onSelect={props.onSelect}
                     onAccept={props.onAccept}
                   />
@@ -87,16 +92,29 @@ export function History(props: HistoryProps) {
             </For>
           </Show>
         </Box>
+        <Show when={vm.scrollSummary()}>
+          <TextLine width={vm.contentWidth()} color={vm.ui.color('dim')} wrap="truncate-end">
+            {`  ${vm.scrollSummary()}`}
+          </TextLine>
+        </Show>
         <HistoryPreview
           visible={vm.needsPreview()}
-          title={vm.tr('Preview', 'Xem trước')}
+          title={
+            vm.selectedLineCount() > 1
+              ? vm.tr(`Preview · ${vm.selectedLineCount()} lines`, `Xem trước · ${vm.selectedLineCount()} dòng`)
+              : vm.tr('Preview', 'Xem trước')
+          }
           lines={vm.preview()}
-          width={vm.rowWidth()}
+          overflowLines={vm.previewOverflow()}
+          overflowLabel={vm.tr(
+            `… +${vm.previewOverflow()} more line${vm.previewOverflow() === 1 ? '' : 's'}`,
+            `… còn ${vm.previewOverflow()} dòng nữa`,
+          )}
+          query={props.query}
+          width={vm.contentWidth()}
           dimColor={vm.ui.color('dim')}
         />
-      </Box>
-      <Box paddingLeft={2} minWidth={0}>
-        <TextLine width={Math.max(1, vm.total() - 2)} color={vm.ui.color('dim')} wrap="truncate-end">
+        <TextLine width={vm.contentWidth()} color={vm.ui.color('dim')} wrap="truncate-end">
           {vm.helpText()}
         </TextLine>
       </Box>

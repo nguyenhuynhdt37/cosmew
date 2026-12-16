@@ -4,9 +4,11 @@ import {randomUUID} from 'node:crypto';
 import {
   appearanceSchema,
   defaultAppearance,
+  isWebSearchProviderPreference,
   partialAppearanceSchema,
   type AppearanceConfig,
   type PartialAppearanceConfig,
+  type WebSearchProviderPreference,
 } from '@cosmew/contracts';
 import {
   DEFAULT_USER_PREFERENCES,
@@ -18,6 +20,7 @@ import {
   type UserPreferencesStore,
 } from '@cosmew/sdk';
 import {parseSettings} from '@cosmew/security';
+import {recoverTopLevelJsonMembers as recover} from './settings-json-recovery';
 
 const KEYS = [
   'theme',
@@ -32,45 +35,6 @@ const KEYS = [
   'darkTheme',
 ];
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** Chỉ khôi phục các trường JSON cấp cao đầy đủ; không đoán hay chạy giá trị hỏng. */
-function recover(text: string): Record<string, unknown> {
-  const raw: Record<string, unknown> = Object.create(null);
-  if (!text.trimStart().startsWith('{')) return raw;
-  let start = text.indexOf('{') + 1,
-    depth = 0,
-    quoted = false,
-    escaped = false;
-  const member = (end: number) => {
-    try {
-      const value: unknown = JSON.parse('{' + text.slice(start, end) + '}');
-      if (record(value)) Object.assign(raw, value);
-    } catch {
-      /* trường chưa hoàn chỉnh chỉ giữ trong bản sao lưu */
-    }
-  };
-  for (let at = start; at < text.length; at++) {
-    const char = text[at];
-    if (quoted) {
-      if (escaped) escaped = false;
-      else if (char === '\\') escaped = true;
-      else if (char === '"') quoted = false;
-    } else if (char === '"') quoted = true;
-    else if (char === '{' || char === '[') depth++;
-    else if (char === '}' || char === ']') {
-      if (depth === 0) {
-        member(at);
-        return raw;
-      }
-      depth--;
-    } else if (char === ',' && depth === 0) {
-      member(at);
-      start = at + 1;
-    }
-  }
-  member(text.length);
-  return raw;
-}
 
 export interface FileAppearanceOptions {
   stateDirectory: string;
@@ -162,6 +126,21 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     this.load();
     this.editorMode = mode;
     this.save({...this.raw, editorMode: mode});
+  }
+
+  readWebSearchPreference(): WebSearchProviderPreference {
+    this.load();
+    const raw =
+      !this.blocked && this.corrupt === undefined && record(this.raw.webSearch)
+        ? this.raw.webSearch.provider
+        : undefined;
+    return isWebSearchProviderPreference(raw) ? raw : 'auto';
+  }
+
+  writeWebSearchPreference(preference: WebSearchProviderPreference): void {
+    this.load();
+    const current = record(this.raw.webSearch) ? this.raw.webSearch : {};
+    this.save({...this.raw, webSearch: {...current, provider: preference}});
   }
 
   onboardingState(): {completed: readonly string[]; hasStoredTheme: boolean} {

@@ -71,10 +71,16 @@ export function createSearchKeyHandlers(
   return {
     HistorySearch: {
       'historySearch:previous': () => {
-        historySearch.searchMove(1);
+        historySearch.searchMove(-1);
       },
       'historySearch:next': () => {
-        historySearch.searchMove(-1);
+        historySearch.searchMove(1);
+      },
+      'historySearch:pageUp': () => {
+        historySearch.searchPage(-1);
+      },
+      'historySearch:pageDown': () => {
+        historySearch.searchPage(1);
       },
       'historySearch:accept': () => {
         historySearch.acceptSearch();
@@ -83,7 +89,10 @@ export function createSearchKeyHandlers(
         historySearch.closeSearch(true);
       },
       'historySearch:scope': () => {
-        historySearch.cycleScope();
+        historySearch.cycleScope(1);
+      },
+      'historySearch:scopePrevious': () => {
+        historySearch.cycleScope(-1);
       },
     },
     DiffPanel: {
@@ -99,11 +108,11 @@ export function createSearchKeyHandlers(
         return true;
       },
       'history:previous': () => {
-        historySearch.searchMove(1);
+        historySearch.searchMove(-1);
         return true;
       },
       'history:next': () => {
-        historySearch.searchMove(-1);
+        historySearch.searchMove(1);
         return true;
       },
     },

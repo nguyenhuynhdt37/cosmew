@@ -1,10 +1,12 @@
 import {createSignal} from 'solid-js';
 import {useTerminalSize} from '../../contexts/terminal-size';
-import {useTranslateText} from '../../contexts/ui-language';
-import {safeText, truncateText} from '../../ui/primitives/text-layout';
+import {useTheme} from '../../contexts/theme';
+import {useTranslateText, useUiLanguage} from '../../contexts/ui-language';
+import {sliceCursorWindow, snapCursor} from '../../ui/input/text-cursor';
+import {safeText, stringCells, truncateText} from '../../ui/primitives/text-layout';
 import {useUiTheme} from '../../ui/tokens/ui-theme';
 import {recordHistory} from './logic';
-import type {HistoryProps} from './types';
+import type {HistoryProps, HistoryScope} from './types';
 
 export function useHistory(initial: readonly string[] = []) {
   const [entries, setEntries] = createSignal<string[]>(
@@ -21,51 +23,107 @@ export function useHistory(initial: readonly string[] = []) {
 
 export function useHistoryView(props: HistoryProps) {
   const tr = useTranslateText();
+  const {language} = useUiLanguage();
   const terminal = useTerminalSize();
+  const theme = useTheme();
   const ui = useUiTheme();
-  const total = () => Math.max(8, Math.floor(props.width ?? terminal().columns ?? 80));
-  const rowWidth = () => total() - 4;
-  const index = () => Math.max(0, Math.min(props.selected ?? 0, props.matches.length - 1));
-  const visible = () => Math.max(1, props.rows ?? 5);
-  const previewRows = () => Math.min(3, visible());
+
+  const total = () => Math.max(16, Math.floor(props.width ?? terminal().columns ?? 80));
+  const contentWidth = () => Math.max(12, total() - 4);
+  const scope = (): HistoryScope => props.scope ?? 'everywhere';
+
+  const visible = () => {
+    if (props.rows !== undefined) return Math.max(1, props.rows);
+    const termRows = terminal().rows ?? 24;
+    if (termRows >= 36) return 8;
+    if (termRows >= 28) return 6;
+    return 5;
+  };
+
+  const index = () =>
+    props.matches.length === 0 ? 0 : Math.max(0, Math.min(props.selected ?? 0, props.matches.length - 1));
   const start = () => Math.max(0, Math.min(index() - visible() + 1, Math.max(0, props.matches.length - visible())));
   const shown = () => props.matches.slice(start(), start() + visible());
+  const hiddenAbove = () => start();
+  const hiddenBelow = () => Math.max(0, props.matches.length - (start() + shown().length));
+
   const selectedText = () => safeText(props.matches[index()] ?? '');
+  const selectedLines = () => selectedText().split('\n');
+  const previewLimit = () => Math.min(4, Math.max(2, visible() - 1));
   const preview = () =>
-    selectedText()
-      .split('\n')
-      .slice(0, previewRows())
-      .map(line => truncateText(line, Math.max(1, rowWidth() - 4)));
+    selectedLines()
+      .slice(0, previewLimit())
+      .map(line => truncateText(line, Math.max(1, contentWidth() - 2)));
+  const previewOverflow = () => Math.max(0, selectedLines().length - previewLimit());
+
   const needsPreview = () => {
     const text = selectedText();
-    return text.includes('\n') || text.length > rowWidth() - 4;
+    if (!text) return false;
+    return text.includes('\n') || stringCells(text) > Math.max(12, contentWidth() - 14);
   };
-  const headerText = () =>
-    `${tr('Search prompts', 'Tìm lời nhắc')} · ${tr(props.scope ?? 'everywhere', props.scope === 'project' ? 'dự án' : 'mọi nơi')}`;
-  const queryDisplay = () => `${truncateText(safeText(props.query), Math.max(1, total() - 11), 'start')}▏`;
+
+  const counterText = () => {
+    const matched = props.matches.length;
+    const totalCount = props.totalEntries ?? matched;
+    if (matched === 0) return totalCount > 0 ? `0/${totalCount}` : '0';
+    if (props.query && totalCount > matched) return `${index() + 1}/${matched} (${totalCount})`;
+    return `${index() + 1}/${matched}`;
+  };
+
+  const showClearHint = () => Boolean(props.query) && contentWidth() >= 48;
+
+  const queryRendered = () => {
+    const clean = safeText(props.query).replace(/\n/g, ' ');
+    const clearReserve = showClearHint() ? 10 : 0;
+    const inner = Math.max(4, contentWidth() - 6 - clearReserve);
+    const cursorAt = snapCursor(clean, props.queryCursor ?? clean.length);
+    const windowed = sliceCursorWindow(clean, cursorAt, inner);
+    const caretIdx = windowed.indexOf('▏');
+    if (caretIdx < 0) return {before: windowed, after: ''};
+    return {before: windowed.slice(0, caretIdx), after: windowed.slice(caretIdx + 1)};
+  };
+
+  const scrollSummary = () => {
+    const above = hiddenAbove();
+    const below = hiddenBelow();
+    if (above === 0 && below === 0) return '';
+    const parts: string[] = [];
+    if (above > 0) parts.push(tr(`↑ ${above} newer`, `↑ ${above} mới hơn`));
+    if (below > 0) parts.push(tr(`↓ ${below} older`, `↓ ${below} cũ hơn`));
+    return parts.join(' · ');
+  };
+
   const helpText = () =>
     props.notice ??
-    (total() < 56
-      ? total() < 46
-        ? '↑/↓ · ctrl+s · Enter · Esc'
-        : tr('↑/↓ · ctrl+s scope · Enter use · Esc cancel', '↑/↓ · ctrl+s phạm vi · Enter dùng · Esc hủy')
-      : tr(
-          '↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel',
-          '↑/↓ di chuyển · ctrl+s đổi phạm vi · Enter dùng · Esc hủy',
-        ));
+    (total() < 52
+      ? '↑/↓ · Tab · Enter · Esc'
+      : total() < 76
+        ? tr('↑/↓ · Tab scope · Ctrl+R next · Enter · Esc', '↑/↓ · Tab phạm vi · Ctrl+R · Enter · Esc')
+        : tr(
+            '↑/↓ navigate · Tab scope · Ctrl+R next · Enter use · Esc cancel',
+            '↑/↓ chọn · Tab phạm vi · Ctrl+R kế tiếp · Enter dùng · Esc hủy',
+          ));
 
   return {
     tr,
+    language,
+    theme,
     ui,
     total,
-    rowWidth,
+    contentWidth,
+    scope,
+    visible,
     index,
     start,
     shown,
     preview,
+    previewOverflow,
+    selectedLineCount: () => selectedLines().length,
     needsPreview,
-    headerText,
-    queryDisplay,
+    counterText,
+    showClearHint,
+    queryRendered,
+    scrollSummary,
     helpText,
   };
 }

@@ -32,6 +32,7 @@ import type {
   SubagentSummaryView,
   ThemeManifest,
   TurnBudget,
+  WebSearchStatus,
 } from '@cosmew/contracts';
 import type {FutrynClient} from '../client';
 import type {
@@ -132,6 +133,7 @@ export interface RemoteStateSnapshot {
   mcpStatus: McpStatusReport;
   mcpServers: McpServersSnapshot;
   mcpPrompts: McpPromptView[];
+  webSearchStatus: WebSearchStatus;
   integrations: Integration[];
   providers: Provider[];
   providerPresets: Provider[];

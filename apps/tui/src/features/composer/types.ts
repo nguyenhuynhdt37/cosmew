@@ -12,6 +12,8 @@ export type SubmitAcceptance = void | boolean;
 
 export interface SearchState {
   query: string;
+  /** Vị trí con trỏ UTF-16 bên trong `query`. */
+  queryCursor: number;
   /** Vị trí trong danh sách kết quả khớp xếp mới nhất trước. */
   selected: number;
   draft: PasteState;
@@ -95,6 +97,8 @@ export interface ComposerController {
   readonly searchFound: PromptHistoryEntry[];
   searchSelect: (index: number) => void;
   searchMove: (step: number) => void;
+  searchSetScope: (scope: PromptHistoryScope) => void;
+  clearSearchQuery: () => void;
   acceptSearch: () => false | undefined;
   readonly slotNotice: string;
   readonly exitKey: 'Ctrl+C' | 'Ctrl+D' | undefined;

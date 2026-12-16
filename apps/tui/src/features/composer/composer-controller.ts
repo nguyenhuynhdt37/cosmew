@@ -130,6 +130,8 @@ export function buildComposerController(deps: BuildComposerControllerInput): Com
     },
     searchSelect: historySearch.searchSelect,
     searchMove: historySearch.searchMove,
+    searchSetScope: historySearch.setScope,
+    clearSearchQuery: () => historySearch.searchQuery('', 0),
     acceptSearch: historySearch.acceptSearch,
     get slotNotice() {
       return notices.slotNotice();

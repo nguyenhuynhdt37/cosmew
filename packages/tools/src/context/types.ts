@@ -210,7 +210,7 @@ export interface ToolDispatcherOptions {
   /** Các thao tác web công khai, chỉ được nối dây bởi composition root. */
   web?: {
     search?(query: string, numResults: number, signal?: AbortSignal): Promise<string>;
-    searchEndpoint?: string;
+    searchEndpoint?: string | (() => string);
     imageGeneration?: ImageGenerationPort;
   };
   /**

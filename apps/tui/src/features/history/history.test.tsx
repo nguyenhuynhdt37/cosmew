@@ -7,7 +7,16 @@ import {settle} from '../../testing/wait';
 
 import {renderSolid} from '../../testing/render-solid';
 import {ThemeEngine} from '../../theme/engine';
-import {History, filterHistory, recordHistory, searchHistory, splitQueryMatches} from './main';
+import {UiLanguageProvider} from '../../contexts/ui-language';
+import {
+  History,
+  filterHistory,
+  historyAge,
+  historyScopeLabel,
+  recordHistory,
+  searchHistory,
+  splitQueryMatches,
+} from './main';
 
 const normalize = (frame: string) =>
   frame
@@ -37,7 +46,7 @@ test('History panel shows empty results and strips controls from query and previ
   const [matches, setMatches] = createSignal<readonly string[]>([]);
   const view = await renderSolid(() => <History query={query()} matches={matches()} width={80} />, {width: 80});
   try {
-    expect(view.frame()).toContain('No match');
+    expect(view.frame()).toContain('No matching prompts');
     setQuery('q');
     setMatches(['\u001b]52;c;secret\u0007hello']);
     await view.flush();
@@ -63,17 +72,21 @@ test('History panel layout: title, rounded filter box, list with pointer, unboxe
   try {
     const lines = view.frame().split('\n');
     expect(lines[0]).toBe('▔'.repeat(80));
-    expect(lines[1]).toBe('  Search prompts · everywhere');
+    expect(lines[1]).toContain('Search prompts');
+    expect(lines[1]).toContain('Session');
+    expect(lines[1]).toContain('Project');
+    expect(lines[1]).toContain('Everywhere');
+    expect(lines[1]).toContain('2/3');
     expect(lines[2]).toContain('╭');
-    expect(lines[3]).toContain('⌕ Filter history…');
+    expect(lines[3]).toContain('⌕ ▏Filter history…');
     expect(lines[5]).toContain('  newest prompt');
     expect(lines[6]).toContain('❯ older line one');
-    expect(lines.join('\n')).toContain('Preview');
-    // Only the filter box is bordered: the preview is plain text like /resume.
+    expect(lines[6]).toContain('↵ 2 lines');
+    expect(lines.join('\n')).toContain('─ Preview · 2 lines');
+    // Chỉ ô lọc có đường viền; xem trước gọn nhẹ có tiêu đề phân tách.
     expect(lines.filter(line => line.includes('╭'))).toHaveLength(1);
     expect(lines.join('\n')).toContain('older line two');
-    expect(lines.join('\n')).toContain('⌕ Filter history…');
-    expect(lines.at(-1)).toBe('  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel');
+    expect(lines.at(-1)).toBe('  ↑/↓ navigate · Tab scope · Ctrl+R next · Enter use · Esc cancel');
     expect(lines.every(line => Bun.stringWidth(line) <= 80)).toBe(true);
   } finally {
     await view.unmount();
@@ -149,6 +162,55 @@ test('History normalizes NFD/NFC queries, highlights query matches, uses truncat
     expect(accepted).toEqual([1]);
     await view.mockMouse.scroll(4, 5, 'down');
     expect(scrolled).toEqual([1]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('History renders Vietnamese localization (session/project/everywhere, relative ages, badges) and clickable scope pills', async () => {
+  expect(historyScopeLabel('session', 'vi')).toBe('Phiên này');
+  expect(historyScopeLabel('project', 'vi')).toBe('Dự án');
+  expect(historyScopeLabel('everywhere', 'vi')).toBe('Mọi nơi');
+  const now = Date.parse('2026-12-16T15:30:00Z');
+  expect(historyAge('2026-12-16T15:29:40Z', now, 'vi')).toBe('vừa xong');
+  expect(historyAge('2026-12-16T15:25:00Z', now, 'vi')).toBe('5p trước');
+  expect(historyAge('2026-12-16T12:30:00Z', now, 'vi')).toBe('3g trước');
+
+  const pickedScopes: string[] = [];
+  const view = await renderSolid(
+    () => (
+      <UiLanguageProvider initialLanguage="vi">
+        <History
+          query=""
+          scope="session"
+          matches={['!git status', '/search', 'prompt thường']}
+          timestamps={['2026-12-16T15:29:50Z', '2026-12-16T15:25:00Z', '2026-12-16T12:30:00Z']}
+          selected={0}
+          width={96}
+          onScopeChange={next => pickedScopes.push(next)}
+        />
+      </UiLanguageProvider>
+    ),
+    {width: 96},
+  );
+  try {
+    const frame = view.frame();
+    expect(frame).toContain('Tìm lời nhắc');
+    expect(frame).toContain('Phiên này');
+    expect(frame).toContain('Dự án');
+    expect(frame).toContain('Mọi nơi');
+    expect(frame).toContain('Gõ để lọc lịch sử…');
+    expect(frame).toContain('shell');
+    expect(frame).toContain('lệnh');
+    expect(frame).toContain('↑/↓ chọn · Tab phạm vi · Ctrl+R kế tiếp · Enter dùng · Esc hủy');
+    const lines = frame.split('\n');
+    expect(lines.every(line => Bun.stringWidth(line) <= 96)).toBe(true);
+
+    // Click vào pill "Dự án" trên dòng tiêu đề (y=1).
+    const headerLine = lines[1]!;
+    const projectCol = Bun.stringWidth(headerLine.slice(0, headerLine.indexOf('Dự án')));
+    await view.mockMouse.click(projectCol + 1, 1);
+    expect(pickedScopes).toEqual(['project']);
   } finally {
     await view.unmount();
   }

@@ -5,6 +5,7 @@ import {DialogFrame} from '../../ui/dialog/dialog-layout';
 import {LanguageDialog} from '../language/main';
 import {SandboxDialog} from '../sandbox/main';
 import {ThemesDialog} from '../themes/main';
+import {WebSearchDialog} from '../web-search/main';
 import type {SettingsDialogProps} from './types';
 import {useSettings} from './hooks/use-settings';
 import {SettingsConfigView} from './views/config-view';
@@ -18,6 +19,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
       router.push('language', () => <LanguageDialog width={width} onClose={() => router.close()} />),
     openSandbox: width => router.push('sandbox', () => <SandboxDialog width={width} />),
     openThemes: scope => router.push('themes', () => <ThemesDialog {...props} scope={scope} />),
+    openWebSearch: width =>
+      router.push('web-search', () => <WebSearchDialog width={width} onClose={() => router.close()} />),
   });
 
   return (

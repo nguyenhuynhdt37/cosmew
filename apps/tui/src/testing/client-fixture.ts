@@ -1,9 +1,22 @@
-import {emptySettings, FutrynError, type ImageModelStatus, type Selection} from '@cosmew/contracts';
+import {
+  emptySettings,
+  emptyWebSearchStatus,
+  FutrynError,
+  type ImageModelStatus,
+  type Selection,
+  type WebSearchConfigPatch,
+  type WebSearchProviderId,
+  type WebSearchStatus,
+  type WebSearchTestResult,
+} from '@cosmew/contracts';
 import {FutrynClient, type FutrynBackendPorts} from '@cosmew/sdk';
 
 export type ClientFixtureOverrides = Partial<FutrynBackendPorts> & {
   imageModelStatus?: () => ImageModelStatus;
   selectImageModel?: (selection: Selection | null) => ImageModelStatus;
+  webSearchStatus?: () => WebSearchStatus;
+  updateWebSearch?: (patch: WebSearchConfigPatch) => Promise<WebSearchStatus> | WebSearchStatus;
+  testWebSearch?: (provider?: WebSearchProviderId, signal?: AbortSignal) => Promise<WebSearchTestResult>;
 };
 
 const EMPTY_IMAGE_MODEL_STATUS: ImageModelStatus = {
@@ -16,11 +29,32 @@ const EMPTY_IMAGE_MODEL_STATUS: ImageModelStatus = {
 
 /** Real SDK over hermetic ports. Unsupported operations throw; no provider/OS compatibility claims. */
 export function createClientFixture(overrides: ClientFixtureOverrides = {}) {
-  const {imageModelStatus, selectImageModel, ...portOverrides} = overrides;
+  const {imageModelStatus, selectImageModel, webSearchStatus, updateWebSearch, testWebSearch, ...portOverrides} =
+    overrides;
   const state = emptySettings();
   const unavailable = (): never => {
     throw new FutrynError('UNSUPPORTED');
   };
+  const webSearch =
+    portOverrides.webSearch ??
+    (webSearchStatus || updateWebSearch || testWebSearch
+      ? {
+          status: () => webSearchStatus?.() ?? emptyWebSearchStatus(),
+          update: async (patch: WebSearchConfigPatch) =>
+            updateWebSearch ? await updateWebSearch(patch) : (webSearchStatus?.() ?? emptyWebSearchStatus()),
+          test: async (provider?: WebSearchProviderId, signal?: AbortSignal) =>
+            testWebSearch
+              ? await testWebSearch(provider, signal)
+              : {
+                  ok: true,
+                  provider: provider ?? 'exa',
+                  endpoint: 'https://mcp.exa.ai/mcp',
+                  keySource: 'none',
+                  latencyMs: 1,
+                  message: 'Exa connected (1ms).',
+                },
+        }
+      : undefined);
   const imageModels =
     portOverrides.imageModels ??
     (imageModelStatus || selectImageModel
@@ -66,6 +100,7 @@ export function createClientFixture(overrides: ClientFixtureOverrides = {}) {
     sanitizeText: text => text,
     ...portOverrides,
     ...(imageModels ? {imageModels} : {}),
+    ...(webSearch ? {webSearch} : {}),
   };
   return {client: new FutrynClient(ports), ports, settings: state};
 }

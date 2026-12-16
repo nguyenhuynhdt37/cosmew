@@ -186,20 +186,25 @@ test('history restores unsent draft; Ctrl+R opens a filter panel that only chang
     await key(view, '\u001b[B');
     expect(controller.content).toBe('draft');
     await key(view, '\u0012');
-    expect(view.frame()).toContain('Search prompts · session');
-    // The search starts from the typed text (reference behaviour); clear it to see every prompt.
+    expect(view.frame()).toContain('Search prompts');
+    expect(view.frame()).toContain('Session');
+    // Tìm kiếm bắt đầu từ nội dung đã gõ; xóa hết để thấy toàn bộ lịch sử.
     expect(view.frame()).toContain('⌕ draft');
     for (let i = 0; i < 5; i++) await key(view, '\x7f');
     expect(view.frame()).toContain('Filter history…');
     await key(view, 'alpha');
     expect(controller.content).toBe('draft');
     expect(view.frame()).toContain('❯ alpha two');
-    await key(view, '\u001b[A');
-    expect(view.frame()).toContain('❯ alpha one');
+    // Mũi tên ↓ đi xuống mục cũ hơn; mũi tên ↑ đi lên mục mới hơn.
     await key(view, '\u001b[B');
+    expect(view.frame()).toContain('❯ alpha one');
+    await key(view, '\u001b[A');
     expect(view.frame()).toContain('❯ alpha two');
+    // Ctrl+R lặp nhảy sang mục kế tiếp và quay vòng khi tới cuối danh sách.
     await key(view, '\u0012');
     expect(view.frame()).toContain('❯ alpha one');
+    await key(view, '\u0012');
+    expect(view.frame()).toContain('❯ alpha two');
     controller.interrupt();
     await view.flush();
     expect(controller.search).toBeNull();
@@ -226,8 +231,10 @@ test('history panel cycles scope and Ctrl+C closes it keeping the draft', async 
   });
   try {
     await key(view, '\u0012');
-    await key(view, '\u0013');
-    expect(view.frame()).toContain('Search prompts · project');
+    expect(controller.search?.scope).toBe('session');
+    await key(view, '\t');
+    expect(controller.search?.scope).toBe('project');
+    expect(view.frame()).toContain('Project');
     expect(controller.content).toBe('mine');
     expect(controller.confirmExit()).toBe(false);
     await view.flush();
@@ -1092,15 +1099,15 @@ test('Ctrl+R shows stored timestamps and Ctrl+S cycles session project everywher
   });
   try {
     await key(view, '\x12');
-    expect(view.frame()).toContain('Search prompts · everywhere');
+    expect(controller.search?.scope).toBe('everywhere');
     expect(view.frame()).toContain('11h ago');
     expect(view.frame()).toContain('everywhere request');
-    await key(view, '\x13');
-    expect(view.frame()).toContain('Search prompts · session');
+    await key(view, '\t');
+    expect(controller.search?.scope).toBe('session');
     expect(view.frame()).toContain('session request');
     expect(view.frame()).not.toContain('everywhere request');
     await key(view, '\x13');
-    expect(view.frame()).toContain('Search prompts · project');
+    expect(controller.search?.scope).toBe('project');
     await key(view, '\r');
     expect(controller.content).toBe('project request');
     expect(scopes).toContain('project');

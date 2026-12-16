@@ -28,6 +28,7 @@ import type {PluginStudioTab} from '../../features/plugins/types';
 import {RewindDialog} from '../../features/rewind/main';
 import {UndoDialog} from '../../features/undo/main';
 import {Usage, useUsage} from '../../features/usage/main';
+import {WebSearchDialog} from '../../features/web-search/main';
 import type {SettingsSection} from '../../features/settings/logic';
 
 const INLINE_ROUTES = new Set(['effort', 'context', 'undo', 'themes', 'theme', 'language']);
@@ -161,6 +162,11 @@ export function createFeatureDialogOpener(deps: {
       case 'image-model':
         return show('image-models', () => (
           <ImageModelDialog width={options.width()} initialQuery={args} onChanged={options.changed} />
+        ));
+      case 'web-search':
+      case 'search':
+        return show('web-search', () => (
+          <WebSearchDialog width={options.width()} initialQuery={args} onChanged={options.changed} />
         ));
       case 'effort':
         return show(route, () => <EffortDialog width={options.width()} />);

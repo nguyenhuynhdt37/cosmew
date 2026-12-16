@@ -1,6 +1,6 @@
 import {join, resolve} from 'node:path';
 import type {CredentialVault} from '@cosmew/contracts';
-import {WebSearchClient, type McpHub, type SearchKeys} from '@cosmew/mcp';
+import type {McpHub} from '@cosmew/mcp';
 import {MigrationOutbox, removeRuntimeProfiles} from '@cosmew/persistence';
 import type {FutrynClient} from '@cosmew/sdk';
 import {
@@ -21,6 +21,7 @@ import {FilePermissionSettings} from '../permissions/main';
 import {PluginManager} from '../plugins/manager/main';
 import {openExternalURL} from '../shared/open-url';
 import {ChatGPTOAuth} from '../providers/chatgpt-oauth/flow';
+import {WebSearchService} from '../providers/web-search-service';
 import {takeStateMigrationNotices} from '../shared/paths';
 import type {
   AppExtensionsContext,
@@ -31,18 +32,6 @@ import type {
   PluginConfigChangeEvent,
   StartupServices,
 } from './types';
-
-function createWebSearchClient(redactor: Redactor, fetchFn?: typeof fetch): WebSearchClient {
-  const webKeys: SearchKeys = Object.fromEntries(
-    ['EXA_API_KEY', 'TAVILY_API_KEY', 'FIRECRAWL_API_KEY', 'PARALLEL_API_KEY'].map(name => [name, process.env[name]]),
-  );
-  for (const value of Object.values(webKeys)) if (value) redactor.register(value);
-  return new WebSearchClient({
-    keys: webKeys,
-    redact: text => redactor.text(text),
-    fetch: fetchFn,
-  });
-}
 
 export function resolveVaultBackendMode(
   env: Record<string, string | undefined> = process.env,
@@ -88,8 +77,14 @@ export function createStartupAuthAndMigrations(deps: {
   services: StartupServices;
 }) {
   const {directory, storage, redactor, services} = deps;
-  const webSearch = createWebSearchClient(redactor, services.fetch);
   const vault = createCredentialVault(directory, redactor, services.vault);
+  const webSearchService = new WebSearchService({
+    vault,
+    redactor,
+    preferences: storage.appearanceStore,
+    fetch: services.fetch,
+  });
+  const webSearch = webSearchService.client;
   const oauth = new OpenRouterPKCE(redactor, services.fetch);
   const chatgpt = new ChatGPTOAuth(redactor, {
     fetch: services.fetch,
@@ -101,6 +96,7 @@ export function createStartupAuthAndMigrations(deps: {
     redactor,
     vault,
     webSearch,
+    webSearchService,
     oauth,
     chatgpt,
     sandboxProxies: new Set<SandboxProxy>(),
@@ -174,6 +170,9 @@ export function createStartupExtensions(deps: {
 }) {
   const {directory, security, services} = deps;
   const mcpClients = new Set<FutrynClient>();
+  security.webSearchService.setStatusChangeListener(() => {
+    for (const client of mcpClients) client.notifyWebSearchStatusChanged();
+  });
   const workspaceRootEntries = new Set<WorkspaceRootEntry>();
   const pluginReloadListeners = new Set<() => void>();
   const pluginConfigChangeListeners = new Set<(event: PluginConfigChangeEvent) => void>();
@@ -269,7 +268,7 @@ export function createShutdownCommands(deps: {
       deps.shutdownMetadata(),
       ...childShutdowns.map(shutdown => shutdown()),
       ...lspManagers.map(manager => manager.shutdown()),
-      security.webSearch.close(),
+      security.webSearchService.close(),
       extensions.mcpHub.close(),
       ...proxies.map(proxy => proxy.stop()),
       Promise.resolve()

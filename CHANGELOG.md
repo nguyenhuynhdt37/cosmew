@@ -6,6 +6,14 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thêm
+
+- **Cấu hình Tìm kiếm Web ngay trong TUI (`/config` và `/search` / `/web-search`, Contract `1.117`, ADR 0201):** chọn chế độ Tự động hoặc ghim nhà cung cấp (`Exa`, `Tavily`, `Firecrawl`, `Parallel`), nhập/xóa khóa API ẩn ký tự lưu mã hóa trong `SecureVault` (ưu tiên `Vault > Env`, không ghi khóa dạng chữ vào `settings.json`), áp dụng ngay cho cả phiên và subagent không cần khởi động lại, kèm nút `Ctrl+T` kiểm tra kết nối trực tiếp và phân loại rõ lỗi xác thực (`401`/`403`) vs chạm hạn mức (`429`/`402`). Chưa kiểm chứng live với từng tài khoản nhà cung cấp thật.
+
+### Thay đổi
+
+- **Làm mới hoàn toàn giao diện và thao tác `Ctrl+R` (tìm lịch sử lời nhắc, ADR 0201):** sửa đúng chiều mũi tên `↓`/`Ctrl+N` đi xuống và `↑`/`Ctrl+P` đi lên, đổi phạm vi bằng `Tab`/`Shift+Tab` hoặc bấm trực tiếp vào pill (`Phiên này` · `Dự án` · `Mọi nơi`, giữ `Ctrl+S` làm alias), bấm `Ctrl+R` lặp quay vòng, hỗ trợ `PageUp`/`PageDown` và chỉnh sửa con trỏ đầy đủ (`←`/`→`, `Home`/`End`, `Ctrl+W`, `Ctrl+U`, dán vào ô lọc), sửa tràn lề khung lọc, thêm nền highlight dòng chọn, bộ đếm `1/N`, badge `shell`/`lệnh`/`↵ N dòng`, xem trước có tô sáng từ khóa và bản địa hóa đầy đủ Tiếng Việt/Tiếng Anh (sửa lỗi dịch nhầm `session` và mốc thời gian).
+
 ## [0.5.3] - 2026-12-16
 
 ### Thêm

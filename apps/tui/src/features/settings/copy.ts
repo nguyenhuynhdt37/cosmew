@@ -266,6 +266,10 @@ const vietnamese: Readonly<Record<string, string>> = {
   summary: 'tóm tắt',
   details: 'chi tiết',
   'refresh quota': 'làm mới hạn mức',
+  'Web search': 'Tìm kiếm Web',
+  'user / vault': 'người dùng / vault',
+  'Configure built-in Web Search provider, encrypted API keys, and test connectivity (/search)':
+    'Cấu hình nhà cung cấp Tìm kiếm Web, khóa API mã hóa trong SecureVault và kiểm tra kết nối (/search)',
 };
 
 export function useSettingsCopy() {

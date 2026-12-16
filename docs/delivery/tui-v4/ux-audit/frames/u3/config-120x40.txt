@@ -26,6 +26,7 @@
    Default model        sample-model                             │                                                    │
    Reasoning effort     Provider default                         │                                                    │
    Endpoint / sign-in   Use secure provider connection flow      │                                                    │
+   Web search           Auto → Exa (Free tier)                   │                                                    │
    Tools capability     supported                                │                                                    │
    Agent                                                         │                                                    │
    Mode                 chat                                     │                                                    │
@@ -33,8 +34,7 @@
    Execution owner      Cosmew agent · Cosmew tools              │                                                    │
    Request rounds       Unlimited                                │                                                    │
    Tool calls           Unlimited                                │                                                    │
-   Token budget         Unlimited                                │                                                    │
-     ↓ 30 more                                                   └────────────────────────────────────────────────────┘
+     ↓ 31 more                                                   └────────────────────────────────────────────────────┘
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  ↑/↓ move · ←/→/Enter change · Alt+→ actions · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close

@@ -2,7 +2,7 @@
 
 exports[`History panel matches Ink plain-text frame at 40 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Search prompts · project
+  Search prompts  Project          2/3
   ╭──────────────────────────────────╮
   │ ⌕ old▏                           │
   ╰──────────────────────────────────╯
@@ -10,40 +10,40 @@ exports[`History panel matches Ink plain-text frame at 40 columns 1`] = `
   ❯ older line one older line two
     oldest
 
-  Preview
+  ─ Preview · 2 lines
     older line one
     older line two
-  ↑/↓ · ctrl+s · Enter · Esc"
+  ↑/↓ · Tab · Enter · Esc"
 `;
 
 exports[`History panel matches Ink plain-text frame at 80 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Search prompts · project
+  Search prompts   Session   Project   Everywhere                          2/3
   ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ old▏                                                                   │
+  │ ⌕ old▏                                                          × Ctrl+U │
   ╰──────────────────────────────────────────────────────────────────────────╯
     newest prompt
-  ❯ older line one older line two
+  ❯ older line one older line two                                    ↵ 2 lines
     oldest
 
-  Preview
+  ─ Preview · 2 lines
     older line one
     older line two
-  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
+  ↑/↓ navigate · Tab scope · Ctrl+R next · Enter use · Esc cancel"
 `;
 
 exports[`History panel matches Ink plain-text frame at 120 columns 1`] = `
 "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Search prompts · project
+  Search prompts   Session   Project   Everywhere                                                                  2/3
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ ⌕ old▏                                                                                                           │
+  │ ⌕ old▏                                                                                                  × Ctrl+U │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
     newest prompt
-  ❯ older line one older line two
+  ❯ older line one older line two                                                                            ↵ 2 lines
     oldest
 
-  Preview
+  ─ Preview · 2 lines
     older line one
     older line two
-  ↑/↓ to navigate · ctrl+s to change scope · Enter to use · Esc to cancel"
+  ↑/↓ navigate · Tab scope · Ctrl+R next · Enter use · Esc cancel"
 `;

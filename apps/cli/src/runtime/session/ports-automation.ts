@@ -184,6 +184,7 @@ function buildMcpAndSubagentPorts(deps: AutomationAndMcpPortsDeps) {
     manageMcp: (action: McpManagementAction, signal?: AbortSignal) =>
       deps.mcpManager.perform(action, signal, deps.canonicalWorkspace),
     searchMcpStatus: () => deps.webSearch.status(),
+    webSearch: deps.webSearchPort,
     mcpPrompts: () =>
       deps.mcpHub.prompts().map(prompt => ({
         qualifiedName: prompt.qualifiedName,

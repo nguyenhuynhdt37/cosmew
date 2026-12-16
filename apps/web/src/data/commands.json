@@ -60,6 +60,12 @@
     "description": "Select or inspect the prioritized image generation model across signed-in accounts"
   },
   {
+    "command": "/search",
+    "aliases": ["/web-search"],
+    "category": "Providers & Models",
+    "description": "Configure built-in Web Search provider, encrypted SecureVault API keys, and test connectivity"
+  },
+  {
     "command": "/login",
     "aliases": ["/connect"],
     "category": "Providers & Models",

@@ -88,6 +88,10 @@ import {
   type UserAnswers,
   type UserInputOutcome,
   type UserQuestion,
+  type WebSearchConfigPatch,
+  type WebSearchProviderId,
+  type WebSearchStatus,
+  type WebSearchTestResult,
   type WorkspaceDiffFile,
   type WorkspaceDiffOptions,
   type WorkspaceDiffReport,
@@ -731,6 +735,18 @@ export class FutrynClient {
     this.permissionGate.invalidateMcpPermissions();
   }
   notifyMcpStatusChanged(): void {
+    this.notifyStateChange();
+  }
+  webSearchStatus(): WebSearchStatus {
+    return this.workspaceResources.webSearchStatus();
+  }
+  async updateWebSearch(patch: WebSearchConfigPatch): Promise<WebSearchStatus> {
+    return this.workspaceResources.updateWebSearch(patch);
+  }
+  async testWebSearch(provider?: WebSearchProviderId, signal?: AbortSignal): Promise<WebSearchTestResult> {
+    return this.workspaceResources.testWebSearch(provider, signal);
+  }
+  notifyWebSearchStatusChanged(): void {
     this.notifyStateChange();
   }
 

@@ -199,6 +199,13 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   manageMcp: rpc('Executes MCP management, snippet parsing, and user import discovery on backend', true),
   invalidateMcpPermissions: unsupported('invalidateMcpPermissions', 'Revokes MCP permission grants on backend'),
   notifyMcpStatusChanged: unsupported('notifyMcpStatusChanged', 'Triggers MCP status refresh notification on backend'),
+  webSearchStatus: snap('Reads built-in Web Search provider preference and credential sources from snapshot'),
+  updateWebSearch: rpc('Updates Web Search provider preference or vault API key on backend', true),
+  testWebSearch: rpc('Tests Web Search connectivity for the active or requested provider on backend', true),
+  notifyWebSearchStatusChanged: unsupported(
+    'notifyWebSearchStatusChanged',
+    'Triggers Web Search status refresh notification on backend',
+  ),
 
   // --- Năng lực, sự kiện phản ứng & tương tác ---
   availableTools: snap('Reads currently offered Cosmew tool names from snapshot'),

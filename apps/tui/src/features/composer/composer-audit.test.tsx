@@ -644,11 +644,12 @@ test('Ctrl+R blocks Shift+Tab, Ctrl+O and Ctrl+X chords while routing Ctrl+P and
   try {
     await view.press('\x12');
     expect(controller.search?.selected).toBe(0);
-    await view.press('\x10'); // Ctrl+P moves to next older match
+    await view.press('\x0e'); // Ctrl+N moves down to older match
     expect(controller.search?.selected).toBe(1);
-    await view.press('\x0e'); // Ctrl+N moves back to newer match
+    await view.press('\x10'); // Ctrl+P moves up back to newer match
     expect(controller.search?.selected).toBe(0);
 
+    // Shift+Tab cycles search scope backwards without leaking to outer chat:cycleMode.
     await view.press('\x1b[Z'); // Shift+Tab
     await view.press('\x0f'); // Ctrl+O
     await view.press('\x18'); // Ctrl+X prefix

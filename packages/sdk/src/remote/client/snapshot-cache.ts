@@ -1,6 +1,7 @@
 import {
   desktopNotificationSchema,
   emptyImageModelStatus,
+  emptyWebSearchStatus,
   type AppearanceConfig,
   type BackgroundTask,
   type GoalView,
@@ -31,6 +32,7 @@ export class RemoteSnapshotCache {
     this.snapshot = {
       ...snapshot,
       imageModelStatus: snapshot.imageModelStatus ?? emptyImageModelStatus(),
+      webSearchStatus: snapshot.webSearchStatus ?? emptyWebSearchStatus(),
     };
     this.publishedReactiveEvent = snapshot.currentReactiveEvent;
   }

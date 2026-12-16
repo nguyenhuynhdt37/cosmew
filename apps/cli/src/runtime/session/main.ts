@@ -7,6 +7,7 @@ import type {
   SubagentNotice,
   ToolPort,
   TurnBudget,
+  WebSearchPort,
 } from '@cosmew/contracts';
 import type {BatchRunner, SubagentManager} from '@cosmew/agents';
 import type {GoalRunner, SessionScheduler} from '@cosmew/core';
@@ -70,6 +71,7 @@ export type WorkspaceClientPortsDeps = WorkspacePortsDeps &
     untrackedEffect: () => void;
     mcpManager: McpManager;
     webSearch: {status: NonNullable<CosmewBackendPorts['searchMcpStatus']>};
+    webSearchPort: WebSearchPort;
     subagentNoticeListeners: Set<(notice: SubagentNotice) => void>;
     subagentEventListeners: Set<(notice: {parentSessionId: string; event: SubagentEvent}) => void>;
   };
@@ -106,6 +108,7 @@ export function buildWorkspaceClientPorts(deps: WorkspaceClientPortsDeps): Cosme
     mcpHub: deps.mcpHub,
     mcpManager: deps.mcpManager,
     webSearch: deps.webSearch,
+    webSearchPort: deps.webSearchPort,
     pluginManager: deps.pluginManager,
     reloadCatalogs: deps.catalogs.reloadCatalogs,
     rootSubagents: deps.automation.rootSubagents,

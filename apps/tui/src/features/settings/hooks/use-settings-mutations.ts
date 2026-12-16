@@ -285,6 +285,10 @@ export function useSettingsMutations(params: SettingsMutationsParams) {
       params.subdialogs.openLanguage(params.width());
       return;
     }
+    if (action === 'web-search') {
+      params.subdialogs.openWebSearch(params.width());
+      return;
+    }
     if (isInlineValueAction(action, activeAppearance())) {
       applyInline(row, 1);
       return;

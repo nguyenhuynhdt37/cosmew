@@ -94,7 +94,7 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     toolAudit: storage.toolAudit,
     grants: session.grants,
     sandboxProxy: workspaceSecurity.sandboxProxy,
-    webSearch: security.webSearch,
+    webSearch: security.webSearchService,
     userMcp: extensions.userMcp,
     activeHooksRef: session.activeHooksRef,
     activeConversations: session.activeConversations,

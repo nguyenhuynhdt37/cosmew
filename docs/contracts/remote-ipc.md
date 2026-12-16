@@ -47,6 +47,8 @@ SDK contract 1.115 adds optional `userPreferences.uiLanguage` (`en` or `vi`) to 
 
 SDK contract 1.116 bổ sung trường `imageModelStatus` (`ImageModelStatus`) vào `RemoteStateSnapshot` và đăng ký `selectImageModel` trong `COSMEW_CLIENT_SURFACE` dạng `rpcCallable: true, mutatesState: true` (`category: 'unsupported-remote'`, gọi bất đồng bộ từ client từ xa qua `remote.call('selectImageModel', ...)` / `callClient` và đẩy snapshot mới trước khi resolve). Phiên bản giao thức giữ nguyên `REMOTE_IPC_PROTOCOL_VERSION = 6`; `RemoteSnapshotCache.init()` áp dụng fallback `emptyImageModelStatus()` để tương thích ngược với các snapshot cũ không có trường này. [ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md)
 
+SDK contract 1.117 bổ sung trường `webSearchStatus` (`WebSearchStatus`, chỉ chứa metadata nguồn khóa `vault|env|none`, không chứa khóa thô) vào `RemoteStateSnapshot`, đồng thời đăng ký `updateWebSearch` và `testWebSearch` dạng `rpc` (`mutatesState: true`) trên `COSMEW_CLIENT_SURFACE`. `REMOTE_IPC_PROTOCOL_VERSION = 6` được giữ nguyên và `RemoteSnapshotCache.init()` áp dụng fallback `emptyWebSearchStatus()` cho snapshot cũ. [ADR 0201](../adr/0201-web-search-tui-config-and-history-search-ux.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 6` (`packages/sdk/src/remote/protocol.ts`).

@@ -207,7 +207,7 @@ export function configurationRows(
 ): ConfigurationRow[] {
   if (section === 'Appearance') return appearanceConfigRows(client, appearance, effectiveMode);
   if (section === 'General') return generalConfigRows(client, overrides, language);
-  if (section === 'Models & Providers') return modelsConfigRows(client);
+  if (section === 'Models & Providers') return modelsConfigRows(client, language);
   if (section === 'Agent') return agentConfigRows(client, overrides);
   if (section === 'Terminal & Security') return terminalSecurityConfigRows(client);
   return sessionsConfigRows(client);

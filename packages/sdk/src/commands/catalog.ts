@@ -197,6 +197,16 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     category: 'Providers & Models',
   },
   {
+    command: '/search',
+    handler: 'overlay',
+    overlay: 'web-search',
+    arguments: 'optional',
+    aliases: ['/web-search'],
+    title: 'Web Search',
+    description: 'Configure built-in Web Search provider, encrypted SecureVault API keys, and test connectivity',
+    category: 'Providers & Models',
+  },
+  {
     command: '/login',
     handler: 'login',
     arguments: 'optional',

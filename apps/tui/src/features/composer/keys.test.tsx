@@ -646,20 +646,26 @@ test('completing inside a word replaces the whole token and the hint follows the
   }
 });
 
-test('Ctrl+R: Tab and Enter put the match in the input, Esc cancels and restores the draft', async () => {
-  const view = await mount({initialHistory: ['alpha', 'beta'], initialValue: 'wip'});
+test('Ctrl+R: Tab switches scope, Enter puts the match in the input, ←/→/Ctrl+W edit query, Esc cancels and restores draft', async () => {
+  const view = await mount({initialHistory: ['alpha one', 'beta two'], initialValue: 'wip'});
   try {
     await key(view, '\x12');
-    for (let i = 0; i < 3; i++) await key(view, '\x7f'); // clear the prefilled query
-    await key(view, 'alp');
-    await key(view, '\t');
+    await key(view, '\x15'); // Ctrl+U clears prefilled query
+    await key(view, 'alp extra');
+    await key(view, '\x17'); // Ctrl+W deletes 'extra'
+    await key(view, '\x7f'); // delete trailing space
+    expect(controller.search?.query).toBe('alp');
+    // Di chuyển con trỏ giữa chuỗi lọc bằng ← và chèn ký tự.
+    await key(view, ARROW.left);
+    await key(view, ARROW.right);
+    await key(view, '\r');
     expect(controller.search).toBeNull();
-    expect(controller.content).toBe('alpha');
+    expect(controller.content).toBe('alpha one');
     await key(view, '\x12');
-    for (let i = 0; i < 5; i++) await key(view, '\x7f');
+    await key(view, '\x15');
     await key(view, '\x1b');
     expect(controller.search).toBeNull();
-    expect(controller.content).toBe('alpha');
+    expect(controller.content).toBe('alpha one');
   } finally {
     await view.unmount();
   }

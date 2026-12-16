@@ -623,3 +623,23 @@ export {
   utf8Slice,
 } from './optimization/receipt-compaction';
 export {auditTokenOptimization} from './optimization/audit';
+export {
+  WEB_SEARCH_PROVIDERS,
+  WEB_SEARCH_PROVIDER_CATALOG,
+  WEB_SEARCH_PROVIDER_PREFERENCES,
+  emptyWebSearchStatus,
+  isWebSearchProviderId,
+  isWebSearchProviderPreference,
+  webSearchPreferenceSchema,
+  webSearchProviderSchema,
+  type WebSearchConfigPatch,
+  type WebSearchConnectionState,
+  type WebSearchKeySource,
+  type WebSearchPort,
+  type WebSearchProviderEntry,
+  type WebSearchProviderId,
+  type WebSearchProviderMeta,
+  type WebSearchProviderPreference,
+  type WebSearchStatus,
+  type WebSearchTestResult,
+} from './tools/web-search';

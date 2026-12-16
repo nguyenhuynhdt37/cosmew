@@ -74,8 +74,9 @@ function buildRootDispatcherOptions(params: RootToolsWiringDeps) {
       () => runtimeState.commandRuntimes.closed,
     ),
     web: {
-      search: (query: string, count?: number, signal?: AbortSignal) => security.webSearch.search(query, count, signal),
-      searchEndpoint: security.webSearch.endpoint,
+      search: (query: string, count?: number, signal?: AbortSignal) =>
+        security.webSearchService.search(query, count, signal),
+      searchEndpoint: () => security.webSearchService.endpoint,
       imageGeneration: params.imageGeneration,
     },
     mcp: extensions.userMcp,

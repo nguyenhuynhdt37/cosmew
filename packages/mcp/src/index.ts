@@ -64,6 +64,7 @@ export {
   selectSearchProvider,
   searchEndpoint,
   type SearchProvider,
+  type SearchProviderPreference,
   type SearchKeys,
   type WebSearchOptions,
 } from './integrations/web-search';

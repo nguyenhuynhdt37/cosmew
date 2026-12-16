@@ -139,7 +139,7 @@ function buildChildDispatcher(input: ChildDispatcherBuildInput): ToolDispatcher 
     ),
     web: {
       search: (query, count, signal) => deps.webSearch.search(query, count, signal),
-      searchEndpoint: deps.webSearch.endpoint,
+      searchEndpoint: () => deps.webSearch.endpoint,
     },
     mcp: deps.userMcp,
     agentState: {

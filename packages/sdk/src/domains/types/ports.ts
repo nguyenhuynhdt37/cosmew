@@ -67,6 +67,7 @@ import type {
   UndoRedoOutcome,
   Usage,
   UsageBreakdown,
+  WebSearchPort,
 } from '@cosmew/contracts';
 import type {FetchAccountLimits} from '../../limits';
 import type {
@@ -175,6 +176,8 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   mcpManagerSnapshot?(): Promise<McpManagerSnapshot>;
   manageMcp?(action: McpManagementAction, signal?: AbortSignal): Promise<McpManagementResult>;
   searchMcpStatus?(): McpServersSnapshot['servers'];
+  /** Cấu hình và kiểm tra kết nối tìm kiếm web tích hợp (ADR 0201). */
+  webSearch?: WebSearchPort;
   /** Các prompt đã khám phá từ những máy chủ MCP người dùng đang kết nối (ADR 0121). */
   mcpPrompts?(): McpPromptView[];
   /** Mở rộng một prompt MCP của người dùng qua `prompts/get` (ADR 0121). */

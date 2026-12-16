@@ -1,9 +1,43 @@
 import {CosmewError, PERMISSION_MODES, type PermissionMode} from '@cosmew/contracts';
 import {imageSourceLabel} from '../../features/models/image-model-logic';
+import {formatWebSearchStatusNotice} from '../../features/web-search/main';
 import {callClient} from '../../platform/client-call';
 import {themeSelection} from '../../theme/resolve';
 import {commandTranslator} from './helpers';
 import type {CommandAction, CommandHost} from './types';
+
+async function handleWebSearchOverlay(
+  host: CommandHost,
+  args: string,
+  tr: (en: string, vi: string) => string,
+): Promise<void> {
+  const {client} = host;
+  const sub = args.trim().toLowerCase();
+  if (sub === 'status') {
+    host.notice(formatWebSearchStatusNotice(client.webSearchStatus(), tr));
+    return;
+  }
+  if (sub === 'auto' || sub === 'clear') {
+    const next = await callClient(client, 'updateWebSearch', {preference: 'auto'});
+    host.notice(formatWebSearchStatusNotice(next, tr));
+    return;
+  }
+  if (sub === 'test') {
+    const result = await callClient(client, 'testWebSearch', undefined, host.signal);
+    host.notice(result.message);
+    return;
+  }
+  if (sub === '--help' || sub === 'help') {
+    host.notice(
+      tr(
+        'Usage: /search [status|auto|test|<filter>] · Alias: /web-search',
+        'Cách dùng: /search [status|auto|test|<bộ lọc>] · Lệnh tắt: /web-search',
+      ),
+    );
+    return;
+  }
+  host.open('web-search', args.trim() || undefined);
+}
 
 async function handleImageModelOverlay(
   host: CommandHost,
@@ -122,6 +156,10 @@ export const configHandlers = {
     const tr = commandTranslator(host);
     if (def.overlay === 'image-models') {
       await handleImageModelOverlay(host, args, tr);
+      return;
+    }
+    if (def.overlay === 'web-search') {
+      await handleWebSearchOverlay(host, args, tr);
       return;
     }
     if (def.overlay === 'mcp' && args) {

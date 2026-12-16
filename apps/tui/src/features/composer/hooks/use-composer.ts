@@ -3,7 +3,6 @@ import {createEffect, createMemo, createSignal, on, onCleanup} from 'solid-js';
 import {keymapStore} from '../../../keymap/store';
 import {useClientEvents, useClientState, type CosmewClient} from '../../../contexts/client';
 import {useUiLanguage, useTranslateText} from '../../../contexts/ui-language';
-import {safeText} from '../../../ui/primitives/text-line';
 import {expandPastes} from '../../paste/main';
 import {footerShortcutColumns} from '../../help/logic';
 import {createComposerActions} from '../composer-actions';
@@ -108,7 +107,7 @@ export function useComposer(options: ComposerOptions) {
     pasteText: text => {
       images.setSelectedImage(null);
       if (historySearch.isOpen()) {
-        historySearch.searchQuery((historySearch.search()?.query ?? '') + safeText(text.replace(/\r\n?/g, '\n')));
+        historySearch.pasteSearch(text);
         return;
       }
       draftBuffer.pasteIntoDraft(text);

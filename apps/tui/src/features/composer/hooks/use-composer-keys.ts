@@ -308,6 +308,11 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
     if (options.isActive === false && !options.onPasteFocus?.()) return;
     event.preventDefault();
     event.stopPropagation();
-    images.pasteDroppedImages(pasteDecoder.decode(event.bytes));
+    const decoded = pasteDecoder.decode(event.bytes);
+    if (historySearch.isOpen()) {
+      historySearch.pasteSearch(decoded);
+      return;
+    }
+    images.pasteDroppedImages(decoded);
   });
 }

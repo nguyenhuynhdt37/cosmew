@@ -101,14 +101,14 @@ exports[`settings Config matches Ink at 40 columns 1`] = `
    Default model        sample-model
    Reasoning effort     Provider defau…
    Endpoint / sign-in   Use secure pro…
+   Web search           Auto → Exa (Fr…
    Tools capability     supported
    Agent
    Mode                 chat
    Available tools      None
    Execution owner      Cosmew agent ·…
    Request rounds       Unlimited
-   Tool calls           Unlimited
-     ↓ 31 more
+     ↓ 32 more
  Global · Automatically summarize olde…
  ↑/↓ move · ←/→ change · / search
  Tab pages · Ctrl+G scope · Esc close"
@@ -277,14 +277,14 @@ exports[`settings Config matches Ink at 80 columns 1`] = `
    Default model        sample-model
    Reasoning effort     Provider default
    Endpoint / sign-in   Use secure provider connection flow
+   Web search           Auto → Exa (Free tier)
    Tools capability     supported
    Agent
    Mode                 chat
    Available tools      None
    Execution owner      Cosmew agent · Cosmew tools
    Request rounds       Unlimited
-   Tool calls           Unlimited
-     ↓ 31 more
+     ↓ 32 more
  Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"
@@ -508,14 +508,14 @@ exports[`settings Config matches Ink at 120 columns 1`] = `
    Default model        sample-model
    Reasoning effort     Provider default
    Endpoint / sign-in   Use secure provider connection flow
+   Web search           Auto → Exa (Free tier)
    Tools capability     supported
    Agent
    Mode                 chat
    Available tools      None
    Execution owner      Cosmew agent · Cosmew tools
    Request rounds       Unlimited
-   Tool calls           Unlimited
-     ↓ 31 more
+     ↓ 32 more
  Global · Automatically summarize older turns before hitting the context limit
  ↑/↓ move · ←/→/Enter change · / search
  Tab/Shift+Tab pages · Ctrl+G appearance scope · Esc to close"

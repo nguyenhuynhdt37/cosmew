@@ -32,7 +32,9 @@ export function ComposerSearchView(props: {
             {props.activity}
             <History
               query={search().query}
+              queryCursor={search().queryCursor}
               matches={matches()}
+              totalEntries={search().entries.length}
               timestamps={timestamps()}
               scope={search().scope}
               selected={search().selected}
@@ -44,6 +46,8 @@ export function ComposerSearchView(props: {
                 props.controller.acceptSearch();
               }}
               onScroll={delta => props.controller.searchMove(delta)}
+              onScopeChange={scope => props.controller.searchSetScope(scope)}
+              onClearQuery={() => props.controller.clearSearchQuery()}
             />
           </Box>
         );

@@ -130,7 +130,15 @@ export interface RemoteResourceTemplate {
 
 /** Thông tin transport nằm trong allowlist cho trình quản lý. Thông báo lỗi vẫn giữ ở mức chung. */
 export class McpHttpFailure extends FutrynError {
-  constructor(readonly diagnostic: 'HTTP 401' | 'HTTP 403' | 'HTTP 404' | 'TLS certificate error') {
-    super(diagnostic === 'HTTP 401' ? 'AUTH' : 'TRANSPORT');
+  constructor(
+    readonly diagnostic: 'HTTP 401' | 'HTTP 402' | 'HTTP 403' | 'HTTP 404' | 'HTTP 429' | 'TLS certificate error',
+  ) {
+    super(
+      diagnostic === 'HTTP 401'
+        ? 'AUTH'
+        : diagnostic === 'HTTP 402' || diagnostic === 'HTTP 429'
+          ? 'RATE_LIMIT'
+          : 'TRANSPORT',
+    );
   }
 }

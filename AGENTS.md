@@ -2,7 +2,7 @@
 
 ## Mục tiêu
 
-Cosmew là coding agent ngang Codex, Claude Code và OpenCode. Được phép triển khai bất kỳ tính năng nào phục vụ mục tiêu đó (tools, LSP, web, subagents, MCP, plugins, compaction…) mà không cần xin phép theo từng tính năng. Quyết định thiết kế lớn ghi ADR trong `docs/adr/` làm lịch sử, không phải cổng chặn. Lịch sử các mốc trước nằm trong các ADR 0005–0038; mốc hiện hành dùng `CONTRACT_VERSION = 1.116`, SQLite `user_version = 17`, `REMOTE_IPC_PROTOCOL_VERSION = 6` (ADR 0189–0200).
+Cosmew là coding agent ngang Codex, Claude Code và OpenCode. Được phép triển khai bất kỳ tính năng nào phục vụ mục tiêu đó (tools, LSP, web, subagents, MCP, plugins, compaction…) mà không cần xin phép theo từng tính năng. Quyết định thiết kế lớn ghi ADR trong `docs/adr/` làm lịch sử, không phải cổng chặn. Lịch sử các mốc trước nằm trong các ADR 0005–0038; mốc hiện hành dùng `CONTRACT_VERSION = 1.117`, SQLite `user_version = 17`, `REMOTE_IPC_PROTOCOL_VERSION = 6` (ADR 0189–0201).
 
 ## Mô hình quyền: theo Claude Code
 

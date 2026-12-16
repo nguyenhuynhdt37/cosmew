@@ -29,6 +29,10 @@ import type {
   SubagentSummaryView,
   ThemeManifest,
   ToolResult,
+  WebSearchConfigPatch,
+  WebSearchProviderId,
+  WebSearchStatus,
+  WebSearchTestResult,
   WorkspaceDiffFile,
   WorkspaceDiffOptions,
   WorkspaceDiffReport,
@@ -154,6 +158,15 @@ export class WorkspaceResourcesController {
   }
   manageMcp(action: McpManagementAction, signal?: AbortSignal): Promise<McpManagementResult> {
     return this.extensions.manageMcp(action, signal);
+  }
+  webSearchStatus(): WebSearchStatus {
+    return this.extensions.webSearchStatus();
+  }
+  updateWebSearch(patch: WebSearchConfigPatch): Promise<WebSearchStatus> {
+    return this.extensions.updateWebSearch(patch);
+  }
+  testWebSearch(provider?: WebSearchProviderId, signal?: AbortSignal): Promise<WebSearchTestResult> {
+    return this.extensions.testWebSearch(provider, signal);
   }
   hooksManager(): Promise<HooksManagerSnapshot> {
     return this.extensions.hooksManager();

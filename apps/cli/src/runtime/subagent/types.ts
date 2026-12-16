@@ -25,7 +25,6 @@ import type {
 } from '@cosmew/contracts';
 import type {LspManager, buildServerSpecs} from '@cosmew/code-intel';
 import type {CompactionModelTarget, Conversation, GoalRunner} from '@cosmew/core';
-import type {WebSearchClient} from '@cosmew/mcp';
 import type {ModelRouter} from '@cosmew/models';
 import type {SqliteConversations, SqliteGoalStore, SqliteToolOutputArchive, ToolAuditStore} from '@cosmew/persistence';
 import type {AccountVerificationFailure, GoalTurnExecutionResult} from '@cosmew/sdk';
@@ -72,7 +71,10 @@ export interface HooksAndAutomationDeps {
   toolAudit: ToolAuditStore;
   grants: SessionGrants;
   sandboxProxy: SandboxProxy;
-  webSearch: WebSearchClient;
+  webSearch: {
+    search(query: string, numResults?: number, signal?: AbortSignal): Promise<string>;
+    readonly endpoint: string;
+  };
   userMcp: NonNullable<ToolDispatcherOptions['mcp']>;
   activeHooksRef: {current: HookPort | undefined};
   activeConversations: Map<string, Conversation>;

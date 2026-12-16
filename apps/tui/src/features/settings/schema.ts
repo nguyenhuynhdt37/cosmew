@@ -39,6 +39,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type ConfigurationAction =
   | 'models'
+  | 'web-search'
   | 'ui-language'
   | 'accounts'
   | 'effort'

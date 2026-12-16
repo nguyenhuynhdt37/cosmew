@@ -186,7 +186,11 @@ export class McpClient {
         this.options.onDisconnect?.();
         throw new FutrynError('TRANSPORT');
       }
-      if (HttpError && error instanceof HttpError && (error.code === 401 || error.code === 403 || error.code === 404))
+      if (
+        HttpError &&
+        error instanceof HttpError &&
+        (error.code === 401 || error.code === 402 || error.code === 403 || error.code === 404 || error.code === 429)
+      )
         throw new McpHttpFailure(`HTTP ${error.code}`);
       if (isTlsFailure(error)) throw new McpHttpFailure('TLS certificate error');
       // Lỗi SDK có thể chứa thông tin xác thực trong query endpoint hoặc thân phản hồi từ xa; cấm trả về.

@@ -19,6 +19,19 @@ export const webSearchDescriptor: ToolDescriptor = {
     additionalProperties: false,
   },
 };
+function formatWebSearchError(error: unknown): string {
+  if (error instanceof FutrynError) {
+    if (error.code === 'TIMEOUT') return 'Web search timed out.';
+    if (error.code === 'AUTH') {
+      return 'Web search authentication failed (invalid or missing API key). Configure a key via /search, /config, or EXA_API_KEY / TAVILY_API_KEY / FIRECRAWL_API_KEY / PARALLEL_API_KEY.';
+    }
+    if (error.code === 'RATE_LIMIT') {
+      return 'Web search reached the provider rate limit or quota. Configure an API key or switch providers via /search or /config.';
+    }
+  }
+  return 'Web search failed or reached the provider limit. Check connectivity or configure a key via /search, /config, or EXA_API_KEY, TAVILY_API_KEY, FIRECRAWL_API_KEY or PARALLEL_API_KEY.';
+}
+
 export function webSearchHandler(options: ToolDispatcherOptions): ToolHandler {
   return {
     descriptor: webSearchDescriptor,
@@ -31,9 +44,11 @@ export function webSearchHandler(options: ToolDispatcherOptions): ToolHandler {
           code: 'INVALID_INPUT',
           content: 'Expected {query: non-empty text, numResults?: integer 1-10}.',
         };
+      const rawEndpoint = options.web?.searchEndpoint;
+      const target = (typeof rawEndpoint === 'function' ? rawEndpoint() : rawEndpoint) ?? 'https://mcp.exa.ai/mcp';
       return {
         kind: 'web-search',
-        target: options.web?.searchEndpoint ?? 'https://mcp.exa.ai/mcp',
+        target,
         query: parsed.data.query,
         async execute(signal): Promise<ToolOutput> {
           try {
@@ -46,10 +61,7 @@ export function webSearchHandler(options: ToolDispatcherOptions): ToolHandler {
             return {
               status: 'error',
               code: error instanceof FutrynError ? error.code : 'TRANSPORT',
-              content:
-                error instanceof FutrynError && error.code === 'TIMEOUT'
-                  ? 'Web search timed out.'
-                  : 'Web search failed or reached the provider limit. Check connectivity or configure EXA_API_KEY, TAVILY_API_KEY, FIRECRAWL_API_KEY or PARALLEL_API_KEY.',
+              content: formatWebSearchError(error),
             };
           }
         },

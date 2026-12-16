@@ -1,4 +1,5 @@
 import type {AppearanceConfig} from '@cosmew/contracts';
+import {formatWebSearchConfigValue} from '../web-search/main';
 import {
   APPEARANCE_DESCRIPTIONS,
   untrustedSettingsSummary,
@@ -197,8 +198,10 @@ export function generalConfigRows(
   ];
 }
 
-export function modelsConfigRows(client: SettingsClient): ConfigurationRow[] {
+export function modelsConfigRows(client: SettingsClient, language: 'en' | 'vi' = 'en'): ConfigurationRow[] {
   const status = client.status();
+  const tr = (en: string, vi: string) => (language === 'vi' ? vi : en);
+  const webSearchValue = formatWebSearchConfigValue(client.webSearchStatus(), tr);
   return [
     {
       label: 'Provider',
@@ -241,6 +244,14 @@ export function modelsConfigRows(client: SettingsClient): ConfigurationRow[] {
       action: 'accounts',
       scope: 'global',
       description: 'Configure provider API keys, OAuth, or custom endpoints',
+    },
+    {
+      label: 'Web search',
+      value: webSearchValue,
+      action: 'web-search',
+      source: 'user / vault',
+      scope: 'global',
+      description: 'Configure built-in Web Search provider, encrypted API keys, and test connectivity (/search)',
     },
     {
       label: 'Tools capability',

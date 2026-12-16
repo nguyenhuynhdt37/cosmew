@@ -1,5 +1,6 @@
 import {
   CosmewError,
+  emptyWebSearchStatus,
   type HookManagementAction,
   type HookManagementResult,
   type HooksManagerSnapshot,
@@ -11,6 +12,10 @@ import {
   type PluginManagementAction,
   type PluginManagementResult,
   type PluginSnapshot,
+  type WebSearchConfigPatch,
+  type WebSearchProviderId,
+  type WebSearchStatus,
+  type WebSearchTestResult,
 } from '@cosmew/contracts';
 import type {BackendCapabilitiesReport, McpStatusReport, TerminalRuntimeReport} from '../types/client-types';
 import {McpManagementError} from '../types/helpers';
@@ -66,6 +71,29 @@ export class ExtensionsManager {
       if (error instanceof CosmewError)
         throw new McpManagementError(error.code, this.host.ports.sanitizeText(error.message).slice(0, 300));
       throw error;
+    } finally {
+      this.host.notifyStateChange();
+    }
+  }
+
+  webSearchStatus(): WebSearchStatus {
+    return structuredClone(this.host.ports.webSearch?.status() ?? emptyWebSearchStatus());
+  }
+
+  async updateWebSearch(patch: WebSearchConfigPatch): Promise<WebSearchStatus> {
+    if (!this.host.ports.webSearch) throw new CosmewError('UNSUPPORTED');
+    try {
+      return structuredClone(await this.host.ports.webSearch.update(patch));
+    } finally {
+      this.host.notifyStateChange();
+    }
+  }
+
+  async testWebSearch(provider?: WebSearchProviderId, signal?: AbortSignal): Promise<WebSearchTestResult> {
+    if (!this.host.ports.webSearch) throw new CosmewError('UNSUPPORTED');
+    if (signal?.aborted) throw new CosmewError('CANCELLED');
+    try {
+      return structuredClone(await this.host.ports.webSearch.test(provider, signal));
     } finally {
       this.host.notifyStateChange();
     }

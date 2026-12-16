@@ -4,12 +4,14 @@ import type {PromptHistoryEntry, PromptHistoryScope} from '@cosmew/sdk';
 import {useTranslateText} from '../../../contexts/ui-language';
 import {callClient, isRemoteClient} from '../../../platform/client-call';
 import type {CosmewClient} from '../../../contexts/client';
-import {edit, verticalMove} from '../logic';
+import {verticalMove} from '../logic';
+import {readClipboardText} from '../../../platform/clipboard/main';
 import type {Key} from '../../../platform/input/opentui-key';
-import {safeText} from '../../../ui/primitives/text-line';
+import {applyCursorEditKey, insertAtCursor} from '../../../ui/input/text-cursor';
 import {recordHistory, useHistory} from '../../history/main';
-import {createPasteState, expandPastes, insertPaste, replaceRange, type PasteState} from '../../paste/main';
+import {createPasteState, expandPastes, type PasteState} from '../../paste/main';
 import type {SearchState} from '../types';
+import {retractQueuedIntoDraft} from './retract-queued';
 
 export type {SearchState};
 
@@ -104,16 +106,38 @@ export function useHistorySearch(options: HistorySearchOptions) {
     }
   };
 
-  const searchQuery = (query: string) => {
+  const searchQuery = (query: string, cursor = query.length) => {
     const current = searchRef;
-    if (current) setSearchState({...current, query, selected: 0});
+    if (!current) return;
+    const queryChanged = query !== current.query;
+    setSearchState({
+      ...current,
+      query,
+      queryCursor: Math.max(0, Math.min(cursor, query.length)),
+      selected: queryChanged ? 0 : current.selected,
+    });
   };
 
-  const searchMove = (step: number) => {
+  const pasteSearch = (raw: string) => {
+    const current = searchRef;
+    if (!current) return;
+    const next = insertAtCursor({text: current.query, cursor: current.queryCursor}, raw, true, 512);
+    if (next) searchQuery(next.text, next.cursor);
+  };
+
+  const searchMove = (step: number, wrap = false) => {
     const current = searchRef;
     if (!current) return;
     const count = found().length;
-    setSearchState({...current, selected: Math.max(0, Math.min(count - 1, current.selected + step))});
+    if (!count) return;
+    const next = wrap
+      ? (current.selected + step + count) % count
+      : Math.max(0, Math.min(count - 1, current.selected + step));
+    setSearchState({...current, selected: next});
+  };
+
+  const searchPage = (direction: -1 | 1) => {
+    searchMove(direction * 5, false);
   };
 
   const searchSelect = (index: number) => {
@@ -126,24 +150,28 @@ export function useHistorySearch(options: HistorySearchOptions) {
 
   const searchOpen = () => {
     options.dismissMenu();
-    if (searchRef) searchMove(1);
-    // Tìm kiếm bắt đầu từ nội dung đã gõ (dòng đầu) giống bản tham chiếu; Esc khôi phục bản nháp.
-    else {
-      let scope: PromptHistoryScope = 'everywhere';
-      try {
-        if (!isRemoteClient(client)) client.promptHistory({scope});
-      } catch {
-        scope = 'session';
-      }
-      const draft = options.getDraft();
-      setSearchState({
-        query: expandPastes(draft).split('\n')[0] ?? '',
-        selected: 0,
-        draft,
-        scope,
-        entries: loadSearch(scope),
-      });
+    if (searchRef) {
+      // Nhấn Ctrl+R lặp lại duyệt sang mục cũ hơn kế tiếp và quay vòng về đầu khi hết danh sách.
+      searchMove(1, true);
+      return;
     }
+    // Tìm kiếm bắt đầu từ nội dung đã gõ (dòng đầu); Esc khôi phục nguyên bản nháp.
+    let scope: PromptHistoryScope = 'everywhere';
+    try {
+      if (!isRemoteClient(client)) client.promptHistory({scope});
+    } catch {
+      scope = 'session';
+    }
+    const draft = options.getDraft();
+    const initialQuery = expandPastes(draft).split('\n')[0] ?? '';
+    setSearchState({
+      query: initialQuery,
+      queryCursor: initialQuery.length,
+      selected: 0,
+      draft,
+      scope,
+      entries: loadSearch(scope),
+    });
   };
 
   const closeSearch = (restore: boolean) => {
@@ -165,13 +193,19 @@ export function useHistorySearch(options: HistorySearchOptions) {
     }
   };
 
-  const cycleScope = () => {
+  const setScope = (scope: PromptHistoryScope) => {
+    const current = searchRef;
+    if (!current || current.scope === scope) return;
+    setSearchState({...current, scope, entries: loadSearch(scope), selected: 0});
+    options.clearNotice();
+  };
+
+  const cycleScope = (delta: 1 | -1 = 1) => {
     const current = searchRef;
     if (!current) return;
     const scopes: PromptHistoryScope[] = ['session', 'project', 'everywhere'];
-    const scope = scopes[(scopes.indexOf(current.scope) + 1) % scopes.length]!;
-    setSearchState({...current, scope, entries: loadSearch(scope), selected: 0});
-    options.clearNotice();
+    const scope = scopes[(scopes.indexOf(current.scope) + delta + scopes.length) % scopes.length]!;
+    setScope(scope);
   };
 
   const queued = () => {
@@ -193,63 +227,17 @@ export function useHistorySearch(options: HistorySearchOptions) {
     }
     const waiting = queued();
     if (direction < 0 && waiting.length) {
-      void (async () => {
-        try {
-          // Kho lưu trữ kiểm tra điều kiện và chỉ xóa phần văn bản chưa nhận trong cùng giao dịch.
-          // Khi bản nháp rỗng, một lệnh shell đơn lẻ cũng có thể được lấy lại kèm tiền tố chế độ !.
-          const entries = await callClient(client, 'retractQueuedEntries', {
-            includeShell: !current.value,
-            shellOnlyWhenAlone: true,
-          });
-          if (!options.isMounted()) return;
-          const reclaimedEntries = entries
-            .map(e => e.content)
-            .filter(content => !isSyntheticSystemNotification(content));
-          if (reclaimedEntries.length) {
-            const latest = options.getDraft();
-            let nextState = createPasteState();
-            for (const [index, entryContent] of reclaimedEntries.entries()) {
-              if (index > 0) nextState = replaceRange(nextState, nextState.cursor, nextState.cursor, '\n');
-              const normalized = safeText(entryContent.replace(/\r\n?/g, '\n'));
-              if (!normalized.startsWith('!') && (normalized.length >= 1000 || normalized.split('\n').length >= 5)) {
-                nextState = insertPaste(nextState, entryContent);
-              } else {
-                nextState = replaceRange(nextState, nextState.cursor, nextState.cursor, normalized);
-              }
-            }
-            if (latest.value) {
-              const prefix = nextState.value ? `${nextState.value}\n` : '';
-              const shift = prefix.length;
-              nextState = {
-                value: `${prefix}${latest.value}`,
-                cursor: shift + latest.value.length,
-                pastes: [
-                  ...nextState.pastes,
-                  ...latest.pastes.map(paste => ({...paste, start: paste.start + shift, end: paste.end + shift})),
-                ],
-                nextPasteId: Math.max(nextState.nextPasteId, latest.nextPasteId),
-              };
-            }
-            options.changeDraft(nextState, false);
-          } else {
-            if (waiting.some(text => text.startsWith('!')))
-              options.report(
-                tr(
-                  'Queued shell commands stay queued while other input is present.',
-                  'Lệnh shell vẫn nằm trong hàng chờ khi ô nhập có nội dung khác.',
-                ),
-              );
-            options.rerender();
-          }
-        } catch {
-          options.report(
-            tr(
-              'Queued input could not be retracted; draft kept.',
-              'Không rút lại được nội dung đang chờ. Bản nháp vẫn được giữ.',
-            ),
-          );
-        }
-      })();
+      void retractQueuedIntoDraft({
+        client,
+        current,
+        waiting,
+        isMounted: options.isMounted,
+        getDraft: options.getDraft,
+        changeDraft: options.changeDraft,
+        report: options.report,
+        rerender: options.rerender,
+        tr,
+      });
       return;
     }
     const entries = history.entries;
@@ -264,13 +252,32 @@ export function useHistorySearch(options: HistorySearchOptions) {
   };
 
   const handleSearchKey = (text: string, key: Key): boolean => {
-    if (!searchRef) return false;
-    if (key.ctrl && !key.meta && text.toLowerCase() === 'u') searchQuery('');
-    else if (key.ctrl && !key.meta && text.toLowerCase() === 'p') searchMove(1);
-    else if (key.ctrl && !key.meta && text.toLowerCase() === 'n') searchMove(-1);
-    else if (key.backspace || key.delete) searchQuery(edit(createPasteState(searchRef.query), 'backspace').value);
-    else if (!key.ctrl && !key.meta && !key.escape && !key.return && !key.tab && text)
-      searchQuery(searchRef.query + safeText(text));
+    const current = searchRef;
+    if (!current) return false;
+    if (key.ctrl && !key.meta && text.toLowerCase() === 'p') {
+      searchMove(-1);
+      return true;
+    }
+    if (key.ctrl && !key.meta && text.toLowerCase() === 'n') {
+      searchMove(1);
+      return true;
+    }
+    if (key.pageUp) {
+      searchPage(-1);
+      return true;
+    }
+    if (key.pageDown) {
+      searchPage(1);
+      return true;
+    }
+    const edited = applyCursorEditKey({text: current.query, cursor: current.queryCursor}, text, key, 512, () => {
+      void readClipboardText().then(clip => {
+        if (clip && options.isMounted() && searchRef) pasteSearch(clip);
+      });
+    });
+    if (edited.handled && edited.next) {
+      searchQuery(edited.next.text, edited.next.cursor);
+    }
     return true;
   };
 
@@ -289,11 +296,14 @@ export function useHistorySearch(options: HistorySearchOptions) {
       navigation = null;
     },
     searchQuery,
+    pasteSearch,
     searchMove,
+    searchPage,
     searchSelect,
     searchOpen,
     closeSearch,
     acceptSearch,
+    setScope,
     cycleScope,
     queued,
     navigate,

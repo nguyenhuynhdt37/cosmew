@@ -207,6 +207,7 @@ function createWorkspaceClient(
       mcpHub: extensions.mcpHub,
       mcpManager: extensions.mcpManager,
       webSearch: security.webSearch,
+      webSearchPort: security.webSearchService,
       pluginManager: extensions.pluginManager,
       plans: session.plans,
       sandboxConfigNow: workspaceSecurity.sandboxConfigNow,

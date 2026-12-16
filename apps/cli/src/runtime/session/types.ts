@@ -14,6 +14,7 @@ import type {
   SubagentEvent,
   SubagentNotice,
   ToolPort,
+  WebSearchPort,
 } from '@cosmew/contracts';
 import type {BatchRunner, SubagentManager} from '@cosmew/agents';
 import type {Conversation, GoalRunner, SessionScheduler} from '@cosmew/core';
@@ -221,6 +222,7 @@ export interface AutomationAndMcpPortsDeps {
   mcpHub: McpHub;
   mcpManager: McpManager;
   webSearch: {status: NonNullable<CosmewBackendPorts['searchMcpStatus']>};
+  webSearchPort: WebSearchPort;
   pluginManager: PluginManager;
   reloadCatalogs: () => void;
   rootSubagents: SubagentManager;
