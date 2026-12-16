@@ -46,6 +46,7 @@ import type {PluginManager} from '../plugins/manager/main';
 import type {ChatGPTOAuthOptions} from '../providers/chatgpt-oauth/types';
 import type {ChatGPTOAuth} from '../providers/chatgpt-oauth/flow';
 import type {createHostProviderSync} from '../providers/host-provider-sync';
+import type {ImageGenerationService} from '../providers/image-generation';
 import type {createProviderRuntime} from '../providers/main';
 import type {BackgroundTasks} from '../runtime/background-tasks';
 import type {ConversationWiring} from '../runtime/subagent/types';
@@ -117,6 +118,7 @@ export interface AppProvidersContext {
   hostConfig: HostConfigStore;
   hostSync: HostProviderSync;
   providerRuntime: ProviderRuntime;
+  imageGeneration: ImageGenerationService;
 }
 
 export interface AppExtensionsContext {

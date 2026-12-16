@@ -230,3 +230,61 @@ test('/fast reports unsupported models and still accepts off', async () => {
   ]);
   expect(setFastMode.mock.calls).toEqual([[false]]);
 });
+
+test('/image-model and /imgmodel open the picker or run auto/clear/status shortcuts', async () => {
+  const calls: Array<unknown> = [];
+  const candidate = {
+    accountId: '11111111-1111-4111-8111-111111111111',
+    accountAlias: 'gemini',
+    accountStatus: 'valid' as const,
+    providerId: 'google-gemini',
+    providerName: 'Google Gemini',
+    modelId: 'gemini-2.5-flash-image',
+    modelName: 'Gemini 2.5 Flash Image',
+    wire: 'gemini-native' as const,
+    tier: 1,
+    score: 140,
+    activeAccount: true,
+    pinned: false,
+    configuredDefault: false,
+    catalogVerified: true,
+  };
+  const status = {
+    pinned: null,
+    configuredModel: null,
+    fallbackEnabled: true,
+    resolved: {candidate, source: 'active-account' as const},
+    candidates: [candidate],
+  };
+  const {client} = createClientFixture({
+    imageModelStatus: () => status,
+    selectImageModel: next => {
+      calls.push(next);
+      return status;
+    },
+  });
+  const opened: string[] = [];
+  const notices: string[] = [];
+  const host: CommandHost = {
+    client,
+    busy: () => false,
+    open: (route, arg) => opened.push(arg ? `${route}:${arg}` : route),
+    notice: text => notices.push(text),
+    reset() {},
+    submit: () => false,
+    exit() {},
+  };
+
+  await routeCommand(host, '/image-model');
+  await routeCommand(host, '/imgmodel');
+  await routeCommand(host, '/image-model gemini');
+  expect(opened).toEqual(['image-models', 'image-models', 'image-models:gemini']);
+
+  await routeCommand(host, '/image-model status');
+  expect(notices.at(-1)).toContain('gemini · gemini-2.5-flash-image');
+
+  await routeCommand(host, '/image-model clear');
+  await routeCommand(host, '/imgmodel auto');
+  expect(calls).toEqual([null, null]);
+  expect(notices.at(-1)).toContain('automatic 4-tier priority');
+});

@@ -4,12 +4,12 @@ export const DEFAULT_SITE_URL = 'https://cosmew.itup.io.vn';
 export const GITHUB_REPO_URL = 'https://github.com/nguyenhuynhdt37/cosmew';
 export const NPM_PACKAGE_URL = 'https://www.npmjs.com/package/cosmew';
 export const PUBLIC_RELEASE_VERSION = '0.5.2';
-export const PUBLIC_CONTRACT_VERSION = '1.115';
+export const PUBLIC_CONTRACT_VERSION = '1.116';
 export const PUBLIC_CONTRACT_MINOR = Number(PUBLIC_CONTRACT_VERSION.split('.')[1]);
 export const RELEASE_CONTRACT_VERSION = '1.114';
 export const PUBLIC_IPC_PROTOCOL_VERSION = 6;
 /** Maximum built-in registry size, including the internal restore handler. */
-export const PUBLIC_BUILTIN_TOOLS_COUNT = 29;
+export const PUBLIC_BUILTIN_TOOLS_COUNT = 30;
 export const PUBLIC_SQLITE_SCHEMA_VERSION = 17;
 export const PUBLIC_HOOK_EVENTS_COUNT = 20;
 export const PUBLIC_AUTO_COMPACT_PCT = 80;

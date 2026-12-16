@@ -48,6 +48,8 @@ export interface HostModelRoutingConfig {
   smallModel?: string;
   compact?: string;
   title?: string;
+  imageModel?: string;
+  imageFallback?: boolean;
   diagnostics: HostConfigDiagnostic[];
 }
 

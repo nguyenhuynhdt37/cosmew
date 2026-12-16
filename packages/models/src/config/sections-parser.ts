@@ -192,11 +192,12 @@ export function loadHostAgents(parsed: unknown): HostAgentsLoadedConfig {
   return result;
 }
 
-const MODEL_ROUTING_FIELDS = new Set(['small_model', 'compact', 'title']);
+const MODEL_ROUTING_FIELDS = new Set(['small_model', 'compact', 'title', 'image_model', 'image_fallback']);
 
 /**
- * User-level per-role model routing in `~/.cosmew/config.toml` (`[model_routing]`, ADR 0188).
- * Mirrors OpenCode's `small_model` and role routing with Codex-style TOML keys (`small_model`, `compact`, `title`).
+ * User-level per-role model routing in `~/.cosmew/config.toml` (`[model_routing]`, ADR 0188, ADR 0200).
+ * Mirrors OpenCode's `small_model` and role routing with Codex-style TOML keys
+ * (`small_model`, `compact`, `title`, `image_model`, `image_fallback`).
  * Pure parser: invalid values or unknown keys emit diagnostics and are ignored without failing config load.
  */
 export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
@@ -213,6 +214,11 @@ export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
       result.diagnostics.push({message: `model_routing.${key} is not a supported field.`});
       continue;
     }
+    if (key === 'image_fallback') {
+      if (typeof value === 'boolean') result.imageFallback = value;
+      else result.diagnostics.push({message: 'model_routing.image_fallback must be true or false; using false.'});
+      continue;
+    }
     if (typeof value !== 'string' || !modelIdSchema.safeParse(value.trim()).success) {
       result.diagnostics.push({message: `model_routing.${key} must be a valid model id.`});
       continue;
@@ -221,6 +227,7 @@ export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
     if (key === 'small_model') result.smallModel = modelId;
     else if (key === 'compact') result.compact = modelId;
     else if (key === 'title') result.title = modelId;
+    else if (key === 'image_model') result.imageModel = modelId;
   }
 
   return result;

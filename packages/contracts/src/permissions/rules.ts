@@ -162,7 +162,7 @@ export function permissionRuleDecision(
   return undefined;
 }
 
-const WRITE_RULE_TOOL_NAMES = new Set(['edit', 'multiedit', 'write', 'apply_patch', 'lsp_rename']);
+const WRITE_RULE_TOOL_NAMES = new Set(['edit', 'multiedit', 'write', 'apply_patch', 'lsp_rename', 'generate_image']);
 const READ_RULE_TOOL_NAMES = new Set(['read', 'glob', 'grep', 'lsp']);
 const BASH_RULE_TOOL_NAMES = new Set(['exec_command', 'write_stdin']);
 const SUBAGENT_CONTROL_TOOL_NAMES = new Set(['agent_message', 'agent_wait', 'agent_close']);

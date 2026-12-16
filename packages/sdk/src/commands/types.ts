@@ -5,6 +5,7 @@ export type CommandOverlay =
   | 'themes'
   | 'language'
   | 'models'
+  | 'image-models'
   | 'sessions'
   | 'sandbox'
   | 'permissions'

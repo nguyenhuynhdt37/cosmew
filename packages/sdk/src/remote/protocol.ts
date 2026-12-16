@@ -7,6 +7,7 @@ import type {
   DesktopNotificationEvent,
   GoalView,
   HooksSnapshot,
+  ImageModelStatus,
   Integration,
   Lesson,
   McpPromptView,
@@ -136,6 +137,7 @@ export interface RemoteStateSnapshot {
   providerPresets: Provider[];
   accounts: Account[];
   recentModels: Selection[];
+  imageModelStatus: ImageModelStatus;
   cachedModelsByAccount: Record<string, ModelInfo[]>;
   defaultCachedModels: ModelInfo[];
   usage: ReturnType<FutrynClient['usage']>;

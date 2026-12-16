@@ -3,6 +3,7 @@ import {FutrynError, isCodingModel, type Account, type ModelInfo} from '@cosmew/
 import {fetchModelsDev} from '@cosmew/security';
 import type {Application} from '../bootstrap/startup';
 import {ask} from '../shared/input';
+import {handleImageModelsCommand} from './image-models';
 import {check, fail, output, progress, str, type CliOptions} from './main-options';
 
 const VALID_CAPABILITIES = new Set(['text', 'tools', 'streaming', 'vision', 'reasoning']);
@@ -14,7 +15,12 @@ export async function handleModelsCommand(
   options: CliOptions,
   signal: AbortSignal,
   account: () => Account,
+  extraArgs: readonly string[] = [],
 ): Promise<void> {
+  if (action === 'image') {
+    handleImageModelsCommand(app, argument, extraArgs, options);
+    return;
+  }
   const a = account();
   const catalog = app.catalog(a);
   if (action === 'add') {

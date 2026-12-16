@@ -54,6 +54,12 @@
     "description": "Search and select active model from discovered or cached provider catalog"
   },
   {
+    "command": "/image-model",
+    "aliases": ["/imgmodel"],
+    "category": "Providers & Models",
+    "description": "Select or inspect the prioritized image generation model across signed-in accounts"
+  },
+  {
     "command": "/login",
     "aliases": ["/connect"],
     "category": "Providers & Models",

@@ -298,6 +298,8 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   cachedModels: snap('Reads cached models for an account from snapshot'),
   addManualModel: unsupported('addManualModel', 'Adds a manual model ID on backend'),
   selectModel: unsupported('selectModel', 'Persists model selection on backend'),
+  imageModelStatus: snap('Reads prioritized image model candidates and selection from snapshot'),
+  selectImageModel: unsupported('selectImageModel', 'Pins or clears prioritized image model selection on backend'),
   setReasoningEffort: unsupported('setReasoningEffort', 'Updates session or persisted reasoning effort on backend'),
   setFastMode: unsupported('setFastMode', 'Updates session Fast Mode on backend'),
   switchAccount: rpc('Switches account/model cleanly on backend', true),

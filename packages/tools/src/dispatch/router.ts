@@ -53,6 +53,10 @@ const TOOL_NAME_HINTS: Readonly<Record<string, string>> = {
   ls: 'glob',
   todowrite: 'update_plan',
   todo_write: 'update_plan',
+  create_image: 'generate_image',
+  image_generate: 'generate_image',
+  make_image: 'generate_image',
+  draw_image: 'generate_image',
 };
 
 export class ToolRouter {

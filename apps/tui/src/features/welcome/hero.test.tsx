@@ -433,7 +433,7 @@ test('typing / or @ at 120×40 keeps centered home stage mounted with autocomple
   try {
     await waitForFrame({lastFrame: view.frame}, frame => frame.includes('┃ ❯'));
     await view.press('/mo');
-    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Commands · 2 matches'));
+    await waitForFrame({lastFrame: view.frame}, frame => frame.includes('Commands · 3 matches'));
     expect(view.frame()).toContain('┃ ❯');
     expect(view.frame()).toContain('Cosmew v');
     expect(view.frame().split('\n').length).toBeLessThanOrEqual(40);

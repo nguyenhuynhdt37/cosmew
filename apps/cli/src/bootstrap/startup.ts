@@ -69,6 +69,7 @@ export function startup(directory = defaultStateDirectory(), services: StartupSe
     integrations: providers.integrations,
     accounts: providers.accounts,
     router: providers.router,
+    imageGeneration: providers.imageGeneration,
     transport: providerRuntime.transport,
     catalog: providerRuntime.catalog,
     resolveAccount: providerRuntime.resolveAccount,

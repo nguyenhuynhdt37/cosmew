@@ -354,7 +354,7 @@ for (const [width, rows] of sizes) {
         expect(empty.split('\n').at(-1)).toContain('sample-model');
 
         await ui.type('/mo');
-        const commands = await capture(ui, 'autocomplete-slash', 'Commands · 2 matches');
+        const commands = await capture(ui, 'autocomplete-slash', 'Commands · 3 matches');
         expect(commands).toContain('❯ /model');
         expect(commands).toContain('enter run');
         expect(commands).toContain(width === 40 ? '↑/↓ · esc' : '↑/↓ select · esc dismiss');

@@ -27,7 +27,16 @@ export class RemoteSnapshotCache {
 
   init(revision: number, snapshot: RemoteStateSnapshot): void {
     this.revision = revision;
-    this.snapshot = snapshot;
+    this.snapshot = {
+      ...snapshot,
+      imageModelStatus: snapshot.imageModelStatus ?? {
+        pinned: null,
+        configuredModel: null,
+        fallbackEnabled: false,
+        resolved: null,
+        candidates: [],
+      },
+    };
     this.publishedReactiveEvent = snapshot.currentReactiveEvent;
   }
 

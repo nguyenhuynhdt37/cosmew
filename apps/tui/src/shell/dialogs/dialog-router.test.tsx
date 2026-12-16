@@ -22,6 +22,8 @@ test('shell routes security/account/config commands through the shared dialogs a
       ['/permissions', 'Mode & Trust'],
       ['/sandbox', 'Dependencies'],
       ['/model', 'Select model'],
+      ['/image-model', 'Image generation model'],
+      ['/imgmodel', 'Image generation model'],
       ['/effort', 'Reasoning effort'],
       ['/login', 'Connect a provider'],
       ['/config', 'Appearance scope: global'],

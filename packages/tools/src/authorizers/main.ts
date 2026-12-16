@@ -8,6 +8,7 @@ import {
   revalidateRead,
   searchPolicyHandler,
 } from './fs-read-auth';
+import {imageWritePolicyHandler} from './image-auth';
 import {mcpPolicyHandler} from './mcp-auth';
 import {outputPolicyHandler} from './output-auth';
 import {PermissionService} from './permission';
@@ -52,6 +53,7 @@ export const POLICY_HANDLERS = {
   read: readPolicyHandler,
   'web-search': webSearchPolicyHandler,
   'web-fetch': webFetchPolicyHandler,
+  'image-write': imageWritePolicyHandler,
   'state-write': stateWritePolicyHandler,
   'settings-read': settingsReadPolicyHandler,
   state: statePolicyHandler,

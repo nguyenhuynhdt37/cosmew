@@ -91,3 +91,15 @@ export {
   type ProbeCustomProviderResult,
 } from './probe/input-parser';
 export {probeCustomProvider} from './probe/main';
+
+export {discoverImageCandidates, inferImageWire, resolveImageCandidate} from './image/catalog';
+export {ImageGenerationRouter} from './image/main';
+export type {
+  ImageCatalogAccountEntry,
+  ImageCatalogSnapshot,
+  ImageGenerationRouterOptions,
+  ImageWireCallInput,
+  ImageWireOutput,
+  ResolvedImageCandidate,
+} from './image/types';
+export {MAX_IMAGE_GENERATION_BYTES, invokeImageWire, mapAspectRatioToOpenAISize, sniffImageBytes} from './image/wire';

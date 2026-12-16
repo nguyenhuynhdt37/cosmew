@@ -79,6 +79,13 @@ export const TOOL_REFERENCE = [
     'Tải văn bản công khai có giới hạn, kiểm tra địa chỉ đích và chuyển hướng.',
   ],
   [
+    'generate_image',
+    'prompt, path, aspect_ratio, size, quality, model, account, overwrite',
+    'write',
+    'Generate a raster image from a signed-in image-capable account and save it to disk.',
+    'Tạo ảnh raster từ tài khoản hỗ trợ tạo ảnh đã đăng nhập và lưu ra đĩa.',
+  ],
+  [
     'update_plan',
     'plan, explanation',
     'session',

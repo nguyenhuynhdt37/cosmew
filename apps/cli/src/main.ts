@@ -85,7 +85,8 @@ async function main() {
         if (group === 'providers') return handleProvidersCommand(app, action, argument, options, signal, account);
         if (group === 'auth') return handleAuthCommand(app, action, options, signal, account);
         if (group === 'accounts') return handleAccountsCommand(app, action, argument, options);
-        if (group === 'models') return handleModelsCommand(app, action, argument, options, signal, account);
+        if (group === 'models')
+          return handleModelsCommand(app, action, argument, options, signal, account, positionals.slice(3));
         if (group === 'model' && action === 'doctor') return handleModelDoctorCommand(app, options, signal, account);
         if (group === 'themes' || group === 'theme') return handleThemesCli(app, action, argument, options, output);
         if (plan.isExplicitTui)

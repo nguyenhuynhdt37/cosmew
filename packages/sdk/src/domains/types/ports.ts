@@ -20,6 +20,7 @@ import type {
   HookNotificationType,
   HooksManagerSnapshot,
   HooksSnapshot,
+  ImageModelStatus,
   Integration,
   Lesson,
   LessonAction,
@@ -287,4 +288,9 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   addManualModel(account: Account, modelId: string): ModelInfo;
   selectModel(account: Account, model: ModelInfo, project?: string): Selection;
   resolveSelection(project?: string): Selection | null;
+  /** Prioritized multi-account image generation model status and pin selection (ADR 0200). */
+  imageModels?: {
+    status(): ImageModelStatus;
+    select(selection: Selection | null): ImageModelStatus;
+  };
 }

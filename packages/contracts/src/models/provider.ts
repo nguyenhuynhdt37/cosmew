@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {idSchema, modelIdSchema} from '../core/primitives';
 
-export const CONTRACT_VERSION = '1.115' as const;
+export const CONTRACT_VERSION = '1.116' as const;
 
 export const protocolSchema = z.enum([
   'chat',

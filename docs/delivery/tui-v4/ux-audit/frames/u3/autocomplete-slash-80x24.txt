@@ -1,4 +1,3 @@
-
   ────────────────────────────────────────────────────────────────────────────
   ██▄   ▄██
   █████████  Cosmew v0.2.0
@@ -14,9 +13,10 @@
 
 
 
-  Commands · 2 matches
-  ❯ /model   Search and select active model from discovered or cached provider …
-    /memory  List, read or delete memories; /memory open opens the user memory …
+  Commands · 3 matches
+  ❯ /model        Search and select active model from discovered or cached prov…
+    /image-model  Select or inspect the prioritized image generation model acro…
+    /memory       List, read or delete memories; /memory open opens the user me…
 ────────────────────────────────────────────────────────────────────────────────
 ❯ /mo
 ────────────────────────────────────────────────────────────────────────────────

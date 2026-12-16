@@ -2,6 +2,7 @@ import {
   isSessionInScope,
   type AppearanceConfig,
   type Attachment,
+  type ImageModelStatus,
   type Message,
   type ModelInfo,
 } from '@cosmew/contracts';
@@ -28,6 +29,10 @@ function safeCall<T>(fn: () => T, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function emptyImageModelStatus(): ImageModelStatus {
+  return {pinned: null, configuredModel: null, fallbackEnabled: false, resolved: null, candidates: []};
 }
 
 export function readSnapshotMetadata(client: FutrynClient) {
@@ -151,6 +156,7 @@ export function buildRemoteSnapshot(
     providers: client.listProviders(),
     accounts,
     recentModels: safeCall(() => client.recentModels(), []),
+    imageModelStatus: safeCall(() => client.imageModelStatus(), emptyImageModelStatus()),
     cachedModelsByAccount,
     defaultCachedModels: safeCall(() => client.cachedModels(), []),
     usage: statusDefault.usage,

@@ -12,6 +12,7 @@ import {lspRenameHandler} from './lsp/lsp-rename';
 import {agentControlHandlers, agentHandler} from './workflow/agent';
 import {enterPlanHandler, writePlanHandler} from './workflow/enter-plan';
 import {exitPlanHandler} from './workflow/exit-plan';
+import {imageGenerationHandler} from './workflow/image-generation';
 import {memoryHandler} from './workflow/memory';
 import {planHandler} from './workflow/plan';
 import {questionHandler} from './workflow/question';
@@ -41,6 +42,7 @@ export function createHandlers(options: ToolDispatcherOptions, filesystem = new 
     questionHandler(options),
     webSearchHandler(options),
     webFetchHandler(options),
+    imageGenerationHandler(options),
     lspHandler(options),
     lspRenameHandler(options, filesystem.ledger),
     agentHandler(options),

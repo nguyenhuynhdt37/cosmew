@@ -90,6 +90,7 @@ ${HOOKS_HELP.trimEnd()}
   models list | search <query> | info <model-id> | add <manual-model-id> | select <model-id>
     [--account <id-or-alias>] [--offline] [--all] [--capability streaming|tools|vision|reasoning]
     models sync-metadata: refresh advisory https://models.dev/api.json (also used during online discovery)
+    models image [list | use <model> [--account <id-or-alias>] | clear] [--json]
   model doctor [--generate] [--account <id-or-alias>]
   themes list [--json] | get | set <auto|dark|light> [--project]
   themes mode <auto|dark|light> [--project] | animation [--speed <n>] [--motion smooth|grid]
@@ -115,7 +116,7 @@ Options: --json, --help (-h), --version (-v), --continue (-c), --account <id>, -
 API keys are entered hidden, from secret-manager stdin, or referenced by environment
 variable NAME. Never pass a key as an argument. Default storage: ~/.cosmew (0700). An existing ~/.futryn or ~/.hannes is renamed there once; it is not merged.
 COSMEW_HOME overrides storage.
-Canonical TUI commands follow Claude Code: /login, /logout, /model, /status,
+Canonical TUI commands follow Claude Code: /login, /logout, /model, /image-model, /status,
   /config [key=value ...], /permissions, /mcp, /theme, /view (/inline /fullscreen), /resume,
   /usage (/cost /stats), /context [all], /effort <level|auto|status>,
   /clear [name], /compact [focus], /code-review (/review), /help, /doctor (/checkup), /update (/upgrade), /exit.

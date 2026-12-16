@@ -1,5 +1,6 @@
 import type {
   Account,
+  ImageModelStatus,
   Integration,
   ModelInfo,
   Provider,
@@ -57,6 +58,16 @@ import {
 import type {AccountsAndModelsHost, AccountsModelState, AccountsStatusSnapshot} from './types';
 
 export type {AccountsAndModelsHost, AccountsStatusSnapshot};
+
+function emptyImageModelStatus(): ImageModelStatus {
+  return {
+    pinned: null,
+    configuredModel: null,
+    fallbackEnabled: false,
+    resolved: null,
+    candidates: [],
+  };
+}
 
 /**
  * Owns provider CRUD, OAuth/onboarding flows, quick-connect, account lifecycle,
@@ -187,6 +198,17 @@ export class AccountsAndModelsController {
     options?: {accountId?: string; projectScoped?: boolean; scope?: 'session'; freshContext?: boolean},
   ): Selection {
     return selectModel(this.host, this.state, modelId, options);
+  }
+
+  imageModelStatus(): ImageModelStatus {
+    return this.host.ports.imageModels?.status() ?? emptyImageModelStatus();
+  }
+
+  selectImageModel(selection: Selection | null): ImageModelStatus {
+    if (!this.host.ports.imageModels) return emptyImageModelStatus();
+    const next = this.host.ports.imageModels.select(selection);
+    this.host.notifyStateChange();
+    return next;
   }
 
   effort(accountId: string, model: ModelInfo): string | null {

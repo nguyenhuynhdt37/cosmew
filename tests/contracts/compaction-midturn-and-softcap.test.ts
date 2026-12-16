@@ -691,11 +691,13 @@ describe('prompt profiles, exec/stdin/agent efficiency, and frontend-design syst
     const fullCaps = {canWrite: true, canExec: true, canPlanMode: true};
     const geminiText = modelFamilyGuidance('gemini', fullCaps).join('\n\n');
     expect(geminiText).toContain('frontend-design');
-    expect(geminiText).toContain('one cohesive primary accent');
+    expect(geminiText).toContain('calm editorial utility');
+    expect(geminiText).toContain('expressive, brand-rich visuals');
+    expect(geminiText).toContain('art-directed hero artwork');
     expect(geminiText).toContain('non-occluding overlays/toasts');
     expect(geminiText).toContain('<track default>');
-    expect(geminiText).toContain('restrained editorial density');
-    expect(geminiText).toContain('zero neon, glassmorphism, or badge clutter');
+    expect(geminiText).toContain('context-fitted art direction');
+    expect(geminiText).toContain('avoiding disjointed AI slop, clutter, or weak contrast');
     expect(geminiText).toContain('Batch independent read-only calls');
     expect(geminiText).toContain('1280×800');
 
@@ -736,10 +738,14 @@ describe('prompt profiles, exec/stdin/agent efficiency, and frontend-design syst
       disableModelInvocation: false,
     });
     expect(skill!.description).toContain('editorial');
+    expect(skill!.description).toContain('adaptive');
 
     const loaded = catalog.read('frontend-design');
-    expect(loaded.content).toContain('Visual Restraint & Color System');
-    expect(loaded.content).toContain('Editorial Typography & Whitespace');
+    expect(loaded.content).toContain('Adaptive Visual Craft: Choose the Right Mode & Color Discipline');
+    expect(loaded.content).toContain('Mode A — Calm Editorial / Product Utility');
+    expect(loaded.content).toContain('Mode B — Expressive / Brand-Rich Visuals');
+    expect(loaded.content).toContain('Typography, Hierarchy, Motion & Whitespace');
+    expect(loaded.content).toContain('Generated Visual Assets (`generate_image`)');
     expect(loaded.content).toContain('Component Density & Navigation Hygiene');
     expect(loaded.content).toContain('Overlays, Media & Viewport Fit (`1280×800`) Discipline');
     expect(loaded.content).toContain('2-pane desktop workspaces');
@@ -761,7 +767,8 @@ describe('prompt profiles, exec/stdin/agent efficiency, and frontend-design syst
       input: {name: 'frontend-design'},
     });
     expect(result.status).toBe('ok');
-    expect(result.content).toContain('Visual Restraint & Color System');
+    expect(result.content).toContain('Adaptive Visual Craft: Choose the Right Mode & Color Discipline');
+    expect(result.content).toContain('Generated Visual Assets (`generate_image`)');
     expect(result.content).toContain('Pre-Ship UI Self-Audit');
   });
 });

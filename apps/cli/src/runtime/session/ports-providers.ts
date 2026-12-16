@@ -43,6 +43,7 @@ type ProviderPorts = Pick<
   | 'addManualModel'
   | 'selectModel'
   | 'resolveSelection'
+  | 'imageModels'
   | 'appearanceStore'
   | 'userPreferencesStore'
   | 'loadCustomThemes'
@@ -166,6 +167,7 @@ function buildAccountAndModelPorts(deps: ProviderPortsDeps) {
         return null;
       }
     },
+    ...(deps.imageModels ? {imageModels: deps.imageModels} : {}),
   };
 }
 

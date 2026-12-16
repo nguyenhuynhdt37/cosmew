@@ -20,6 +20,48 @@ export const configHandlers = {
   overlay: async ({host, def, args, typed}) => {
     const {client} = host;
     const tr = commandTranslator(host);
+    if (def.overlay === 'image-models') {
+      const sub = args.trim().toLowerCase();
+      if (sub === 'clear' || sub === 'auto') {
+        const next = await callClient(client, 'selectImageModel', null);
+        const target = next.resolved
+          ? `${next.resolved.candidate.accountAlias} · ${next.resolved.candidate.modelId}`
+          : tr('none available', 'chưa có mô hình khả dụng');
+        host.notice(
+          tr(
+            `Image model reset to automatic 4-tier priority (${target}).`,
+            `Đã chuyển mô hình tạo ảnh về tự động theo ưu tiên 4 tầng (${target}).`,
+          ),
+        );
+        return;
+      }
+      if (sub === 'status') {
+        const current = client.imageModelStatus();
+        host.notice(
+          current.resolved
+            ? tr(
+                `Image model: ${current.resolved.candidate.accountAlias} · ${current.resolved.candidate.modelId} (${current.resolved.source}, ${current.candidates.length} candidates).`,
+                `Mô hình tạo ảnh: ${current.resolved.candidate.accountAlias} · ${current.resolved.candidate.modelId} (${current.resolved.source}, ${current.candidates.length} ứng viên).`,
+              )
+            : tr(
+                'Image model: none. Run /connect to sign in to an image-capable provider.',
+                'Mô hình tạo ảnh: chưa có. Chạy /connect để đăng nhập nhà cung cấp hỗ trợ tạo ảnh.',
+              ),
+        );
+        return;
+      }
+      if (sub === '--help' || sub === 'help') {
+        host.notice(
+          tr(
+            'Usage: /image-model [auto|clear|status|<filter>] · Alias: /imgmodel',
+            'Cách dùng: /image-model [auto|clear|status|<bộ lọc>] · Lệnh tắt: /imgmodel',
+          ),
+        );
+        return;
+      }
+      host.open('image-models', args.trim() || undefined);
+      return;
+    }
     if (def.overlay === 'mcp' && args) {
       const sub = args.trim().toLowerCase();
       if (['installed', 'browse', 'add', 'import'].includes(sub)) host.open('mcp', sub);

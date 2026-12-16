@@ -161,3 +161,5 @@ export type {
 } from '@cosmew/contracts';
 
 export {suggestedServerName} from '@cosmew/contracts';
+
+export type {ImageModelCandidate, ImageModelStatus, ImageSelectionSource, ImageWireKind} from '@cosmew/contracts';

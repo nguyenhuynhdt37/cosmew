@@ -8,6 +8,7 @@ import {
 } from '@cosmew/models';
 import {HostConfigStore, TokenCommandRunner} from '../config/host-config-store';
 import {createHostProviderSync} from '../providers/host-provider-sync';
+import {createImageGenerationService} from '../providers/image-generation';
 import {createProviderRuntime} from '../providers/main';
 import type {AppProvidersContext, AppSecurityContext, AppStorageContext, StartupServices} from './types';
 
@@ -54,6 +55,12 @@ export function createStartupProviders(deps: {
     fetch: services.fetch,
     execTimings: services.execTimings,
   });
+  const imageGeneration = createImageGenerationService({
+    settings: storage.settings,
+    hostConfig,
+    getFallbackRouting: () => hostSync.getHostLoaded().modelRouting,
+    transport: providerRuntime.transport,
+  });
 
   return {
     registry,
@@ -63,5 +70,6 @@ export function createStartupProviders(deps: {
     hostConfig,
     hostSync,
     providerRuntime,
+    imageGeneration,
   };
 }

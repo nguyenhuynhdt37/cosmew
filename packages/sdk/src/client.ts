@@ -23,6 +23,7 @@ import {
   type HookRanEvent,
   type HooksManagerSnapshot,
   type HooksSnapshot,
+  type ImageModelStatus,
   type Integration,
   type Lesson,
   type LessonLearnedEvent,
@@ -997,6 +998,12 @@ export class FutrynClient {
     options?: {accountId?: string; projectScoped?: boolean; scope?: 'session'; freshContext?: boolean},
   ): Selection {
     return this.accountsAndModels.selectModel(modelId, options);
+  }
+  imageModelStatus(): ImageModelStatus {
+    return this.accountsAndModels.imageModelStatus();
+  }
+  selectImageModel(selection: Selection | null): ImageModelStatus {
+    return this.accountsAndModels.selectImageModel(selection);
   }
   setReasoningEffort(value: string, options?: {scope: 'session'}): void {
     this.accountsAndModels.setReasoningEffort(value, options);

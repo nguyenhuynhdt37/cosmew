@@ -47,6 +47,8 @@ export const settingsSchema = z
     trustedWorkspaces: z.array(z.string().min(1).max(4096)).max(1000).optional(),
     /** Most recently selected account+model pairs, newest first (ADR 0135, contract 1.76). */
     recentModels: z.array(selectionSchema).max(20).optional(),
+    /** Optional user-pinned account+model pair for built-in image generation (ADR 0200, contract 1.116). */
+    imageSelection: selectionSchema.nullable().optional(),
   })
   .superRefine((settings, ctx) => {
     const unique = (values: string[]) => new Set(values).size === values.length;
@@ -68,6 +70,7 @@ export const settingsSchema = z
     if (
       (settings.activeAccountId && !validAccount(settings.activeAccountId)) ||
       (settings.selection && !validAccount(settings.selection.accountId)) ||
+      (settings.imageSelection && !validAccount(settings.imageSelection.accountId)) ||
       Object.values(settings.projects).some(p => !validAccount(p.accountId))
     )
       ctx.addIssue({code: 'custom', message: 'Invalid selection'});

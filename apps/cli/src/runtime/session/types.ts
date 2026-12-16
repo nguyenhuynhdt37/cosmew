@@ -263,4 +263,5 @@ export interface ProviderPortsDeps {
   updateHostProvider: (previousId: string, entry: HostProviderEntry) => Provider;
   removeProvider: (id: string) => void;
   getHostLoaded: () => ReturnType<HostConfigStore['load']>;
+  imageModels?: CosmewBackendPorts['imageModels'];
 }

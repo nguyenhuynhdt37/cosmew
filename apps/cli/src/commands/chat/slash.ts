@@ -2,6 +2,7 @@ import {resolve} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 import {isSlashCommandInput, SLASH_COMMANDS, type ParsedSlashCommand} from '@cosmew/sdk';
 import {loginWizard} from '../auth/wizard';
+import {formatImageModelStatus} from '../image-models';
 import {check, connectUserMcp, fail, mcpReportView, output} from '../main-options';
 import {
   handleAccountsSlash,
@@ -77,6 +78,21 @@ const SLASH_COMMAND_HANDLERS: Record<string, SlashHandler> = {
     ctx.app.router.select(account, model, ctx.project);
     ctx.resetConversation();
     output(ctx.app, 'Model switched; started a fresh conversation.');
+    return true;
+  },
+  '/image-model': ({ctx, parsed}) => {
+    const arg = parsed?.args.trim() ?? '';
+    if (!arg || arg === 'list' || arg === 'status') {
+      output(ctx.app, formatImageModelStatus(ctx.telemetryClient().imageModelStatus()));
+      return true;
+    }
+    if (arg === 'clear' || arg === 'auto') {
+      const next = ctx.telemetryClient().selectImageModel(null);
+      output(ctx.app, formatImageModelStatus(next, 'Cleared pinned image model; using automatic 4-tier priority.'));
+      return true;
+    }
+    const next = ctx.app.imageGeneration.selectByRef(arg);
+    output(ctx.app, formatImageModelStatus(next, 'Pinned image model updated.'));
     return true;
   },
   '/theme': async ({ctx, text}) => {
@@ -186,7 +202,7 @@ export async function handleChatSlashCommand(
     return true;
   }
   const commandName = text.split(/\s+/, 1)[0] ?? '';
-  const handler = SLASH_COMMAND_HANDLERS[commandName];
+  const handler = SLASH_COMMAND_HANDLERS[commandName] ?? (def ? SLASH_COMMAND_HANDLERS[def.command] : undefined);
   if (handler && (await handler(call))) return true;
   if (await handleDefinitionFallback(call)) return true;
   if (isSlashCommandInput(text)) fail();

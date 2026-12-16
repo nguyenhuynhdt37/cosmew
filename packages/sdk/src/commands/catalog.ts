@@ -187,6 +187,16 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     category: 'Providers & Models',
   },
   {
+    command: '/image-model',
+    handler: 'overlay',
+    overlay: 'image-models',
+    arguments: 'optional',
+    aliases: ['/imgmodel'],
+    title: 'Image Model',
+    description: 'Select or inspect the prioritized image generation model across signed-in accounts',
+    category: 'Providers & Models',
+  },
+  {
     command: '/login',
     handler: 'login',
     arguments: 'optional',

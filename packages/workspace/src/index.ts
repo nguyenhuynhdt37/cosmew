@@ -36,6 +36,13 @@ export {
   contentHash,
   type FileSnapshot,
 } from './fs/secure-files';
+export {
+  MAX_BINARY_IMAGE_BYTES,
+  extensionForImageMime,
+  sniffImageMimeType,
+  writeBinaryFileSecure,
+  type WriteBinaryFileOptions,
+} from './fs/binary-files';
 export {scanExecutionMasks, type ExecutionMasks, type MaskDecision} from './fs/execution-masks';
 export {SkillCatalog} from './skills/main';
 export {renderSkillCatalog, skillInvocations} from './skills/invocations';

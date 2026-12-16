@@ -10,7 +10,6 @@
 
 
 
-
                               ██▄   ▄██   ▄████▄  ▄████▄  ▄█████▄ ██▄  ▄██ ██████ ██    ██
                               █████████  ██▀  ▀▀ ██▀  ▀██ ██▄▄    ██▀██▀██ ██▄▄   ██ ██ ██
                               ██❯  ▂▂██  ██▄  ▄▄ ██▄  ▄██   ▀▀▀██ ██ ▀▀ ██ ██▀▀   ███▄▄███
@@ -18,9 +17,10 @@
 
                                 sample-model · Personal · Manual · sandbox off · 1 skill
 
-                Commands · 2 matches
-                ❯ /model   Search and select active model from discovered or cached provider catalog
-                  /memory  List, read or delete memories; /memory open opens the user memory folder
+                Commands · 3 matches
+                ❯ /model        Search and select active model from discovered or cached provider catalog
+                  /image-model  Select or inspect the prioritized image generation model across signed-in…
+                  /memory       List, read or delete memories; /memory open opens the user memory folder
               ────────────────────────────────────────────────────────────────────────────────────────────
               ┃ ❯ /mo
               ┃

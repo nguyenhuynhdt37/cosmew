@@ -8,6 +8,7 @@ import {
   languageServerDiscoverable,
 } from '../bootstrap/dispatcher-factory';
 import {toolPermissionRequest} from '../permissions/approvals';
+import type {ScopedImageGenerationPort} from '../providers/image-generation';
 import {committedMessages} from '../runtime/ephemeral/committed-messages';
 import type {WorkspaceCatalogs} from '../runtime/session/workspace-catalogs';
 import type {
@@ -25,6 +26,7 @@ export interface RootToolsWiringDeps {
   projectInstructions: ProjectInstructionsRuntime;
   rootSubagents: SubagentManager;
   activeHooks: HookPort;
+  imageGeneration: ScopedImageGenerationPort;
 }
 
 function buildRootDispatcherOptions(params: RootToolsWiringDeps) {
@@ -74,6 +76,7 @@ function buildRootDispatcherOptions(params: RootToolsWiringDeps) {
     web: {
       search: (query: string, count?: number, signal?: AbortSignal) => security.webSearch.search(query, count, signal),
       searchEndpoint: security.webSearch.endpoint,
+      imageGeneration: params.imageGeneration,
     },
     mcp: extensions.userMcp,
     agentState: createRootAgentStatePort({

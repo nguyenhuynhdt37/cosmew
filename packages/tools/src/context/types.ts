@@ -18,6 +18,7 @@ import type {
   SubagentExecutionPort,
   HookPort,
   CheckpointFile,
+  ImageGenerationPort,
 } from '@cosmew/contracts';
 import type {SessionGrants} from '@cosmew/security';
 import type {LspManager} from '@cosmew/code-intel';
@@ -208,7 +209,11 @@ export interface ToolDispatcherOptions {
   /** Optional advisory check for the descriptor list. Tool calls still use the real LSP availability gate. */
   codeIntelDiscoverable?: () => boolean;
   /** Public web operations, wired only by the composition root. */
-  web?: {search?(query: string, numResults: number, signal?: AbortSignal): Promise<string>; searchEndpoint?: string};
+  web?: {
+    search?(query: string, numResults: number, signal?: AbortSignal): Promise<string>;
+    searchEndpoint?: string;
+    imageGeneration?: ImageGenerationPort;
+  };
   /**
    * User-configured MCP tools (ADR 0068) and resources (ADR 0119), wired only by the composition
    * root. Names are `mcp__server__tool`. The dispatcher authorizes each call before `call`.

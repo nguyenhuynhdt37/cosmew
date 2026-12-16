@@ -105,6 +105,18 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     getFirstExecModelError: () => firstExecModelError,
   });
 
+  let resolvingActiveAccount = false;
+  const imageGeneration = deps.providers.imageGeneration.forSession(() => {
+    if (resolvingActiveAccount) return null;
+    resolvingActiveAccount = true;
+    try {
+      const client = session.getClient();
+      return client?.activeSession()?.selection.accountId ?? client?.status().activeAccount?.id ?? null;
+    } finally {
+      resolvingActiveAccount = false;
+    }
+  });
+
   const rootTools = createRootToolsWiring({
     deps,
     session,
@@ -113,6 +125,7 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     projectInstructions,
     rootSubagents: automation.rootSubagents,
     activeHooks: automation.activeHooks,
+    imageGeneration,
   });
 
   const wiring = createConversationWiring({
@@ -140,7 +153,7 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
   const sessionHelpers = assembleSessionHelpers(params, rootTools, wiring);
   const history = assembleHistoryController(params, rootTools, automation);
 
-  return {automation, rootTools, wiring, sessionHelpers, history};
+  return {automation, rootTools, wiring, sessionHelpers, history, imageGeneration};
 }
 
 export type AssembledWorkspaceRuntime = ReturnType<typeof assembleWorkspaceRuntime>;

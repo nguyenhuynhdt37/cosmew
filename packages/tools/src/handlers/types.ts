@@ -3,13 +3,16 @@ import type {
   CommandRuntime,
   CommandOutputChunk,
   CommandSandbox,
+  ImageGenerationRequest,
+  ImageModelCandidate,
+  ImageSelectionSource,
   ToolDescriptor,
   PermissionDecision,
   OutputArchiveSource,
   readVisibilityFor,
   SubagentEvent,
 } from '@cosmew/contracts';
-import type {ResolvedPath} from '@cosmew/workspace';
+import type {ResolvedPath, WriteTarget} from '@cosmew/workspace';
 import type {PatchPlan, ApplyPatchRuntime} from '../runtimes/apply-patch';
 import type {SettingsViewSection, ToolOutput} from '../context/types';
 
@@ -39,6 +42,14 @@ export type PreparedTool = {
   | {kind: 'mcp'; target: string; identity?: string; reviewArguments?: string}
   | {kind: 'web-search'; target: string; query: string}
   | {kind: 'web-fetch'; url: string; authorize?: (url: string, signal?: AbortSignal) => Promise<boolean>}
+  | {
+      kind: 'image-write';
+      target: string;
+      destination: WriteTarget;
+      request: ImageGenerationRequest;
+      overwrite: boolean;
+      preview?: {candidate: ImageModelCandidate; source: ImageSelectionSource} | null;
+    }
   /** Resolved asynchronously before policy (LSP rename asks the server first, ADR 0043). */
   | {kind: 'deferred'; file: ResolvedPath; resolve(signal?: AbortSignal): Promise<PreparedTool | ToolOutput>}
   | {kind: 'search'; file: ResolvedPath; reason: 'listing' | 'search-skips-secrets'}

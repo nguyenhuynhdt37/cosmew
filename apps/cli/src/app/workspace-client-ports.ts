@@ -108,6 +108,10 @@ export function createWorkspaceClientPorts(params: WorkspaceClientPortsInput): C
     assertSessionWorkspace: id => deps.assertSessionWorkspace(id, session.canonicalWorkspace),
     assertSubagentWorkspace: params.assertSubagentWorkspace,
     ...pickProviderPortDeps(providers),
+    imageModels: {
+      status: () => runtime.imageGeneration.status(),
+      select: selection => runtime.imageGeneration.select(selection),
+    },
     createConversationForSelection: deps.createConversationForSelection,
   });
 }

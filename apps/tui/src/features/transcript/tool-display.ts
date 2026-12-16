@@ -108,6 +108,7 @@ export function toolDisplay(
     multiedit: `${tr('Update', 'Sửa')}(${path})`,
     apply_patch: `${tr('Update', 'Sửa')}(${path})`,
     write: `${tr('Write', 'Ghi')}(${path})`,
+    generate_image: `${tr('Generate Image', 'Tạo ảnh')}(${path})`,
     exec_command: `Bash(${firstLine(arg('cmd'))})`,
     write_stdin: 'Bash(stdin)',
     web_fetch: `${tr('Fetch', 'Tải')}(${arg('url')})`,
