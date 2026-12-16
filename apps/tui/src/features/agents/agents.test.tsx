@@ -7,6 +7,7 @@ import {dialogFixture, selection} from '../../testing/dialog-fixture';
 import {LiveDialog} from '../../ui/dialog/dialog-layout';
 import {renderSolid} from '../../testing/render-solid';
 import {AgentsDialog} from './main';
+import {isReadOnlyAgentType} from './presentation';
 
 const locate = (frame: string, needle: string) => {
   const lines = frame.split('\n');
@@ -531,4 +532,23 @@ describe('AgentsDialog responsive bounds across 40, 80, and 120 columns', () => 
       }
     });
   }
+});
+
+test('isReadOnlyAgentType treats generate_image as a mutating tool', () => {
+  expect(
+    isReadOnlyAgentType({
+      name: 'designer',
+      source: 'user',
+      description: 'Generates visual assets',
+      tools: ['read', 'generate_image'],
+    }),
+  ).toBe(false);
+  expect(
+    isReadOnlyAgentType({
+      name: 'inspector',
+      source: 'user',
+      description: 'Inspects files only',
+      tools: ['read', 'grep'],
+    }),
+  ).toBe(true);
 });

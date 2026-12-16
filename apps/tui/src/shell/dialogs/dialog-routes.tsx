@@ -5,9 +5,8 @@ import type {useClientState} from '../../contexts/client';
 import {useOverlay} from '../../contexts/overlay';
 import {sessionOnlyLanguageNotice} from '../../contexts/ui-language';
 import {PermissionRulesDialog} from '../../features/permissions/main';
-import {ModelsDialog} from '../../features/models/main';
+import {ImageModelDialog, ModelsDialog} from '../../features/models/main';
 import {EffortDialog} from '../../features/models/views/effort-dialog';
-import {ImageModelDialog} from '../../features/models/views/image-model-dialog';
 import {DiffDialog} from '../../features/diff/main';
 import {ConnectDialog} from '../../features/connect/main';
 import {SettingsDialog} from '../../features/settings/main';
@@ -112,12 +111,7 @@ export function createFeatureDialogOpener(deps: {
       case 'image-models':
       case 'image-model':
         return show('image-models', () => (
-          <ImageModelDialog
-            width={options.width()}
-            initialQuery={args}
-            onChanged={options.changed}
-            isStreaming={options.busy()}
-          />
+          <ImageModelDialog width={options.width()} initialQuery={args} onChanged={options.changed} />
         ));
       case 'effort':
         return show(route, () => <EffortDialog width={options.width()} />);

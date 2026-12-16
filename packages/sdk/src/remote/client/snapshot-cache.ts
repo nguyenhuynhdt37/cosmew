@@ -1,5 +1,6 @@
 import {
   desktopNotificationSchema,
+  emptyImageModelStatus,
   type AppearanceConfig,
   type BackgroundTask,
   type GoalView,
@@ -29,13 +30,7 @@ export class RemoteSnapshotCache {
     this.revision = revision;
     this.snapshot = {
       ...snapshot,
-      imageModelStatus: snapshot.imageModelStatus ?? {
-        pinned: null,
-        configuredModel: null,
-        fallbackEnabled: false,
-        resolved: null,
-        candidates: [],
-      },
+      imageModelStatus: snapshot.imageModelStatus ?? emptyImageModelStatus(),
     };
     this.publishedReactiveEvent = snapshot.currentReactiveEvent;
   }

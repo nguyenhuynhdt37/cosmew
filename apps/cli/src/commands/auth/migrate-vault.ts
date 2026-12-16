@@ -1,7 +1,7 @@
-import {createHash} from 'node:crypto';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {mcpKeyringId, MCP_KEYRING_PREFIX} from '@cosmew/mcp';
+import {mcpServerValueVaultKey} from '@cosmew/persistence';
 import {
   EncryptedFileVault,
   VAULT_FILE_FILENAME,
@@ -14,19 +14,6 @@ import type {Application} from '../../bootstrap/startup';
 import {output, type CliOptions} from '../main-options';
 
 const UUID_PATTERN = /^[0-9a-f-]{36}$/;
-
-function mcpServerValueVaultKey(
-  directory: string,
-  server: string,
-  field: 'env' | 'headers',
-  key: string,
-  id: string,
-): string {
-  const hash = createHash('sha256')
-    .update(JSON.stringify(['cosmew-mcp-server-value-v1', resolve(directory), server, field, key, id]))
-    .digest('hex');
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
 
 function collectMcpAuthMetadataKeys(directory: string): string[] {
   const authDir = join(directory, 'mcp-auth');
@@ -104,6 +91,28 @@ export interface MigrateVaultSummary {
   note: string;
 }
 
+function needsKeychainUpgradeSummary(mode: string, deleteLegacy: boolean, referencedKeys: number): MigrateVaultSummary {
+  return {
+    backend: mode,
+    dryRun: true,
+    deleteLegacy,
+    keyFilePresent: false,
+    vaultFilePresent: true,
+    masterKeyStatus: 'needs-keychain-upgrade',
+    referencedKeys,
+    pending: referencedKeys,
+    note: 'vault.v1.enc exists without vault.key. Run `cosmew auth migrate-vault` (without --dry-run) to upgrade vault.key from Keychain once and migrate legacy secrets.',
+  };
+}
+
+function migrationNote(dryRun: boolean, abortedOnKeychainError?: boolean): string {
+  if (dryRun) return 'Dry run completed without reading Apple Keychain entries.';
+  if (abortedOnKeychainError) {
+    return 'Migration paused because Keychain access was denied or locked. Already-saved secrets remain intact in vault.v1.enc.';
+  }
+  return 'Vault migration completed. Normal launches read only vault.key + vault.v1.enc with zero Keychain prompts.';
+}
+
 export async function runMigrateVault(
   app: Application,
   options: {
@@ -117,23 +126,11 @@ export async function runMigrateVault(
   const deleteLegacy = options.deleteLegacy === true;
   const vaultPath = join(app.stateDirectory, VAULT_FILE_FILENAME);
   const keyPath = join(app.stateDirectory, VAULT_KEY_FILENAME);
-  const vaultFilePresent = existsSync(vaultPath);
-  const keyFilePresent = existsSync(keyPath);
   const keys = collectReferencedVaultKeys(app);
 
   // Never touch Apple Keychain during --dry-run when vault.key has not yet been upgraded from ADR 0198.
-  if (dryRun && mode === 'file' && vaultFilePresent && !keyFilePresent) {
-    return {
-      backend: mode,
-      dryRun: true,
-      deleteLegacy,
-      keyFilePresent,
-      vaultFilePresent,
-      masterKeyStatus: 'needs-keychain-upgrade',
-      referencedKeys: keys.length,
-      pending: keys.length,
-      note: 'vault.v1.enc exists without vault.key. Run `cosmew auth migrate-vault` (without --dry-run) to upgrade vault.key from Keychain once and migrate legacy secrets.',
-    };
+  if (dryRun && mode === 'file' && existsSync(vaultPath) && !existsSync(keyPath)) {
+    return needsKeychainUpgradeSummary(mode, deleteLegacy, keys.length);
   }
 
   const vault = new EncryptedFileVault({
@@ -149,12 +146,6 @@ export async function runMigrateVault(
   const masterKeyStatus: MigrateVaultSummary['masterKeyStatus'] =
     mode !== 'file' ? 'keychain-mode' : keyNowPresent ? 'file-ready' : 'fresh';
 
-  const note = dryRun
-    ? 'Dry run completed without reading Apple Keychain entries.'
-    : report.abortedOnKeychainError
-      ? 'Migration paused because Keychain access was denied or locked. Already-saved secrets remain intact in vault.v1.enc.'
-      : 'Vault migration completed. Normal launches read only vault.key + vault.v1.enc with zero Keychain prompts.';
-
   return {
     backend: mode,
     dryRun,
@@ -164,7 +155,7 @@ export async function runMigrateVault(
     masterKeyStatus,
     referencedKeys: keys.length,
     ...report,
-    note,
+    note: migrationNote(dryRun, report.abortedOnKeychainError),
   };
 }
 

@@ -111,12 +111,7 @@ async function authorizePatch(
       reason: decision.reason,
       scopeKey: plan.scopeKey,
       ...(hasOutsideWrite ? {review: {outsideWorkspace: true}} : {}),
-      diffPreview: options.redact(
-        plan.diff.replace(
-          /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-          ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
-        ),
-      ),
+      diffPreview: options.redact(sanitizePreviewText(plan.diff)),
     },
     plan.scopeKey,
     target,
@@ -124,6 +119,14 @@ async function authorizePatch(
     'Patch writes are denied by policy. No changes were made.',
     'The user denied this patch. No changes were made.',
     signal,
+  );
+}
+
+/** Escapes control and bidirectional override characters before rendering untrusted text in approval previews. */
+export function sanitizePreviewText(text: string): string {
+  return text.replace(
+    /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
   );
 }
 

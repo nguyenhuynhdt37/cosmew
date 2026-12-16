@@ -1,11 +1,11 @@
-import {lstatSync} from 'node:fs';
 import {z} from 'zod';
 import {
-  FutrynError,
+  CosmewError,
   IMAGE_ASPECT_RATIOS,
   IMAGE_QUALITIES,
   imageAspectRatioSchema,
   imageQualitySchema,
+  sniffImageMimeType,
   type ImageGenerationPort,
   type ImageGenerationRequest,
   type ToolDescriptor,
@@ -13,7 +13,7 @@ import {
 import {
   WorkspaceDenied,
   WriteBoundaryError,
-  sniffImageMimeType,
+  assertBinaryWriteTargetAvailable,
   writeBinaryFileSecure,
   writePath,
   type WriteTarget,
@@ -21,9 +21,9 @@ import {
 import type {ToolDispatcherOptions, ToolOutput} from '../../context/types';
 import {isReadOnlyWriteMode} from '../../runtimes/apply-patch';
 import {locateWorkspaceWriteTarget} from '../../working-roots';
-import type {ToolHandler} from '../types';
+import type {PreparedTool, ToolHandler} from '../types';
 
-const IMAGE_SIZE_PATTERN = /^[1-9]\d{1,4}x[1-9]\d{1,4}$/i;
+const IMAGE_SIZE_PATTERN = /^[1-9]\d{1,4}x[1-9]\d{1,4}$/;
 const BASE_DESCRIPTION =
   'Generate a raster image (PNG/JPEG/WebP) from a signed-in image-capable account and save it to a workspace path. External paths ask.';
 const UNAVAILABLE_OUTPUT: ToolOutput = {
@@ -72,6 +72,8 @@ const JSON_INPUT_SCHEMA: ToolDescriptor['inputSchema'] = {
   required: ['prompt', 'path'],
   additionalProperties: false,
 };
+
+type PreparedImageWrite = Extract<PreparedTool, {kind: 'image-write'}>;
 
 function safePreview(
   port: ImageGenerationPort | undefined,
@@ -149,6 +151,92 @@ function formatWriteFailure(targetKey: string, error: WriteBoundaryError): ToolO
   };
 }
 
+function handleImageGenerationError(
+  options: ToolDispatcherOptions,
+  targetKey: string,
+  error: unknown,
+  signal?: AbortSignal,
+): ToolOutput {
+  if (signal?.aborted || (error instanceof CosmewError && error.code === 'CANCELLED')) {
+    throw new CosmewError('CANCELLED');
+  }
+  if (error instanceof WriteBoundaryError) return formatWriteFailure(targetKey, error);
+  if (error instanceof CosmewError) {
+    return {
+      status: 'error',
+      code: error.code,
+      target: targetKey,
+      content: options.redact(error.message || 'Image generation failed.'),
+    };
+  }
+  return {
+    status: 'error',
+    code: 'TRANSPORT',
+    target: targetKey,
+    content: 'Image generation failed. Check provider connectivity, quota, or model selection.',
+  };
+}
+
+async function executeImageGeneration(
+  options: ToolDispatcherOptions,
+  prepared: PreparedImageWrite,
+  signal?: AbortSignal,
+): Promise<ToolOutput> {
+  const {destination: located, request, overwrite} = prepared;
+  try {
+    signal?.throwIfAborted();
+    const activePort = options.web?.imageGeneration;
+    if (!activePort || activePort.listCandidates().length === 0) return UNAVAILABLE_OUTPUT;
+
+    // Authorized already: fail fast via workspace boundary checks before spending provider quota.
+    assertBinaryWriteTargetAvailable({baseRoot: located.base, targetPath: located.absolute, overwrite});
+
+    const generated = await activePort.generate(request, signal);
+    signal?.throwIfAborted();
+
+    const actualMime = generated?.bytes instanceof Uint8Array ? sniffImageMimeType(generated.bytes) : null;
+    if (!actualMime) {
+      return {
+        status: 'error',
+        code: 'PROTOCOL',
+        target: located.key,
+        content: 'Image provider did not return valid PNG, JPEG, WebP, or GIF image bytes. Nothing was written.',
+      };
+    }
+
+    // Re-check mode, policy rules, and grants after waiting on the remote provider before touching disk.
+    const postDenied = prepared.revalidateBeforeWrite?.();
+    if (postDenied) return postDenied;
+
+    const written = writeBinaryFileSecure({
+      baseRoot: located.base,
+      targetPath: located.absolute,
+      bytes: generated.bytes,
+      overwrite,
+    });
+    options.checkpoints?.untrackedEffect?.();
+
+    const sizeKb = (written.bytesWritten / 1024).toFixed(1);
+    const {candidate, source, revisedPrompt} = generated;
+    const lines = [
+      `Saved ${written.existed ? 'updated ' : ''}image to ${located.key} (${actualMime}, ${sizeKb} KB).`,
+      `Model: ${candidate.accountAlias} · ${candidate.providerId}/${candidate.modelId} [${source}]`,
+    ];
+    if (revisedPrompt?.trim()) {
+      const safePrompt = revisedPrompt
+        .trim()
+        .replace(
+          /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+          ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
+        );
+      lines.push(`Revised prompt: ${safePrompt.slice(0, 500)}`);
+    }
+    return {status: 'ok', target: located.key, content: options.redact(lines.join('\n'))};
+  } catch (error) {
+    return handleImageGenerationError(options, located.key, error, signal);
+  }
+}
+
 export function imageGenerationHandler(options: ToolDispatcherOptions): ToolHandler {
   return {
     get descriptor(): ToolDescriptor {
@@ -158,12 +246,7 @@ export function imageGenerationHandler(options: ToolDispatcherOptions): ToolHand
             `${preview.candidate.providerId}/${preview.candidate.modelId} (${preview.candidate.accountAlias})`,
           )}.`
         : BASE_DESCRIPTION;
-      return {
-        name: 'generate_image',
-        capability: 'fs.write',
-        description,
-        inputSchema: JSON_INPUT_SCHEMA,
-      };
+      return {name: 'generate_image', capability: 'fs.write', description, inputSchema: JSON_INPUT_SCHEMA};
     },
     unavailable: UNAVAILABLE_OUTPUT,
     available: () => Boolean(options.web?.imageGeneration && options.web.imageGeneration.listCandidates().length > 0),
@@ -187,7 +270,7 @@ export function imageGenerationHandler(options: ToolDispatcherOptions): ToolHand
       const request: ImageGenerationRequest = {
         prompt: parsed.data.prompt,
         ...(parsed.data.aspect_ratio ? {aspectRatio: parsed.data.aspect_ratio} : {}),
-        ...(parsed.data.size ? {size: parsed.data.size.toLowerCase()} : {}),
+        ...(parsed.data.size ? {size: parsed.data.size} : {}),
         ...(parsed.data.quality ? {quality: parsed.data.quality} : {}),
         ...(parsed.data.model ? {model: parsed.data.model} : {}),
         ...(parsed.data.account ? {account: parsed.data.account} : {}),
@@ -195,86 +278,16 @@ export function imageGenerationHandler(options: ToolDispatcherOptions): ToolHand
       const overwrite = parsed.data.overwrite ?? true;
       const preview = safePreview(port, {model: request.model, account: request.account});
 
-      return {
+      const prepared: PreparedImageWrite = {
         kind: 'image-write',
         target: located.key,
         destination: located,
         request,
         overwrite,
         preview,
-        async execute(signal): Promise<ToolOutput> {
-          try {
-            signal?.throwIfAborted();
-            const activePort = options.web?.imageGeneration;
-            if (!activePort || activePort.listCandidates().length === 0) return UNAVAILABLE_OUTPUT;
-
-            // Authorized already: fail fast before spending provider quota if destination is unsafe or exists with overwrite=false.
-            try {
-              const existing = lstatSync(located.absolute);
-              if (existing.isSymbolicLink() || !existing.isFile()) throw new WriteBoundaryError('UNSAFE_PATH');
-              if (!overwrite) throw new WriteBoundaryError('STALE_CONTENT');
-            } catch (statError) {
-              if ((statError as NodeJS.ErrnoException)?.code !== 'ENOENT') throw statError;
-            }
-
-            const generated = await activePort.generate(request, signal);
-            signal?.throwIfAborted();
-
-            const actualMime = generated?.bytes instanceof Uint8Array ? sniffImageMimeType(generated.bytes) : null;
-            if (!actualMime) {
-              return {
-                status: 'error',
-                code: 'PROTOCOL',
-                target: located.key,
-                content:
-                  'Image provider did not return valid PNG, JPEG, WebP, or GIF image bytes. Nothing was written.',
-              };
-            }
-
-            const written = writeBinaryFileSecure({
-              baseRoot: located.base,
-              targetPath: located.absolute,
-              bytes: generated.bytes,
-              overwrite,
-            });
-            options.checkpoints?.untrackedEffect?.();
-
-            const sizeKb = (written.bytesWritten / 1024).toFixed(1);
-            const {candidate, source, revisedPrompt} = generated;
-            const lines = [
-              `Saved ${written.existed ? 'updated ' : ''}image to ${located.key} (${actualMime}, ${sizeKb} KB).`,
-              `Model: ${candidate.accountAlias} · ${candidate.providerId}/${candidate.modelId} [${source}]`,
-            ];
-            if (revisedPrompt?.trim()) {
-              lines.push(`Revised prompt: ${options.redact(revisedPrompt.trim()).slice(0, 500)}`);
-            }
-            return {
-              status: 'ok',
-              target: located.key,
-              content: options.redact(lines.join('\n')),
-            };
-          } catch (error) {
-            if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
-              throw new FutrynError('CANCELLED');
-            }
-            if (error instanceof WriteBoundaryError) return formatWriteFailure(located.key, error);
-            if (error instanceof FutrynError) {
-              return {
-                status: 'error',
-                code: error.code,
-                target: located.key,
-                content: options.redact(error.message || 'Image generation failed.'),
-              };
-            }
-            return {
-              status: 'error',
-              code: 'TRANSPORT',
-              target: located.key,
-              content: 'Image generation failed. Check provider connectivity, quota, or model selection.',
-            };
-          }
-        },
+        execute: signal => executeImageGeneration(options, prepared, signal),
       };
+      return prepared;
     },
   };
 }

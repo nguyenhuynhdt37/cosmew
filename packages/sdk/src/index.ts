@@ -113,6 +113,10 @@ export type {
   HookTemplateCategory,
   HookTestResult,
   HookValidationIssue,
+  ImageModelCandidate,
+  ImageModelStatus,
+  ImageSelectionSource,
+  ImageWireKind,
   ManagedHookLocator,
   ManagedHookStatus,
   ManagedHookView,
@@ -161,5 +165,3 @@ export type {
 } from '@cosmew/contracts';
 
 export {suggestedServerName} from '@cosmew/contracts';
-
-export type {ImageModelCandidate, ImageModelStatus, ImageSelectionSource, ImageWireKind} from '@cosmew/contracts';

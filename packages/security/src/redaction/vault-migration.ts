@@ -26,8 +26,8 @@ export interface LegacyMigrationContext {
   onLegacyAborted: () => void;
 }
 
-const MULTIPART_PATTERN = /^cosmew-multipart v1 ([0-9a-f]{8}) ([1-9][0-9]*) ([0-9a-f]{64})$/;
-const MAX_MULTIPART_CHUNKS = 32;
+export const MULTIPART_PATTERN = /^cosmew-multipart v1 ([0-9a-f]{8}) ([1-9][0-9]*) ([0-9a-f]{64})$/;
+export const MAX_MULTIPART_CHUNKS = 32;
 
 export function parseMultipartChunkKeys(rootKey: string, raw: string): string[] | null {
   const match = MULTIPART_PATTERN.exec(raw);
@@ -83,12 +83,8 @@ async function readLegacyKeyWithChunks(
   return {status: 'ok', entries, legacyKeysRead};
 }
 
-export async function runVaultLegacyMigration(
-  ctx: LegacyMigrationContext,
-  keys: readonly string[],
-  options: LegacyMigrationOptions = {},
-): Promise<LegacyMigrationReport> {
-  const report: LegacyMigrationReport = {
+function createEmptyMigrationReport(): LegacyMigrationReport {
+  return {
     alreadyInVault: 0,
     migrated: 0,
     missing: 0,
@@ -97,6 +93,33 @@ export async function runVaultLegacyMigration(
     abortedOnKeychainError: false,
     deletedLegacyEntries: 0,
   };
+}
+
+function isKeyCompleteInVault(data: ReadonlyMap<string, string>, rootKey: string): boolean {
+  const existingRoot = data.get(rootKey);
+  if (existingRoot === undefined) return false;
+  const existingChunks = parseMultipartChunkKeys(rootKey, existingRoot);
+  return !existingChunks || existingChunks.every(chunk => data.has(chunk));
+}
+
+async function deleteMigratedLegacyKeys(
+  openLegacy: NonNullable<LegacyMigrationContext['openLegacy']>,
+  keys: readonly string[],
+): Promise<number> {
+  let deletedCount = 0;
+  for (const legacyKey of keys) {
+    const deleted = await (await openLegacy(legacyKey)).deleteCredential().catch(() => false);
+    if (deleted) deletedCount += 1;
+  }
+  return deletedCount;
+}
+
+export async function runVaultLegacyMigration(
+  ctx: LegacyMigrationContext,
+  keys: readonly string[],
+  options: LegacyMigrationOptions = {},
+): Promise<LegacyMigrationReport> {
+  const report = createEmptyMigrationReport();
   const uniqueKeys = [...new Set(keys.filter(Boolean))];
   const dryRun = options.dryRun === true;
   const openLegacy = ctx.openLegacy;
@@ -108,10 +131,7 @@ export async function runVaultLegacyMigration(
   const keysToDeleteFromLegacy: string[] = [];
 
   for (const rootKey of uniqueKeys) {
-    const existingRoot = data.get(rootKey);
-    const existingChunks = existingRoot ? parseMultipartChunkKeys(rootKey, existingRoot) : null;
-    const missingExistingChunks = existingChunks ? existingChunks.filter(chunk => !data.has(chunk)) : [];
-    if (existingRoot !== undefined && missingExistingChunks.length === 0) {
+    if (isKeyCompleteInVault(data, rootKey)) {
       report.alreadyInVault += 1;
       continue;
     }
@@ -124,7 +144,7 @@ export async function runVaultLegacyMigration(
       continue;
     }
 
-    const migrated = await readLegacyKeyWithChunks(openLegacy, data, rootKey, existingRoot, ctx.onLegacyAborted);
+    const migrated = await readLegacyKeyWithChunks(openLegacy, data, rootKey, data.get(rootKey), ctx.onLegacyAborted);
     if (migrated.status === 'aborted') {
       report.failed += 1;
       report.abortedOnKeychainError = true;
@@ -142,10 +162,7 @@ export async function runVaultLegacyMigration(
 
   if (dirty) await ctx.saveVaultData(data);
   if (options.deleteLegacy && openLegacy) {
-    for (const legacyKey of keysToDeleteFromLegacy) {
-      const deleted = await (await openLegacy(legacyKey)).deleteCredential().catch(() => false);
-      if (deleted) report.deletedLegacyEntries += 1;
-    }
+    report.deletedLegacyEntries = await deleteMigratedLegacyKeys(openLegacy, keysToDeleteFromLegacy);
   }
   return report;
 }

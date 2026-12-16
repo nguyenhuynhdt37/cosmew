@@ -288,3 +288,57 @@ test('/image-model and /imgmodel open the picker or run auto/clear/status shortc
   expect(calls).toEqual([null, null]);
   expect(notices.at(-1)).toContain('automatic 4-tier priority');
 });
+
+test('/image-model status translates selection source in Vietnamese without raw identifiers', async () => {
+  const candidate = {
+    accountId: '11111111-1111-4111-8111-111111111111',
+    accountAlias: 'gemini',
+    accountStatus: 'valid' as const,
+    providerId: 'google-gemini',
+    providerName: 'Google Gemini',
+    modelId: 'gemini-2.5-flash-image',
+    modelName: 'Gemini 2.5 Flash Image',
+    wire: 'gemini-native' as const,
+    tier: 1,
+    score: 140,
+    activeAccount: true,
+    pinned: false,
+    configuredDefault: false,
+    catalogVerified: true,
+  };
+  let source: 'active-account' | 'priority-ranked' | 'pinned' = 'active-account';
+  const {client} = createClientFixture({
+    imageModelStatus: () => ({
+      pinned: source === 'pinned' ? {accountId: candidate.accountId, modelId: candidate.modelId} : null,
+      configuredModel: null,
+      fallbackEnabled: true,
+      resolved: {candidate, source},
+      candidates: [candidate],
+    }),
+  });
+  const notices: string[] = [];
+  const host: CommandHost = {
+    client,
+    uiLanguage: 'vi',
+    busy: () => false,
+    open() {},
+    notice: text => notices.push(text),
+    reset() {},
+    submit: () => false,
+    exit() {},
+  };
+
+  await routeCommand(host, '/image-model status');
+  expect(notices.at(-1)).toContain('tài khoản đang dùng');
+  expect(notices.at(-1)).not.toContain('active-account');
+
+  source = 'priority-ranked';
+  await routeCommand(host, '/image-model status');
+  expect(notices.at(-1)).toContain('xếp hạng ưu tiên');
+  expect(notices.at(-1)).not.toContain('priority-ranked');
+
+  source = 'pinned';
+  await routeCommand(host, '/image-model status');
+  expect(notices.at(-1)).toContain('đã ghim');
+  expect(notices.at(-1)).not.toContain('pinned');
+});

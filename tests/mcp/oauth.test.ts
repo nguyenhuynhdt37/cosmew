@@ -1069,3 +1069,239 @@ test('pinnedMcpOAuthFetch never retries a second address after receiving HTTP re
   ).rejects.toThrow('MCP_OAUTH_REDIRECT_DENIED');
   expect(attempted).toEqual(['2606:4700::6812:1e59']);
 });
+
+test('pinnedMcpOAuthFetch keeps connected POST alive past connect slice and never retries a second IP after connect', async () => {
+  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth/network');
+  const {EventEmitter} = await import('node:events');
+  const root = new URL('https://auth.example/mcp');
+  const target = new URL('https://auth.example/token');
+
+  // 1. Slow server after secureConnect (> connectTimeoutMs ~50ms with 600 validated IPs) is NOT aborted or retried.
+  const manyAddresses = Array.from({length: 600}, (_, index) => ({
+    address: `93.184.${Math.floor(index / 250) + 1}.${(index % 250) + 1}`,
+    family: 4,
+  }));
+  const slowAttempted: string[] = [];
+  const slowWire = ((
+    _url: URL,
+    options: {
+      lookup?: (
+        hostname: string,
+        opts: {all?: boolean},
+        cb: (error: Error | null, address: string | {address: string; family: number}[], family?: number) => void,
+      ) => void;
+    },
+    response: (
+      stream: InstanceType<typeof EventEmitter> & {statusCode?: number; headers: Record<string, string>},
+    ) => void,
+  ) => {
+    let selected = '';
+    options.lookup?.('auth.example', {}, (_err, addr) => {
+      selected = String(addr);
+    });
+    slowAttempted.push(selected);
+    const socket = Object.assign(new EventEmitter(), {connecting: true});
+    const request = Object.assign(new EventEmitter(), {
+      destroy(err?: Error) {
+        if (err) request.emit('error', err);
+      },
+      end() {
+        queueMicrotask(() => {
+          request.emit('socket', socket);
+          socket.connecting = false;
+          socket.emit('secureConnect');
+        });
+        setTimeout(() => {
+          const stream = Object.assign(new EventEmitter(), {
+            statusCode: 200,
+            headers: {'content-type': 'application/json'},
+          });
+          response(stream);
+          stream.emit('data', Buffer.from('{"access_token":"slow-ok"}'));
+          stream.emit('end');
+        }, 150);
+      },
+    });
+    return request;
+  }) as unknown as typeof import('node:https').request;
+
+  const slowRes = await pinnedMcpOAuthFetch(
+    root,
+    target,
+    {method: 'POST', body: 'grant_type=authorization_code'},
+    async () => manyAddresses,
+    slowWire,
+  );
+  expect(slowRes.status).toBe(200);
+  expect(await slowRes.json()).toEqual({access_token: 'slow-ok'});
+  expect(slowAttempted).toEqual(['93.184.1.1']);
+
+  // 2. Post-connect ECONNRESET on POST must NOT fall back to IP #2 (prevents duplicate non-idempotent POST).
+  const resetAttempted: string[] = [];
+  const resetWire = ((
+    _url: URL,
+    options: {
+      lookup?: (
+        hostname: string,
+        opts: {all?: boolean},
+        cb: (error: Error | null, address: string | {address: string; family: number}[], family?: number) => void,
+      ) => void;
+    },
+  ) => {
+    let selected = '';
+    options.lookup?.('auth.example', {}, (_err, addr) => {
+      selected = String(addr);
+    });
+    resetAttempted.push(selected);
+    const socket = Object.assign(new EventEmitter(), {connecting: true});
+    const request = Object.assign(new EventEmitter(), {
+      destroy(err?: Error) {
+        if (err) request.emit('error', err);
+      },
+      end() {
+        queueMicrotask(() => {
+          request.emit('socket', socket);
+          socket.connecting = false;
+          socket.emit('secureConnect');
+          request.emit('error', Object.assign(new Error('post-connect reset'), {code: 'ECONNRESET'}));
+        });
+      },
+    });
+    return request;
+  }) as unknown as typeof import('node:https').request;
+
+  await expect(
+    pinnedMcpOAuthFetch(
+      root,
+      target,
+      {method: 'POST', body: 'grant_type=authorization_code'},
+      async () => [
+        {address: '2606:4700::6812:1e59', family: 6},
+        {address: '104.18.31.89', family: 4},
+      ],
+      resetWire,
+    ),
+  ).rejects.toThrow('post-connect reset');
+  expect(resetAttempted).toEqual(['2606:4700::6812:1e59']);
+});
+
+test('pinnedMcpOAuthFetch rejects 3xx redirect immediately at response headers without reading body', async () => {
+  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth/network');
+  const {EventEmitter} = await import('node:events');
+  const root = new URL('https://auth.example/mcp');
+  const attempted: string[] = [];
+  let destroyedWith: Error | undefined;
+  let dataListenersAfterHeaders = -1;
+  let endListenersAfterHeaders = -1;
+
+  const wire = ((
+    _url: URL,
+    options: {
+      lookup?: (
+        hostname: string,
+        opts: {all?: boolean},
+        cb: (error: Error | null, address: string | {address: string; family: number}[], family?: number) => void,
+      ) => void;
+    },
+    response: (
+      stream: InstanceType<typeof EventEmitter> & {statusCode?: number; headers: Record<string, string>},
+    ) => void,
+  ) => {
+    let selected = '';
+    options.lookup?.('auth.example', {}, (_err, addr) => {
+      selected = String(addr);
+    });
+    attempted.push(selected);
+    const request = Object.assign(new EventEmitter(), {
+      destroy(err?: Error) {
+        destroyedWith = err;
+      },
+      end() {
+        const stream = Object.assign(new EventEmitter(), {
+          statusCode: 307,
+          headers: {location: 'https://evil.example/steal'},
+        });
+        response(stream);
+        dataListenersAfterHeaders = stream.listenerCount('data');
+        endListenersAfterHeaders = stream.listenerCount('end');
+        // Never emit data or end: the request must already have settled on headers alone.
+      },
+    });
+    return request;
+  }) as unknown as typeof import('node:https').request;
+
+  await expect(
+    pinnedMcpOAuthFetch(
+      root,
+      root,
+      {method: 'POST'},
+      async () => [
+        {address: '2606:4700::6812:1e59', family: 6},
+        {address: '104.18.31.89', family: 4},
+      ],
+      wire,
+    ),
+  ).rejects.toThrow('MCP_OAUTH_REDIRECT_DENIED');
+  expect(attempted).toEqual(['2606:4700::6812:1e59']);
+  expect(destroyedWith?.message).toBe('MCP_OAUTH_REDIRECT_DENIED');
+  expect(dataListenersAfterHeaders).toBe(0);
+  expect(endListenersAfterHeaders).toBe(0);
+});
+
+test('localhost loopback targets include ::1 fallback for IPv6-only local OAuth servers', async () => {
+  const {validateMcpOAuthFetchTargets} = await import('../../packages/mcp/src/oauth/network-addresses');
+  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth/network');
+  const {EventEmitter} = await import('node:events');
+  const root = new URL('http://localhost:4123/mcp');
+  const target = new URL('http://localhost:4123/token');
+
+  expect(await validateMcpOAuthFetchTargets(root, target)).toEqual([
+    {address: '127.0.0.1', family: 4},
+    {address: '::1', family: 6},
+  ]);
+
+  const attempted: string[] = [];
+  const wire = ((
+    _url: URL,
+    options: {
+      lookup?: (
+        hostname: string,
+        opts: {all?: boolean},
+        cb: (error: Error | null, address: string | {address: string; family: number}[], family?: number) => void,
+      ) => void;
+    },
+    response: (
+      stream: InstanceType<typeof EventEmitter> & {statusCode?: number; headers: Record<string, string>},
+    ) => void,
+  ) => {
+    let selected = '';
+    options.lookup?.('localhost', {}, (_err, addr) => {
+      selected = String(addr);
+    });
+    attempted.push(selected);
+    const request = Object.assign(new EventEmitter(), {
+      destroy(err?: Error) {
+        if (err) request.emit('error', err);
+      },
+      end() {
+        if (selected === '127.0.0.1') {
+          queueMicrotask(() => request.emit('error', Object.assign(new Error('refused'), {code: 'ECONNREFUSED'})));
+          return;
+        }
+        const stream = Object.assign(new EventEmitter(), {
+          statusCode: 200,
+          headers: {'content-type': 'application/json'},
+        });
+        response(stream);
+        stream.emit('data', Buffer.from('{"loopback":"ipv6"}'));
+        stream.emit('end');
+      },
+    });
+    return request;
+  }) as unknown as typeof import('node:https').request;
+
+  const res = await pinnedMcpOAuthFetch(root, target, {method: 'GET'}, undefined, wire);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({loopback: 'ipv6'});
+  expect(attempted).toEqual(['127.0.0.1', '::1']);
+});

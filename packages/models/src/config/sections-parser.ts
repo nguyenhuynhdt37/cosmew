@@ -193,6 +193,16 @@ export function loadHostAgents(parsed: unknown): HostAgentsLoadedConfig {
 }
 
 const MODEL_ROUTING_FIELDS = new Set(['small_model', 'compact', 'title', 'image_model', 'image_fallback']);
+const IMAGE_MODEL_SCOPE_RE = /^[^\x00-\x1f\x7f]{1,100}$/;
+
+function isValidImageModelConfig(raw: string): boolean {
+  const colon = raw.indexOf(':');
+  if (colon === -1) return modelIdSchema.safeParse(raw).success;
+  if (colon === 0 || colon === raw.length - 1) return false;
+  const prefix = raw.slice(0, colon);
+  const modelId = raw.slice(colon + 1);
+  return IMAGE_MODEL_SCOPE_RE.test(prefix) && modelIdSchema.safeParse(modelId).success;
+}
 
 /**
  * User-level per-role model routing in `~/.cosmew/config.toml` (`[model_routing]`, ADR 0188, ADR 0200).
@@ -219,11 +229,16 @@ export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
       else result.diagnostics.push({message: 'model_routing.image_fallback must be true or false; using false.'});
       continue;
     }
-    if (typeof value !== 'string' || !modelIdSchema.safeParse(value.trim()).success) {
+    if (typeof value !== 'string') {
       result.diagnostics.push({message: `model_routing.${key} must be a valid model id.`});
       continue;
     }
     const modelId = value.trim();
+    const valid = key === 'image_model' ? isValidImageModelConfig(modelId) : modelIdSchema.safeParse(modelId).success;
+    if (!valid) {
+      result.diagnostics.push({message: `model_routing.${key} must be a valid model id.`});
+      continue;
+    }
     if (key === 'small_model') result.smallModel = modelId;
     else if (key === 'compact') result.compact = modelId;
     else if (key === 'title') result.title = modelId;

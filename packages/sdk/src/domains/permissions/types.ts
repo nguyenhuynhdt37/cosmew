@@ -54,6 +54,8 @@ export interface RequestPermissionInput {
   ruleTarget?: string | null;
   /** Bash: parsed sub-commands for rules, or null for an unparsed script (ADR 0040). */
   ruleSegments?: string[] | null;
+  /** Additional tool rule evaluated alongside the primary rule (strictest verdict wins: deny > ask > allow). */
+  extraRule?: {tool: PermissionRuleTool; target: string};
   /** Allow rules never answer this request (an escape from the sandbox); deny and ask rules still do. */
   ignoreAllowRules?: boolean;
   /** Subagent attribution when the request comes from a nested subagent (Wave 2 S5a). */

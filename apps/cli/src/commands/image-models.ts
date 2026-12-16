@@ -1,6 +1,14 @@
-import type {ImageModelCandidate, ImageModelStatus} from '@cosmew/contracts';
+import {CosmewError, type ImageModelCandidate, type ImageModelStatus} from '@cosmew/contracts';
 import type {Application} from '../bootstrap/startup';
 import {fail, output, str, type CliOptions} from './main-options';
+
+const IMAGE_USE_USAGE = 'Usage: cosmew models image use <model> [--account <id-or-alias>] (or <account>:<model>).';
+
+function invalidUsage(message: string): never {
+  const err = new CosmewError('INVALID_INPUT');
+  err.message = message;
+  throw err;
+}
 
 function isResolvedCandidate(status: ImageModelStatus, candidate: ImageModelCandidate): boolean {
   return Boolean(
@@ -28,7 +36,14 @@ function pinnedLabel(status: ImageModelStatus): string {
   );
   return match
     ? `${match.accountAlias} · ${match.providerId}/${match.modelId}`
-    : `${status.pinned.accountId} · ${status.pinned.modelId}`;
+    : `${status.pinned.accountId} · ${status.pinned.modelId} (stale / unavailable — run clear to reset)`;
+}
+
+export function formatPinnedImageBanner(status: ImageModelStatus): string {
+  const chosen = status.resolved?.candidate;
+  return chosen
+    ? `Pinned image model: ${chosen.accountAlias} · ${chosen.providerId}/${chosen.modelId}`
+    : 'Pinned image model updated.';
 }
 
 export function formatImageModelStatus(status: ImageModelStatus, banner?: string): string {
@@ -79,15 +94,11 @@ export function handleImageModelsCommand(
   }
 
   if (action === 'use') {
-    if (extraArgs.length > 1) fail();
+    if (extraArgs.length > 1) invalidUsage(IMAGE_USE_USAGE);
     const modelRef = extraArgs[0] ?? str(options, 'model') ?? fail();
     const accountRef = str(options, 'account');
     const status = app.imageGeneration.selectByRef(modelRef, accountRef);
-    const chosen = status.resolved?.candidate;
-    const banner = chosen
-      ? `Pinned image model: ${chosen.accountAlias} · ${chosen.providerId}/${chosen.modelId}`
-      : 'Pinned image model updated.';
-    output(app, json ? status : formatImageModelStatus(status, banner), json);
+    output(app, json ? status : formatImageModelStatus(status, formatPinnedImageBanner(status)), json);
     return;
   }
 

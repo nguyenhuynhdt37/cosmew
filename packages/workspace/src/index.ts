@@ -38,9 +38,10 @@ export {
 } from './fs/secure-files';
 export {
   MAX_BINARY_IMAGE_BYTES,
-  extensionForImageMime,
+  assertBinaryWriteTargetAvailable,
   sniffImageMimeType,
   writeBinaryFileSecure,
+  type BinaryWriteTargetOptions,
   type WriteBinaryFileOptions,
 } from './fs/binary-files';
 export {scanExecutionMasks, type ExecutionMasks, type MaskDecision} from './fs/execution-masks';

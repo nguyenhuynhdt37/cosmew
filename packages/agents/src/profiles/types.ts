@@ -5,7 +5,15 @@ import {
   type SubagentType,
 } from '@cosmew/contracts';
 
-export const MUTATING_TOOLS = new Set(['edit', 'write', 'apply_patch', 'lsp_rename', 'exec_command', 'write_stdin']);
+export const MUTATING_TOOLS = new Set([
+  'edit',
+  'write',
+  'apply_patch',
+  'lsp_rename',
+  'generate_image',
+  'exec_command',
+  'write_stdin',
+]);
 export const AGENT_TOOLS: ReadonlySet<string> = new Set(AGENT_TOOL_NAMES);
 export const SUBAGENT_BACKGROUND_CONTROL_TOOLS: ReadonlySet<string> = new Set([
   'agent_message',
@@ -19,7 +27,7 @@ export const ALWAYS_FORBIDDEN_TOOLS = new Set([
   'write_plan',
   'exit_plan_mode',
 ]);
-export const READ_ONLY_WRITE_TOOLS = new Set(['edit', 'write', 'apply_patch', 'lsp_rename']);
+export const READ_ONLY_WRITE_TOOLS = new Set(['edit', 'write', 'apply_patch', 'lsp_rename', 'generate_image']);
 export const ANALYSIS_ONLY_EXEC_TOOLS = new Set(['exec_command', 'write_stdin']);
 
 export const EXPLORE_TOOLS = [

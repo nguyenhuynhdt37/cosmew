@@ -149,6 +149,12 @@ export async function validateMcpOAuthFetchTargets(
   if (target.username || target.password || target.hash) reject();
   if (isMcpLoopback(target)) {
     if (!isMcpLoopback(root) || !['http:', 'https:'].includes(target.protocol)) reject();
+    if (target.hostname === 'localhost') {
+      return [
+        {address: '127.0.0.1', family: 4},
+        {address: '::1', family: 6},
+      ];
+    }
     return [{address: target.hostname === '[::1]' ? '::1' : '127.0.0.1', family: target.hostname === '[::1]' ? 6 : 4}];
   }
   if (target.protocol !== 'https:') reject();

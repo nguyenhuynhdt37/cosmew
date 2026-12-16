@@ -120,6 +120,68 @@ export function reviewSettingsTrust(host: PermissionGateHost, state: PermissionG
   }
 }
 
+const DEFAULT_PERMISSION_KINDS: Record<string, PermissionKind> = {
+  'fs.read': 'secret',
+  'fs.write': 'edit',
+  'process.execute': 'command',
+  'network.connect': 'network',
+};
+
+const DEFAULT_RULE_TOOLS: Record<string, PermissionRuleTool> = {
+  'process.execute': 'Bash',
+  'fs.write': 'Edit',
+  'fs.read': 'Read',
+  'network.connect': 'WebFetch',
+  'network.search': 'WebSearch',
+  'mcp.call': 'Mcp',
+};
+
+function evaluateRequestRule(
+  host: PermissionGateHost,
+  rules: PermissionRuleSet,
+  input: RequestPermissionInput,
+  tool: PermissionRuleTool,
+  commandRule: boolean,
+): PermissionRuleEffect | undefined {
+  const {ruleTarget, ruleSegments, extraRule, ignoreAllowRules} = input;
+  // Allow rules judge only structured targets (a real command or real paths), never display labels.
+  const judged: PermissionRuleSet = ignoreAllowRules ? {allow: [], ask: rules.ask, deny: rules.deny} : rules;
+  const target =
+    ruleTarget === null || (tool === 'Tool' && ruleTarget === undefined) ? null : (ruleTarget ?? input.target);
+  const relative = (value: string, ruleNamespace: PermissionRuleTool) =>
+    ruleNamespace === 'Read' || ruleNamespace === 'Edit' ? workspaceRelative(host, value) : value;
+  let ruled: PermissionRuleEffect | undefined;
+  if (target !== null) {
+    ruled = permissionRuleDecision(judged, {
+      tool,
+      target: relative(target, tool),
+      ...(commandRule && ruleSegments !== undefined ? {segments: ruleSegments} : {}),
+    });
+  } else {
+    // Fail closed: deny/ask rules still apply to the best text we have, and an unverifiable request
+    // never slips past a deny/ask rule of its tool through a permissive mode such as bypass.
+    ruled =
+      permissionRuleDecision(
+        {allow: [], ask: rules.ask, deny: rules.deny},
+        {tool, target: relative(input.target, tool)},
+      ) ??
+      ([...rules.deny, ...rules.ask].some(rule => rule === tool || rule.startsWith(tool + '(')) ? 'ask' : undefined);
+  }
+  // Rules saved before `WebSearch` existed name the tool as `Tool(web_search)`; they keep working.
+  if (input.capability === 'network.search' && target !== null) {
+    ruled = strongest(ruled, permissionRuleDecision(judged, {tool: 'Tool', target: 'web_search'}));
+  }
+  if (extraRule) {
+    ruled = strongest(
+      ruled,
+      permissionRuleDecision(judged, {tool: extraRule.tool, target: relative(extraRule.target, extraRule.tool)}),
+    );
+  } else if (input.capability === 'fs.write' && input.action.startsWith('Generate image')) {
+    ruled = strongest(ruled, permissionRuleDecision(judged, {tool: 'Tool', target: 'generate_image'}));
+  }
+  return ruled;
+}
+
 /**
  * Decide one request (ADR 0061): deny rules, then `plan` (refuses writes and execution), then
  * ask/allow rules, then the permission mode; whatever remains `ask` goes to the user.
@@ -134,53 +196,20 @@ export function requestPermission(
   if (signal?.aborted) return Promise.resolve('deny');
   reviewSettingsTrust(host, state);
   // The mode answers only what policy left as `ask`; a fs.read that reaches here is a secret file.
-  const {kind: explicitKind, ruleTarget, ruleSegments, ruleTool, ignoreAllowRules, requiresApproval, ...prompt} = input;
-  const kind: PermissionKind =
-    explicitKind ??
-    (
-      {'fs.read': 'secret', 'fs.write': 'edit', 'process.execute': 'command', 'network.connect': 'network'} as Record<
-        string,
-        PermissionKind
-      >
-    )[input.capability] ??
-    'other';
-  const tool: PermissionRuleTool =
-    ruleTool ??
-    (
-      {
-        'process.execute': 'Bash',
-        'fs.write': 'Edit',
-        'fs.read': 'Read',
-        'network.connect': 'WebFetch',
-        'network.search': 'WebSearch',
-        'mcp.call': 'Mcp',
-      } as Record<string, PermissionRuleTool>
-    )[input.capability] ??
-    'Tool';
+  const {
+    kind: explicitKind,
+    ruleTarget,
+    ruleSegments: _ruleSegments,
+    ruleTool,
+    extraRule: _extraRule,
+    ignoreAllowRules,
+    requiresApproval,
+    ...prompt
+  } = input;
+  const kind: PermissionKind = explicitKind ?? DEFAULT_PERMISSION_KINDS[input.capability] ?? 'other';
+  const tool: PermissionRuleTool = ruleTool ?? DEFAULT_RULE_TOOLS[input.capability] ?? 'Tool';
   const commandRule = COMMAND_RULE_TOOLS.includes(tool);
-  // Allow rules judge only structured targets (a real command or real paths), never display labels.
-  const rules = permissionRules(state);
-  const judged: PermissionRuleSet = ignoreAllowRules ? {allow: [], ask: rules.ask, deny: rules.deny} : rules;
-  const target =
-    ruleTarget === null || (tool === 'Tool' && ruleTarget === undefined) ? null : (ruleTarget ?? input.target);
-  const relative = (value: string) => (tool === 'Read' || tool === 'Edit' ? workspaceRelative(host, value) : value);
-  let ruled: PermissionRuleEffect | undefined;
-  if (target !== null) {
-    ruled = permissionRuleDecision(judged, {
-      tool,
-      target: relative(target),
-      ...(commandRule && ruleSegments !== undefined ? {segments: ruleSegments} : {}),
-    });
-  } else {
-    // Fail closed: deny/ask rules still apply to the best text we have, and an unverifiable request
-    // never slips past a deny/ask rule of its tool through a permissive mode such as bypass.
-    ruled =
-      permissionRuleDecision({allow: [], ask: rules.ask, deny: rules.deny}, {tool, target: relative(input.target)}) ??
-      ([...rules.deny, ...rules.ask].some(rule => rule === tool || rule.startsWith(tool + '(')) ? 'ask' : undefined);
-  }
-  // Rules saved before `WebSearch` existed name the tool as `Tool(web_search)`; they keep working.
-  if (input.capability === 'network.search' && target !== null)
-    ruled = strongest(ruled, permissionRuleDecision(judged, {tool: 'Tool', target: 'web_search'}));
+  const ruled = evaluateRequestRule(host, permissionRules(state), input, tool, commandRule);
   const mode = state.permissionModeValue;
   const explicitCommandApproval = input.capability === 'process.execute' && requiresApproval && ignoreAllowRules;
   let decision: 'allow' | 'ask' | 'deny';

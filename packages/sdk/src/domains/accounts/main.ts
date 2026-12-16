@@ -33,8 +33,10 @@ import {
   discoverModels,
   effort,
   fastModeFor,
+  imageModelStatus,
   recentModels,
   refreshModelMetadata,
+  selectImageModel,
   selectModel,
   setFastMode,
   setReasoningEffort,
@@ -58,16 +60,6 @@ import {
 import type {AccountsAndModelsHost, AccountsModelState, AccountsStatusSnapshot} from './types';
 
 export type {AccountsAndModelsHost, AccountsStatusSnapshot};
-
-function emptyImageModelStatus(): ImageModelStatus {
-  return {
-    pinned: null,
-    configuredModel: null,
-    fallbackEnabled: false,
-    resolved: null,
-    candidates: [],
-  };
-}
 
 /**
  * Owns provider CRUD, OAuth/onboarding flows, quick-connect, account lifecycle,
@@ -201,14 +193,11 @@ export class AccountsAndModelsController {
   }
 
   imageModelStatus(): ImageModelStatus {
-    return this.host.ports.imageModels?.status() ?? emptyImageModelStatus();
+    return imageModelStatus(this.host);
   }
 
   selectImageModel(selection: Selection | null): ImageModelStatus {
-    if (!this.host.ports.imageModels) return emptyImageModelStatus();
-    const next = this.host.ports.imageModels.select(selection);
-    this.host.notifyStateChange();
-    return next;
+    return selectImageModel(this.host, selection);
   }
 
   effort(accountId: string, model: ModelInfo): string | null {

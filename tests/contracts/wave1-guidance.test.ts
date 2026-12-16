@@ -11,6 +11,14 @@ test('wave 1 guidance describes only offered capabilities and actual configured 
   expect(baseline).not.toContain('lsp');
   expect(baseline).not.toContain('tool_search');
   expect(baseline).not.toContain('mcp_resource');
+  expect(baseline).not.toContain('generate_image');
+  expect(baseline).not.toContain('image-generation tool');
+  const imageGuidance = explorationGuidance(['read', 'write', 'generate_image']);
+  expect(imageGuidance).toContain('generate_image:');
+  expect(imageGuidance).toContain('follows write permissions');
+  const writeOnlyGuidance = explorationGuidance(['read', 'write']);
+  expect(writeOnlyGuidance).not.toContain('generate_image');
+  expect(writeOnlyGuidance).not.toContain('image-generation tool');
   const mcpGuidance = explorationGuidance(['read', 'tool_search', 'mcp_resource']);
   expect(mcpGuidance).toContain(
     'Use tool_search to find and activate deferred MCP tools before calling them (supports keyword queries and select:mcp__server__tool).',
@@ -40,6 +48,8 @@ test('wave 1 guidance describes only offered capabilities and actual configured 
   expect(full).toContain('configured sandbox');
   expect(full).toContain('untrusted');
   expect(full).not.toContain('write_stdin');
+  expect(full).not.toContain('generate_image');
+  expect(full).not.toContain('image-generation tool');
   expect(explorationGuidance(['agent'])).not.toContain('agent_message');
 });
 
@@ -66,6 +76,7 @@ test('guidance and agent tool description stay within prompt size budgets', () =
     'lsp_rename',
     'web_search',
     'web_fetch',
+    'generate_image',
     'memory',
     'update_plan',
     'request_user_input',
@@ -78,6 +89,7 @@ test('guidance and agent tool description stay within prompt size budgets', () =
   const fullGuidance = explorationGuidance(allTools);
   expect(Buffer.byteLength(fullGuidance)).toBeLessThanOrEqual(9600);
   expect(fullGuidance).toContain('agent_message');
+  expect(fullGuidance).toContain('generate_image:');
   expect(fullGuidance).toContain('never spend a final tool-only round');
 
   const agentDesc = buildAgentToolDescription();
@@ -112,7 +124,7 @@ test('resolvePromptFamily classifies model IDs and explorationGuidance stays cac
     expect(resolvePromptFamily(modelId)).toBe(expected);
   }
 
-  const all23Tools = [
+  const all24Tools = [
     'read',
     'glob',
     'grep',
@@ -124,6 +136,7 @@ test('resolvePromptFamily classifies model IDs and explorationGuidance stays cac
     'edit',
     'multiedit',
     'write',
+    'generate_image',
     'update_plan',
     'enter_plan_mode',
     'write_plan',
@@ -141,10 +154,10 @@ test('resolvePromptFamily classifies model IDs and explorationGuidance stays cac
   const fullOutputs = new Set<string>();
 
   for (const modelId of sampleModels) {
-    const first = explorationGuidance(all23Tools, {}, modelId);
-    const repeated = explorationGuidance(all23Tools, {}, modelId);
+    const first = explorationGuidance(all24Tools, {}, modelId);
+    const repeated = explorationGuidance(all24Tools, {}, modelId);
     const withDynamicMcp = explorationGuidance(
-      [...all23Tools, 'mcp__github__list_issues', 'mcp__slack__post_message'],
+      [...all24Tools, 'mcp__github__list_issues', 'mcp__slack__post_message'],
       {},
       modelId,
     );
@@ -155,6 +168,19 @@ test('resolvePromptFamily classifies model IDs and explorationGuidance stays cac
     const bytes = Buffer.byteLength(first, 'utf8');
     expect(bytes).toBeGreaterThanOrEqual(5_500);
     expect(bytes).toBeLessThanOrEqual(9_200);
+    if (modelId === 'gemini-2.5-pro') {
+      expect(bytes).toBeLessThanOrEqual(8_400);
+    }
+
+    expect(first).toContain('generate_image:');
+    expect(first).not.toContain('image-generation tool');
+    const withoutImage = explorationGuidance(
+      all24Tools.filter(tool => tool !== 'generate_image'),
+      {},
+      modelId,
+    );
+    expect(withoutImage).not.toContain('generate_image');
+    expect(withoutImage).not.toContain('image-generation tool');
 
     // Nonzero exit guidance instructs root-cause diagnosis & re-run instead of stopping early.
     expect(first).toContain(
@@ -177,6 +203,8 @@ test('resolvePromptFamily classifies model IDs and explorationGuidance stays cac
       'nonzero exit',
       'build, typecheck',
       're-run',
+      'generate_image',
+      'image-generation tool',
     ]) {
       expect(readOnly).not.toContain(forbidden);
     }

@@ -159,7 +159,8 @@ export function evaluateWrite(
           p === '.cosmew' ||
           p.startsWith('.hannes-patch-') ||
           p.startsWith('.futryn-patch-') ||
-          p.startsWith('.cosmew-patch-'),
+          p.startsWith('.cosmew-patch-') ||
+          p.startsWith('.cosmew-img-'),
       )
   )
     return {effect: 'deny', reason: 'protected-path'};

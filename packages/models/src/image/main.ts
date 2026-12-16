@@ -1,5 +1,5 @@
 import {
-  FutrynError,
+  CosmewError,
   ProviderBillingError,
   type ImageGenerationPort,
   type ImageGenerationRequest,
@@ -17,11 +17,11 @@ function formatCandidateLabel(candidate: ImageModelCandidate): string {
 }
 
 function formatGenerationFailure(
-  error: FutrynError,
+  error: CosmewError,
   candidate: ImageModelCandidate,
   candidates: readonly ImageModelCandidate[],
   attemptedCount: number,
-): FutrynError {
+): CosmewError {
   const label = formatCandidateLabel(candidate);
   const alternatives = candidates
     .filter(item => !(item.accountId === candidate.accountId && item.modelId === candidate.modelId))
@@ -38,9 +38,23 @@ function formatGenerationFailure(
   const wrapped =
     error instanceof ProviderBillingError
       ? new ProviderBillingError(error.providerHint)
-      : new FutrynError(error.code, error.retryable, error.retryAfterMs);
+      : new CosmewError(error.code, error.retryable, error.retryAfterMs);
   wrapped.message = `${prefix}${error.message}${hint}`;
   return wrapped;
+}
+
+function buildAttemptQueue(
+  resolved: ResolvedImageCandidate,
+  candidates: readonly ImageModelCandidate[],
+  fallbackEnabled: boolean,
+): ImageModelCandidate[] {
+  if (!fallbackEnabled || resolved.source === 'explicit') return [resolved.candidate];
+  return [
+    resolved.candidate,
+    ...candidates.filter(
+      c => !(c.accountId === resolved.candidate.accountId && c.modelId === resolved.candidate.modelId),
+    ),
+  ];
 }
 
 /** Multi-account image generation router implementing ADR 0200 4-tier priority resolution. */
@@ -92,45 +106,36 @@ export class ImageGenerationRouter implements ImageGenerationPort {
 
   async generate(request: ImageGenerationRequest, signal?: AbortSignal): Promise<ImageGenerationResult> {
     if (!request.prompt?.trim()) {
-      const err = new FutrynError('INVALID_INPUT');
+      const err = new CosmewError('INVALID_INPUT');
       err.message = 'Image generation prompt must not be empty.';
       throw err;
     }
-    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    if (signal?.aborted) throw new CosmewError('CANCELLED');
 
     const {catalog, fallbackEnabled} = this.snapshot();
     const candidates = discoverImageCandidates(catalog);
     const resolved = resolveImageCandidate(catalog, request, candidates);
     if (!resolved) {
-      const err = new FutrynError('NOT_FOUND');
+      const err = new CosmewError('NOT_FOUND');
       err.message =
         'No signed-in account with image generation support is available. Sign in to Google Gemini, OpenAI, OpenRouter, xAI, or configure a gateway image model, then run /image-model.';
       throw err;
     }
 
-    const queue: ImageModelCandidate[] =
-      fallbackEnabled && resolved.source !== 'explicit'
-        ? [
-            resolved.candidate,
-            ...candidates.filter(
-              c => !(c.accountId === resolved.candidate.accountId && c.modelId === resolved.candidate.modelId),
-            ),
-          ]
-        : [resolved.candidate];
-
+    const queue = buildAttemptQueue(resolved, candidates, fallbackEnabled);
     const invoker = this.options.invokeWire ?? invokeImageWire;
     const accountsById = new Map(catalog.accounts.map(account => [account.id, account]));
-    let lastError: FutrynError | undefined;
+    let lastError: CosmewError | undefined;
     let lastCandidate = resolved.candidate;
     let attempted = 0;
 
     for (const candidate of queue) {
-      if (signal?.aborted) throw new FutrynError('CANCELLED');
+      if (signal?.aborted) throw new CosmewError('CANCELLED');
       attempted++;
       lastCandidate = candidate;
       const account = accountsById.get(candidate.accountId);
       if (!account || account.status === 'logged-out' || account.status === 'invalid') {
-        lastError = new FutrynError('POLICY');
+        lastError = new CosmewError('POLICY');
         continue;
       }
       try {
@@ -144,12 +149,12 @@ export class ImageGenerationRouter implements ImageGenerationPort {
           ...(output.revisedPrompt ? {revisedPrompt: output.revisedPrompt} : {}),
         };
       } catch (error) {
-        const normalized = error instanceof FutrynError ? error : normalizeError(error, signal);
+        const normalized = error instanceof CosmewError ? error : normalizeError(error, signal);
         if (normalized.code === 'CANCELLED' || signal?.aborted) throw normalized;
         lastError = normalized;
       }
     }
 
-    throw formatGenerationFailure(lastError ?? new FutrynError('PROTOCOL'), lastCandidate, candidates, attempted);
+    throw formatGenerationFailure(lastError ?? new CosmewError('PROTOCOL'), lastCandidate, candidates, attempted);
   }
 }

@@ -1,37 +1,19 @@
 import {permissionRuleDecision, type PermissionDecision} from '@cosmew/contracts';
 import {evaluateWrite} from '@cosmew/security';
 import {contentHash, type WriteTarget} from '@cosmew/workspace';
-import {type ToolDispatcherOptions} from '../context/main';
+import type {ToolDispatcherOptions, ToolOutput} from '../context/types';
 import {lessonPaths} from '../dispatch/lesson-evidence';
 import {isReadOnlyWriteMode, writeRuleForTarget} from '../runtimes/apply-patch';
 import {outsideWorkingDirectories} from '../working-roots';
-import type {ActivePreparedTool, InvokePolicyState, PolicyHandler} from './types';
+import {sanitizePreviewText} from './fs-patch-auth';
+import type {ActivePreparedTool, ImageWriteAuthSnapshot, InvokePolicyState, PolicyHandler} from './types';
 
 type PreparedImageWrite = Extract<ActivePreparedTool, {kind: 'image-write'}>;
-
-interface ImageAuthSnapshot {
-  scopeKey: string;
-  decisionEffect: PermissionDecision['effect'];
-  decisionReason: string;
-  generation: number;
-  outsideWorkspace: boolean;
-  editRule?: 'allow' | 'ask' | 'deny';
-  toolRule?: 'allow' | 'ask' | 'deny';
-}
 
 const READ_ONLY_DENIED_MESSAGE = 'Read-only mode refuses image generation and file writes. Nothing was written.';
 const POLICY_DENIED_MESSAGE = 'Image generation write is denied by policy. Nothing was written.';
 const USER_DENIED_MESSAGE = 'The user denied image generation. Nothing was written.';
 const MAX_PROMPT_PREVIEW_CHARS = 200;
-
-const imageAuthSnapshots = new WeakMap<InvokePolicyState, ImageAuthSnapshot>();
-
-function sanitizePreviewText(text: string): string {
-  return text.replace(
-    /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-    ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
-  );
-}
 
 function toolRuleForImage(options: ToolDispatcherOptions, tool: string): 'allow' | 'ask' | 'deny' | undefined {
   const direct = options.toolPolicy?.(tool);
@@ -40,6 +22,17 @@ function toolRuleForImage(options: ToolDispatcherOptions, tool: string): 'allow'
   if (direct === 'deny' || fromRules === 'deny') return 'deny';
   if (direct === 'ask' || fromRules === 'ask') return 'ask';
   return direct ?? fromRules;
+}
+
+function readFallbackContext(options: ToolDispatcherOptions, prepared: PreparedImageWrite) {
+  if (prepared.preview?.source === 'explicit') return {fallbackEnabled: false, candidateCount: 1};
+  try {
+    const status = options.web?.imageGeneration?.status?.();
+    if (!status) return {fallbackEnabled: false, candidateCount: 0};
+    return {fallbackEnabled: status.fallbackEnabled, candidateCount: status.candidates.length};
+  } catch {
+    return {fallbackEnabled: false, candidateCount: 0};
+  }
 }
 
 function evaluateImageWrite(options: ToolDispatcherOptions, tool: string, destination: WriteTarget) {
@@ -76,12 +69,27 @@ function evaluateImageWrite(options: ToolDispatcherOptions, tool: string, destin
   return {decision, outsideWorkspace, editRule, toolRule};
 }
 
+function safeLivePreview(options: ToolDispatcherOptions, prepared: PreparedImageWrite): PreparedImageWrite['preview'] {
+  if (!options.web?.imageGeneration?.preview) return null;
+  try {
+    return (
+      options.web.imageGeneration.preview({
+        model: prepared.request.model,
+        account: prepared.request.account,
+      }) ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
 function imageWriteScopeKey(
   options: ToolDispatcherOptions,
   prepared: PreparedImageWrite,
   preview?: PreparedImageWrite['preview'],
 ): string {
   const resolvedPreview = preview === undefined ? prepared.preview : preview;
+  const {fallbackEnabled} = readFallbackContext(options, prepared);
   const modelScope = resolvedPreview
     ? [resolvedPreview.candidate.accountId, resolvedPreview.candidate.providerId, resolvedPreview.candidate.modelId]
     : [prepared.request.account ?? null, prepared.request.model ?? null];
@@ -94,6 +102,7 @@ function imageWriteScopeKey(
         prepared.destination.relative,
         prepared.destination.absolute,
         prepared.overwrite,
+        fallbackEnabled,
         modelScope,
         'image-write-v1',
       ]),
@@ -105,7 +114,12 @@ function buildDiffPreview(options: ToolDispatcherOptions, prepared: PreparedImag
   const lines = [`Output: ${prepared.target} (${prepared.overwrite ? 'overwrite allowed' : 'create new'})`];
   if (prepared.preview) {
     const {candidate, source} = prepared.preview;
-    lines.push(`Model: ${candidate.accountAlias} · ${candidate.providerId}/${candidate.modelId} [${source}]`);
+    const {fallbackEnabled, candidateCount} = readFallbackContext(options, prepared);
+    const fallbackNote =
+      fallbackEnabled && candidateCount > 1 ? ` · fallback enabled across ${candidateCount} models` : '';
+    lines.push(
+      `Model: ${candidate.accountAlias} · ${candidate.providerId}/${candidate.modelId} [${source}${fallbackNote}]`,
+    );
   }
   const redactedPrompt = options.redact(prepared.request.prompt).replace(/\s+/g, ' ').trim();
   const shortPrompt =
@@ -114,6 +128,99 @@ function buildDiffPreview(options: ToolDispatcherOptions, prepared: PreparedImag
       : redactedPrompt;
   lines.push(`Prompt: ${shortPrompt}`);
   return options.redact(sanitizePreviewText(lines.join('\n')));
+}
+
+function checkImageWriteStillAllowed(
+  options: ToolDispatcherOptions,
+  toolName: string,
+  prepared: PreparedImageWrite,
+  snapshot: ImageWriteAuthSnapshot | undefined,
+  viaSession: boolean,
+  verifyModelScope: boolean,
+): {auditReason: string; output: ToolOutput} | null {
+  if (isReadOnlyWriteMode(options)) {
+    return {
+      auditReason: 'mode-restricted',
+      output: {
+        status: 'denied',
+        code: 'MODE_RESTRICTED',
+        content: READ_ONLY_DENIED_MESSAGE,
+        target: prepared.target,
+      },
+    };
+  }
+  const current = evaluateImageWrite(options, toolName, prepared.destination);
+  if (current.decision.effect === 'deny') {
+    return {
+      auditReason: 'revalidation',
+      output: {status: 'denied', code: 'DENIED', content: POLICY_DENIED_MESSAGE, target: prepared.target},
+    };
+  }
+  if (!snapshot) return null;
+  if (viaSession && !options.grants.has('fs.write', snapshot.scopeKey)) {
+    return {
+      auditReason: 'revalidation',
+      output: {
+        status: 'denied',
+        code: 'DENIED',
+        content: 'Image generation approval was revoked. Nothing was written.',
+        target: prepared.target,
+      },
+    };
+  }
+  if (options.grants.generationFor('fs.write') !== snapshot.generation) {
+    return {
+      auditReason: 'approval-revoked',
+      output: {
+        status: 'denied',
+        code: 'APPROVAL_REVOKED',
+        content: 'Permissions changed before execution. Nothing was written.',
+        target: prepared.target,
+      },
+    };
+  }
+  const tightened =
+    (snapshot.decisionEffect === 'allow' && current.decision.effect !== 'allow') ||
+    (!snapshot.outsideWorkspace && current.outsideWorkspace && current.decision.effect !== 'allow') ||
+    (current.decision.reason === 'secret-file-write' && snapshot.decisionReason !== 'secret-file-write') ||
+    (current.editRule === 'ask' && snapshot.editRule !== 'ask') ||
+    (current.toolRule === 'ask' && snapshot.toolRule !== 'ask');
+  if (tightened) {
+    return {
+      auditReason: 'revalidation',
+      output: {
+        status: 'denied',
+        code: 'DENIED',
+        content: 'Image generation permissions tightened before execution. Nothing was written.',
+        target: prepared.target,
+      },
+    };
+  }
+  if (verifyModelScope && options.web?.imageGeneration?.preview) {
+    const livePreview = safeLivePreview(options, prepared);
+    if (imageWriteScopeKey(options, prepared, livePreview) !== snapshot.scopeKey) {
+      return {
+        auditReason: 'revalidation',
+        output: {
+          status: 'denied',
+          code: 'DENIED',
+          content: 'Image generation model or account changed before execution. Nothing was written.',
+          target: prepared.target,
+        },
+      };
+    }
+  }
+  return null;
+}
+
+function denyRevalidation(
+  state: InvokePolicyState,
+  prepared: PreparedImageWrite,
+  auditReason: string,
+  output: ToolOutput,
+) {
+  state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: auditReason});
+  return state.finish(output);
 }
 
 export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
@@ -135,7 +242,7 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
     const evaluated = evaluateImageWrite(options, state.call.name, prepared.destination);
     const scopeKey = imageWriteScopeKey(options, prepared);
     const generation = options.grants.generationFor('fs.write');
-    imageAuthSnapshots.set(state, {
+    state.imageAuth = {
       scopeKey,
       decisionEffect: evaluated.decision.effect,
       decisionReason: evaluated.decision.reason,
@@ -143,7 +250,7 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
       outsideWorkspace: evaluated.outsideWorkspace,
       editRule: evaluated.editRule,
       toolRule: evaluated.toolRule,
-    });
+    };
 
     return gateway.permission(
       evaluated.decision,
@@ -167,85 +274,26 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
 
   revalidate(runtime, state, prepared, authorization) {
     const {options} = runtime;
-    if (isReadOnlyWriteMode(options)) {
-      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'mode-restricted'});
-      return state.finish({
-        status: 'denied',
-        code: 'MODE_RESTRICTED',
-        content: READ_ONLY_DENIED_MESSAGE,
-        target: prepared.target,
-      });
-    }
+    const failure = checkImageWriteStillAllowed(
+      options,
+      state.call.name,
+      prepared,
+      state.imageAuth,
+      authorization.viaSession,
+      true,
+    );
+    if (failure) return denyRevalidation(state, prepared, failure.auditReason, failure.output);
 
-    const current = evaluateImageWrite(options, state.call.name, prepared.destination);
-    if (current.decision.effect === 'deny') {
-      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-      return state.finish({
-        status: 'denied',
-        code: 'DENIED',
-        content: POLICY_DENIED_MESSAGE,
-        target: prepared.target,
-      });
-    }
-
-    const snapshot = imageAuthSnapshots.get(state);
-    if (snapshot) {
-      if (authorization.viaSession && !options.grants.has('fs.write', snapshot.scopeKey)) {
-        state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-        return state.finish({
-          status: 'denied',
-          code: 'DENIED',
-          content: 'Image generation approval was revoked. Nothing was written.',
-          target: prepared.target,
-        });
-      }
-      if (options.grants.generationFor('fs.write') !== snapshot.generation) {
-        state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'approval-revoked'});
-        return state.finish({
-          status: 'denied',
-          code: 'APPROVAL_REVOKED',
-          content: 'Permissions changed before execution. Nothing was written.',
-          target: prepared.target,
-        });
-      }
-      const tightened =
-        (snapshot.decisionEffect === 'allow' && current.decision.effect !== 'allow') ||
-        (!snapshot.outsideWorkspace && current.outsideWorkspace && current.decision.effect !== 'allow') ||
-        (current.decision.reason === 'secret-file-write' && snapshot.decisionReason !== 'secret-file-write') ||
-        (current.editRule === 'ask' && snapshot.editRule !== 'ask') ||
-        (current.toolRule === 'ask' && snapshot.toolRule !== 'ask');
-      if (tightened) {
-        state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-        return state.finish({
-          status: 'denied',
-          code: 'DENIED',
-          content: 'Image generation permissions tightened before execution. Nothing was written.',
-          target: prepared.target,
-        });
-      }
-      if (options.web?.imageGeneration?.preview) {
-        let livePreview: PreparedImageWrite['preview'] = null;
-        try {
-          livePreview =
-            options.web.imageGeneration.preview({
-              model: prepared.request.model,
-              account: prepared.request.account,
-            }) ?? null;
-        } catch {
-          livePreview = null;
-        }
-        if (imageWriteScopeKey(options, prepared, livePreview) !== snapshot.scopeKey) {
-          state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'revalidation'});
-          return state.finish({
-            status: 'denied',
-            code: 'DENIED',
-            content: 'Image generation model or account changed before execution. Nothing was written.',
-            target: prepared.target,
-          });
-        }
-      }
-    }
-
+    // Guard against mode/policy/grant tightening that happens while waiting for the remote image provider.
+    const snapshot = state.imageAuth;
+    const toolName = state.call.name;
+    const viaSession = authorization.viaSession;
+    prepared.revalidateBeforeWrite = () => {
+      const postFailure = checkImageWriteStillAllowed(options, toolName, prepared, snapshot, viaSession, false);
+      if (!postFailure) return null;
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: postFailure.auditReason});
+      return postFailure.output;
+    };
     return null;
   },
 

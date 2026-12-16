@@ -1,8 +1,8 @@
 import {resolve} from 'node:path';
-import {FutrynError} from '@cosmew/contracts';
+import {CosmewError} from '@cosmew/contracts';
 import {isSlashCommandInput, SLASH_COMMANDS, type ParsedSlashCommand} from '@cosmew/sdk';
 import {loginWizard} from '../auth/wizard';
-import {formatImageModelStatus} from '../image-models';
+import {formatImageModelStatus, formatPinnedImageBanner} from '../image-models';
 import {check, connectUserMcp, fail, mcpReportView, output} from '../main-options';
 import {
   handleAccountsSlash,
@@ -24,6 +24,26 @@ function formatHelpLines(): string {
   return SLASH_COMMANDS.filter(c => c.help !== false)
     .map(c => `${c.command}: ${c.description}`)
     .join('\n');
+}
+
+function handleImageModelSlash({ctx, text, parsed}: SlashCall): boolean {
+  const client = ctx.telemetryClient();
+  const arg = parsed?.args.trim() ?? text.replace(/^\/\S+\s*/, '').trim();
+  if (!arg || arg === 'list' || arg === 'status') {
+    output(ctx.app, formatImageModelStatus(client.imageModelStatus()));
+    return true;
+  }
+  if (arg === 'clear' || arg === 'auto') {
+    const next = client.selectImageModel(null);
+    output(ctx.app, formatImageModelStatus(next, 'Cleared pinned image model; using automatic 4-tier priority.'));
+    return true;
+  }
+  const selection = ctx.app.imageGeneration
+    .forSession(() => client.status().activeAccount?.id ?? ctx.getConversationAccountId() ?? null)
+    .resolveRef(arg);
+  const next = client.selectImageModel(selection);
+  output(ctx.app, formatImageModelStatus(next, formatPinnedImageBanner(next)));
+  return true;
 }
 
 const SLASH_COMMAND_HANDLERS: Record<string, SlashHandler> = {
@@ -74,27 +94,13 @@ const SLASH_COMMAND_HANDLERS: Record<string, SlashHandler> = {
       .catalog(account)
       .cached()
       .find(m => m.id === text.slice(7));
-    if (!model) throw new FutrynError('NOT_FOUND');
+    if (!model) throw new CosmewError('NOT_FOUND');
     ctx.app.router.select(account, model, ctx.project);
     ctx.resetConversation();
     output(ctx.app, 'Model switched; started a fresh conversation.');
     return true;
   },
-  '/image-model': ({ctx, parsed}) => {
-    const arg = parsed?.args.trim() ?? '';
-    if (!arg || arg === 'list' || arg === 'status') {
-      output(ctx.app, formatImageModelStatus(ctx.telemetryClient().imageModelStatus()));
-      return true;
-    }
-    if (arg === 'clear' || arg === 'auto') {
-      const next = ctx.telemetryClient().selectImageModel(null);
-      output(ctx.app, formatImageModelStatus(next, 'Cleared pinned image model; using automatic 4-tier priority.'));
-      return true;
-    }
-    const next = ctx.app.imageGeneration.selectByRef(arg);
-    output(ctx.app, formatImageModelStatus(next, 'Pinned image model updated.'));
-    return true;
-  },
+  '/image-model': handleImageModelSlash,
   '/theme': async ({ctx, text}) => {
     if (text !== '/theme') return false;
     const {ThemeEngine} = await import('@cosmew/tui');

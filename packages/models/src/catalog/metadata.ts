@@ -1,7 +1,9 @@
 import {FutrynError, modelSchema, type ModelInfo, type Provider} from '@cosmew/contracts';
 import type {ProviderTransport} from '../transport/main';
 
-export const providerFingerprint = (transport: ProviderTransport) => JSON.stringify(transport.provider);
+export const fingerprintForProvider = (provider: Provider): string => JSON.stringify(provider);
+
+export const providerFingerprint = (transport: ProviderTransport) => fingerprintForProvider(transport.provider);
 
 export const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new FutrynError('PROTOCOL');

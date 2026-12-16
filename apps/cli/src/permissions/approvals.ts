@@ -93,7 +93,11 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
 /** How a session grant is listed in `/permissions`. */
 export function grantLabel(grant: {capability: string; target: string}, workspace: WorkspaceRoot): string {
   if (grant.capability === 'process.execute') return commandGrantLabel(grant.target, workspace);
-  if (grant.capability === 'fs.write') return 'Exact patch ' + grant.target.slice(6, 18);
+  if (grant.capability === 'fs.write') {
+    return grant.target.startsWith('image:')
+      ? 'Image write ' + grant.target.slice(6, 18)
+      : 'Exact patch ' + grant.target.slice(6, 18);
+  }
   if (grant.capability === 'mcp.call') {
     const colon = grant.target.indexOf(':');
     return `MCP ${colon > 0 ? grant.target.slice(0, colon) : grant.target}`;

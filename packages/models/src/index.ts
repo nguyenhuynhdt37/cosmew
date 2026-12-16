@@ -45,6 +45,7 @@ export {ProviderTransport} from './transport/main';
 export {ModelCatalog} from './catalog/main';
 export {
   applyCatalogMetadata,
+  fingerprintForProvider,
   normalizeModel,
   parseCatalogPage,
   providerFingerprint,
@@ -92,7 +93,12 @@ export {
 } from './probe/input-parser';
 export {probeCustomProvider} from './probe/main';
 
-export {discoverImageCandidates, inferImageWire, resolveImageCandidate} from './image/catalog';
+export {
+  discoverImageCandidates,
+  inferImageWire,
+  isImageSupportedProvider,
+  resolveImageCandidate,
+} from './image/catalog';
 export {ImageGenerationRouter} from './image/main';
 export type {
   ImageCatalogAccountEntry,
@@ -100,6 +106,13 @@ export type {
   ImageGenerationRouterOptions,
   ImageWireCallInput,
   ImageWireOutput,
+  ModelSpec,
   ResolvedImageCandidate,
 } from './image/types';
-export {MAX_IMAGE_GENERATION_BYTES, invokeImageWire, mapAspectRatioToOpenAISize, sniffImageBytes} from './image/wire';
+export {
+  MAX_IMAGE_GENERATION_BYTES,
+  invokeImageWire,
+  mapAspectRatioToOpenAISize,
+  mapOpenAIImageQuality,
+  sniffImageBytes,
+} from './image/wire';

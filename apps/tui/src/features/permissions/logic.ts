@@ -81,6 +81,11 @@ export function permissionTitle(request: PermissionPromptRequest, toolName = req
   if (request.capability === 'fs.read') return 'Read file';
   if (request.capability === 'process.execute')
     return request.action === 'Format edited file' ? request.action : 'Bash command';
+  if (
+    request.capability === 'fs.write' &&
+    (request.action.startsWith('Generate image') || toolName === 'generate_image')
+  )
+    return 'Generate image';
   if (/apply_patch|\bedit\b|\bwrite\b/.test(toolName) || request.capability === 'fs.write') {
     if (createsFile(request)) return 'Create file';
     return /\bwrite\b/.test(toolName) ? 'Write file' : 'Edit file';
@@ -94,6 +99,7 @@ export function permissionTitle(request: PermissionPromptRequest, toolName = req
 }
 /** The question line under the body: `Do you want to make this edit to a.txt?` / `Do you want to proceed?`. */
 export function permissionQuestion(request: PermissionPromptRequest, title: string): string {
+  if (title === 'Generate image') return `Do you want to generate this image to ${request.target}?`;
   if (title === 'Create file') return `Do you want to create ${request.target}?`;
   if (title === 'Edit file' || title === 'Write file') return `Do you want to make this edit to ${request.target}?`;
   return 'Do you want to proceed?';

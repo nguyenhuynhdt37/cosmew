@@ -11,6 +11,7 @@ const MUTATING_AGENT_TOOLS = new Set([
   'write',
   'apply_patch',
   'lsp_rename',
+  'generate_image',
   'exec_command',
   'bash',
   'write_stdin',

@@ -1,8 +1,8 @@
 import {
+  emptyImageModelStatus,
   isSessionInScope,
   type AppearanceConfig,
   type Attachment,
-  type ImageModelStatus,
   type Message,
   type ModelInfo,
 } from '@cosmew/contracts';
@@ -29,10 +29,6 @@ function safeCall<T>(fn: () => T, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-function emptyImageModelStatus(): ImageModelStatus {
-  return {pinned: null, configuredModel: null, fallbackEnabled: false, resolved: null, candidates: []};
 }
 
 export function readSnapshotMetadata(client: FutrynClient) {

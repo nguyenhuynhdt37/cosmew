@@ -1,12 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, spyOn, test, jest} from 'bun:test';
 import {createSignal} from 'solid-js';
+import type {PermissionPromptRequest} from '@cosmew/contracts';
 import {Text} from '../../ui/primitives/primitives';
 import {LiveDialog} from '../../ui/dialog/dialog-layout';
 import {stringCells} from '../../ui/primitives/text-line';
 import {renderSolid} from '../../testing/render-solid';
 import {dialogFixture} from '../../testing/dialog-fixture';
 import {ThemeEngine} from '../../theme/engine';
+import {vietnamesePermissionQuestion, vietnamesePermissionTitle} from './copy';
+import {permissionQuestion, permissionTitle} from './logic';
 import {PermissionsDialog, PermissionRulesDialog} from './main';
 import {usePermissions} from './use-permissions';
 const DOWN = '\x1b[B',
@@ -1338,5 +1341,56 @@ test('PermissionRulesDialog stays safe and hides ✕ Esc and footerDivider in fu
     expect(frame).toContain('Esc close');
   } finally {
     await view.unmount();
+  }
+});
+
+test('generate_image permission request displays Generate image / Tạo ảnh title and question', async () => {
+  const req: PermissionPromptRequest = {
+    approvalId: 'appr-img',
+    scopeHash: 'scope-img',
+    capability: 'fs.write',
+    action: 'Generate image and write file',
+    target: 'public/hero.png',
+    reason: 'Generate art-directed hero image',
+    riskLevel: 'medium',
+    decisions: ['once'],
+    createdAt: '2026-12-16T00:00:00.000Z',
+    expiresAt: '2026-12-16T00:05:00.000Z',
+    status: 'pending',
+  };
+
+  const title = permissionTitle(req);
+  expect(title).toBe('Generate image');
+  expect(permissionQuestion(req, title)).toBe('Do you want to generate this image to public/hero.png?');
+  expect(vietnamesePermissionTitle(title)).toBe('Tạo ảnh');
+  expect(vietnamesePermissionQuestion(req, title)).toBe('Bạn có muốn tạo ảnh này vào public/hero.png không?');
+
+  // Ensure standard Edit/Create file titles remain unchanged.
+  expect(permissionTitle({...req, action: 'edit'})).toBe('Edit file');
+  expect(permissionTitle({...req, action: 'write', diffPreview: '--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+x'})).toBe(
+    'Create file',
+  );
+
+  for (const [language, expectedTitle] of [
+    ['en', 'Generate image'],
+    ['vi', 'Tạo ảnh'],
+  ] as const) {
+    const fixture = dialogFixture();
+    fixture.client.updateUserPreferences({uiLanguage: language});
+    fixture.client.enqueuePermissionRequest({
+      capability: 'fs.write',
+      action: 'Generate image and write file',
+      target: 'public/hero.png',
+      reason: 'Generate art-directed hero image',
+      decisions: ['once'],
+    });
+    const view = await renderSolid(() => <PermissionsDialog />, {client: fixture.client});
+    try {
+      const frame = view.frame();
+      expect(frame).toContain(expectedTitle);
+      expect(frame).toContain('public/hero.png');
+    } finally {
+      await view.unmount();
+    }
   }
 });

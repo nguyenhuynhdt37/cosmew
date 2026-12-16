@@ -1,5 +1,17 @@
 import {afterEach, expect, test} from 'bun:test';
-import {chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -316,4 +328,107 @@ test('resolveVaultBackendMode defaults to file on macOS, keyring elsewhere, and 
   expect(resolveVaultBackendMode({COSMEW_VAULT_BACKEND: 'keychain'}, 'darwin')).toBe('keychain');
   expect(resolveVaultBackendMode({COSMEW_VAULT_BACKEND: 'keyring'}, 'darwin')).toBe('keyring');
   expect(resolveVaultBackendMode({COSMEW_VAULT_BACKEND: 'file'}, 'linux')).toBe('file');
+});
+
+test('EncryptedFileVault.load fails closed on symlink and non-ENOENT lstat errors without overwriting vault', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-vault-failclosed-'));
+  dirs.push(dir);
+  const keyPath = join(dir, VAULT_KEY_FILENAME);
+  const vaultPath = join(dir, VAULT_FILE_FILENAME);
+
+  const seed = new EncryptedFileVault({path: vaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+  await seed.entry('k1').setPassword('original-secret');
+
+  // 1. Symlink vault path must fail closed on both read and write without touching the target file.
+  const symlinkVaultPath = join(dir, 'symlink-vault.v1.enc');
+  symlinkSync(vaultPath, symlinkVaultPath);
+  const symlinkVault = new EncryptedFileVault({
+    path: symlinkVaultPath,
+    keyFilePath: keyPath,
+    migrateLegacyOnRead: false,
+  });
+  await expect(symlinkVault.entry('k1').getPassword()).rejects.toThrow(/regular file/);
+  await expect(symlinkVault.entry('k2').setPassword('clobber')).rejects.toThrow(/regular file/);
+  expect(await new EncryptedFileVault({path: vaultPath, keyFilePath: keyPath}).entry('k1').getPassword()).toBe(
+    'original-secret',
+  );
+
+  // 2. Non-ENOENT lstat error (EACCES on unreadable parent dir) must fail closed, never return empty map or overwrite.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const lockedDir = join(dir, 'locked');
+    mkdirSync(lockedDir, {mode: 0o700});
+    const lockedVaultPath = join(lockedDir, VAULT_FILE_FILENAME);
+    const lockedSeed = new EncryptedFileVault({
+      path: lockedVaultPath,
+      keyFilePath: keyPath,
+      migrateLegacyOnRead: false,
+    });
+    await lockedSeed.entry('k1').setPassword('protected-secret');
+
+    chmodSync(lockedDir, 0o000);
+    try {
+      const reader = new EncryptedFileVault({path: lockedVaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+      await expect(reader.entry('k1').getPassword()).rejects.toThrow(/EACCES|permission denied/i);
+      await expect(reader.entry('k2').setPassword('overwrite')).rejects.toThrow(/EACCES|permission denied/i);
+    } finally {
+      chmodSync(lockedDir, 0o700);
+    }
+
+    const verify = new EncryptedFileVault({path: lockedVaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+    expect(await verify.entry('k1').getPassword()).toBe('protected-secret');
+    expect(await verify.entry('k2').getPassword()).toBeNull();
+  }
+});
+
+test('EncryptedFileVault cache invalidates on inode change even when mtimeMs and size are identical', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-vault-ino-'));
+  dirs.push(dir);
+  const keyPath = join(dir, VAULT_KEY_FILENAME);
+  const vaultPath = join(dir, VAULT_FILE_FILENAME);
+
+  const writerA = new EncryptedFileVault({path: vaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+  await writerA.entry('token').setPassword('aaaa1111');
+  const pinnedTime = new Date(1_700_000_000_000);
+  utimesSync(vaultPath, pinnedTime, pinnedTime);
+
+  const reader = new EncryptedFileVault({path: vaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+  expect(await reader.entry('token').getPassword()).toBe('aaaa1111');
+  const firstStat = lstatSync(vaultPath);
+
+  // Second instance writes a same-length secret atomically (new inode, identical ciphertext size).
+  const writerB = new EncryptedFileVault({path: vaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+  await writerB.entry('token').setPassword('bbbb2222');
+  utimesSync(vaultPath, pinnedTime, pinnedTime);
+
+  const secondStat = lstatSync(vaultPath);
+  expect(secondStat.size).toBe(firstStat.size);
+  expect(secondStat.mtimeMs).toBe(firstStat.mtimeMs);
+  expect(secondStat.ino).not.toBe(firstStat.ino);
+
+  expect(await reader.entry('token').getPassword()).toBe('bbbb2222');
+});
+
+test('file-key mode recovers after fixing vault.key permissions and rejects oversized key files', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cosmew-vault-recover-'));
+  dirs.push(dir);
+  const keyPath = join(dir, VAULT_KEY_FILENAME);
+  const vaultPath = join(dir, VAULT_FILE_FILENAME);
+
+  // Oversized vault.key (> 128 bytes) is rejected fail-closed before parsing.
+  const oversizedKeyPath = join(dir, 'oversized.key');
+  writeFileSync(oversizedKeyPath, `${'A'.repeat(129)}\n`, {mode: 0o600});
+  expect(() => readValidatedKeyFile(oversizedKeyPath)).toThrow(/maximum size|too large/i);
+
+  if (process.platform !== 'win32') {
+    const seed = new EncryptedFileVault({path: vaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+    await seed.entry('api').setPassword('sk-recoverable');
+
+    chmodSync(keyPath, 0o644);
+    const vault = new EncryptedFileVault({path: vaultPath, keyFilePath: keyPath, migrateLegacyOnRead: false});
+    await expect(vault.entry('api').getPassword()).rejects.toThrow(/permissions/);
+
+    // Fixing permissions allows the exact same EncryptedFileVault instance to recover immediately.
+    chmodSync(keyPath, 0o600);
+    expect(await vault.entry('api').getPassword()).toBe('sk-recoverable');
+  }
 });

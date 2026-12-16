@@ -1,7 +1,6 @@
-import {dlopen, read, CString} from 'bun:ffi';
+import {CString} from 'bun:ffi';
 import {
   constants,
-  existsSync,
   closeSync,
   fstatSync,
   readSync,
@@ -14,6 +13,13 @@ import {
 import {randomUUID} from 'node:crypto';
 import {basename, dirname, join} from 'node:path';
 import type {WorkspaceRoot} from './paths';
+import {
+  POSIX_CLOSE_ON_EXEC as closeOnExec,
+  POSIX_DIRECTORY_FLAGS as directoryFlags,
+  cString as c,
+  posixErrno as errno,
+  posixNative as native,
+} from './posix-native';
 import {
   MAX_PATCH_FILE_BYTES,
   WriteBoundaryError,
@@ -34,45 +40,6 @@ export {
 } from './secure-files-shared';
 export type {FileEncoding};
 
-/** Trusted system libc only. No shell, user-selected library or native helper. */
-const load = () => {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return null;
-  const library =
-    process.platform === 'darwin'
-      ? '/usr/lib/libSystem.B.dylib'
-      : [`/lib/${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-linux-gnu/libc.so.6`, '/lib64/libc.so.6'].find(path =>
-          existsSync(path),
-        );
-  if (!library) return null;
-  try {
-    return dlopen(library, {
-      fdopendir: {args: ['i32'], returns: 'ptr'},
-      readdir: {args: ['ptr'], returns: 'ptr'},
-      closedir: {args: ['ptr'], returns: 'i32'},
-      openat: {args: ['i32', 'buffer', 'i32', 'u32'], returns: 'i32'},
-      mkdirat: {args: ['i32', 'buffer', 'u32'], returns: 'i32'},
-      unlinkat: {args: ['i32', 'buffer', 'i32'], returns: 'i32'},
-      renameat: {args: ['i32', 'buffer', 'i32', 'buffer'], returns: 'i32'},
-      linkat: {args: ['i32', 'buffer', 'i32', 'buffer', 'i32'], returns: 'i32'},
-      ...(process.platform === 'darwin'
-        ? {
-            __error: {args: [], returns: 'ptr'} as const,
-            renameatx_np: {args: ['i32', 'buffer', 'i32', 'buffer', 'u32'], returns: 'i32'} as const,
-          }
-        : {__errno_location: {args: [], returns: 'ptr'} as const}),
-    });
-  } catch {
-    return null;
-  }
-};
-const native = load();
-const c = (s: string) => Buffer.from(s + '\0');
-const errno = () => {
-  const symbols = native!.symbols;
-  return read.i32(('__error' in symbols ? symbols.__error : symbols.__errno_location)()!);
-};
-const closeOnExec = process.platform === 'darwin' ? 0x1000000 : 0x80000;
-const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | closeOnExec;
 /** Descriptor-relative traversal. Every ancestor and final component is opened without symlinks. */
 class PosixSecureFiles implements SecureFilesBackend {
   static available(): boolean {

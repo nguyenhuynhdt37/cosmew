@@ -18,6 +18,8 @@ const TOOL_NAME_MAP: Record<string, readonly string[]> = {
   notebookedit: ['edit', 'apply_patch'],
   apply_patch: ['apply_patch'],
   write: ['write'],
+  generateimage: ['generate_image'],
+  generate_image: ['generate_image'],
   webfetch: ['web_fetch'],
   web_fetch: ['web_fetch'],
   websearch: ['web_search'],

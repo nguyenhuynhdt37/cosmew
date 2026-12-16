@@ -1,8 +1,8 @@
 import {isSafeAlwaysRule, suggestPermissionRule, type PermissionRuleTool} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import type {ApprovalRequest} from '@cosmew/tools';
 
-export type PermissionInput = Parameters<FutrynClient['requestPermission']>[0];
+export type PermissionInput = Parameters<CosmewClient['requestPermission']>[0];
 export type ApprovalKind = PermissionInput['kind'];
 type Offer = Pick<PermissionInput, 'decisions' | 'alwaysRule'>;
 
@@ -114,28 +114,37 @@ export function buildSpecialToolInput(request: ApprovalRequest): PermissionInput
 }
 
 export function buildWritePermissionInput(request: ApprovalRequest, kind: ApprovalKind): PermissionInput {
-  const rule = suggestPermissionRule({tool: 'Edit', target: request.target});
   const secretWrite = request.reason === 'secret-file-write';
-  const forcedAsk =
-    request.reason === 'outside-writable-roots' || request.reason === 'project-write-rule' || secretWrite;
+  const outsideRoots = request.reason === 'outside-writable-roots';
+  const isImage = request.tool === 'generate_image';
+  const forcedAsk = outsideRoots || request.reason === 'project-write-rule' || secretWrite;
+  const rule = secretWrite
+    ? null
+    : isImage && !outsideRoots
+      ? 'Tool(generate_image)'
+      : suggestPermissionRule({tool: 'Edit', target: request.target});
+  const baseReason =
+    secretWrite || outsideRoots
+      ? reasonText(request.reason)
+      : isImage
+        ? request.reason === 'project-write-rule'
+          ? 'Calls the image generation API and writes the target file (approval required by a permission rule).'
+          : 'Calls the image generation API and writes the generated image to this file.'
+        : 'Review the exact file changes before applying.';
   return {
     capability: 'fs.write',
     ...(kind ? {kind} : {}),
     requiresApproval: forcedAsk,
     // The dispatcher already judged each path; a joined multi-file label cannot override an ask.
     ignoreAllowRules: forcedAsk,
-    action: 'Apply verified file patch',
+    ...(isImage ? {extraRule: {tool: 'Tool' as const, target: 'generate_image'}} : {}),
+    action: isImage ? 'Generate image and write file' : 'Apply verified file patch',
     target: request.target,
-    reason: withAlwaysRule(
-      request.reason === 'outside-writable-roots' || secretWrite
-        ? reasonText(request.reason)
-        : 'Review the exact file changes before applying.',
-      secretWrite ? null : rule,
-    ),
+    reason: withAlwaysRule(baseReason, rule),
     riskLevel: 'high',
     scopeKey: request.scopeKey,
     diffPreview: request.diffPreview,
-    ...offer(secretWrite ? null : rule),
+    ...offer(rule),
   };
 }
 

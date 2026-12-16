@@ -17,54 +17,29 @@ export interface RemoteSurfaceEntry {
 
 export type CosmewClientMethodName = keyof FutrynClient;
 
-const rpc = (note: string, mutatesState = false): RemoteSurfaceEntry => ({
-  category: 'rpc',
-  rpcCallable: true,
-  mutatesState,
-  note,
-});
-
-const stream = (note: string): RemoteSurfaceEntry => ({
-  category: 'stream',
-  rpcCallable: false,
-  mutatesState: true,
-  note,
-});
-
-const snap = (note: string): RemoteSurfaceEntry => ({
-  category: 'snapshot',
-  rpcCallable: true,
-  note,
-});
-
-const sub = (note: string): RemoteSurfaceEntry => ({
-  category: 'subscription',
-  rpcCallable: false,
-  note,
-});
-
-const reverseRpc = (note: string, rpcCallable = true): RemoteSurfaceEntry => ({
-  category: 'reverse-rpc',
+const mk = (
+  category: RemoteSurfaceCategory,
+  rpcCallable: boolean,
+  note: string,
+  mutatesState?: boolean,
+  asyncAlternative?: string,
+): RemoteSurfaceEntry => ({
+  category,
   rpcCallable,
-  mutatesState: true,
+  ...(mutatesState !== undefined ? {mutatesState} : {}),
+  ...(asyncAlternative !== undefined ? {asyncAlternative} : {}),
   note,
 });
 
-const unsupported = (method: string, note: string, asyncAlternative?: string): RemoteSurfaceEntry => ({
-  category: 'unsupported-remote',
-  rpcCallable: true,
-  mutatesState: true,
-  asyncAlternative: asyncAlternative ?? `client.call('${method}', ...args)`,
-  note,
-});
-
-const unsupportedRead = (method: string, note: string, asyncAlternative?: string): RemoteSurfaceEntry => ({
-  category: 'unsupported-remote',
-  rpcCallable: true,
-  mutatesState: false,
-  asyncAlternative: asyncAlternative ?? `client.call('${method}', ...args)`,
-  note,
-});
+const rpc = (note: string, mutatesState = false) => mk('rpc', true, note, mutatesState);
+const stream = (note: string) => mk('stream', false, note, true);
+const snap = (note: string) => mk('snapshot', true, note);
+const sub = (note: string) => mk('subscription', false, note);
+const reverseRpc = (note: string, rpcCallable = true) => mk('reverse-rpc', rpcCallable, note, true);
+const unsupported = (method: string, note: string, alt?: string) =>
+  mk('unsupported-remote', true, note, true, alt ?? `client.call('${method}', ...args)`);
+const unsupportedRead = (method: string, note: string, alt?: string) =>
+  mk('unsupported-remote', true, note, false, alt ?? `client.call('${method}', ...args)`);
 
 /**
  * Exhaustive classification of every public member of `FutrynClient` across the
@@ -358,8 +333,6 @@ export function summarizeRemoteSurface(): Record<RemoteSurfaceCategory, number> 
     'reverse-rpc': 0,
     'unsupported-remote': 0,
   };
-  for (const entry of Object.values(COSMEW_CLIENT_SURFACE)) {
-    counts[entry.category] += 1;
-  }
+  for (const entry of Object.values(COSMEW_CLIENT_SURFACE)) counts[entry.category] += 1;
   return counts;
 }

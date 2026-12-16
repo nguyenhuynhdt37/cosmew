@@ -14,7 +14,7 @@ export {SqliteConversations} from './sessions/main';
 export {CheckpointStore, type RedoSnapshot} from './checkpoints/main';
 export {FileLessons} from './memory/lessons';
 export {FileMemories} from './memory/memories';
-export {FileMcpAuthStore} from './mcp/auth-store';
+export {FileMcpAuthStore, mcpServerValueVaultKey} from './mcp/auth-store';
 export {FileMcpInstallStore, type ManagedMcpInstallRecord} from './mcp/install-store';
 export {FileMcpSettings, type McpSettingsDocument, type McpSettingsRead} from './mcp/settings-store';
 export {SqliteBackgroundTaskHistory, type BackgroundTaskHistory} from './telemetry/background-task-history';

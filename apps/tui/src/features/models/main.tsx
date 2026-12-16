@@ -116,3 +116,5 @@ export function ModelsDialog(props: ModelsDialogProps) {
     </Show>
   );
 }
+
+export {ImageModelDialog, type ImageModelDialogProps} from './views/image-model-dialog';

@@ -29,6 +29,8 @@ export function* chunks(sessionUpdate: ChunkKind, text: string, messageId?: stri
 export function toolKind(name: string): string {
   if (isFileChangeTool(name)) return 'edit';
   switch (name) {
+    case 'generate_image':
+      return 'edit';
     case 'read':
       return 'read';
     case 'glob':

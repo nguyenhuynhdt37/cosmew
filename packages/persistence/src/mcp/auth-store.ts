@@ -1,8 +1,22 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {chmodSync, lstatSync, mkdirSync, realpathSync} from 'node:fs';
 import {basename, join, resolve} from 'node:path';
-import {FutrynError, type CredentialVault} from '@cosmew/contracts';
+import {CosmewError, type CredentialVault} from '@cosmew/contracts';
 import {MemoryDirectory} from '../memory/directory';
+
+/** Deterministic vault key for one MCP server `env` or `headers` secret record. */
+export function mcpServerValueVaultKey(
+  directory: string,
+  server: string,
+  field: 'env' | 'headers',
+  key: string,
+  id: string,
+): string {
+  const hash = createHash('sha256')
+    .update(JSON.stringify(['cosmew-mcp-server-value-v1', resolve(directory), server, field, key, id]))
+    .digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
 
 interface Metadata {
   version: 2;
@@ -25,10 +39,7 @@ export class FileMcpAuthStore {
     this.root = resolve(directory);
   }
   private serverValueKey(server: string, field: 'env' | 'headers', key: string, id: string) {
-    const hash = createHash('sha256')
-      .update(JSON.stringify(['cosmew-mcp-server-value-v1', this.root, server, field, key, id]))
-      .digest('hex');
-    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+    return mcpServerValueVaultKey(this.root, server, field, key, id);
   }
 
   async readServerValue(server: string, field: 'env' | 'headers', key: string, id: string) {
@@ -40,7 +51,7 @@ export class FileMcpAuthStore {
   async writeServerValue(server: string, field: 'env' | 'headers', key: string, value: string, expand: boolean) {
     const id = randomUUID();
     const encoded = (expand ? '1' : '0') + Buffer.from(value).toString('base64url');
-    if (encoded.length > 8192) throw new FutrynError('INVALID_INPUT');
+    if (encoded.length > 8192) throw new CosmewError('INVALID_INPUT');
     const vaultKey = this.serverValueKey(server, field, key, id);
     try {
       await this.vault.set(vaultKey, encoded);
@@ -57,7 +68,7 @@ export class FileMcpAuthStore {
 
   private paths(endpoint: string) {
     const url = new URL(endpoint);
-    if (url.username || url.password || url.hash) throw new FutrynError('INVALID_INPUT');
+    if (url.username || url.password || url.hash) throw new CosmewError('INVALID_INPUT');
     const canonical = url.href;
     const hash = createHash('sha256').update(`cosmew-mcp-auth-v1:${canonical}`).digest('hex');
     const key = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
@@ -66,9 +77,9 @@ export class FileMcpAuthStore {
   private safeDirectory() {
     mkdirSync(this.root, {recursive: true, mode: 0o700});
     const rootStat = lstatSync(this.root);
-    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new FutrynError('STORAGE');
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new CosmewError('STORAGE');
     const canonical = realpathSync(this.root);
-    if (this.canonicalRoot && canonical !== this.canonicalRoot) throw new FutrynError('STORAGE');
+    if (this.canonicalRoot && canonical !== this.canonicalRoot) throw new CosmewError('STORAGE');
     this.canonicalRoot = canonical;
     const directory = join(this.root, 'mcp-auth');
     try {
@@ -77,9 +88,9 @@ export class FileMcpAuthStore {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
     const stat = lstatSync(directory);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new FutrynError('STORAGE');
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new CosmewError('STORAGE');
     const identity = `${stat.dev}:${stat.ino}`;
-    if (this.authIdentity && this.authIdentity !== identity) throw new FutrynError('STORAGE');
+    if (this.authIdentity && this.authIdentity !== identity) throw new CosmewError('STORAGE');
     this.authIdentity = identity;
     if (process.platform !== 'win32') chmodSync(directory, 0o700);
   }
@@ -101,7 +112,7 @@ export class FileMcpAuthStore {
         throw new Error();
       return data as Metadata;
     } catch {
-      throw new FutrynError('STORAGE');
+      throw new CosmewError('STORAGE');
     } finally {
       directory.close();
     }
@@ -124,14 +135,14 @@ export class FileMcpAuthStore {
     }
     const encoded = metadata.key ? await this.vault.get({kind: 'keyring', key: metadata.key}) : undefined;
     const current = this.metadata(endpoint);
-    if (current?.revision !== metadata.revision) throw new FutrynError('STORAGE');
+    if (current?.revision !== metadata.revision) throw new CosmewError('STORAGE');
     try {
       const value = encoded
         ? JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))
         : {endpoint: metadata.endpoint};
       return {...value, _storeEpoch: metadata.epoch, _storeRevision: metadata.revision};
     } catch {
-      throw new FutrynError('STORAGE');
+      throw new CosmewError('STORAGE');
     }
   }
   private async locked(endpoint: string, action: () => Promise<void>) {
@@ -141,7 +152,7 @@ export class FileMcpAuthStore {
     const deadline = Date.now() + 10_000;
     try {
       while (!directory.lock(name, 0)) {
-        if (Date.now() >= deadline) throw new FutrynError('STORAGE');
+        if (Date.now() >= deadline) throw new CosmewError('STORAGE');
         await new Promise(resolve => setTimeout(resolve, 20));
       }
       this.safeDirectory();
@@ -169,16 +180,16 @@ export class FileMcpAuthStore {
   write(endpoint: string, value: unknown): Promise<void> {
     return this.mutate(() =>
       this.locked(endpoint, async () => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new FutrynError('INVALID_INPUT');
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CosmewError('INVALID_INPUT');
         const record = value as Record<string, unknown>;
         const previous = this.metadata(endpoint);
         if (previous?.revision !== record._storeRevision || previous?.epoch !== record._storeEpoch)
-          throw new FutrynError('STORAGE');
+          throw new CosmewError('STORAGE');
         const {_storeEpoch: ignoredEpoch, _storeRevision: ignoredRevision, ...contents} = record;
         void ignoredEpoch;
         void ignoredRevision;
         const encoded = Buffer.from(JSON.stringify(contents)).toString('base64url');
-        if (encoded.length > 8192) throw new FutrynError('INVALID_INPUT');
+        if (encoded.length > 8192) throw new CosmewError('INVALID_INPUT');
         // Immutable references prevent an interrupted/stale write from replacing active vault data.
         const key = randomUUID();
         await this.vault.set(key, encoded);

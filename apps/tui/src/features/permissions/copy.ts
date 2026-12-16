@@ -8,6 +8,7 @@ const titles: Record<string, string> = {
   'Create file': 'Tạo tệp',
   'Write file': 'Ghi tệp',
   'Edit file': 'Sửa tệp',
+  'Generate image': 'Tạo ảnh',
   'MCP tool': 'Công cụ MCP',
   'Web Search': 'Tìm kiếm trên web',
   Fetch: 'Tải nội dung',
@@ -17,6 +18,13 @@ const titles: Record<string, string> = {
 
 export function vietnamesePermissionTitle(title: string): string {
   return Object.hasOwn(titles, title) ? titles[title]! : title;
+}
+
+export function vietnamesePermissionQuestion(request: PermissionPromptRequest, title: string): string {
+  if (title === 'Generate image') return `Bạn có muốn tạo ảnh này vào ${request.target} không?`;
+  if (title === 'Create file') return `Bạn có muốn tạo ${request.target} không?`;
+  if (title === 'Edit file' || title === 'Write file') return `Bạn có muốn sửa ${request.target} không?`;
+  return 'Bạn có muốn tiếp tục không?';
 }
 
 export const acceptEditsCopy = {

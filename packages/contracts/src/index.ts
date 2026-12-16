@@ -267,6 +267,29 @@ export {
   type UserInputOutcome,
   type UserQuestion,
 } from './tools/tools';
+export {
+  IMAGE_ASPECT_RATIOS,
+  IMAGE_MIME_TYPES,
+  IMAGE_QUALITIES,
+  IMAGE_SELECTION_SOURCES,
+  IMAGE_WIRE_KINDS,
+  MAX_IMAGE_GENERATION_BYTES,
+  emptyImageModelStatus,
+  imageAspectRatioSchema,
+  imageModelCandidateSchema,
+  imageQualitySchema,
+  sniffImageMimeType,
+  type ImageAspectRatio,
+  type ImageGenerationPort,
+  type ImageGenerationRequest,
+  type ImageGenerationResult,
+  type ImageMimeType,
+  type ImageModelCandidate,
+  type ImageModelStatus,
+  type ImageQuality,
+  type ImageSelectionSource,
+  type ImageWireKind,
+} from './tools/image-generation';
 
 export {
   MAX_USAGE_BREAKDOWN,
@@ -583,23 +606,3 @@ export {
   utf8Slice,
 } from './optimization/receipt-compaction';
 export {auditTokenOptimization} from './optimization/audit';
-export {
-  IMAGE_ASPECT_RATIOS,
-  IMAGE_MIME_TYPES,
-  IMAGE_QUALITIES,
-  IMAGE_SELECTION_SOURCES,
-  IMAGE_WIRE_KINDS,
-  imageAspectRatioSchema,
-  imageModelCandidateSchema,
-  imageQualitySchema,
-  type ImageAspectRatio,
-  type ImageGenerationPort,
-  type ImageGenerationRequest,
-  type ImageGenerationResult,
-  type ImageMimeType,
-  type ImageModelCandidate,
-  type ImageModelStatus,
-  type ImageQuality,
-  type ImageSelectionSource,
-  type ImageWireKind,
-} from './tools/image-generation';

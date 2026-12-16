@@ -1,12 +1,15 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
-import {chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, renameSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {
   VAULT_FILE_FILENAME,
   VAULT_KEY_FILENAME,
+  assertPrivateParentDirectory,
   fileExistsAtPath,
   parseMasterKeyBase64,
   resolveFileMasterKey,
+  safeUnlink,
+  writePrivateExclusiveFile,
   type KeyringEntryLike,
   type VaultBackendMode,
 } from './vault-key-file';
@@ -29,6 +32,42 @@ const FILE_VERSION = 1;
 const MASTER_KEY_ACCOUNT = 'vault-master-key-v1';
 const TAG_LENGTH = 16;
 const AAD = Buffer.from('cosmew-vault-file-v1');
+const NO_FOLLOW_FLAG = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
+
+function readRegularVaultFile(vaultPath: string): {
+  raw: string;
+  fileStat: {mtimeMs: number; size: number; ino: number};
+} {
+  let fd: number;
+  try {
+    fd = openSync(vaultPath, fsConstants.O_RDONLY | NO_FOLLOW_FLAG);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ELOOP' || code === 'EMLINK' || code === 'EISDIR') {
+      throw new Error('vault file must be a regular file');
+    }
+    throw error;
+  }
+  try {
+    const fileStat = fstatSync(fd);
+    if (!fileStat.isFile()) {
+      throw new Error('vault file must be a regular file');
+    }
+    return {raw: readFileSync(fd, 'utf8'), fileStat};
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function writeAtomicVaultFile(tmpPath: string, targetPath: string, serialized: string): void {
+  writePrivateExclusiveFile(tmpPath, Buffer.from(serialized, 'utf8'));
+  try {
+    renameSync(tmpPath, targetPath);
+  } catch (error) {
+    safeUnlink(tmpPath);
+    throw error;
+  }
+}
 
 interface EncryptedFile {
   v: number;
@@ -53,7 +92,8 @@ export interface EncryptedVaultOptions {
 export class EncryptedFileVault {
   private masterKey: Buffer | undefined;
   private masterKeyFailure: Error | undefined;
-  private cache: {mtimeMs: number; size: number; data: Map<string, string>} | undefined;
+  private legacyMasterKeyFailure: Error | undefined;
+  private cache: {mtimeMs: number; size: number; ino: number; data: Map<string, string>} | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly legacyChecked = new Set<string>();
   private legacyAborted = false;
@@ -106,21 +146,30 @@ export class EncryptedFileVault {
 
   private async key(): Promise<Buffer> {
     if (this.masterKey) return this.masterKey;
-    if (this.masterKeyFailure) throw this.masterKeyFailure;
+    if (!this.options.keyFilePath && this.masterKeyFailure) throw this.masterKeyFailure;
     try {
       const resolved = this.options.keyFilePath
         ? await resolveFileMasterKey({
             keyPath: this.options.keyFilePath,
             vaultPath: this.options.path,
-            readLegacyMasterKey: this.options.openLegacy
-              ? async () => (await this.options.openLegacy!(MASTER_KEY_ACCOUNT)).getPassword()
-              : undefined,
+            readLegacyMasterKey: this.options.openLegacy ? () => this.readLegacyKeychainMasterKey() : undefined,
           })
         : await this.resolveKeychainMasterKey();
       return (this.masterKey = resolved);
     } catch (error) {
       const normalized = error instanceof Error ? error : new Error(String(error));
-      this.masterKeyFailure = normalized;
+      if (!this.options.keyFilePath) this.masterKeyFailure = normalized;
+      throw normalized;
+    }
+  }
+
+  private async readLegacyKeychainMasterKey(): Promise<string | null> {
+    if (this.legacyMasterKeyFailure) throw this.legacyMasterKeyFailure;
+    try {
+      return await (await this.options.openLegacy!(MASTER_KEY_ACCOUNT)).getPassword();
+    } catch (error) {
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      this.legacyMasterKeyFailure = normalized;
       throw normalized;
     }
   }
@@ -140,13 +189,27 @@ export class EncryptedFileVault {
   private async load(): Promise<Map<string, string>> {
     let stat;
     try {
-      stat = statSync(this.options.path);
-    } catch {
+      stat = lstatSync(this.options.path);
+    } catch (error) {
       this.cache = undefined;
-      return new Map();
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return new Map();
+      throw error;
     }
-    if (this.cache && this.cache.mtimeMs === stat.mtimeMs && this.cache.size === stat.size) return this.cache.data;
-    const file = JSON.parse(readFileSync(this.options.path, 'utf8')) as EncryptedFile;
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      this.cache = undefined;
+      throw new Error('vault file must be a regular file');
+    }
+    if (
+      this.cache &&
+      this.cache.mtimeMs === stat.mtimeMs &&
+      this.cache.size === stat.size &&
+      this.cache.ino === stat.ino
+    ) {
+      return this.cache.data;
+    }
+    this.cache = undefined;
+    const {raw, fileStat} = readRegularVaultFile(this.options.path);
+    const file = JSON.parse(raw) as EncryptedFile;
     if (file.v !== FILE_VERSION) throw new Error('unsupported vault file version');
     const decipher = createDecipheriv('aes-256-gcm', await this.key(), Buffer.from(file.iv, 'base64'), {
       authTagLength: TAG_LENGTH,
@@ -157,7 +220,7 @@ export class EncryptedFileVault {
     decipher.setAuthTag(tag);
     const plain = Buffer.concat([decipher.update(Buffer.from(file.ct, 'base64')), decipher.final()]);
     const data = new Map<string, string>(Object.entries(JSON.parse(plain.toString('utf8')) as Record<string, string>));
-    this.cache = {mtimeMs: stat.mtimeMs, size: stat.size, data};
+    this.cache = {mtimeMs: fileStat.mtimeMs, size: fileStat.size, ino: fileStat.ino, data};
     return data;
   }
 
@@ -172,13 +235,11 @@ export class EncryptedFileVault {
       tag: cipher.getAuthTag().toString('base64'),
       ct: ct.toString('base64'),
     };
-    mkdirSync(dirname(this.options.path), {recursive: true, mode: 0o700});
+    assertPrivateParentDirectory(dirname(this.options.path));
     const tmp = `${this.options.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-    writeFileSync(tmp, JSON.stringify(body), {flag: 'wx', mode: 0o600});
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, this.options.path);
-    const stat = statSync(this.options.path);
-    this.cache = {mtimeMs: stat.mtimeMs, size: stat.size, data};
+    writeAtomicVaultFile(tmp, this.options.path, JSON.stringify(body));
+    const stat = lstatSync(this.options.path);
+    this.cache = {mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, data};
   }
 
   private async get(key: string): Promise<string | null> {

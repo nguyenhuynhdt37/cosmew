@@ -1,7 +1,12 @@
 import {describe, expect, test} from 'bun:test';
 import type {ToolCall, ToolResult} from '@cosmew/contracts';
 import type {TranscriptItem} from './model';
-import {describeActiveProgress, formatTurnFileChanges, summarizeTurnFileChanges} from './progress';
+import {
+  describeActiveProgress,
+  formatSingleToolProgress,
+  formatTurnFileChanges,
+  summarizeTurnFileChanges,
+} from './progress';
 
 function makeResult(call: ToolCall, content: string, extra: Partial<ToolResult> = {}): ToolResult {
   return {
@@ -93,6 +98,32 @@ describe('describeActiveProgress', () => {
     expect(progress.verb).not.toContain('\x1b');
     expect(progress.verb).not.toContain('\n');
     expect(progress.verb).toContain('Running echo');
+  });
+
+  test('formats generate_image progress concisely in English and Vietnamese', () => {
+    const shortCall: ToolCall = {id: 'img1', name: 'generate_image', input: {path: 'public/hero.png', prompt: 'neon'}};
+    const deepCall: ToolCall = {
+      id: 'img2',
+      name: 'generate_image',
+      input: {path: 'apps/web/public/assets/hero/banner.png', prompt: 'neon'},
+    };
+    const noPathCall: ToolCall = {id: 'img3', name: 'generate_image', input: {prompt: 'neon skyline'}};
+
+    expect(formatSingleToolProgress(shortCall, 'en')).toBe('Generating image public/hero.png');
+    expect(formatSingleToolProgress(shortCall, 'vi')).toBe('Đang tạo ảnh public/hero.png');
+    expect(formatSingleToolProgress(deepCall, 'en')).toBe('Generating image …/hero/banner.png');
+    expect(formatSingleToolProgress(deepCall, 'vi')).toBe('Đang tạo ảnh …/hero/banner.png');
+    expect(formatSingleToolProgress(noPathCall, 'en')).toBe('Generating image');
+    expect(formatSingleToolProgress(noPathCall, 'vi')).toBe('Đang tạo ảnh');
+
+    expect(
+      describeActiveProgress(
+        {id: 'a-img', role: 'assistant', content: '', streaming: true, toolCalls: [shortCall], toolResults: []},
+        'tool',
+        false,
+        'vi',
+      ),
+    ).toEqual({verb: 'Đang tạo ảnh public/hero.png', activeTools: 1});
   });
 });
 

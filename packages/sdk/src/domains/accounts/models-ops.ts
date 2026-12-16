@@ -1,7 +1,9 @@
 import {
   CosmewError,
+  emptyImageModelStatus,
   isCodingModel,
   supportsFastMode,
+  type ImageModelStatus,
   type ModelInfo,
   type Provider,
   type Selection,
@@ -225,6 +227,17 @@ export function selectModel(
   recordRecentModel(host, selection);
   host.notifyStateChange();
   return selection;
+}
+
+export function imageModelStatus(host: AccountsAndModelsHost): ImageModelStatus {
+  return host.ports.imageModels?.status() ?? emptyImageModelStatus();
+}
+
+export function selectImageModel(host: AccountsAndModelsHost, selection: Selection | null): ImageModelStatus {
+  if (!host.ports.imageModels) return emptyImageModelStatus();
+  const next = host.ports.imageModels.select(selection);
+  host.notifyStateChange();
+  return next;
 }
 
 export function effort(

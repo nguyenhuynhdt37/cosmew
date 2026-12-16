@@ -49,6 +49,8 @@ export type PreparedTool = {
       request: ImageGenerationRequest;
       overwrite: boolean;
       preview?: {candidate: ImageModelCandidate; source: ImageSelectionSource} | null;
+      /** Set by `imageWritePolicyHandler` to re-check mode, policy, and grants immediately before writing disk. */
+      revalidateBeforeWrite?: () => ToolOutput | null;
     }
   /** Resolved asynchronously before policy (LSP rename asks the server first, ADR 0043). */
   | {kind: 'deferred'; file: ResolvedPath; resolve(signal?: AbortSignal): Promise<PreparedTool | ToolOutput>}

@@ -1,18 +1,24 @@
 import {afterEach, describe, expect, test} from 'bun:test';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {BUILTIN_AGENT_PROFILES, filterSubagentTools, profileFromDefinition} from '@cosmew/agents';
 import {
+  CosmewError,
   FutrynError,
+  ProviderBillingError,
   accountSchema,
   emptySettings,
   isToolUnconditionallyDenied,
@@ -22,6 +28,7 @@ import {
   providerSchema,
   settingsSchema,
   type Account,
+  type CustomAgentDefinition,
   type ImageGenerationPort,
   type ImageGenerationRequest,
   type ImageGenerationResult,
@@ -32,19 +39,31 @@ import {
   type Provider,
   type Settings,
   type SettingsStore,
+  type ToolDescriptor,
 } from '@cosmew/contracts';
 import {
   AccountManager,
   ImageGenerationRouter,
   ProviderTransport,
   discoverImageCandidates,
+  inferImageWire,
   invokeImageWire,
   loadHostModelRouting,
+  mapAspectRatioToOpenAISize,
+  mapOpenAIImageQuality,
   providerPresets,
   resolveImageCandidate,
+  sniffImageBytes,
   type ImageCatalogSnapshot,
+  type TokenSource,
 } from '@cosmew/models';
-import {APPROVAL_KIND_FOR_REASON, ConfiguredNetworkPolicy, SessionGrants} from '@cosmew/security';
+import {
+  APPROVAL_KIND_FOR_REASON,
+  ConfiguredNetworkPolicy,
+  Redactor,
+  SessionGrants,
+  evaluateWrite,
+} from '@cosmew/security';
 import {
   DEFAULT_SANDBOX_CONFIG,
   ToolDispatcher,
@@ -75,6 +94,20 @@ const VALID_WEBP_BYTES = Uint8Array.from([
   0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ]);
 const VALID_WEBP_B64 = Buffer.from(VALID_WEBP_BYTES).toString('base64');
+
+// Valid minimal JPEG (FF D8 FF header) and GIF87a/GIF89a payloads.
+const VALID_JPEG_BYTES = Uint8Array.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0xff, 0xd9,
+]);
+const VALID_JPEG_B64 = Buffer.from(VALID_JPEG_BYTES).toString('base64');
+const VALID_GIF87A_BYTES = Uint8Array.from([
+  0x47, 0x49, 0x46, 0x38, 0x37, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x3b,
+]);
+const VALID_GIF87A_B64 = Buffer.from(VALID_GIF87A_BYTES).toString('base64');
+const VALID_GIF89A_BYTES = Uint8Array.from([
+  0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x3b,
+]);
+const VALID_GIF89A_B64 = Buffer.from(VALID_GIF89A_BYTES).toString('base64');
 
 const FAKE_HTML_B64 = Buffer.from('<!doctype html><html><body>403 Forbidden</body></html>', 'utf8').toString('base64');
 const FAKE_JSON_B64 = Buffer.from('{"error":"not an image"}', 'utf8').toString('base64');
@@ -574,7 +607,7 @@ describe('Group 2 — Wire adapters over ProviderTransport, SSRF guard & magic b
       prompt: 'Glass prism',
       n: 1,
       size: '1792x1024',
-      quality: 'high',
+      quality: 'hd',
       response_format: 'b64_json',
     });
     expect(out.mimeType).toBe('image/png');
@@ -719,13 +752,606 @@ describe('Group 2 — Wire adapters over ProviderTransport, SSRF guard & magic b
     expect(result.code).toBe('PROTOCOL');
     expect(existsSync(join(root, 'assets/poster.png'))).toBe(false);
   });
+
+  test('mapOpenAIImageQuality and mapAspectRatioToOpenAISize map gpt-image-1, dall-e-3, dall-e-2, grok-2-image, and gateway models accurately', async () => {
+    const openai = preset('openai');
+    const xai = preset('xai');
+    const routerProvider = makeGatewayProvider('agy-ultra', 'AGY Ultra Gateway', 'http://localhost:20128/v1');
+
+    // Direct codec mapping assertions.
+    expect(mapOpenAIImageQuality('standard', openai, 'gpt-image-1')).toBe('medium');
+    expect(mapOpenAIImageQuality('high', openai, 'gpt-image-1')).toBe('high');
+    expect(mapOpenAIImageQuality(undefined, openai, 'gpt-image-1')).toBeUndefined();
+    expect(mapAspectRatioToOpenAISize('16:9', 'gpt-image-1')).toBe('1536x1024');
+    expect(mapAspectRatioToOpenAISize('9:16', 'gpt-image-1')).toBe('1024x1536');
+
+    expect(mapOpenAIImageQuality('standard', openai, 'dall-e-3')).toBe('standard');
+    expect(mapOpenAIImageQuality('high', openai, 'dall-e-3')).toBe('hd');
+
+    expect(mapOpenAIImageQuality('high', openai, 'dall-e-2')).toBeUndefined();
+    expect(mapAspectRatioToOpenAISize('16:9', 'dall-e-2')).toBe('1024x1024');
+    expect(mapAspectRatioToOpenAISize('9:16', 'dall-e-2')).toBe('1024x1024');
+
+    for (const [prov, modelId] of [
+      [xai, 'grok-2-image'],
+      [routerProvider, 'ag/gemini-3.1-flash-image'],
+    ] as const) {
+      expect(mapOpenAIImageQuality('standard', prov, modelId)).toBeUndefined();
+      expect(mapOpenAIImageQuality('high', prov, modelId)).toBeUndefined();
+      expect(mapAspectRatioToOpenAISize('9:16', modelId)).toBe('1024x1792');
+      expect(mapAspectRatioToOpenAISize('3:2', modelId)).toBe('1536x1024');
+      expect(mapAspectRatioToOpenAISize('2:3', modelId)).toBe('1024x1536');
+    }
+
+    // Wire-level body assertions for gpt-image-1 (never sends response_format).
+    const gptHarness = await createTransportWithMockFetch(openai, 'openai-main', 'sk-openai', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}]}),
+    );
+    await invokeImageWire({
+      transport: gptHarness.transport,
+      candidate: candidateFor(openai, gptHarness.account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Architectural atrium', aspectRatio: '16:9', quality: 'standard'},
+    });
+    await invokeImageWire({
+      transport: gptHarness.transport,
+      candidate: candidateFor(openai, gptHarness.account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Vertical poster', aspectRatio: '9:16', quality: 'high'},
+    });
+    expect(gptHarness.calls[0]!.body).toEqual({
+      model: 'gpt-image-1',
+      prompt: 'Architectural atrium',
+      n: 1,
+      size: '1536x1024',
+      quality: 'medium',
+    });
+    expect('response_format' in gptHarness.calls[0]!.body).toBe(false);
+    expect(gptHarness.calls[1]!.body).toEqual({
+      model: 'gpt-image-1',
+      prompt: 'Vertical poster',
+      n: 1,
+      size: '1024x1536',
+      quality: 'high',
+    });
+    expect('response_format' in gptHarness.calls[1]!.body).toBe(false);
+
+    // Wire-level body assertions for dall-e-3 standard and dall-e-2 (no quality, fixed 1024x1024).
+    await invokeImageWire({
+      transport: gptHarness.transport,
+      candidate: candidateFor(openai, gptHarness.account, 'dall-e-3', 'openai-images', 2),
+      request: {prompt: 'Ceramic cup', aspectRatio: '1:1', quality: 'standard'},
+    });
+    expect(gptHarness.calls[2]!.body).toEqual({
+      model: 'dall-e-3',
+      prompt: 'Ceramic cup',
+      n: 1,
+      size: '1024x1024',
+      quality: 'standard',
+      response_format: 'b64_json',
+    });
+
+    await invokeImageWire({
+      transport: gptHarness.transport,
+      candidate: candidateFor(openai, gptHarness.account, 'dall-e-2', 'openai-images', 2),
+      request: {prompt: 'Retro tile', aspectRatio: '16:9', quality: 'high'},
+    });
+    expect(gptHarness.calls[3]!.body).toEqual({
+      model: 'dall-e-2',
+      prompt: 'Retro tile',
+      n: 1,
+      size: '1024x1024',
+      response_format: 'b64_json',
+    });
+    expect('quality' in gptHarness.calls[3]!.body).toBe(false);
+
+    // Wire-level body assertions for grok-2-image and 9Router ag/gemini-3.1-flash-image (no quality).
+    const xaiHarness = await createTransportWithMockFetch(xai, 'xai-main', 'sk-xai', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}]}),
+    );
+    await invokeImageWire({
+      transport: xaiHarness.transport,
+      candidate: candidateFor(xai, xaiHarness.account, 'grok-2-image', 'openai-images', 4),
+      request: {prompt: 'Portrait tower', aspectRatio: '9:16', quality: 'high'},
+    });
+    expect(xaiHarness.calls[0]!.body).toEqual({
+      model: 'grok-2-image',
+      prompt: 'Portrait tower',
+      n: 1,
+      size: '1024x1792',
+      response_format: 'b64_json',
+    });
+    expect('quality' in xaiHarness.calls[0]!.body).toBe(false);
+
+    const gwHarness = await createTransportWithMockFetch(routerProvider, 'agy-ultra', 'sk-9router', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}]}),
+    );
+    await invokeImageWire({
+      transport: gwHarness.transport,
+      candidate: candidateFor(routerProvider, gwHarness.account, 'ag/gemini-3.1-flash-image', 'openai-images', 3),
+      request: {prompt: 'Wide still life', aspectRatio: '3:2', quality: 'high'},
+    });
+    await invokeImageWire({
+      transport: gwHarness.transport,
+      candidate: candidateFor(routerProvider, gwHarness.account, 'ag/gemini-3.1-flash-image', 'openai-images', 3),
+      request: {prompt: 'Tall still life', aspectRatio: '2:3', quality: 'high'},
+    });
+    expect(gwHarness.calls[0]!.body).toEqual({
+      model: 'ag/gemini-3.1-flash-image',
+      prompt: 'Wide still life',
+      n: 1,
+      size: '1536x1024',
+      response_format: 'b64_json',
+    });
+    expect(gwHarness.calls[1]!.body).toEqual({
+      model: 'ag/gemini-3.1-flash-image',
+      prompt: 'Tall still life',
+      n: 1,
+      size: '1024x1536',
+      response_format: 'b64_json',
+    });
+    expect('quality' in gwHarness.calls[0]!.body).toBe(false);
+    expect('quality' in gwHarness.calls[1]!.body).toBe(false);
+  });
+
+  test('Azure useDeploymentBasedUrls targets /deployments/<model>/images/generations and rejects traversal modelIds', async () => {
+    const azureOpenAiBase = providerSchema.parse({
+      id: 'azure-openai',
+      name: 'Azure OpenAI',
+      protocol: 'azure',
+      baseURL: 'https://contoso.openai.azure.com/openai',
+      auth: 'api-key',
+      catalog: 'openai',
+      metadataVersion: 1,
+      timeoutMs: 30_000,
+      azure: {useDeploymentBasedUrls: true},
+    });
+    const azureHarness = await createTransportWithMockFetch(azureOpenAiBase, 'azure-main', 'sk-azure', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}]}),
+    );
+    const out = await invokeImageWire({
+      transport: azureHarness.transport,
+      candidate: candidateFor(azureOpenAiBase, azureHarness.account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Azure deployment render'},
+    });
+    expect(azureHarness.calls).toHaveLength(1);
+    expect(azureHarness.calls[0]!.url).toBe(
+      'https://contoso.openai.azure.com/openai/deployments/gpt-image-1/images/generations',
+    );
+    expect(azureHarness.calls[0]!.headers.get('api-key')).toBe('sk-azure');
+    expect(out.bytes).toEqual(VALID_PNG_BYTES);
+
+    // Azure host root without /openai suffix automatically prepends /openai/deployments/<model>/images/generations.
+    const azureRootBase = providerSchema.parse({
+      id: 'azure-root',
+      name: 'Azure Root',
+      protocol: 'azure',
+      baseURL: 'https://contoso.openai.azure.com',
+      auth: 'api-key',
+      catalog: 'openai',
+      metadataVersion: 1,
+      timeoutMs: 30_000,
+      azure: {useDeploymentBasedUrls: true, apiVersion: '2024-06-01'},
+    });
+    const azureRootHarness = await createTransportWithMockFetch(azureRootBase, 'azure-root', 'sk-azure', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}]}),
+    );
+    await invokeImageWire({
+      transport: azureRootHarness.transport,
+      candidate: candidateFor(azureRootBase, azureRootHarness.account, 'dall-e-3', 'openai-images', 2),
+      request: {prompt: 'Azure root render'},
+    });
+    expect(azureRootHarness.calls[0]!.url).toBe(
+      'https://contoso.openai.azure.com/openai/deployments/dall-e-3/images/generations?api-version=2024-06-01',
+    );
+
+    // Path traversal segments in modelId must be rejected before issuing any HTTP request.
+    const callsBefore = azureHarness.calls.length;
+    for (const unsafeModel of ['..', '.', 'a/../b']) {
+      let caught: unknown;
+      try {
+        await invokeImageWire({
+          transport: azureHarness.transport,
+          candidate: candidateFor(azureOpenAiBase, azureHarness.account, unsafeModel, 'openai-images', 2),
+          request: {prompt: 'Traversal attempt'},
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(CosmewError);
+      expect((caught as CosmewError).code).toBe('INVALID_INPUT');
+    }
+    expect(azureHarness.calls).toHaveLength(callsBefore);
+  });
+
+  test('maxWireBytes allows 4/3 base64 + 256 KiB JSON overhead while enforcing decoded maxBytes', async () => {
+    const provider = preset('openai');
+    // VALID_PNG_BYTES is 67B; base64 is 92B (> 90B), plus ~4 KiB JSON metadata envelope.
+    // A naive HTTP cap of maxBytes=90 would reject this, whereas maxWireBytes = ceil(90*4/3) + 256 KiB allows it.
+    const envelopePadding = 'x'.repeat(4096);
+    const okHarness = await createTransportWithMockFetch(provider, 'openai-main', 'sk-openai', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}], meta: envelopePadding}),
+    );
+    const okOut = await invokeImageWire({
+      transport: okHarness.transport,
+      candidate: candidateFor(provider, okHarness.account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Tiny PNG'},
+      maxBytes: 90,
+    });
+    expect(okOut.bytes).toEqual(VALID_PNG_BYTES);
+    expect(okOut.mimeType).toBe('image/png');
+
+    // Decoded PNG (67B) exceeding maxBytes=66 (passes fast base64 length check 69 <= 66+4, fails post-decode cap) => PROTOCOL.
+    await expect(
+      invokeImageWire({
+        transport: okHarness.transport,
+        candidate: candidateFor(provider, okHarness.account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Too large after decode'},
+        maxBytes: 66,
+      }),
+    ).rejects.toMatchObject({code: 'PROTOCOL'});
+
+    // Wire JSON envelope exceeding ceil(90*4/3) + 256 KiB (~262,264 bytes) is rejected by ProviderTransport with PROTOCOL.
+    const oversizedHarness = await createTransportWithMockFetch(provider, 'openai-main', 'sk-openai', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}], meta: 'z'.repeat(270 * 1024)}),
+    );
+    await expect(
+      invokeImageWire({
+        transport: oversizedHarness.transport,
+        candidate: candidateFor(provider, oversizedHarness.account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Oversized HTTP envelope'},
+        maxBytes: 90,
+      }),
+    ).rejects.toMatchObject({code: 'PROTOCOL'});
+  });
+
+  test('strict base64 padding, JPEG/GIF magic-byte decoding, and truncated < 12 byte buffers', async () => {
+    const provider = preset('openai');
+
+    // Strict base64 padding: length % 4 === 1 and padded strings whose length % 4 !== 0 must fail with PROTOCOL.
+    for (const badB64 of ['AAAAA', 'QU=', VALID_PNG_B64.slice(0, -1)]) {
+      const badHarness = await createTransportWithMockFetch(provider, 'openai-main', 'sk-openai', () =>
+        Response.json({data: [{b64_json: badB64}]}),
+      );
+      await expect(
+        invokeImageWire({
+          transport: badHarness.transport,
+          candidate: candidateFor(provider, badHarness.account, 'gpt-image-1', 'openai-images', 2),
+          request: {prompt: 'Bad padding'},
+        }),
+      ).rejects.toMatchObject({code: 'PROTOCOL'});
+    }
+
+    // JPEG (FF D8 FF), GIF87a, and GIF89a magic bytes decode cleanly with accurate MIME types.
+    expect(sniffImageBytes(VALID_JPEG_BYTES)).toBe('image/jpeg');
+    expect(sniffImageBytes(VALID_GIF87A_BYTES)).toBe('image/gif');
+    expect(sniffImageBytes(VALID_GIF89A_BYTES)).toBe('image/gif');
+
+    for (const [b64, expectedBytes, expectedMime] of [
+      [VALID_JPEG_B64, VALID_JPEG_BYTES, 'image/jpeg'],
+      [VALID_GIF87A_B64, VALID_GIF87A_BYTES, 'image/gif'],
+      [VALID_GIF89A_B64, VALID_GIF89A_BYTES, 'image/gif'],
+    ] as const) {
+      const harness = await createTransportWithMockFetch(provider, 'openai-main', 'sk-openai', () =>
+        Response.json({data: [{b64_json: b64}]}),
+      );
+      const out = await invokeImageWire({
+        transport: harness.transport,
+        candidate: candidateFor(provider, harness.account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Format check'},
+      });
+      expect(out.mimeType).toBe(expectedMime);
+      expect(out.bytes).toEqual(expectedBytes);
+    }
+
+    // Truncated < 12 byte buffers (including 11-byte RIFF/WEBP prefix) must return null and reject with PROTOCOL.
+    const truncatedWebp11 = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42]);
+    const truncatedPng7 = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a]);
+    const truncatedJpeg2 = Uint8Array.from([0xff, 0xd8]);
+    const truncatedGif5 = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39]);
+    for (const shortBuf of [new Uint8Array(0), truncatedWebp11, truncatedPng7, truncatedJpeg2, truncatedGif5]) {
+      expect(shortBuf.byteLength).toBeLessThan(12);
+      expect(sniffImageBytes(shortBuf)).toBeNull();
+    }
+    const shortHarness = await createTransportWithMockFetch(provider, 'openai-main', 'sk-openai', () =>
+      Response.json({data: [{b64_json: Buffer.from(truncatedWebp11).toString('base64')}]}),
+    );
+    await expect(
+      invokeImageWire({
+        transport: shortHarness.transport,
+        candidate: candidateFor(provider, shortHarness.account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Truncated WebP'},
+      }),
+    ).rejects.toMatchObject({code: 'PROTOCOL'});
+  });
+
+  test('HTTP 401 invalidates short-lived credentials and retries exactly once', async () => {
+    const oauthProvider = providerSchema.parse({
+      id: 'oauth-img',
+      name: 'OAuth Image Provider',
+      protocol: 'chat',
+      baseURL: 'https://oauth-images.example.com/v1',
+      auth: 'oauth',
+      catalog: 'openai',
+      metadataVersion: 1,
+      timeoutMs: 30_000,
+    });
+    const vault = memoryVault();
+    const account = makeAccount('oauth-img', 'oauth-main', 'valid');
+
+    // Scenario A: first request gets 401 with stale token, invalidates once, second request succeeds with fresh token.
+    let currentToken = 'tok-expired';
+    let invalidations = 0;
+    const tokenSource: TokenSource = Object.assign(async () => currentToken, {
+      invalidate: () => {
+        invalidations++;
+        currentToken = 'tok-fresh';
+      },
+    });
+    const seenAuthHeaders: (string | null)[] = [];
+    const okTransport = new ProviderTransport(
+      oauthProvider,
+      account,
+      vault,
+      new ConfiguredNetworkPolicy(),
+      asFetch(async (_input, init) => {
+        const authHeader = new Headers(init?.headers).get('authorization');
+        seenAuthHeaders.push(authHeader);
+        if (authHeader === 'Bearer tok-expired') return new Response(null, {status: 401});
+        return Response.json({data: [{b64_json: VALID_PNG_B64}]});
+      }),
+      tokenSource,
+    );
+
+    const out = await invokeImageWire({
+      transport: okTransport,
+      candidate: candidateFor(oauthProvider, account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Refresh token test'},
+    });
+    expect(invalidations).toBe(1);
+    expect(seenAuthHeaders).toEqual(['Bearer tok-expired', 'Bearer tok-fresh']);
+    expect(out.bytes).toEqual(VALID_PNG_BYTES);
+
+    // Scenario B: persistent HTTP 401 retries at most once (2 total HTTP requests, 1 invalidation) then throws AUTH.
+    let failAttempts = 0;
+    let failInvalidations = 0;
+    const failTokenSource: TokenSource = Object.assign(async () => `tok-${failInvalidations}`, {
+      invalidate: () => {
+        failInvalidations++;
+      },
+    });
+    const failTransport = new ProviderTransport(
+      oauthProvider,
+      account,
+      vault,
+      new ConfiguredNetworkPolicy(),
+      asFetch(async () => {
+        failAttempts++;
+        return new Response(null, {status: 401});
+      }),
+      failTokenSource,
+    );
+    let caught: unknown;
+    try {
+      await invokeImageWire({
+        transport: failTransport,
+        candidate: candidateFor(oauthProvider, account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Persistent 401'},
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CosmewError);
+    expect((caught as CosmewError).code).toBe('AUTH');
+    expect(failInvalidations).toBe(1);
+    expect(failAttempts).toBe(2);
+  });
+
+  test('HTTP 200 error/billing/rate-limit payloads, Gemini SAFETY block, chat-modalities markdown & inline_data, and openAIImages edge formats', async () => {
+    const openai = preset('openai');
+    const gemini = preset('gemini');
+    const gateway = makeGatewayProvider('agy-ultra', 'AGY Ultra Gateway', 'https://agy.example.com/v1');
+
+    // 1. HTTP 200 generic error payload -> PROTOCOL with sanitized message.
+    const genericErrHarness = await createTransportWithMockFetch(openai, 'openai-main', 'sk-openai', () =>
+      Response.json({error: {message: 'Upstream model rejected prompt', type: 'invalid_request_error'}}),
+    );
+    await expect(
+      invokeImageWire({
+        transport: genericErrHarness.transport,
+        candidate: candidateFor(openai, genericErrHarness.account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Bad request on 200'},
+      }),
+    ).rejects.toMatchObject({code: 'PROTOCOL', message: expect.stringContaining('Upstream model rejected prompt')});
+
+    // 2. HTTP 200 billing error payload -> ProviderBillingError.
+    const billingErrHarness = await createTransportWithMockFetch(openai, 'openai-main', 'sk-openai', () =>
+      Response.json({error: {message: 'Insufficient credits on this workspace', type: 'insufficient_quota'}}),
+    );
+    let billingCaught: unknown;
+    try {
+      await invokeImageWire({
+        transport: billingErrHarness.transport,
+        candidate: candidateFor(openai, billingErrHarness.account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Billing error on 200'},
+      });
+    } catch (error) {
+      billingCaught = error;
+    }
+    expect(billingCaught).toBeInstanceOf(ProviderBillingError);
+    expect((billingCaught as ProviderBillingError).code).toBe('PROVIDER_BILLING');
+
+    // 3. HTTP 200 rate-limit error payload -> retryable RATE_LIMIT.
+    const rateLimitHarness = await createTransportWithMockFetch(openai, 'openai-main', 'sk-openai', () =>
+      Response.json({error: {message: 'Rate limit exceeded for image requests', code: 429}}),
+    );
+    await expect(
+      invokeImageWire({
+        transport: rateLimitHarness.transport,
+        candidate: candidateFor(openai, rateLimitHarness.account, 'gpt-image-1', 'openai-images', 2),
+        request: {prompt: 'Rate limit on 200'},
+      }),
+    ).rejects.toMatchObject({code: 'RATE_LIMIT', retryable: true});
+
+    // 4. Gemini promptFeedback.blockReason = 'SAFETY' -> PROTOCOL with blockReason details.
+    const safetyHarness = await createTransportWithMockFetch(gemini, 'google-main', 'sk-gemini', () =>
+      Response.json({candidates: [], promptFeedback: {blockReason: 'SAFETY'}}),
+    );
+    await expect(
+      invokeImageWire({
+        transport: safetyHarness.transport,
+        candidate: candidateFor(gemini, safetyHarness.account, 'gemini-2.5-flash-image', 'gemini-native', 1),
+        request: {prompt: 'Blocked image'},
+      }),
+    ).rejects.toMatchObject({code: 'PROTOCOL', message: expect.stringContaining('blockReason: SAFETY')});
+
+    // 5. chat-modalities markdown image strips base64 data URL from revisedPrompt.
+    const mdHarness = await createTransportWithMockFetch(gateway, 'agy-ultra', 'sk-agy', () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: `Warm gallery lighting\n![hero](data:image/png;base64,${VALID_PNG_B64})`,
+            },
+          },
+        ],
+      }),
+    );
+    const mdOut = await invokeImageWire({
+      transport: mdHarness.transport,
+      candidate: candidateFor(gateway, mdHarness.account, 'ag/gemini-3-pro-image', 'chat-modalities', 3),
+      request: {prompt: 'Gallery hero'},
+    });
+    expect(mdOut.mimeType).toBe('image/png');
+    expect(mdOut.bytes).toEqual(VALID_PNG_BYTES);
+    expect(mdOut.revisedPrompt).toBe('Warm gallery lighting');
+    expect(mdOut.revisedPrompt).not.toContain('data:image/');
+    expect(mdOut.revisedPrompt).not.toContain(VALID_PNG_B64);
+
+    // 6. chat-modalities array content part with {inline_data}.
+    const arrayHarness = await createTransportWithMockFetch(gateway, 'agy-ultra', 'sk-agy', () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: [
+                {type: 'text', text: 'Minimalist slate desk'},
+                {type: 'image', inline_data: {mime_type: 'image/png', data: VALID_PNG_B64}},
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const arrayOut = await invokeImageWire({
+      transport: arrayHarness.transport,
+      candidate: candidateFor(gateway, arrayHarness.account, 'ag/gemini-3-pro-image', 'chat-modalities', 3),
+      request: {prompt: 'Slate desk'},
+    });
+    expect(arrayOut.mimeType).toBe('image/png');
+    expect(arrayOut.bytes).toEqual(VALID_PNG_BYTES);
+    expect(arrayOut.revisedPrompt).toBe('Minimalist slate desk');
+
+    // 7. openAIImages skips empty leading b64_json entries and decodes data:image/png;base64,... values.
+    const skipEmptyHarness = await createTransportWithMockFetch(openai, 'openai-main', 'sk-openai', () =>
+      Response.json({data: [{b64_json: ''}, {b64_json: VALID_PNG_B64}]}),
+    );
+    const skipOut = await invokeImageWire({
+      transport: skipEmptyHarness.transport,
+      candidate: candidateFor(openai, skipEmptyHarness.account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Skip empty first item'},
+    });
+    expect(skipOut.bytes).toEqual(VALID_PNG_BYTES);
+
+    const dataUrlHarness = await createTransportWithMockFetch(openai, 'openai-main', 'sk-openai', () =>
+      Response.json({data: [{b64_json: `data:image/png;base64,${VALID_PNG_B64}`}]}),
+    );
+    const dataUrlOut = await invokeImageWire({
+      transport: dataUrlHarness.transport,
+      candidate: candidateFor(openai, dataUrlHarness.account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Inline data URL in b64_json'},
+    });
+    expect(dataUrlOut.mimeType).toBe('image/png');
+    expect(dataUrlOut.bytes).toEqual(VALID_PNG_BYTES);
+  });
+
+  test('custom OpenRouter baseURL selects chat-modalities and accounts without catalogs fall back to official presets', () => {
+    const customOpenRouter = makeGatewayProvider(
+      'custom-openrouter',
+      'Custom OpenRouter',
+      'https://openrouter.ai/api/v1',
+    );
+    const subdomainOpenRouter = makeGatewayProvider(
+      'sub-openrouter',
+      'Subdomain OpenRouter',
+      'https://api.openrouter.ai/api/v1',
+    );
+    const lookalikeGateway = makeGatewayProvider(
+      'lookalike-or',
+      'Lookalike Gateway',
+      'https://notopenrouter.ai/api/v1',
+    );
+
+    expect(inferImageWire(customOpenRouter, 'google/gemini-2.5-flash-image')).toBe('chat-modalities');
+    expect(inferImageWire(subdomainOpenRouter, 'google/gemini-2.5-flash-image')).toBe('chat-modalities');
+    expect(inferImageWire(lookalikeGateway, 'google/gemini-2.5-flash-image')).toBe('openai-images');
+
+    const customOrAcc = makeAccount('custom-openrouter', 'custom-or-main', 'valid');
+    const customCandidates = discoverImageCandidates({
+      providers: [customOpenRouter],
+      accounts: [customOrAcc],
+      catalogs: [
+        {
+          accountId: customOrAcc.id,
+          providerFingerprint: JSON.stringify(customOpenRouter),
+          models: [makeModel('google/gemini-2.5-flash-image', 'Gemini 2.5 Flash Image')],
+        },
+      ],
+      activeAccountId: null,
+      pinned: null,
+      configuredModel: null,
+    });
+    expect(customCandidates).toHaveLength(1);
+    expect(customCandidates[0]!.wire).toBe('chat-modalities');
+
+    // Accounts with empty catalogs fall back to officialPresetsFor(...) with catalogVerified=false.
+    const gemini = preset('gemini');
+    const openai = preset('openai');
+    const openrouter = preset('openrouter');
+    const xai = preset('xai');
+    const gAcc = makeAccount('gemini', 'g-empty', 'valid');
+    const oAcc = makeAccount('openai', 'o-empty', 'valid');
+    const rAcc = makeAccount('openrouter', 'r-empty', 'valid');
+    const xAcc = makeAccount('xai', 'x-empty', 'valid');
+
+    const presetCandidates = discoverImageCandidates({
+      providers: [gemini, openai, openrouter, xai],
+      accounts: [gAcc, oAcc, rAcc, xAcc],
+      catalogs: [],
+      activeAccountId: null,
+      pinned: null,
+      configuredModel: null,
+    });
+    expect(presetCandidates.every(c => c.catalogVerified === false)).toBe(true);
+    expect(presetCandidates.map(c => `${c.providerId}/${c.modelId}:${c.wire}`)).toEqual([
+      'gemini/gemini-2.5-flash-image:gemini-native',
+      'gemini/imagen-3.0-generate-002:gemini-imagen',
+      'openai/gpt-image-1:openai-images',
+      'openai/dall-e-3:openai-images',
+      'openrouter/google/gemini-2.5-flash-image:chat-modalities',
+      'xai/grok-2-image:openai-images',
+    ]);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
 // Group 3 — Fail-explicit default vs. opt-in fallback
 
 describe('Group 3 — Fail-explicit default and opt-in image_fallback', () => {
-  async function createTwoAccountRouter(options: {fallbackEnabled: boolean; acc1Status: number}) {
+  async function createTwoAccountRouter(options: {
+    fallbackEnabled: boolean;
+    acc1Status: number;
+    acc1Handler?: (init?: RequestInit) => Response | Promise<Response>;
+    acc2Handler?: (init?: RequestInit) => Response | Promise<Response>;
+  }) {
     const gemini = preset('gemini');
     const openai = preset('openai');
     const vault = memoryVault();
@@ -779,8 +1405,9 @@ describe('Group 3 — Fail-explicit default and opt-in image_fallback', () => {
       googleAcc,
       vault,
       policy,
-      asFetch(async () => {
+      asFetch(async (_input, init) => {
         acc1Calls++;
+        if (options.acc1Handler) return await options.acc1Handler(init);
         return new Response(JSON.stringify({error: {message: 'rate limit exceeded'}}), {
           status: options.acc1Status,
           headers: {'content-type': 'application/json'},
@@ -792,8 +1419,9 @@ describe('Group 3 — Fail-explicit default and opt-in image_fallback', () => {
       openaiAcc,
       vault,
       policy,
-      asFetch(async () => {
+      asFetch(async (_input, init) => {
         acc2Calls++;
+        if (options.acc2Handler) return await options.acc2Handler(init);
         return Response.json({data: [{b64_json: VALID_PNG_B64, revised_prompt: 'Fallback OpenAI render'}]});
       }),
     );
@@ -847,6 +1475,66 @@ describe('Group 3 — Fail-explicit default and opt-in image_fallback', () => {
     ).rejects.toThrow(/google-main \(gemini\/gemini-2\.5-flash-image\)/);
     expect(explicitHarness.getCalls()).toEqual({acc1Calls: 1, acc2Calls: 0});
   });
+
+  test('AbortSignal aborts immediately (pre-aborted or in-flight) with CANCELLED and never falls back to candidate #2', async () => {
+    // 1. Pre-aborted signal rejects with CANCELLED and makes 0 provider calls.
+    const preHarness = await createTwoAccountRouter({fallbackEnabled: true, acc1Status: 429});
+    const preAbort = new AbortController();
+    preAbort.abort();
+    await expect(preHarness.router.generate({prompt: 'Cancelled upfront'}, preAbort.signal)).rejects.toMatchObject({
+      code: 'CANCELLED',
+    });
+    expect(preHarness.getCalls()).toEqual({acc1Calls: 0, acc2Calls: 0});
+
+    // 2. Signal aborted mid-flight on candidate #1 rejects with CANCELLED and MUST NOT fall back to candidate #2.
+    const midAbort = new AbortController();
+    const midHarness = await createTwoAccountRouter({
+      fallbackEnabled: true,
+      acc1Status: 500,
+      acc1Handler: init => {
+        midAbort.abort();
+        if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        return new Response(null, {status: 500});
+      },
+    });
+
+    let caught: unknown;
+    try {
+      await midHarness.router.generate({prompt: 'Cancelled in flight'}, midAbort.signal);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CosmewError);
+    expect((caught as CosmewError).code).toBe('CANCELLED');
+    expect(midHarness.getCalls()).toEqual({acc1Calls: 1, acc2Calls: 0});
+  });
+
+  test('when all candidates fail with fallbackEnabled=true, error reports candidate count and preserves ProviderBillingError', async () => {
+    const harness = await createTwoAccountRouter({
+      fallbackEnabled: true,
+      acc1Status: 429,
+      acc2Handler: () =>
+        new Response(JSON.stringify({error: {message: 'Insufficient credits on billing account'}}), {
+          status: 402,
+          headers: {'content-type': 'application/json'},
+        }),
+    });
+
+    let caught: unknown;
+    try {
+      await harness.router.generate({prompt: 'All candidates exhausted'});
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ProviderBillingError);
+    expect(caught).toBeInstanceOf(CosmewError);
+    const err = caught as ProviderBillingError;
+    expect(err.code).toBe('PROVIDER_BILLING');
+    expect(err.message).toContain('after trying 2 candidates');
+    expect(err.message).toContain('openai-main (openai/gpt-image-1)');
+    expect(harness.getCalls()).toEqual({acc1Calls: 1, acc2Calls: 1});
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -870,7 +1558,24 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
     catalogVerified: true,
   };
 
-  function createStubImagePort(bytes: Uint8Array = VALID_PNG_BYTES) {
+  const ALT_CANDIDATE: ImageModelCandidate = {
+    accountId: '22222222-2222-4222-8222-222222222222',
+    accountAlias: 'openai-main',
+    accountStatus: 'valid',
+    providerId: 'openai',
+    providerName: 'OpenAI',
+    modelId: 'gpt-image-1',
+    modelName: 'GPT Image 1',
+    wire: 'openai-images',
+    tier: 2,
+    score: 84,
+    activeAccount: false,
+    pinned: false,
+    configuredDefault: false,
+    catalogVerified: true,
+  };
+
+  function createStubImagePort(bytes: Uint8Array = VALID_PNG_BYTES, revisedPrompt = 'Warm sunlit composition') {
     const calls: ImageGenerationRequest[] = [];
     const port: ImageGenerationPort = {
       preview: () => ({candidate: SAMPLE_CANDIDATE, source: 'priority-ranked'}),
@@ -882,11 +1587,48 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
           mimeType: 'image/png',
           candidate: SAMPLE_CANDIDATE,
           source: 'priority-ranked',
-          revisedPrompt: 'Warm sunlit composition',
+          revisedPrompt,
         };
       },
     };
     return {port, calls};
+  }
+
+  function createDeferredImagePort(candidate: ImageModelCandidate = SAMPLE_CANDIDATE) {
+    const calls: ImageGenerationRequest[] = [];
+    let notifyStarted!: () => void;
+    let resolveGenerate!: (result: ImageGenerationResult) => void;
+    let rejectGenerate!: (error: unknown) => void;
+    const started = new Promise<void>(resolve => {
+      notifyStarted = resolve;
+    });
+    const pending = new Promise<ImageGenerationResult>((resolve, reject) => {
+      resolveGenerate = resolve;
+      rejectGenerate = reject;
+    });
+    const port: ImageGenerationPort = {
+      preview: () => ({candidate, source: 'priority-ranked'}),
+      listCandidates: () => [candidate],
+      async generate(request): Promise<ImageGenerationResult> {
+        calls.push(request);
+        notifyStarted();
+        return await pending;
+      },
+    };
+    return {
+      port,
+      calls,
+      started,
+      resolveValid: (bytes: Uint8Array = VALID_PNG_BYTES) =>
+        resolveGenerate({
+          bytes,
+          mimeType: 'image/png',
+          candidate,
+          source: 'priority-ranked',
+          revisedPrompt: 'Deferred render',
+        }),
+      rejectWith: rejectGenerate,
+    };
   }
 
   /**
@@ -897,24 +1639,32 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
   function createModeAwareDispatcher(config: {
     workspaceRoot: string;
     mode: PermissionMode;
-    port: ImageGenerationPort;
+    getMode?: () => PermissionMode;
+    port?: ImageGenerationPort;
     rules?: PermissionRuleSet;
+    getRules?: () => PermissionRuleSet | undefined;
+    grants?: SessionGrants;
     analysisOnly?: boolean;
-    onPrompt?: (request: ApprovalRequest) => ApprovalDecision;
+    redact?: (text: string) => string;
+    checkpoints?: ToolDispatcherOptions['checkpoints'];
+    onPrompt?: (request: ApprovalRequest) => ApprovalDecision | Promise<ApprovalDecision>;
   }) {
     const allApprovals: ApprovalRequest[] = [];
     const userPrompts: ApprovalRequest[] = [];
-    const rules = config.rules;
+    const grants = config.grants ?? new SessionGrants();
+    const readMode = () => config.getMode?.() ?? config.mode;
+    const readRules = () => (config.getRules ? config.getRules() : config.rules);
     const options: ToolDispatcherOptions = {
       workspace: new WorkspaceRoot(config.workspaceRoot),
-      grants: new SessionGrants(),
+      grants,
       analysisOnly: () => Boolean(config.analysisOnly),
-      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: config.mode}),
-      permissionRules: () => rules,
-      toolPolicy: tool => permissionRuleDecision(rules, {tool: 'Tool', target: tool}),
-      writePolicy: relative => permissionRuleDecision(rules, {tool: 'Edit', target: relative}),
-      web: {imageGeneration: config.port},
-      redact: s => s,
+      sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: readMode()}),
+      permissionRules: () => readRules(),
+      toolPolicy: tool => permissionRuleDecision(readRules(), {tool: 'Tool', target: tool}),
+      writePolicy: relative => permissionRuleDecision(readRules(), {tool: 'Edit', target: relative}),
+      web: config.port ? {imageGeneration: config.port} : undefined,
+      redact: config.redact ?? (s => s),
+      ...(config.checkpoints ? {checkpoints: config.checkpoints} : {}),
       approve: async request => {
         allApprovals.push(request);
         const forcedAsk =
@@ -922,15 +1672,15 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
           request.reason === 'outside-writable-roots' ||
           request.reason === 'project-write-rule';
         const kind = APPROVAL_KIND_FOR_REASON[request.reason] ?? 'edit';
-        if (!forcedAsk && permissionModeDecision(config.mode, kind) === 'allow') {
+        if (!forcedAsk && permissionModeDecision(readMode(), kind) === 'allow') {
           return 'once';
         }
         userPrompts.push(request);
-        return config.onPrompt ? config.onPrompt(request) : 'deny';
+        return config.onPrompt ? await config.onPrompt(request) : 'deny';
       },
     };
     const dispatcher = new ToolDispatcher(options);
-    return {dispatcher, allApprovals, userPrompts};
+    return {dispatcher, grants, allApprovals, userPrompts};
   }
 
   test('plan mode and analysisOnly refuse with MODE_RESTRICTED before calling port.generate() or writing disk', async () => {
@@ -1216,6 +1966,522 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
     expect(stub.calls).toHaveLength(0);
     expect(new Uint8Array(readFileSync(existingPath))).toEqual(originalBytes);
   });
+
+  test('revalidate() denies with 0 API calls when grants, mode, rules, or preview change between approval and execution', async () => {
+    const root = makeTempDir('cosmew-img-reval-');
+    const stub = createStubImagePort();
+
+    // 1. Changing grants.generationFor('fs.write') via grants.clear() during approval -> APPROVAL_REVOKED, 0 API calls.
+    {
+      const grants = new SessionGrants();
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'default',
+        grants,
+        port: stub.port,
+        onPrompt: () => {
+          grants.clear();
+          return 'once';
+        },
+      });
+      const res = await env.dispatcher.invoke({
+        id: 'reval-gen',
+        name: 'generate_image',
+        input: {prompt: 'Revoked generation', path: 'assets/reval-gen.png'},
+      });
+      expect(res).toMatchObject({status: 'denied', code: 'APPROVAL_REVOKED'});
+      expect(stub.calls).toHaveLength(0);
+      expect(existsSync(join(root, 'assets/reval-gen.png'))).toBe(false);
+    }
+
+    // 2. Clearing fs.write session grant after a prior 'session' approval revokes cached approval -> DENIED, 0 new API calls.
+    {
+      const sessionStub = createStubImagePort();
+      const grants = new SessionGrants();
+      let nextDecision: ApprovalDecision = 'session';
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'default',
+        grants,
+        port: sessionStub.port,
+        onPrompt: () => nextDecision,
+      });
+      const first = await env.dispatcher.invoke({
+        id: 'session-1',
+        name: 'generate_image',
+        input: {prompt: 'Session seed', path: 'assets/session.png'},
+      });
+      expect(first.status).toBe('ok');
+      expect(env.userPrompts).toHaveLength(1);
+      expect(sessionStub.calls).toHaveLength(1);
+
+      const second = await env.dispatcher.invoke({
+        id: 'session-2',
+        name: 'generate_image',
+        input: {prompt: 'Session reuse', path: 'assets/session.png'},
+      });
+      expect(second.status).toBe('ok');
+      expect(env.userPrompts).toHaveLength(1);
+      expect(sessionStub.calls).toHaveLength(2);
+
+      grants.clear('fs.write');
+      nextDecision = 'deny';
+      const third = await env.dispatcher.invoke({
+        id: 'session-3',
+        name: 'generate_image',
+        input: {prompt: 'After revoke', path: 'assets/session.png'},
+      });
+      expect(third).toMatchObject({status: 'denied', code: 'DENIED'});
+      expect(env.userPrompts).toHaveLength(2);
+      expect(sessionStub.calls).toHaveLength(2);
+    }
+
+    // 3. Switching mode to 'plan' during approval -> MODE_RESTRICTED in revalidate(), 0 API calls.
+    {
+      let liveMode: PermissionMode = 'default';
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'default',
+        getMode: () => liveMode,
+        port: stub.port,
+        onPrompt: () => {
+          liveMode = 'plan';
+          return 'once';
+        },
+      });
+      const res = await env.dispatcher.invoke({
+        id: 'reval-plan',
+        name: 'generate_image',
+        input: {prompt: 'Mode switched to plan', path: 'assets/reval-plan.png'},
+      });
+      expect(res).toMatchObject({status: 'denied', code: 'MODE_RESTRICTED'});
+      expect(stub.calls).toHaveLength(0);
+      expect(existsSync(join(root, 'assets/reval-plan.png'))).toBe(false);
+    }
+
+    // 4. Adding Edit or Tool(generate_image) deny/ask rules during approval -> DENIED in revalidate(), 0 API calls.
+    for (const [label, nextRules] of [
+      ['edit-deny', {allow: [], ask: [], deny: ['Edit(assets/**)']}],
+      ['tool-deny', {allow: [], ask: [], deny: ['Tool(generate_image)']}],
+      ['edit-ask', {allow: [], ask: ['Edit(assets/**)'], deny: []}],
+      ['tool-ask', {allow: [], ask: ['Tool(generate_image)'], deny: []}],
+    ] as const) {
+      let liveRules: PermissionRuleSet | undefined;
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'default',
+        getRules: () => liveRules,
+        port: stub.port,
+        onPrompt: () => {
+          liveRules = {allow: [...nextRules.allow], ask: [...nextRules.ask], deny: [...nextRules.deny]};
+          return 'once';
+        },
+      });
+      const res = await env.dispatcher.invoke({
+        id: `reval-${label}`,
+        name: 'generate_image',
+        input: {prompt: `Rule ${label}`, path: `assets/reval-${label}.png`},
+      });
+      expect(res).toMatchObject({status: 'denied', code: 'DENIED'});
+      expect(stub.calls).toHaveLength(0);
+      expect(existsSync(join(root, `assets/reval-${label}.png`))).toBe(false);
+    }
+
+    // 5. Mutating live preview (account/model) during approval shifts imageWriteScopeKey -> DENIED, 0 API calls.
+    {
+      let liveCandidate: ImageModelCandidate = SAMPLE_CANDIDATE;
+      const switchingCalls: ImageGenerationRequest[] = [];
+      const switchingPort: ImageGenerationPort = {
+        preview: () => ({candidate: liveCandidate, source: 'priority-ranked'}),
+        listCandidates: () => [SAMPLE_CANDIDATE, ALT_CANDIDATE],
+        async generate(request) {
+          switchingCalls.push(request);
+          return {
+            bytes: VALID_PNG_BYTES,
+            mimeType: 'image/png',
+            candidate: liveCandidate,
+            source: 'priority-ranked',
+          };
+        },
+      };
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'default',
+        port: switchingPort,
+        onPrompt: () => {
+          liveCandidate = ALT_CANDIDATE;
+          return 'once';
+        },
+      });
+      const res = await env.dispatcher.invoke({
+        id: 'reval-preview-drift',
+        name: 'generate_image',
+        input: {prompt: 'Model changed mid-approval', path: 'assets/reval-drift.png'},
+      });
+      expect(res).toMatchObject({status: 'denied', code: 'DENIED'});
+      expect(res.content).toContain('model or account changed');
+      expect(switchingCalls).toHaveLength(0);
+      expect(existsSync(join(root, 'assets/reval-drift.png'))).toBe(false);
+    }
+  });
+
+  test('post-generate revalidateBeforeWrite() blocks disk writes when mode, grants, or deny rules tighten mid-flight', async () => {
+    const root = makeTempDir('cosmew-img-post-reval-');
+
+    // 1. Mode switches to 'plan' while port.generate() is in flight -> MODE_RESTRICTED, 0 bytes written.
+    {
+      const deferred = createDeferredImagePort();
+      let liveMode: PermissionMode = 'acceptEdits';
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'acceptEdits',
+        getMode: () => liveMode,
+        port: deferred.port,
+      });
+      const invokePromise = env.dispatcher.invoke({
+        id: 'post-plan',
+        name: 'generate_image',
+        input: {prompt: 'Post plan switch', path: 'assets/post-plan.png'},
+      });
+      await deferred.started;
+      liveMode = 'plan';
+      deferred.resolveValid();
+      const res = await invokePromise;
+      expect(res).toMatchObject({status: 'denied', code: 'MODE_RESTRICTED'});
+      expect(existsSync(join(root, 'assets/post-plan.png'))).toBe(false);
+    }
+
+    // 2. grants.clear() while port.generate() is in flight after 'once' approval -> APPROVAL_REVOKED, 0 bytes written.
+    {
+      const deferred = createDeferredImagePort();
+      const grants = new SessionGrants();
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'default',
+        grants,
+        port: deferred.port,
+        onPrompt: () => 'once',
+      });
+      const invokePromise = env.dispatcher.invoke({
+        id: 'post-revoke-once',
+        name: 'generate_image',
+        input: {prompt: 'Post revoke once', path: 'assets/post-revoke-once.png'},
+      });
+      await deferred.started;
+      grants.clear();
+      deferred.resolveValid();
+      const res = await invokePromise;
+      expect(res).toMatchObject({status: 'denied', code: 'APPROVAL_REVOKED'});
+      expect(existsSync(join(root, 'assets/post-revoke-once.png'))).toBe(false);
+    }
+
+    // 3. grants.clear('fs.write') while port.generate() is in flight after 'session' approval -> DENIED, 0 bytes written.
+    {
+      const deferred = createDeferredImagePort();
+      const grants = new SessionGrants();
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'default',
+        grants,
+        port: deferred.port,
+        onPrompt: () => 'session',
+      });
+      const invokePromise = env.dispatcher.invoke({
+        id: 'post-revoke-session',
+        name: 'generate_image',
+        input: {prompt: 'Post revoke session', path: 'assets/post-revoke-session.png'},
+      });
+      await deferred.started;
+      grants.clear('fs.write');
+      deferred.resolveValid();
+      const res = await invokePromise;
+      expect(res).toMatchObject({status: 'denied', code: 'DENIED'});
+      expect(res.content).toContain('approval was revoked');
+      expect(existsSync(join(root, 'assets/post-revoke-session.png'))).toBe(false);
+    }
+
+    // 4. Adding a deny rule while port.generate() is in flight -> DENIED, 0 bytes written.
+    {
+      const deferred = createDeferredImagePort();
+      let liveRules: PermissionRuleSet | undefined;
+      const env = createModeAwareDispatcher({
+        workspaceRoot: root,
+        mode: 'acceptEdits',
+        getRules: () => liveRules,
+        port: deferred.port,
+      });
+      const invokePromise = env.dispatcher.invoke({
+        id: 'post-deny-rule',
+        name: 'generate_image',
+        input: {prompt: 'Post deny rule', path: 'assets/post-deny.png'},
+      });
+      await deferred.started;
+      liveRules = {allow: [], ask: [], deny: ['Edit(assets/**)']};
+      deferred.resolveValid();
+      const res = await invokePromise;
+      expect(res).toMatchObject({status: 'denied', code: 'DENIED'});
+      expect(existsSync(join(root, 'assets/post-deny.png'))).toBe(false);
+    }
+  });
+
+  test('writeBinaryFileSecure hardening: ..assets dir, 0o600 preservation, directory target, overwrite=false race, and .cosmew-img- protected-path', async () => {
+    const root = makeTempDir('cosmew-img-hardening-');
+
+    // 1. Valid directory prefixed with ".." (`..assets/hero.png`) must succeed (not confused with ".." traversal).
+    const dotDotAssetPath = join(root, '..assets', 'hero.png');
+    const dotDotWritten = writeBinaryFileSecure({
+      baseRoot: root,
+      targetPath: dotDotAssetPath,
+      bytes: VALID_PNG_BYTES,
+    });
+    expect(dotDotWritten).toEqual({bytesWritten: VALID_PNG_BYTES.byteLength, existed: false});
+    expect(new Uint8Array(readFileSync(dotDotAssetPath))).toEqual(VALID_PNG_BYTES);
+
+    // 2. On non-win32, overwrite=true on a 0o600 file preserves mode 0o600 instead of downgrading to 0o644.
+    if (process.platform !== 'win32') {
+      mkdirSync(join(root, 'private'), {recursive: true});
+      const restrictedPath = join(root, 'private', 'secret-asset.png');
+      writeFileSync(restrictedPath, VALID_WEBP_BYTES, {mode: 0o600});
+      chmodSync(restrictedPath, 0o600);
+      expect(statSync(restrictedPath).mode & 0o777).toBe(0o600);
+
+      const overwritten = writeBinaryFileSecure({
+        baseRoot: root,
+        targetPath: restrictedPath,
+        bytes: VALID_PNG_BYTES,
+        overwrite: true,
+      });
+      expect(overwritten).toEqual({bytesWritten: VALID_PNG_BYTES.byteLength, existed: true});
+      expect(new Uint8Array(readFileSync(restrictedPath))).toEqual(VALID_PNG_BYTES);
+      expect(statSync(restrictedPath).mode & 0o777).toBe(0o600);
+    }
+
+    // 3. Directory at destination path is rejected with UNSAFE_PATH / DENIED before spending provider quota.
+    const dirTarget = join(root, 'assets', 'dir.png');
+    mkdirSync(dirTarget, {recursive: true});
+    let dirError: unknown;
+    try {
+      writeBinaryFileSecure({baseRoot: root, targetPath: dirTarget, bytes: VALID_PNG_BYTES});
+    } catch (error) {
+      dirError = error;
+    }
+    expect(dirError).toBeInstanceOf(WriteBoundaryError);
+    expect((dirError as WriteBoundaryError).code).toBe('UNSAFE_PATH');
+
+    const stub = createStubImagePort();
+    const dirEnv = createModeAwareDispatcher({workspaceRoot: root, mode: 'acceptEdits', port: stub.port});
+    const dirRes = await dirEnv.dispatcher.invoke({
+      id: 'dest-dir',
+      name: 'generate_image',
+      input: {prompt: 'Directory clash', path: 'assets/dir.png'},
+    });
+    expect(dirRes).toMatchObject({status: 'denied', code: 'DENIED'});
+    expect(stub.calls).toHaveLength(0);
+
+    // 4. overwrite=false race: destination does not exist during preflight, appears while port.generate() runs -> STALE_CONTENT, original intact, 0 temp files left.
+    const deferred = createDeferredImagePort();
+    const raceEnv = createModeAwareDispatcher({workspaceRoot: root, mode: 'acceptEdits', port: deferred.port});
+    const raceRelPath = 'assets/race-target.png';
+    const raceAbsPath = join(root, raceRelPath);
+    const sentinelBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad, 0xbe, 0xef]);
+
+    const racePromise = raceEnv.dispatcher.invoke({
+      id: 'race-overwrite-false',
+      name: 'generate_image',
+      input: {prompt: 'Race condition check', path: raceRelPath, overwrite: false},
+    });
+    await deferred.started;
+    mkdirSync(join(root, 'assets'), {recursive: true});
+    writeFileSync(raceAbsPath, sentinelBytes);
+    deferred.resolveValid(VALID_PNG_BYTES);
+
+    const raceRes = await racePromise;
+    expect(raceRes).toMatchObject({status: 'error', code: 'STALE_CONTENT'});
+    expect(new Uint8Array(readFileSync(raceAbsPath))).toEqual(sentinelBytes);
+    const leftoverTemps = readdirSync(join(root, 'assets')).filter(name => name.startsWith('.cosmew-img-'));
+    expect(leftoverTemps).toEqual([]);
+
+    // 5. evaluateWrite hard-denies .cosmew-img-* temporary prefixes as protected-path.
+    expect(
+      evaluateWrite('assets/.cosmew-img-foo.tmp', join(root, 'assets/.cosmew-img-foo.tmp'), {writable: true}),
+    ).toEqual({effect: 'deny', reason: 'protected-path'});
+    expect(
+      evaluateWrite('assets/.COSMEW-IMG-bar.tmp', join(root, 'assets/.COSMEW-IMG-bar.tmp'), {writable: true}),
+    ).toEqual({effect: 'deny', reason: 'protected-path'});
+    const protectedRes = await dirEnv.dispatcher.invoke({
+      id: 'protected-tmp-prefix',
+      name: 'generate_image',
+      input: {prompt: 'Temp prefix write', path: 'assets/.cosmew-img-foo.tmp'},
+    });
+    expect(protectedRes).toMatchObject({status: 'denied', code: 'DENIED'});
+    expect(stub.calls).toHaveLength(0);
+  });
+
+  test('checkpoints.untrackedEffect, diffPreview fallback/redaction/control-bidi escaping, INVALID_INPUT, and TOOL_UNAVAILABLE', async () => {
+    const root = makeTempDir('cosmew-img-meta-');
+    const redactor = new Redactor();
+    const secret = 'sk-super-secret-image-token-999';
+    redactor.register(secret);
+
+    let untrackedEffects = 0;
+    const checkpoints: ToolDispatcherOptions['checkpoints'] = {
+      capture: () => {},
+      restore: () => {
+        throw new Error('restore not expected');
+      },
+      untrackedEffect: () => {
+        untrackedEffects++;
+      },
+    };
+
+    const calls: ImageGenerationRequest[] = [];
+    const fallbackPort: ImageGenerationPort = {
+      preview: () => ({candidate: SAMPLE_CANDIDATE, source: 'priority-ranked'}),
+      status: () => ({fallbackEnabled: true, candidates: [SAMPLE_CANDIDATE, ALT_CANDIDATE]}),
+      listCandidates: () => [SAMPLE_CANDIDATE, ALT_CANDIDATE],
+      async generate(request) {
+        calls.push(request);
+        return {
+          bytes: VALID_PNG_BYTES,
+          mimeType: 'image/png',
+          candidate: SAMPLE_CANDIDATE,
+          source: 'priority-ranked',
+          revisedPrompt: `Refined render using ${secret} with sunlit marble`,
+        };
+      },
+    };
+
+    const env = createModeAwareDispatcher({
+      workspaceRoot: root,
+      mode: 'default',
+      port: fallbackPort,
+      redact: text => redactor.text(text),
+      checkpoints,
+      onPrompt: () => 'once',
+    });
+
+    const okRes = await env.dispatcher.invoke({
+      id: 'meta-ok',
+      name: 'generate_image',
+      input: {
+        prompt: `Draw poster with ${secret} \x1b[31mred\u202ebidi\u2066isolate`,
+        path: 'assets/meta.png',
+      },
+    });
+    expect(okRes.status).toBe('ok');
+    expect(untrackedEffects).toBe(1);
+    expect(calls).toHaveLength(1);
+
+    // diffPreview shows fallback note, redacts secret, and escapes control/bidi characters.
+    expect(env.userPrompts).toHaveLength(1);
+    const preview = env.userPrompts[0]!.diffPreview ?? '';
+    expect(preview).toContain('fallback enabled across 2 models');
+    expect(preview).toContain('[REDACTED]');
+    expect(preview).not.toContain(secret);
+    expect(preview).not.toContain('\x1b');
+    expect(preview).not.toContain('\u202e');
+    expect(preview).not.toContain('\u2066');
+    expect(preview).toContain('\\u001b');
+    expect(preview).toContain('\\u202e');
+    expect(preview).toContain('\\u2066');
+
+    // revisedPrompt in ToolResult content is redacted and never leaks the secret.
+    expect(okRes.content).toContain('Revised prompt:');
+    expect(okRes.content).toContain('[REDACTED]');
+    expect(okRes.content).not.toContain(secret);
+
+    // INVALID_INPUT checks: blank prompt, uppercase WxH size ('1024X1024'), and unknown keys.
+    for (const [id, input] of [
+      ['bad-empty-prompt', {prompt: '   ', path: 'assets/bad1.png'}],
+      ['bad-uppercase-size', {prompt: 'Hero', path: 'assets/bad2.png', size: '1024X1024'}],
+      ['bad-unknown-key', {prompt: 'Hero', path: 'assets/bad3.png', extra_flag: true}],
+    ] as const) {
+      const badRes = await env.dispatcher.invoke({id, name: 'generate_image', input});
+      expect(badRes).toMatchObject({status: 'error', code: 'INVALID_INPUT'});
+    }
+    expect(calls).toHaveLength(1);
+    expect(untrackedEffects).toBe(1);
+
+    // TOOL_UNAVAILABLE when no image candidates are available.
+    const emptyPort: ImageGenerationPort = {
+      preview: () => null,
+      listCandidates: () => [],
+      async generate() {
+        throw new Error('should not execute');
+      },
+    };
+    const emptyEnv = createModeAwareDispatcher({workspaceRoot: root, mode: 'acceptEdits', port: emptyPort});
+    expect(emptyEnv.dispatcher.descriptors().some(d => d.name === 'generate_image')).toBe(false);
+    const unavailableRes = await emptyEnv.dispatcher.invoke({
+      id: 'no-candidates',
+      name: 'generate_image',
+      input: {prompt: 'Hero', path: 'assets/unavail.png'},
+    });
+    expect(unavailableRes).toMatchObject({status: 'error', code: 'TOOL_UNAVAILABLE'});
+  });
+
+  test('subagent isolation strips generate_image from explore, plan, and analysis-only worker, and marks custom image agents non-readOnly', () => {
+    const root = makeTempDir('cosmew-img-subagent-');
+    const stub = createStubImagePort();
+    const env = createModeAwareDispatcher({workspaceRoot: root, mode: 'acceptEdits', port: stub.port});
+    const parentDescriptors: ToolDescriptor[] = env.dispatcher.descriptors();
+    expect(parentDescriptors.some(d => d.name === 'read')).toBe(true);
+    expect(parentDescriptors.some(d => d.name === 'generate_image')).toBe(true);
+
+    const exploreTools = filterSubagentTools(parentDescriptors, BUILTIN_AGENT_PROFILES.explore, {
+      depth: 1,
+      maxDepth: 2,
+    }).map(d => d.name);
+    expect(exploreTools).toContain('read');
+    expect(exploreTools).not.toContain('generate_image');
+
+    const planTools = filterSubagentTools(parentDescriptors, BUILTIN_AGENT_PROFILES.plan, {
+      depth: 1,
+      maxDepth: 2,
+    }).map(d => d.name);
+    expect(planTools).toContain('read');
+    expect(planTools).not.toContain('generate_image');
+
+    const analysisWorkerTools = filterSubagentTools(parentDescriptors, BUILTIN_AGENT_PROFILES.worker, {
+      depth: 1,
+      maxDepth: 2,
+      parentAnalysisOnly: true,
+    }).map(d => d.name);
+    expect(analysisWorkerTools).toContain('read');
+    expect(analysisWorkerTools).not.toContain('generate_image');
+
+    const writableWorkerTools = filterSubagentTools(parentDescriptors, BUILTIN_AGENT_PROFILES.worker, {
+      depth: 1,
+      maxDepth: 2,
+      parentAnalysisOnly: false,
+    }).map(d => d.name);
+    expect(writableWorkerTools).toContain('generate_image');
+
+    const illustratorDef: CustomAgentDefinition = {
+      name: 'illustrator',
+      description: 'Generates visual assets',
+      tools: ['read', 'generate_image'],
+      source: 'project',
+      shortPath: '.cosmew/agents/illustrator.md',
+      body: 'Produce clean visual assets for the workspace.',
+    };
+    const illustratorProfile = profileFromDefinition(illustratorDef);
+    expect(illustratorProfile.readOnly).toBe(false);
+    expect(illustratorProfile.allowedTools).toEqual(['read', 'generate_image']);
+    expect(
+      filterSubagentTools(parentDescriptors, illustratorProfile, {depth: 1, maxDepth: 2}).map(d => d.name),
+    ).toContain('generate_image');
+    expect(
+      filterSubagentTools(parentDescriptors, illustratorProfile, {
+        depth: 1,
+        maxDepth: 2,
+        parentAnalysisOnly: true,
+      }).map(d => d.name),
+    ).not.toContain('generate_image');
+
+    const readerOnlyProfile = profileFromDefinition({...illustratorDef, name: 'reader', tools: ['read']});
+    expect(readerOnlyProfile.readOnly).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1248,5 +2514,56 @@ describe('Group 5 — config.toml [model_routing] image_model & image_fallback p
     expect(invalidFallback.diagnostics.map(d => d.message)).toContain(
       'model_routing.image_fallback must be true or false; using false.',
     );
+  });
+
+  test('accepts image_model account alias containing spaces and rejects aliases with control characters', () => {
+    const withSpaces = loadHostModelRouting(
+      Bun.TOML.parse(`
+        [model_routing]
+        image_model = "My Google:gemini-2.5-flash-image"
+      `),
+    );
+    expect(withSpaces).toEqual({
+      imageModel: 'My Google:gemini-2.5-flash-image',
+      diagnostics: [],
+    });
+
+    // End-to-end check: account alias with spaces resolves cleanly via configuredModel.
+    const gemini = preset('gemini');
+    const spacedAccount = makeAccount('gemini', 'My Google', 'valid');
+    const resolved = resolveImageCandidate({
+      providers: [gemini],
+      accounts: [spacedAccount],
+      catalogs: [
+        {
+          accountId: spacedAccount.id,
+          providerFingerprint: JSON.stringify(gemini),
+          models: [makeModel('gemini-2.5-flash-image', 'Gemini 2.5 Flash Image')],
+        },
+      ],
+      activeAccountId: null,
+      pinned: null,
+      configuredModel: withSpaces.imageModel ?? null,
+    });
+    expect(resolved?.source).toBe('config');
+    expect(resolved?.candidate).toMatchObject({
+      accountId: spacedAccount.id,
+      accountAlias: 'My Google',
+      modelId: 'gemini-2.5-flash-image',
+      configuredDefault: true,
+    });
+
+    // Aliases with control characters or malformed colon scopes are rejected with diagnostics.
+    for (const badValue of [
+      'My\u0007Google:gemini-2.5-flash-image',
+      'My\u001bGoogle:gemini-2.5-flash-image',
+      'My\tGoogle:gemini-2.5-flash-image',
+      ':gemini-2.5-flash-image',
+      'My Google:',
+    ]) {
+      const invalid = loadHostModelRouting({model_routing: {image_model: badValue}});
+      expect(invalid.imageModel).toBeUndefined();
+      expect(invalid.diagnostics.map(d => d.message)).toContain('model_routing.image_model must be a valid model id.');
+    }
   });
 });

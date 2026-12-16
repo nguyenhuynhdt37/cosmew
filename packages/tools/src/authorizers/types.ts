@@ -65,6 +65,16 @@ export interface CheckpointWritePolicySnapshot {
   effects: (('allow' | 'ask' | 'deny') | undefined)[];
 }
 
+export interface ImageWriteAuthSnapshot {
+  scopeKey: string;
+  decisionEffect: PermissionDecision['effect'];
+  decisionReason: string;
+  generation: number;
+  outsideWorkspace: boolean;
+  editRule?: 'allow' | 'ask' | 'deny';
+  toolRule?: 'allow' | 'ask' | 'deny';
+}
+
 export interface InvokePolicyState {
   readonly call: ToolCall;
   readonly resolvedHandler: ToolHandler;
@@ -76,6 +86,7 @@ export interface InvokePolicyState {
   readonly lspRule?: LspRuleAuthorization;
   readonly inputGeneration: number;
   restorePolicy?: CheckpointWritePolicySnapshot;
+  imageAuth?: ImageWriteAuthSnapshot;
   beforeDiagnostics?: Map<string, LspDiagnostic[] | undefined>;
   changedPaths?: string[];
   unscopedChange?: true;

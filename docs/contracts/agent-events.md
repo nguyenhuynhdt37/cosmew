@@ -1,5 +1,9 @@
 # Agent events và commands
 
+## Hợp đồng `1.116`
+
+Bổ sung công cụ tạo ảnh đa tài khoản `generate_image` (`capability: 'fs.write'`), mở rộng `settings.imageSelection?: Selection | null` (ràng buộc `validAccount`, tự dọn về `null` khi đăng xuất tài khoản đang ghim), thêm hợp đồng `ImageModelStatus` / `ImageGenerationPort` (`packages/contracts/src/tools/image-generation.ts`), danh mục slash command thêm `/image-model` (alias `/imgmodel`, overlay `image-models`), đồng bộ `imageModelStatus` trên `RemoteStateSnapshot` và RPC `selectImageModel` (`REMOTE_IPC_PROTOCOL_VERSION = 6` giữ nguyên với fallback `emptyImageModelStatus()`). Envelope JSONL và SQLite `user_version = 17` giữ tương thích ngược. [ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md)
+
 ## Hợp đồng `1.115`
 
 SDK thêm `UserPreferences.uiLanguage?` (`en` hoặc `vi`) vào tùy chọn người dùng và danh mục slash command thêm `/language`. Locale chỉ áp dụng ở TUI, không đổi nội dung hoặc phiên bản envelope JSONL phát ra. [ADR 0197](../adr/0197-tui-display-language.md)
@@ -35,11 +39,12 @@ Checkpoint bỏ nội dung cũ của file bí mật và báo rõ lý do khi khô
 - **Tương thích ngược thụ động cho dữ liệu lịch sử:** 5 sự kiện journal SQLite cũ (`verification.started`, `verification.updated`, `verification.workspace`, `verification.qaProbe`, `verification.completed`) vẫn được giải mã dạng `passthrough` trong `executionEventDataSchema` và bỏ qua êm ái khi replay (`--resume`, trước hoặc sau `turn.finished`). Trường `result.verification` cũ trên `tool.result` và `inheritedContinuation` được lược bỏ êm ái khi nạp. Khóa `verification` trong `~/.cosmew/settings.json` và `sessionVerificationModes` trong bảng `settings` của SQLite cũ được bỏ qua êm ái khi đọc. Schema SQLite giữ nguyên.
 - **Cơ chế được bảo toàn:** `account_verifications` (`client.verifyAccount()`), xác thực tin cậy SHA-256 cho plugin và repository settings, `/goal` / `--goal`, hệ thống Learned Lessons (`lesson.completion`, `lesson.correction`, `textDelta {source: 'lesson-verification'}`), và nhóm mẫu hook `'verification'` không bị thay đổi.
 
-### Lịch sử phiên bản hợp đồng gần đây (1.86–1.115)
+### Lịch sử phiên bản hợp đồng gần đây (1.86–1.116)
 
 | Contract    | Nội dung chính                                                                                                              | Trạng thái      | Tham chiếu                                                                |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| `1.115`     | Tùy chọn ngôn ngữ giao diện terminal và lệnh `/language` | Hiện hành | [ADR 0197](../adr/0197-tui-display-language.md) |
+| `1.116`     | Công cụ tạo ảnh đa tài khoản `generate_image`, `settings.imageSelection`, `ImageModelStatus` và lệnh `/image-model` | Hiện hành | [ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md) |
+| `1.115`     | Tùy chọn ngôn ngữ giao diện terminal và lệnh `/language` | Đã thay ở `1.116` | [ADR 0197](../adr/0197-tui-display-language.md) |
 | `1.114`     | Checkpoint bỏ nội dung file bí mật, thông báo lỗi restore, hook compaction theo từng provider/model | Đã thay ở `1.115` | [ADR 0191](../adr/0191-secret-file-writes-ask.md), [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md) |
 | `1.113`     | Native `application/pdf` cho user, `effectiveAutoCompactThreshold`, `supportsFastMode` (Claude 4+ & `gpt-7+`), SQLite `v17`, bất biến vòng lặp/compaction/ledger và Phase 4 Web/ACP control plane | Đã thay ở `1.114` | [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md) |
 | `1.112`     | Gỡ bỏ hoàn toàn Verification Engine; giữ giải mã thụ động cho journal và settings lịch sử                                   | Đã thay ở `1.113` | [ADR 0186](../adr/0186-remove-verification-feature.md)                    |

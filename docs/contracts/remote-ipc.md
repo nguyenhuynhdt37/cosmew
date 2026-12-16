@@ -45,6 +45,8 @@ events are transient and use backend-generated IDs. [ADR 0150](../adr/0150-deskt
 
 SDK contract 1.115 adds optional `userPreferences.uiLanguage` (`en` or `vi`) to the existing snapshot and `updateUserPreferences` request. An absent value lets the TUI display English. The `language` onboarding checkpoint uses `completeOnboardingStep`. The IPC protocol stays at version 6. [ADR 0197](../adr/0197-tui-display-language.md)
 
+SDK contract 1.116 bổ sung trường `imageModelStatus` (`ImageModelStatus`) vào `RemoteStateSnapshot` và đăng ký `selectImageModel` trong `COSMEW_CLIENT_SURFACE` dạng `rpcCallable: true, mutatesState: true` (`category: 'unsupported-remote'`, gọi bất đồng bộ từ client từ xa qua `remote.call('selectImageModel', ...)` / `callClient` và đẩy snapshot mới trước khi resolve). Phiên bản giao thức giữ nguyên `REMOTE_IPC_PROTOCOL_VERSION = 6`; `RemoteSnapshotCache.init()` áp dụng fallback `emptyImageModelStatus()` để tương thích ngược với các snapshot cũ không có trường này. [ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 6` (`packages/sdk/src/remote/protocol.ts`).

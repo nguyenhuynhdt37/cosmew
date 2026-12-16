@@ -31,6 +31,12 @@ export interface ResolvedImageCandidate {
   source: ImageSelectionSource;
 }
 
+export interface ModelSpec {
+  raw: string;
+  scope?: string;
+  modelId: string;
+}
+
 export interface ImageWireOutput {
   bytes: Uint8Array;
   mimeType: ImageMimeType;

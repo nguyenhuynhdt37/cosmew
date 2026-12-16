@@ -1,6 +1,6 @@
 # Bản đồ repository và ownership
 
-> Trạng thái hiện hành (2026-12-15): Bản đồ sống phản ánh đúng cấu trúc thực tế của toàn bộ **14 workspace packages** (`11` thư viện dưới `packages/` và `3` ứng dụng dưới `apps/`), đồng bộ với [dependency-rules.md](dependency-rules.md), [system-overview.md](system-overview.md) và bộ kiểm định tự động tại [`scripts/check-architecture.ts`](../../scripts/check-architecture.ts). Mốc hợp đồng hiện hành: `CONTRACT_VERSION = 1.115`, SQLite `user_version = 17`, `REMOTE_IPC_PROTOCOL_VERSION = 6`.
+> Trạng thái hiện hành (2026-12-16): Bản đồ sống phản ánh đúng cấu trúc thực tế của toàn bộ **14 workspace packages** (`11` thư viện dưới `packages/` và `3` ứng dụng dưới `apps/`), đồng bộ với [dependency-rules.md](dependency-rules.md), [system-overview.md](system-overview.md) và bộ kiểm định tự động tại [`scripts/check-architecture.ts`](../../scripts/check-architecture.ts). Mốc hợp đồng hiện hành: `CONTRACT_VERSION = 1.116`, SQLite `user_version = 17`, `REMOTE_IPC_PROTOCOL_VERSION = 6`.
 
 ## Quy ước Public/Private & Tổ chức Domain
 
@@ -15,7 +15,7 @@
 ### 1. `packages/contracts` (`@cosmew/contracts`)
 
 - **Phụ thuộc Cosmew:** Không (ngoại lệ external runtime dependency duy nhất: `zod`).
-- **Quyền sở hữu:** Kiểu dữ liệu miền, schema Zod, hằng số hợp đồng (`CONTRACT_VERSION = 1.115`), lỗi chuẩn hóa và giao diện ports; không chứa runtime state hay kiểu của third-party SDK/Bun.
+- **Quyền sở hữu:** Kiểu dữ liệu miền, schema Zod, hằng số hợp đồng (`CONTRACT_VERSION = 1.116`), lỗi chuẩn hóa và giao diện ports; không chứa runtime state hay kiểu của third-party SDK/Bun.
 - **Đặc tả:** [agent-events.md](../contracts/agent-events.md), [model-provider.md](../contracts/model-provider.md), [tools-and-permissions.md](../contracts/tools-and-permissions.md), [sessions-and-storage.md](../contracts/sessions-and-storage.md), [plugins-and-hooks.md](../contracts/plugins-and-hooks.md).
 
 | Đường dẫn | Vai trò & ranh giới |
@@ -23,7 +23,7 @@
 | [`src/index.ts`](../../packages/contracts/src/index.ts) | Public entrypoint duy nhất xuất toàn bộ kiểu, schema và hằng số hợp đồng |
 | [`src/core/`](../../packages/contracts/src/core) | `primitives.ts`, `errors.ts`, `events.ts`, `limits.ts` — envelope sự kiện/lệnh, mã lỗi và giới hạn cốt lõi |
 | [`src/models/`](../../packages/contracts/src/models) | `provider.ts` (`CONTRACT_VERSION`), `messages.ts`, `settings.ts` — hợp đồng model request/stream/usage và tài khoản provider |
-| [`src/tools/`](../../packages/contracts/src/tools) | `tools.ts`, `command-runtime.ts`, `background-tasks.ts`, `output-archive.ts` — mô tả tool, runtime lệnh, tác vụ nền và lưu trữ output |
+| [`src/tools/`](../../packages/contracts/src/tools) | `tools.ts`, `command-runtime.ts`, `background-tasks.ts`, `output-archive.ts`, `image-generation.ts` (`sniffImageMimeType`, `MAX_IMAGE_GENERATION_BYTES`, `emptyImageModelStatus`) — mô tả tool, runtime lệnh, tác vụ nền, lưu trữ output và hợp đồng tạo ảnh |
 | [`src/permissions/`](../../packages/contracts/src/permissions) | `types.ts`, `rules.ts`, `suggestions.ts` — mô hình quyền Claude Code, rule allow/ask/deny và gợi ý grant |
 | [`src/agent/`](../../packages/contracts/src/agent) | `sessions.ts`, `recovery.ts`, `checkpoints.ts`, `project-context.ts`, `memories.ts`, `lessons.ts`, `skills.ts`, `subagents.ts`, `subagent-events.ts` |
 | [`src/automation/`](../../packages/contracts/src/automation) | `types.ts`, `goals.ts`, `command-parser.ts`, `batch-parser.ts` — hợp đồng goal runner và tự động hóa batch |
@@ -37,7 +37,7 @@
 ### 2. `packages/security` (`@cosmew/security`)
 
 - **Phụ thuộc Cosmew:** `@cosmew/contracts`.
-- **Quyền sở hữu:** Đánh giá rule quyền (`deny > ask > allow > mode`), kiểm định settings không tin cậy từ repo, `SessionGrants`, phân loại lệnh an toàn/nguy hiểm, redaction và OS keyring / consolidated credential vault ([ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md), [ADR 0192](../adr/0192-security-hardening-and-trust-invariants.md), [ADR 0198](../adr/0198-consolidated-credential-vault.md)). Không trực tiếp thực thi lệnh hay ghi SQLite.
+- **Quyền sở hữu:** Đánh giá rule quyền (`deny > ask > allow > mode`), kiểm định settings không tin cậy từ repo, `SessionGrants`, phân loại lệnh an toàn/nguy hiểm, redaction và OS keyring / consolidated credential vault với khoá file `0600` mặc định trên macOS ([ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md), [ADR 0192](../adr/0192-security-hardening-and-trust-invariants.md), [ADR 0198](../adr/0198-consolidated-credential-vault.md), [ADR 0199](../adr/0199-file-key-credential-vault-macos.md)). Không trực tiếp thực thi lệnh hay ghi SQLite.
 - **Đặc tả:** [subsystems/security.md](../subsystems/security.md).
 
 | Đường dẫn | Vai trò & ranh giới |
@@ -45,7 +45,7 @@
 | [`src/index.ts`](../../packages/security/src/index.ts) | Public facade cho policy, grants, redaction, vault và settings parser |
 | [`src/policy/`](../../packages/security/src/policy) | `main.ts`, `types.ts`, `session-grants.ts`, `network-policy.ts`, `secret-files.ts` — đánh giá quyết định, grant theo phiên, lọc domain và bảo vệ file bí mật |
 | [`src/commands/`](../../packages/security/src/commands) | `main.ts`, `types.ts`, `safe-commands.ts`, `dangerous-commands.ts` — phân tích cấu trúc lệnh shell an toàn/nguy hiểm |
-| [`src/redaction/`](../../packages/security/src/redaction) | `main.ts`, `patterns.ts`, `block-stages.ts`, `token-stages.ts`, `secure-vault.ts`, `vault-file.ts`, `provider-oauth.ts` — stream/block redaction, kho bí mật hợp nhất và luồng OAuth PKCE |
+| [`src/redaction/`](../../packages/security/src/redaction) | `main.ts`, `patterns.ts`, `block-stages.ts`, `token-stages.ts`, `secure-vault.ts`, `vault-file.ts`, `vault-key-file.ts`, `vault-migration.ts`, `provider-oauth.ts` — stream/block redaction, kho bí mật hợp nhất kèm khoá file `0600` trên macOS ([ADR 0199](../adr/0199-file-key-credential-vault-macos.md)), di trú vault và luồng OAuth PKCE |
 | [`src/settings/`](../../packages/security/src/settings) | `main.ts`, `types.ts`, `parser.ts`, `hook-parser.ts`, `hook-matcher.ts` — phân tích `settings.json`, chuẩn hóa rule và khớp điều kiện hook |
 
 ### 3. `packages/agents` (`@cosmew/agents`)
@@ -91,7 +91,7 @@
 | Đường dẫn | Vai trò & ranh giới |
 |---|---|
 | [`src/index.ts`](../../packages/workspace/src/index.ts) | Public workspace ports & helpers |
-| [`src/fs/`](../../packages/workspace/src/fs) | `paths.ts`, `files.ts`, `file-mentions.ts`, `execution-masks.ts`, `secure-files.ts`, `secure-files-shared.ts`, `secure-files-win32.ts`, `windows-file-abi.ts`, `windows-file-native.ts` |
+| [`src/fs/`](../../packages/workspace/src/fs) | `paths.ts`, `files.ts`, `file-mentions.ts`, `execution-masks.ts`, `secure-files.ts`, `secure-files-shared.ts`, `secure-files-win32.ts`, `windows-file-abi.ts`, `windows-file-native.ts`, `posix-native.ts`, `binary-files.ts` (descriptor-relative `openat`/`linkat`/`renameat` cho ảnh nhị phân) |
 | [`src/git/`](../../packages/workspace/src/git) | `main.ts`, `trusted-git.ts`, `diff.ts`, `baseline-diff.ts`, `diff-baseline.ts`, `worktree-handoff.ts`, `worktree-types.ts` |
 | [`src/context/`](../../packages/workspace/src/context) | `main.ts`, `rule-discovery.ts`, `rules-parser.ts` — nạp hướng dẫn dự án và rule cục bộ qua port đọc có ủy quyền |
 | [`src/plugins/`](../../packages/workspace/src/plugins) | `main.ts`, `manifest.ts`, `scanner.ts`, `assets.ts`, `marketplace.ts`, `marketplace-sources.ts`, `types.ts` |
@@ -124,14 +124,14 @@
 | [`src/hub/`](../../packages/mcp/src/hub) | `main.ts`, `transports.ts`, `stdio-process-group.ts`, `types.ts` — quản lý vòng đời nhiều server MCP và thu dọn process group |
 | [`src/client/`](../../packages/mcp/src/client) | `main.ts`, `discovery.ts`, `handlers.ts`, `media.ts`, `result-normalizer.ts`, `types.ts` — handshake, khám phá tool/resource và chuẩn hóa kết quả |
 | [`src/handlers/`](../../packages/mcp/src/handlers) | `types.ts`, `sampling-parser.ts`, `elicitation-parser.ts`, `elicitation-questions.ts`, `elicitation-answers.ts`, `elicitation-url.ts` |
-| [`src/oauth/`](../../packages/mcp/src/oauth) | `main.ts`, `bound-provider.ts`, `login-flow.ts`, `refresh-coordinator.ts`, `network.ts` — xác thực OAuth/PKCE và làm mới token |
+| [`src/oauth/`](../../packages/mcp/src/oauth) | `main.ts`, `bound-provider.ts`, `login-flow.ts`, `refresh-coordinator.ts`, `network.ts`, `network-addresses.ts` — xác thực OAuth/PKCE, kiểm tra địa chỉ mạng và làm mới token |
 | [`src/config/`](../../packages/mcp/src/config) | `config.ts`, `config-values.ts`, `snippet.ts`, `snippet-command.ts` — phân tích cấu hình `mcp.json` và nhập snippet |
 | [`src/integrations/`](../../packages/mcp/src/integrations) | `catalog.ts`, `web-search.ts` — danh mục tích hợp và adapter tìm kiếm web |
 
 ### 8. `packages/models` (`@cosmew/models`)
 
 - **Phụ thuộc Cosmew:** `@cosmew/contracts`.
-- **Quyền sở hữu:** Chuyển đổi giao thức provider (wire format), adapter streaming, catalog & bảng giá model, chọn provider/routing, xác thực cloud (AWS SigV4 / Google ADC) và probe metadata ([ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md)). Không chứa agent loop hay quyền thực thi.
+- **Quyền sở hữu:** Chuyển đổi giao thức provider (wire format), adapter streaming, catalog & bảng giá model, chọn provider/routing, định tuyến tạo ảnh đa tài khoản 4 tầng, xác thực cloud (AWS SigV4 / Google ADC) và probe metadata ([ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md), [ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md)). Không chứa agent loop hay quyền thực thi.
 - **Đặc tả:** [contracts/model-provider.md](../contracts/model-provider.md), [subsystems/providers-and-auth.md](../subsystems/providers-and-auth.md).
 
 | Đường dẫn | Vai trò & ranh giới |
@@ -145,6 +145,7 @@
 | [`src/config/`](../../packages/models/src/config) | `types.ts`, `provider-parser.ts`, `provider-writer.ts`, `cloud-parser.ts`, `sections-parser.ts` — đọc/ghi `[model_providers.*]` trong `config.toml` |
 | [`src/transport/`](../../packages/models/src/transport) | `main.ts`, `cloud-signing.ts`, `errors.ts`, `limits.ts` — transport HTTP có giới hạn và chuẩn hóa lỗi |
 | [`src/probe/`](../../packages/models/src/probe) | `main.ts`, `catalog-fetch.ts`, `input-parser.ts` — dò model và kiểm tra kết nối |
+| [`src/image/`](../../packages/models/src/image) | `types.ts`, `ranking.ts`, `catalog.ts`, `wire-codecs.ts`, `wire.ts`, `main.ts` — định tuyến tạo ảnh đa tài khoản 4 tầng, 4 wire adapters và chống SSRF ([ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md)) |
 
 ### 9. `packages/sdk` (`@cosmew/sdk`)
 
@@ -177,7 +178,7 @@
 ### 11. `packages/tools` (`@cosmew/tools`)
 
 - **Phụ thuộc Cosmew:** `@cosmew/contracts`, `@cosmew/workspace`, `@cosmew/security`, `@cosmew/code-intel`.
-- **Quyền sở hữu:** `ToolDispatcher` duy nhất bảo đảm bất biến quyền thực thi, toàn bộ 23 built-in tool handlers + MCP/LSP/workflow handlers, sandbox thực thi gốc (macOS Seatbelt, Linux `bubblewrap`, Windows ConPTY), SSRF guard, `HookExecutor` và output archive/folding ([ADR 0022](../adr/0022-sandboxed-exec-command-foundation.md), [ADR 0024](../adr/0024-tool-execution-architecture.md), [ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md), [ADR 0189](../adr/0189-sandbox-daemon-socket-isolation.md), [ADR 0192](../adr/0192-security-hardening-and-trust-invariants.md)).
+- **Quyền sở hữu:** `ToolDispatcher` duy nhất bảo đảm bất biến quyền thực thi, toàn bộ **30** built-in tool handlers (khớp `apps/web/src/lib/site-config.ts`, gồm cả handler khôi phục nội bộ) + MCP/LSP/workflow handlers, sandbox thực thi gốc (macOS Seatbelt, Linux `bubblewrap`, Windows ConPTY), SSRF guard, `HookExecutor` và output archive/folding ([ADR 0022](../adr/0022-sandboxed-exec-command-foundation.md), [ADR 0024](../adr/0024-tool-execution-architecture.md), [ADR 0061](../adr/0061-claude-code-permissions-and-sandbox.md), [ADR 0189](../adr/0189-sandbox-daemon-socket-isolation.md), [ADR 0192](../adr/0192-security-hardening-and-trust-invariants.md), [ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md)).
 - **Đặc tả:** [subsystems/tools-and-workspace.md](../subsystems/tools-and-workspace.md), [contracts/tools-and-permissions.md](../contracts/tools-and-permissions.md).
 
 | Đường dẫn | Vai trò & ranh giới |
@@ -185,8 +186,8 @@
 | [`src/index.ts`](../../packages/tools/src/index.ts) | Public entrypoint xuất `ToolDispatcher`, `HookExecutor`, sandbox/command runtimes và handlers |
 | [`src/limits.ts`](../../packages/tools/src/limits.ts), [`src/ssrf-guard.ts`](../../packages/tools/src/ssrf-guard.ts), [`src/working-roots.ts`](../../packages/tools/src/working-roots.ts) | Giới hạn kích thước, chặn SSRF/địa chỉ private và tính tập thư mục làm việc hợp lệ |
 | [`src/dispatch/`](../../packages/tools/src/dispatch) | `main.ts`, `orchestrator.ts`, `registry.ts`, `router.ts`, `lifecycle-hooks.ts`, `prepare-and-errors.ts`, `tool-input-repair.ts`, `lesson-evidence.ts` |
-| [`src/authorizers/`](../../packages/tools/src/authorizers) | `main.ts`, `permission.ts`, `command-auth.ts`, `command-auth-helpers.ts`, `fs-read-auth.ts`, `fs-patch-auth.ts`, `mcp-auth.ts`, `web-auth.ts`, `state-agent-auth.ts`, `output-auth.ts`, `types.ts` |
-| [`src/handlers/`](../../packages/tools/src/handlers) | `main.ts`, `types.ts`, `instructions.ts`, cùng 5 nhóm handler: [`exec/`](../../packages/tools/src/handlers/exec), [`fs/`](../../packages/tools/src/handlers/fs), [`lsp/`](../../packages/tools/src/handlers/lsp), [`mcp/`](../../packages/tools/src/handlers/mcp), [`workflow/`](../../packages/tools/src/handlers/workflow) |
+| [`src/authorizers/`](../../packages/tools/src/authorizers) | `main.ts`, `permission.ts`, `command-auth.ts`, `command-auth-helpers.ts`, `fs-read-auth.ts`, `fs-patch-auth.ts`, `image-auth.ts`, `mcp-auth.ts`, `web-auth.ts`, `state-agent-auth.ts`, `output-auth.ts`, `types.ts` |
+| [`src/handlers/`](../../packages/tools/src/handlers) | `main.ts`, `types.ts`, `instructions.ts`, cùng 5 nhóm handler: [`exec/`](../../packages/tools/src/handlers/exec), [`fs/`](../../packages/tools/src/handlers/fs), [`lsp/`](../../packages/tools/src/handlers/lsp), [`mcp/`](../../packages/tools/src/handlers/mcp), [`workflow/`](../../packages/tools/src/handlers/workflow) (gồm `image-generation.ts`) |
 | [`src/exec/`](../../packages/tools/src/exec) | `command.ts`, `output.ts`, `node-env.ts`, `sandbox-denial.ts`, `runtime-errors.ts`, `test-summary.ts`, [`runtime/`](../../packages/tools/src/exec/runtime) (PTY/ConPTY/native process), [`sandbox/`](../../packages/tools/src/exec/sandbox) (Seatbelt, `bubblewrap`, loopback proxy, selftest), [`shell/`](../../packages/tools/src/exec/shell) |
 | [`src/builtin/`](../../packages/tools/src/builtin) | `read.ts`, `read-media.ts`, `read-notebook.ts`, `read-stream.ts`, `read-utf16.ts`, `read-dir-suggest.ts`, `search.ts`, `ripgrep.ts`, `grep-worker.ts` |
 | [`src/reading/`](../../packages/tools/src/reading) & [`src/patch/`](../../packages/tools/src/patch) | `read-cursor.ts`, `read-outline.ts`, `read-text-page.ts`, `read-visibility.ts` và `patch/parser.ts` |
@@ -212,14 +213,14 @@
 | [`src/acp/`](../../apps/cli/src/acp) | Domain 1 — ACP v1 stdio control plane cho IDE (`main.ts`, `cli.ts`, `session-handlers.ts`, `prompt.ts`, `config-options.ts`, `updates.ts`, `formatters.ts`, `types.ts`, [`transport/`](../../apps/cli/src/acp/transport), [`interactions/`](../../apps/cli/src/acp/interactions)) |
 | [`src/app/`](../../apps/cli/src/app) | Domain 2 — Vòng đời ứng dụng và factory lắp ghép theo 5 nhóm context (`types.ts`, `app-lifecycle.ts`, `startup-services.ts`, `conversation-factory.ts`, `workspace-client-factory.ts`, `workspace-client-assembly.ts`, `workspace-client-tools.ts`) |
 | [`src/backend/`](../../apps/cli/src/backend) | Domain 3 — Tiến trình backend daemon & IPC host (`main.ts`, `daemon.ts`, `daemon-helpers.ts`, `host-lifecycle.ts`, `host-spawn.ts`, `shared.ts`, `smoke.ts`; cùng cầu nối tương thích `backend-daemon.ts` / `backend-host.ts`) |
-| [`src/commands/`](../../apps/cli/src/commands) | Domain 4 — Bộ định tuyến lệnh dòng lệnh (`main.ts`, `interactive-options.ts`, `models.ts`, `providers.ts`, `status.ts`, `themes.ts`, `tui-launch.ts`, [`auth/`](../../apps/cli/src/commands/auth), [`chat/`](../../apps/cli/src/commands/chat)) |
+| [`src/commands/`](../../apps/cli/src/commands) | Domain 4 — Bộ định tuyến lệnh dòng lệnh (`main.ts`, `interactive-options.ts`, `models.ts`, `image-models.ts`, `providers.ts`, `status.ts`, `themes.ts`, `tui-launch.ts`, [`auth/`](../../apps/cli/src/commands/auth) (gồm `migrate-vault.ts`), [`chat/`](../../apps/cli/src/commands/chat)) |
 | [`src/exec/`](../../apps/cli/src/exec) | Domain 5 — Chế độ headless `cosmew exec` (`main.ts`, `cli.ts`, `turn-loop.ts`, `schema.ts`, `fallback.ts`, `format.ts`, `types.ts`) |
 | [`src/config/`](../../apps/cli/src/config) | Domain 6 — Nạp/lưu cấu hình host (`host-config-loader.ts`, `host-config-store.ts`, `user-settings.ts`, `project-instructions.ts`) |
 | [`src/hooks/`](../../apps/cli/src/hooks) | Domain 7 — Quản trị hooks cấp ứng dụng (`main.ts`, `evaluators.ts`, `import.ts`, `live-test.ts`, `snapshot.ts`, `types.ts`, [`cli/`](../../apps/cli/src/hooks/cli)) |
 | [`src/mcp/`](../../apps/cli/src/mcp) | Domain 8 — Quản lý MCP server (`main.ts`, `import.ts`, `user-mcp.ts`, [`manager/`](../../apps/cli/src/mcp/manager), [`install/`](../../apps/cli/src/mcp/install), [`interactions/`](../../apps/cli/src/mcp/interactions), [`cli/`](../../apps/cli/src/mcp/cli)) |
 | [`src/permissions/`](../../apps/cli/src/permissions) | Domain 9 — Lắp ghép quyền, trust settings, rule CRUD, sandbox config và approval prompts (`main.ts`, `approvals.ts`, `commands.ts`, `settings-loader.ts`, `settings-io.ts`, `settings-rules.ts`, `sandbox-config.ts`, [`hooks-store/`](../../apps/cli/src/permissions/hooks-store)) |
 | [`src/plugins/`](../../apps/cli/src/plugins) | Domain 10 — Hệ sinh thái plugin gồm [`catalog/`](../../apps/cli/src/plugins/catalog), [`import/`](../../apps/cli/src/plugins/import), [`manager/`](../../apps/cli/src/plugins/manager) (`main.ts`, `storage/`, `ops/`, `doctor/`), [`remote/`](../../apps/cli/src/plugins/remote) và [`cli/`](../../apps/cli/src/plugins/cli) |
-| [`src/providers/`](../../apps/cli/src/providers) | Domain 11 — Tích hợp provider runtime, đồng bộ cấu hình host và [`chatgpt-oauth/`](../../apps/cli/src/providers/chatgpt-oauth) (`main.ts`, `provider-access.ts`, `host-provider-sync.ts`, `model-metadata.ts`, `onboarding-helpers.ts`) |
+| [`src/providers/`](../../apps/cli/src/providers) | Domain 11 — Tích hợp provider runtime, tạo ảnh đa tài khoản, đồng bộ cấu hình host và [`chatgpt-oauth/`](../../apps/cli/src/providers/chatgpt-oauth) (`main.ts`, `provider-access.ts`, `host-provider-sync.ts`, `image-generation.ts`, `model-metadata.ts`, `onboarding-helpers.ts`) |
 | [`src/runtime/`](../../apps/cli/src/runtime) | Domain 12 — Điều phối phiên thực thi gồm [`session/`](../../apps/cli/src/runtime/session), [`subagent/`](../../apps/cli/src/runtime/subagent), [`rewind-diff/`](../../apps/cli/src/runtime/rewind-diff), [`instructions/`](../../apps/cli/src/runtime/instructions), [`ephemeral/`](../../apps/cli/src/runtime/ephemeral), `background-tasks.ts`, `goal-evaluator.ts`, `one-step-history.ts` |
 | [`src/shared/`](../../apps/cli/src/shared) | Domain 13 — Tiện ích dùng chung nội bộ CLI (`paths.ts`, `headless.ts`, `input.ts`, `open-url.ts`, `redact-json.ts`, `startup-error.ts`, `exec-timings.ts`, `usage-model.ts`, `user-shell.ts`, `utf8.ts`, `workspace-info.ts`, `desktop-notifier.ts`) |
 | [`src/updater/`](../../apps/cli/src/updater) | Domain 14 — Tự kiểm tra & cập nhật nhị phân/package manager (`cli.ts`, `detect.ts`, `check.ts`, `check-cache.ts`, `install.ts`, `install-binary.ts`, `install-package-manager.ts`, `index.ts`) |
@@ -241,7 +242,7 @@
 | [`src/contexts/`](../../apps/tui/src/contexts) | Solid contexts toàn cục: `client.tsx`, `display-mode.tsx`, `input-scope.tsx`, `keymap.tsx`, `overlay.tsx`, `terminal-size.tsx`, `theme.tsx`, `ui-language.tsx`, `remote-prompts.ts`, `workspace-report.ts` |
 | [`src/ui/`](../../apps/tui/src/ui) | Hệ thống design system 7 nhóm: [`tokens/`](../../apps/tui/src/ui/tokens), [`primitives/`](../../apps/tui/src/ui/primitives), [`feedback/`](../../apps/tui/src/ui/feedback), [`input/`](../../apps/tui/src/ui/input), [`content/`](../../apps/tui/src/ui/content) (code highlight, diff, [`markdown/`](../../apps/tui/src/ui/content/markdown)), [`layout/`](../../apps/tui/src/ui/layout) (master-detail, studio chrome, action bar), [`dialog/`](../../apps/tui/src/ui/dialog) (`dialog-stack.ts`, `open-dialog*.tsx`, `open-dialog-select/`, `picker-dialog.tsx`) |
 | [`src/shell/`](../../apps/tui/src/shell) | Khung ứng dụng chính gọn 3 file root (`app.tsx`, `shell.tsx`, `types.ts`) + 4 tầng: [`commands/`](../../apps/tui/src/shell/commands), [`hooks/`](../../apps/tui/src/shell/hooks), [`views/`](../../apps/tui/src/shell/views), [`dialogs/`](../../apps/tui/src/shell/dialogs) (0 reverse imports `features → shell`) |
-| [`src/features/`](../../apps/tui/src/features) | **35 feature domains** (34 domains có `main.tsx` mỏng ≤ 180L gồm `welcome/{main,hero,home-stage}` + `status/use-status-line.ts` thuần `.ts`, phân tách `types.ts`/`logic.ts`/`hooks/`/`model/`/`state/`/`views/`):<br>• *Hội thoại & soạn thảo:* `composer/`, `transcript/`, `autocomplete/`, `paste/`, `history/`, `header/`, `status/`, `welcome/`, `startup-gate/`, `onboarding/`<br>• *Quyền, kế hoạch & tương tác:* `permissions/`, `sandbox/`, `plan/`, `plan-approval/`, `question/`, `diff/`, `rewind/`, `undo/`<br>• *Phiên, mô hình & tài nguyên:* `sessions/`, `models/`, `connect/`, `usage/`, `memory/`, `agents/`, `background-tasks/`<br>• *Studios, mở rộng & cấu hình:* `extensions/`, `plugins/`, `mcp-manager/`, `hooks-manager/`, `skills/`, `settings/`, `themes/`, `language/`, `palette/`, `help/` |
+| [`src/features/`](../../apps/tui/src/features) | **35 feature domains** (34 domains có `main.tsx` mỏng ≤ 180L gồm `welcome/{main,hero,home-stage}` + `status/use-status-line.ts` thuần `.ts`, phân tách `types.ts`/`logic.ts`/`hooks/`/`model/`/`state/`/`views/`):<br>• *Hội thoại & soạn thảo:* `composer/`, `transcript/`, `autocomplete/`, `paste/`, `history/`, `header/`, `status/`, `welcome/`, `startup-gate/`, `onboarding/`<br>• *Quyền, kế hoạch & tương tác:* `permissions/`, `sandbox/`, `plan/`, `plan-approval/`, `question/`, `diff/`, `rewind/`, `undo/`<br>• *Phiên, mô hình & tài nguyên:* `sessions/`, `models/` (gồm `image-model-logic.ts`, `views/image-model-dialog.tsx`), `connect/`, `usage/`, `memory/`, `agents/`, `background-tasks/`<br>• *Studios, mở rộng & cấu hình:* `extensions/`, `plugins/`, `mcp-manager/`, `hooks-manager/`, `skills/`, `settings/`, `themes/`, `language/`, `palette/`, `help/` |
 | [`src/testing/`](../../apps/tui/src/testing) | Hạ tầng kiểm thử giao diện: `render-solid.tsx`, `solid-session.tsx`, `client-fixture.ts`, `dialog-fixture.ts`, `native-fixture.ts`, `frame-diff.ts`, `wait.ts`, [`feature-harnesses/`](../../apps/tui/src/testing/feature-harnesses), [`suite/`](../../apps/tui/src/testing/suite) |
 
 ### 14. `apps/web` (`@cosmew/web`)
@@ -268,7 +269,7 @@
 |---|---|
 | [`AGENTS.md`](../../AGENTS.md), [`CLAUDE.md`](../../CLAUDE.md), [`README.md`](../../README.md), [`CHANGELOG.md`](../../CHANGELOG.md), [`LICENSE`](../../LICENSE) | Quy tắc kỹ thuật cho coding agents, giới thiệu dự án, nhật ký phát hành theo chuẩn release CI và giấy phép MIT |
 | [`package.json`](../../package.json), [`tsconfig.json`](../../tsconfig.json), [`bunfig.toml`](../../bunfig.toml) | Khai báo Bun workspaces, cấu hình TypeScript monorepo và test runner |
-| [`docs/`](../../docs) | Kho tài liệu kiến trúc & hợp đồng ([`docs/README.md`](../README.md)): [`adr/`](../adr) (ADR 0001–0198), [`architecture/`](../architecture), [`contracts/`](../contracts), [`subsystems/`](../subsystems), [`compatibility/`](../compatibility), [`delivery/`](../delivery) (gồm [`dependency-catalog.md`](../delivery/dependency-catalog.md)), [`product/`](../product), [`audits/`](../audits) |
+| [`docs/`](../../docs) | Kho tài liệu kiến trúc & hợp đồng ([`docs/README.md`](../README.md)): [`adr/`](../adr) (ADR 0001–0200, bổ sung ADR 0199 và ADR 0200), [`architecture/`](../architecture), [`contracts/`](../contracts), [`subsystems/`](../subsystems), [`compatibility/`](../compatibility), [`delivery/`](../delivery) (gồm [`dependency-catalog.md`](../delivery/dependency-catalog.md)), [`product/`](../product), [`audits/`](../audits) |
 | [`scripts/`](../../scripts) | Công cụ tự động hóa & phát hành: [`check-architecture.ts`](../../scripts/check-architecture.ts), [`build-binary.ts`](../../scripts/build-binary.ts), [`stage-npm-packages.ts`](../../scripts/stage-npm-packages.ts), [`publish-npm.ts`](../../scripts/publish-npm.ts), [`release-notes.ts`](../../scripts/release-notes.ts), [`test.ts`](../../scripts/test.ts), [`import-models-dev-providers.ts`](../../scripts/import-models-dev-providers.ts), [`import-primer-themes.ts`](../../scripts/import-primer-themes.ts), [`bench/`](../../scripts/bench) và các script benchmark/UAT |
 | [`tests/`](../../tests) | Bộ kiểm thử hợp đồng, bảo mật và end-to-end cấp monorepo: [`contracts/`](../../tests/contracts), [`security/`](../../tests/security), [`mcp/`](../../tests/mcp), [`workspace/`](../../tests/workspace), [`end-to-end/`](../../tests/end-to-end), [`fixtures/`](../../tests/fixtures), [`process-fixtures/`](../../tests/process-fixtures), [`fixtures.ts`](../../tests/fixtures.ts), [`preload.ts`](../../tests/preload.ts), [`user-state-guard.ts`](../../tests/user-state-guard.ts) |
 | [`benchmarks/`](../../benchmarks) | Kịch bản đối chiếu hiệu năng và chất lượng agent |

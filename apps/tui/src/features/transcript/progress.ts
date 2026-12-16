@@ -33,7 +33,7 @@ function compactPath(raw: string, maxChars = 32): string {
   return tail.length <= maxChars - 2 ? `…/${tail}` : truncateText(parts.at(-1)!, maxChars);
 }
 
-function formatSingleToolProgress(call: ToolCall, language: UiLanguage): string {
+export function formatSingleToolProgress(call: ToolCall, language: UiLanguage = 'en'): string {
   const arg = toolArgument(call);
   const label = (en: string, vi: string) => (language === 'vi' ? vi : en);
   switch (call.name) {
@@ -44,6 +44,13 @@ function formatSingleToolProgress(call: ToolCall, language: UiLanguage): string 
       return `${label('Editing', 'Đang sửa')} ${arg ? compactPath(arg) : label('file', 'tệp')}`;
     case 'write':
       return `${label('Writing', 'Đang ghi')} ${arg ? compactPath(arg) : label('file', 'tệp')}`;
+    case 'generate_image': {
+      const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
+      const target = typeof input.path === 'string' && input.path.trim() ? compactPath(input.path) : '';
+      return target
+        ? `${label('Generating image', 'Đang tạo ảnh')} ${target}`
+        : label('Generating image', 'Đang tạo ảnh');
+    }
     case 'exec_command':
     case 'write_stdin':
       return `${label('Running', 'Đang chạy')} ${arg ? compactArg(arg, 30) : label('command', 'lệnh')}`;
