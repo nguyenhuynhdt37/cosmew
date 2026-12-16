@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-16
+
 ### Thêm
 
 - **Cấu hình Tìm kiếm Web ngay trong TUI (`/config` và `/search` / `/web-search`, Contract `1.117`, ADR 0201):** chọn chế độ Tự động hoặc ghim nhà cung cấp (`Exa`, `Tavily`, `Firecrawl`, `Parallel`), nhập/xóa khóa API ẩn ký tự lưu mã hóa trong `SecureVault` (ưu tiên `Vault > Env`, không ghi khóa dạng chữ vào `settings.json`), áp dụng ngay cho cả phiên và subagent không cần khởi động lại, kèm nút `Ctrl+T` kiểm tra kết nối trực tiếp và phân loại rõ lỗi xác thực (`401`/`403`) vs chạm hạn mức (`429`/`402`). Chưa kiểm chứng live với từng tài khoản nhà cung cấp thật.
