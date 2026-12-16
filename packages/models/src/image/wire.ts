@@ -57,11 +57,18 @@ function decodeDataUrlImage(raw: string, maxBytes: number): {bytes: Uint8Array; 
 
 /** Map a canonical aspect ratio to an OpenAI-compatible image size string for the target model. */
 export function mapAspectRatioToOpenAISize(aspectRatio: ImageAspectRatio, modelId: string): string {
+  const isGptImage = /(?:^|\/)gpt-image/i.test(modelId);
   const isDallE3 = /(?:^|\/)dall-e-3/i.test(modelId);
   if (aspectRatio === '1:1' || /(?:^|\/)dall-e-2/i.test(modelId)) return '1024x1024';
-  if (aspectRatio === '16:9' || aspectRatio === '3:2' || aspectRatio === '4:3' || aspectRatio === '21:9') {
-    return isDallE3 ? '1792x1024' : '1536x1024';
+  if (isGptImage) {
+    if (aspectRatio === '16:9' || aspectRatio === '3:2' || aspectRatio === '4:3' || aspectRatio === '21:9') {
+      return '1536x1024';
+    }
+    return '1024x1536';
   }
+  if (aspectRatio === '16:9' || aspectRatio === '21:9') return '1792x1024';
+  if (aspectRatio === '9:16') return '1024x1792';
+  if (aspectRatio === '3:2' || aspectRatio === '4:3') return isDallE3 ? '1792x1024' : '1536x1024';
   return isDallE3 ? '1024x1792' : '1024x1536';
 }
 

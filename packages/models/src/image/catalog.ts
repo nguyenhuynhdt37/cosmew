@@ -19,6 +19,16 @@ const isEligible = (a: Account) => a.status !== 'logged-out' && a.status !== 'in
 const isGoogle = (p: Provider) => p.protocol === 'gemini' || p.protocol === 'vertex';
 const isUnsupported = (p: Provider) =>
   p.protocol === 'anthropic' || p.protocol === 'bedrock' || p.protocol === 'vertex-anthropic';
+
+function isOpenRouter(provider: Provider): boolean {
+  if (provider.id === 'openrouter') return true;
+  try {
+    const host = new URL(provider.baseURL).hostname.toLowerCase();
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+  } catch {
+    return false;
+  }
+}
 const statusRank = (s: Account['status']) => (s === 'valid' ? 2 : s === 'unvalidated' ? 1 : 0);
 const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const matchesScope = (a: {id: string; alias: string; providerId: string}, scope: string) =>
@@ -30,16 +40,16 @@ export function inferImageWire(provider: Provider, modelId: string): ImageWireKi
   const google = isGoogle(provider);
   if (GEMINI_RE.test(modelId)) {
     if (google) return 'gemini-native';
-    if (provider.protocol === 'chat') return 'chat-modalities';
+    if (isOpenRouter(provider)) return 'chat-modalities';
     return provider.id !== 'openai' && provider.id !== 'chatgpt-api' && provider.protocol !== 'azure'
-      ? 'chat-modalities'
+      ? 'openai-images'
       : null;
   }
   if (IMAGEN_RE.test(modelId)) return google ? 'gemini-imagen' : 'openai-images';
   if (google) return null;
   if (OPENAI_RE.test(modelId) || XAI_RE.test(modelId)) return 'openai-images';
   if (GATEWAY_RE.test(modelId)) {
-    return provider.id === 'openrouter' && /gemini/i.test(modelId) ? 'chat-modalities' : 'openai-images';
+    return isOpenRouter(provider) && /gemini/i.test(modelId) ? 'chat-modalities' : 'openai-images';
   }
   return null;
 }
@@ -48,9 +58,7 @@ function inferExplicitImageWire(provider: Provider, modelId: string): ImageWireK
   const detected = inferImageWire(provider, modelId);
   if (detected || isUnsupported(provider)) return detected;
   if (isGoogle(provider)) return /imagen/i.test(modelId) ? 'gemini-imagen' : 'gemini-native';
-  if (provider.protocol === 'chat') {
-    return provider.id === 'openrouter' || /gemini/i.test(modelId) ? 'chat-modalities' : 'openai-images';
-  }
+  if (isOpenRouter(provider)) return 'chat-modalities';
   return 'openai-images';
 }
 

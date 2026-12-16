@@ -296,7 +296,7 @@ describe('Group 1 — Multi-account 4-tier image ranking & logout invariants', (
       {alias: 'openai-main', model: 'gpt-image-1', tier: 2, wire: 'openai-images'},
       {alias: 'openai-main', model: 'dall-e-3', tier: 2, wire: 'openai-images'},
       {alias: 'openrouter-main', model: 'google/gemini-2.5-flash-image', tier: 3, wire: 'chat-modalities'},
-      {alias: 'agy-ultra', model: 'ag/gemini-3-pro-image', tier: 3, wire: 'chat-modalities'},
+      {alias: 'agy-ultra', model: 'ag/gemini-3-pro-image', tier: 3, wire: 'openai-images'},
       {alias: 'xai-main', model: 'grok-2-image', tier: 4, wire: 'openai-images'},
     ]);
 
@@ -328,7 +328,7 @@ describe('Group 1 — Multi-account 4-tier image ranking & logout invariants', (
       accountId: f.agyAcc.id,
       providerId: 'agy-ultra',
       modelId: 'ag/gemini-3-pro-image',
-      wire: 'chat-modalities',
+      wire: 'openai-images',
     });
 
     // 1b. Explicit via `alias:modelId` syntax.
@@ -580,6 +580,27 @@ describe('Group 2 — Wire adapters over ProviderTransport, SSRF guard & magic b
     expect(out.mimeType).toBe('image/png');
     expect(out.bytes).toEqual(VALID_PNG_BYTES);
     expect(out.revisedPrompt).toBe('Studio-lit glass prism on slate');
+
+    // OpenAI-compatible gateways (e.g., 9Router `ag/gemini-3.1-flash-image`) use /images/generations with exact 16:9 size.
+    const routerProvider = makeGatewayProvider('agy-ultra', 'AGY Ultra Gateway', 'http://localhost:20128/v1');
+    const routerHarness = await createTransportWithMockFetch(routerProvider, 'agy-ultra', 'sk-9router', () =>
+      Response.json({data: [{b64_json: VALID_PNG_B64}]}),
+    );
+    const routerOut = await invokeImageWire({
+      transport: routerHarness.transport,
+      candidate: candidateFor(routerProvider, routerHarness.account, 'ag/gemini-3.1-flash-image', 'openai-images', 3),
+      request: {prompt: 'Editorial architectural render', aspectRatio: '16:9'},
+    });
+    expect(routerHarness.calls).toHaveLength(1);
+    expect(routerHarness.calls[0]!.url).toBe('http://localhost:20128/v1/images/generations');
+    expect(routerHarness.calls[0]!.body).toEqual({
+      model: 'ag/gemini-3.1-flash-image',
+      prompt: 'Editorial architectural render',
+      n: 1,
+      size: '1792x1024',
+      response_format: 'b64_json',
+    });
+    expect(routerOut.mimeType).toBe('image/png');
 
     // URL-only response without b64_json MUST fail with PROTOCOL and perform zero follow-up fetches.
     const ssrfHarness = await createTransportWithMockFetch(provider, 'openai-main', 'sk-openai', () =>

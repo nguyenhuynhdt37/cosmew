@@ -44,8 +44,8 @@ Thứ tự phân giải nguồn (`IMAGE_SELECTION_SOURCES`):
 
 - **`gemini-native`**: `POST /models/<model>:generateContent` với `generationConfig.responseModalities: ['IMAGE', 'TEXT']` và tùy chọn `imageConfig.aspectRatio`; trích `inlineData`/`inline_data` base64 cùng văn bản `revisedPrompt`.
 - **`gemini-imagen`**: `POST /models/<model>:predict` với `instances: [{prompt}]`, `parameters: {sampleCount: 1, aspectRatio?}`; trích `predictions[0].bytesBase64Encoded`.
-- **`openai-images`**: `POST /images/generations` (hoặc URL deployment của Azure), ánh xạ `aspect_ratio` sang kích thước chuẩn, đặt `response_format: 'b64_json'` cho model không phải `gpt-image*`; trích `data[0].b64_json`.
-- **`chat-modalities`**: `POST /chat/completions` với `modalities: ['image', 'text']`, `image_config.aspect_ratio`; trích `data:image/*;base64,...`, `inline_data`, hoặc `b64_json`.
+- **`openai-images`**: `POST /images/generations` (dùng cho OpenAI/Azure/xAI và các OpenAI-compatible gateways như 9Router/LiteLLM, bao gồm `ag/gemini-3.1-flash-image`), ánh xạ `aspect_ratio` sang kích thước chuẩn (`1792x1024` cho `16:9`, `1024x1792` cho `9:16`, `1536x1024` cho `3:2`, `1024x1536` cho `2:3` trên non-`gpt-image`), đặt `response_format: 'b64_json'` cho model không phải `gpt-image*`; trích `data[0].b64_json`.
+- **`chat-modalities`**: `POST /chat/completions` (dùng cho OpenRouter) với `modalities: ['image', 'text']`, `image_config.aspect_ratio`; trích `data:image/*;base64,...`, `inline_data`, hoặc `b64_json`.
 
 Bất biến chống SSRF và kiểm tra dữ liệu nhị phân:
 
