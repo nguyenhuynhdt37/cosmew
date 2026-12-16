@@ -189,7 +189,7 @@ export async function openSession(
     await prepareAndVerifyClient(runtime, client, existing, resumeId, openSignal, checkOpenAborted);
     if (workspacePath(cwd) !== cwd) throw invalidParams('Workspace path changed');
     const id = resumeId ?? client.createSession().id;
-    launchMode(client); // Session creation resets the SDK mode to its settings default.
+    launchMode(client); // Tạo session sẽ đặt lại chế độ SDK về mặc định trong settings.
     if (load) await replaySessionHistory(runtime, id, client, openSignal, checkOpenAborted);
     checkOpenAborted();
     const opened: AcpSession = existing ?? {id, client, permissions: new AbortController()};

@@ -6,8 +6,8 @@ import {graphemes, stringCells} from '../../ui/primitives/text-layout';
 import {helpVietnamese} from './copy';
 
 /**
- * Shortcut table of `/help` and of the `?` footer (spec 2/7), column-major as drawn.
- * The table uses the central keymap, including user remaps, for its selected shortcuts.
+ * Bảng phím tắt của `/help` và chân trang `?` (spec 2/7), sắp xếp ưu tiên theo cột như khi vẽ.
+ * Bảng dùng keymap trung tâm, bao gồm cả phím người dùng gán lại, cho các phím tắt được chọn.
  */
 export function helpShortcutColumns(
   efforts = true,
@@ -22,7 +22,7 @@ export function helpShortcutColumns(
   );
 }
 
-/** Default table (with effort), kept for callers that want a constant. */
+/** Bảng mặc định (có mức effort), giữ lại cho bên gọi cần hằng số. */
 export const HELP_SHORTCUT_COLUMNS: readonly (readonly string[])[] = helpShortcutColumns();
 export const HELP_INTRO =
   'Cosmew understands your codebase, makes edits with your permission, and runs commands — right from your terminal.';
@@ -49,7 +49,7 @@ export interface ShortcutRowsOptions {
   language?: 'en' | 'vi';
 }
 
-/** Rows of the table: 3 columns at >=96, 2 compact columns at 62..95, stacked below 62. */
+/** Các hàng của bảng: 3 cột ở >=96, 2 cột gọn ở 62..95, xếp chồng khi dưới 62. */
 export function shortcutRows(
   width: number,
   columnWidths: readonly number[] = [26, 33, 34],
@@ -110,7 +110,7 @@ export interface HelpCommandRow {
   arguments?: 'optional' | 'required';
 }
 
-/** Built-in commands for the `Commands` tab, in SDK order. */
+/** Các lệnh tích hợp cho tab `Commands`, đúng theo thứ tự SDK. */
 export function commandRows(): HelpCommandRow[] {
   return SLASH_COMMANDS.filter(c => c.help !== false).map(c => ({
     id: c.command,
@@ -121,7 +121,7 @@ export function commandRows(): HelpCommandRow[] {
   }));
 }
 
-/** Built-in commands grouped consecutively by category for `ListPicker` section headers. */
+/** Các lệnh tích hợp gom liên tiếp theo danh mục cho tiêu đề phân khu của `ListPicker`. */
 export function groupedCommandRows(): HelpCommandRow[] {
   const rows = commandRows();
   const buckets = new Map<string, HelpCommandRow[]>();
@@ -133,7 +133,7 @@ export function groupedCommandRows(): HelpCommandRow[] {
   return [...buckets.values()].flat();
 }
 
-/** Custom skills and prompt commands grouped by provenance for `Custom commands`. */
+/** Các skill tùy chỉnh và lệnh prompt gom theo nguồn gốc cho mục `Custom commands`. */
 export function customCommandRows(skills: readonly SkillMetadata[]): HelpCommandRow[] {
   const groupFor = (skill: SkillMetadata) => {
     if (skill.pluginId) return `Plugin (${skill.pluginId})`;
@@ -163,7 +163,7 @@ export function customCommandRows(skills: readonly SkillMetadata[]): HelpCommand
     .flatMap(([, rows]) => rows);
 }
 
-/** The `?` table: the same columns, without the effort line for a model that advertises no effort levels. */
+/** Bảng `?`: giữ nguyên bố cục cột, lược dòng effort với model không công bố mức effort. */
 export function footerShortcutColumns(
   efforts: boolean,
   transcriptItems = false,
@@ -171,7 +171,7 @@ export function footerShortcutColumns(
   language: 'en' | 'vi' = 'en',
 ): readonly (readonly string[])[] {
   return helpShortcutColumns(efforts, transcriptItems, vim, language).map(column =>
-    // The `?` table spells the newline key out (reference 02-shortcuts); /help abbreviates it.
+    // Bảng `?` viết đầy đủ tên phím xuống dòng (tham chiếu 02-shortcuts); /help viết tắt nó.
     column.map(line => (line.startsWith('\\ then') ? `backslash (\\) then enter for newline` : line)),
   );
 }

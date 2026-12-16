@@ -76,7 +76,7 @@ export async function suspendProcess(): Promise<void> {
         process.kill(0, 'SIGTSTP');
         return;
       } catch {
-        // Fall back to signaling the current PID if signaling the process group is unavailable.
+        // Fallback sang gửi tín hiệu cho PID hiện tại nếu không thể gửi tín hiệu cho nhóm tiến trình.
       }
     }
     process.kill(process.pid, 'SIGTSTP');
@@ -188,7 +188,7 @@ export function attachTerminalNotifications(params: {
   const blur = () => setFocus(false);
   owner.on('focus', focus);
   owner.on('blur', blur);
-  // OpenTUI parses focus reports. Request them even when the terminal skips its capability query.
+  // OpenTUI phân tích báo cáo focus. Vẫn yêu cầu chúng ngay cả khi terminal bỏ qua truy vấn năng lực.
   writeTerminal('\x1b[?1004h');
   const unsubscribe = client.onDesktopNotification(({title, body}) => {
     if (!isStopping() && !isSuspended() && terminalFocused === false && client.userPreferences().desktopNotifications) {
@@ -258,8 +258,10 @@ export function writeResumeHint(
   stdout.write((colorCapability === 'none' ? line : `\x1b[2m${line}\x1b[22m`) + '\n');
 }
 
-/** Wrapping stdout removes OpenTUI's process.stdout identity check. Keep its
- * normal queued resize path across POSIX and Windows, including while output is backpressured. */
+/**
+ * Bọc stdout làm mất kiểm tra định danh process.stdout của OpenTUI. Giữ luồng
+ * resize xếp hàng bình thường trên POSIX và Windows, kể cả khi đầu ra bị backpressure.
+ */
 export function watchOutputResize(
   renderer: Pick<CliRenderer, 'requestResize'>,
   stdout: RuntimeStdoutStream | undefined,
@@ -281,8 +283,10 @@ export function watchOutputResize(
   return () => {};
 }
 
-/** OpenTUI derives host-multiplexer capabilities from process.stdout identity.
- * Keep its native sink until a public override can preserve those hints. */
+/**
+ * OpenTUI suy ra năng lực host-multiplexer từ định danh process.stdout.
+ * Giữ sink gốc cho đến khi có cơ chế ghi đè công khai bảo toàn các gợi ý đó.
+ */
 export function hostMultiplexer(): boolean {
   return Boolean(process.env.TMUX || process.env.STY || process.env.ZELLIJ);
 }

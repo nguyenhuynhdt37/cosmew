@@ -34,7 +34,7 @@ export function parseReceiptObject(content: string): Record<string, unknown> | u
         return parsed as Record<string, unknown>;
       }
     } catch {
-      /* ignore non-JSON outputs */
+      /* bỏ qua đầu ra không phải JSON */
     }
   }
   return undefined;

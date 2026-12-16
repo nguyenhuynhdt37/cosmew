@@ -18,7 +18,7 @@ function storage<T>(operate: () => T): T {
   }
 }
 
-/** Directories and files inherit the per-user state directory's ACL on Windows. */
+/** Thư mục và tệp kế thừa ACL của thư mục trạng thái theo người dùng trên Windows. */
 export class WindowsMemoryDirectory {
   private lockHandle: WindowsHandle | undefined;
   private lockIdentity: string | undefined;
@@ -145,7 +145,7 @@ export class WindowsMemoryDirectory {
       try {
         this.checkFile(handle, name);
         const identity = this.fileIdentity(handle);
-        // A holder on this JS thread cannot make progress while the synchronous store waits.
+        // Bên giữ khóa trên chính luồng JS này không thể tiến triển khi store đồng bộ đang chờ.
         if (heldLocks.has(identity)) {
           if (waitMs === 0) return false;
           return fail();
@@ -159,7 +159,7 @@ export class WindowsMemoryDirectory {
           }
           Atomics.wait(lockWait, 0, 0, Math.min(10, remaining));
         }
-        // The lock handle omits FILE_SHARE_DELETE, so its directory entry stays pinned.
+        // Handle khóa bỏ qua FILE_SHARE_DELETE để mục thư mục của nó luôn được ghim chặt.
         heldLocks.add(identity);
         this.lockIdentity = identity;
         this.lockHandle = handle;

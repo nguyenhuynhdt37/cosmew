@@ -11,7 +11,7 @@ import {useUiTheme} from '../../../ui/tokens/ui-theme';
 import {ScrollCoordinates} from '../../../ui/primitives/windowed-rows';
 import {TranscriptItem} from '../../transcript/item/main';
 import {ActivityNavigation} from '../../transcript/activity';
-import {formatAgentComposeLine, isPrimaryClick} from './types';
+import {formatAgentComposeLine, isPrimaryClick} from './helpers';
 import type {AgentConversationState} from './use-conversation';
 
 export function AgentConversationHeader(props: {state: AgentConversationState}) {

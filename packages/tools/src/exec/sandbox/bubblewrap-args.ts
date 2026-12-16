@@ -9,10 +9,10 @@ export const BWRAP_PROXY_URL = `http://127.0.0.1:${BWRAP_PROXY_PORT}`;
 export const BWRAP_PROXY_SOCKET_GUEST = '/tmp/cosmew-proxy.sock';
 
 /**
- * Fixed shell trampoline run inside `bwrap --unshare-net` when a host proxy Unix socket and
- * `socat` are both available (ADR 0123). All dynamic values pass via positional parameters
- * (`$1..$4` and `"$@"`) — never interpolated into shell syntax. Because `bwrap` runs with
- * `--unshare-pid --die-with-parent`, the background `socat` terminates cleanly with the command.
+ * Lớp đệm shell cố định chạy trong `bwrap --unshare-net` khi có cả Unix socket proxy của host
+ * và `socat` (ADR 0123). Mọi giá trị động truyền qua tham số vị trí (`$1..$4` và `"$@"`) —
+ * không bao giờ nội suy vào cú pháp shell. Do `bwrap` chạy với `--unshare-pid --die-with-parent`,
+ * tiến trình `socat` chạy nền tự chấm dứt gọn gàng cùng với lệnh.
  */
 export const BWRAP_PROXY_TRAMPOLINE = [
   'socat="$1"; sock="$2"; port="$3"; hex="$4"; shift 4',
@@ -27,21 +27,21 @@ export const BWRAP_PROXY_TRAMPOLINE = [
 ].join('\n');
 
 export interface BubblewrapOptions {
-  /** Absolute path of the `bwrap` executable. */
+  /** Đường dẫn tuyệt đối tới tệp thực thi `bwrap`. */
   bwrap: string;
-  /** Optional absolute path of `socat` used to bridge the host Unix proxy socket into `--unshare-net`. */
+  /** Đường dẫn tuyệt đối tùy chọn của `socat` để bắc cầu Unix proxy socket của host vào `--unshare-net`. */
   socat?: string;
   workspace: string;
   state?: string;
-  /** Private per-runtime directory holding the command's HOME and TMPDIR. */
+  /** Thư mục riêng theo từng runtime chứa HOME và TMPDIR của lệnh. */
   scratch: string;
   home: string;
   hideSecrets: boolean;
-  /** Exact files that are never readable or writable, even inside an exposed toolchain directory. */
+  /** Các tệp cụ thể không bao giờ được đọc hay ghi, ngay cả trong thư mục toolchain được lộ ra. */
   denied?: readonly string[];
-  /** Optional override for `$XDG_RUNTIME_DIR` masking; defaults to `process.env.XDG_RUNTIME_DIR`. */
+  /** Giá trị ghi đè tùy chọn để che `$XDG_RUNTIME_DIR`; mặc định là `process.env.XDG_RUNTIME_DIR`. */
   xdgRuntimeDir?: string;
-  /** Optional override for host `/tmp` path (defaults to `'/tmp'`; used to test root-exposes-tmp deterministically). */
+  /** Ghi đè tùy chọn cho đường dẫn `/tmp` của host (mặc định `'/tmp'`; dùng để test root-exposes-tmp tất định). */
   tmpRoot?: string;
 }
 
@@ -186,9 +186,9 @@ export function resolveSandboxTargets(
 }
 
 /**
- * When `home` lives under `/tmp/` (for example the Linux self-test's throwaway `probeHome`) and
- * is not already covered by a workspace root, expose it read-only after `--tmpfs /tmp` so normal
- * non-sensitive home reads keep working while `sensitiveHome` still masks credential subdirs.
+ * Khi `home` nằm dưới `/tmp/` (vd: `probeHome` dùng một lần của self-test Linux) và chưa nằm
+ * trong gốc workspace, lộ nó chỉ đọc sau `--tmpfs /tmp` để các thao tác đọc home thông thường
+ * vẫn chạy trong khi `sensitiveHome` vẫn che các thư mục con chứa bí mật.
  */
 export function buildHomeUnderTmpBind(
   canonicalHome: string,
@@ -247,8 +247,8 @@ export function buildStateOutsideRootsArgs(
 }
 
 /**
- * Mask `$XDG_RUNTIME_DIR` with a read-only tmpfs when it points to an existing directory outside
- * workspace/extraRoots/scratch/home/proxySocket, preventing AF_UNIX socket access there (ADR 0189).
+ * Che `$XDG_RUNTIME_DIR` bằng tmpfs chỉ đọc khi nó trỏ tới thư mục tồn tại ngoài
+ * workspace/extraRoots/scratch/home/proxySocket, ngăn truy cập AF_UNIX socket tại đó (ADR 0189).
  */
 export function buildXdgRuntimeDirMaskArgs(
   configuredXdg: string | undefined,
@@ -273,9 +273,9 @@ export function buildXdgRuntimeDirMaskArgs(
 }
 
 /**
- * Defense-in-depth when `workspace` or an `extraRoot` exposes host `/tmp` directly (e.g. root is
- * `/tmp` or `/`): explicitly mask every existing `cosmew-run-*` entry under `/tmp` (including
- * `cosmew-run-<uid>` even if `/tmp` listing is restricted) after the root bind.
+ * Phòng thủ nhiều lớp khi `workspace` hoặc `extraRoot` lộ trực tiếp `/tmp` của host (vd: gốc là
+ * `/tmp` hoặc `/`): chủ động che mọi mục `cosmew-run-*` hiện có dưới `/tmp` (gồm cả
+ * `cosmew-run-<uid>` ngay cả khi liệt kê `/tmp` bị hạn chế) sau khi bind thư mục gốc.
  */
 export function buildDaemonTmpMaskArgs(
   roots: readonly WorkspaceRoot[],

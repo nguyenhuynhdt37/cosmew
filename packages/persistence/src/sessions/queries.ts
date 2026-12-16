@@ -27,7 +27,7 @@ import {
   type StoredRow,
 } from './types';
 
-/** Read identity without triggering conversation recovery or loading its history. */
+/** Đọc danh tính mà không kích hoạt phục hồi hội thoại hay nạp lịch sử của nó. */
 export function getSessionWorkspace(db: Database, id: string): string | null | undefined {
   const row = db.query('SELECT workspace FROM conversations WHERE id=?').get(id) as {
     workspace: string | null;
@@ -66,11 +66,11 @@ function recoverOrphan(ctx: SessionStoreContext, id: string): void {
       .all(id) as StoredRow[];
     ctx.journal.recover(id, messages.map(decodeRow));
   } catch {
-    // A corrupt journal cannot block session listing.
+    // Journal bị hỏng không được chặn thao tác liệt kê session.
   }
 }
 
-/** Project picker summaries directly from SQLite without materializing historical messages. */
+/** Chiếu bản tóm tắt cho bộ chọn trực tiếp từ SQLite mà không dựng toàn bộ tin nhắn lịch sử. */
 export function projectedSessions(
   ctx: SessionStoreContext,
   workspace?: string,
@@ -78,8 +78,8 @@ export function projectedSessions(
 ): SessionSummary[] {
   try {
     const scoped = workspace !== undefined && !includeOthers;
-    // With `includeOthers`, the current project and global chats are ranked first inside the row limit so a
-    // busy neighbour project cannot push them out of the picker.
+    // Với `includeOthers`, dự án hiện tại và các cuộc chat toàn cục được xếp đầu trong giới hạn dòng để
+    // dự án lân cận hoạt động nhiều không đẩy chúng khỏi bộ chọn.
     const rankOwn = workspace !== undefined && includeOthers;
     const rows = ctx.db
       .query(
@@ -121,7 +121,7 @@ export function projectedSessions(
     }[];
     return rows.map(row => {
       const {id, revision, messageCount} = row;
-      // Listing also detects abandoned foreign turns through recover().
+      // Thao tác liệt kê cũng phát hiện các turn bên ngoài bị bỏ dở thông qua recover().
       const orphan = row.liveOwner != null && row.liveOwner !== process.pid && !isProcessAlive(row.liveOwner);
       let lastState = row.lastState;
       if (orphan) {
@@ -160,7 +160,7 @@ export function projectedSessions(
   }
 }
 
-/** Read quota-bearing sources without loading transcripts, attachments, or recovery journals. */
+/** Đọc các nguồn tính hạn mức mà không nạp bản ghi hội thoại, tệp đính kèm hay journal phục hồi. */
 export function listQuotaSources(
   db: Database,
   workspace: string,

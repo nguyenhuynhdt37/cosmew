@@ -50,7 +50,7 @@ export function useDiffDialog(props: DiffDialogProps) {
     selectLayer(DIFF_LAYERS[(DIFF_LAYERS.indexOf(layer()) + step + DIFF_LAYERS.length) % DIFF_LAYERS.length]!);
   };
 
-  // Register outer DiffDialog/DiffPanel handlers before rendering <Diff> so expanded detail Escape runs first.
+  // Đăng ký handler bên ngoài của DiffDialog/DiffPanel trước khi render <Diff> để phím Escape đóng chi tiết chạy trước.
   useKeybindings({
     DiffDialog: {
       'diff:back': () => {

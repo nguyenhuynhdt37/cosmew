@@ -16,7 +16,7 @@ const MIN_IMAGE_WIRE_TIMEOUT_MS = 120_000;
 const MAX_IMAGE_WIRE_TIMEOUT_MS = 300_000;
 const WIRE_ENVELOPE_OVERHEAD_BYTES = 256 * 1024;
 
-/** Execute one image generation request over `ProviderTransport` with bounded response size and magic-byte verification. */
+/** Thực thi một yêu cầu tạo ảnh qua `ProviderTransport` với giới hạn kích thước phản hồi và kiểm tra magic byte. */
 export async function invokeImageWire(input: ImageWireCallInput): Promise<ImageWireOutput> {
   const {transport, candidate, request, signal} = input;
   const maxBytes = input.maxBytes ?? MAX_IMAGE_GENERATION_BYTES;

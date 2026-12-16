@@ -4,7 +4,7 @@ import {SANDBOX_MODE_RANK, type PermissionDecision} from '@cosmew/contracts';
 import {PROTECTED_STATE_READ_REASON, isSecretFile} from './secret-files';
 import type {ExecPolicyContext, ExecSandbox, ReadPolicyContext, WritePolicyContext} from './types';
 
-/** Maximum shell command length, below the shell parser's 64 KiB limit. */
+/** Độ dài tối đa của lệnh shell, thấp hơn giới hạn 64 KiB của bộ phân tích shell. */
 export const MAX_COMMAND_CHARS = 32 * 1024;
 
 function normalizePolicyPath(raw: string): string {
@@ -16,7 +16,7 @@ function resolveNearestRealpath(raw: string): string | null {
   try {
     return realpathSync.native(raw);
   } catch {
-    /* path may not exist on disk yet; fall back to nearest existing ancestor */
+    /* đường dẫn có thể chưa tồn tại trên đĩa; fallback về thư mục cha gần nhất đã tồn tại */
   }
   const tail: string[] = [];
   let current = raw;
@@ -28,7 +28,7 @@ function resolveNearestRealpath(raw: string): string | null {
     try {
       return join(realpathSync.native(current), ...tail);
     } catch {
-      /* keep walking up */
+      /* tiếp tục duyệt ngược lên cha */
     }
   }
 }
@@ -49,17 +49,17 @@ function isWithinPolicyDirectory(target: string, directory: string): boolean {
   return target === directory || target.startsWith(directory + '/');
 }
 
-/** Decide one workspace-relative path (`/` separators) whose canonical absolute path is known. */
+/** Quyết định quyền cho một đường dẫn tương đối workspace (dấu ngăn `/`) đã biết đường dẫn chuẩn tuyệt đối. */
 export function evaluateRead(
   relativePath: string,
   absolutePath: string,
   context: ReadPolicyContext = {},
 ): PermissionDecision {
-  // Case-insensitive file systems (macOS/Windows default) open `.ENV` or `.Git/config` as the real
-  // file, so every comparison ignores case; callers also pass on-disk casing via realpath.native.
+  // Hệ tệp không phân biệt hoa/thường (mặc định macOS/Windows) mở `.ENV` hay `.Git/config` như tệp
+  // thật, nên mọi so sánh bỏ qua hoa/thường; caller cũng truyền chữ hoa/thường trên đĩa qua realpath.native.
   const segments = relativePath.toLowerCase().split('/');
   const absolute = normalizePolicyPath(absolutePath).toLowerCase();
-  // deny
+  // từ chối (deny)
   if (context.stateDirectory) {
     const statePaths = canonicalPolicyPaths(context.stateDirectory);
     const absolutePaths = canonicalPolicyPaths(absolutePath);
@@ -69,25 +69,24 @@ export function evaluateRead(
   }
   if (segments.includes('.git') || absolute.split('/').includes('.git'))
     return {effect: 'deny', reason: 'git-internals'};
-  // ask
+  // hỏi duyệt (ask)
   if (isSecretFile(relativePath)) {
     return {effect: 'ask', reason: 'secret-file'};
   }
-  // allow
+  // cho phép (allow)
   return {effect: 'allow', reason: 'default-allow'};
 }
 
 /**
- * Base policy for one command (ADR 0022, 0061, 0162). The command dispatcher applies known-safe
- * authorization and the approval adapter applies rules and modes to requests that still ask.
- * The reason selects the kind through
- * `APPROVAL_KIND_FOR_REASON`.
- * - `sandboxed-command`: runs in the OS sandbox and auto-allow is on;
- * - `process-execute`: runs in the sandbox but auto-allow is off;
- * - `unsandboxed-session`: the sandbox is disabled in settings;
- * - `excluded-command`: matches `sandbox.excludedCommands`, runs outside the sandbox;
- * - `unsandboxed-escalation`: `dangerouslyDisableSandbox`, one command outside the sandbox;
- * - `unsandboxed-forbidden` (deny): the same request while `allowUnsandboxedCommands` is false.
+ * Policy nền cho một lệnh (ADR 0022, 0061, 0162). Dispatcher lệnh áp dụng quyền known-safe và
+ * approval adapter áp dụng các rule cùng chế độ cho yêu cầu vẫn cần hỏi.
+ * Lý do sẽ chọn loại quyền thông qua `APPROVAL_KIND_FOR_REASON`.
+ * - `sandboxed-command`: chạy trong OS sandbox và auto-allow đang bật;
+ * - `process-execute`: chạy trong sandbox nhưng auto-allow đang tắt;
+ * - `unsandboxed-session`: sandbox bị tắt trong cấu hình;
+ * - `excluded-command`: khớp `sandbox.excludedCommands`, chạy ngoài sandbox;
+ * - `unsandboxed-escalation`: `dangerouslyDisableSandbox`, chạy một lệnh ngoài sandbox;
+ * - `unsandboxed-forbidden` (từ chối): yêu cầu tương tự khi `allowUnsandboxedCommands` là false.
  */
 export function evaluateExec(
   command: string,
@@ -109,13 +108,12 @@ export function evaluateExec(
 }
 
 /**
- * Terminal input review (ADR 0034, 0061). Input never widens a session's authority: the process
- * keeps its launch sandbox. Polls and an interrupt are transport, not new commands. Non-empty
- * input is a `stdin-sandboxed` request when the terminal runs in the OS sandbox (like a sandboxed
- * command) and `stdin-unsandboxed` otherwise. The dispatcher checks launch authority for
- * unsandboxed programs. A session that can no longer satisfy a stricter
- * current policy is refused ("start a new terminal"), because approval cannot retrofit
- * restrictions onto a running process.
+ * Kiểm duyệt dữ liệu nhập terminal (ADR 0034, 0061). Dữ liệu nhập không bao giờ mở rộng quyền của
+ * phiên: tiến trình giữ nguyên sandbox lúc khởi chạy. Thăm dò và ngắt là tầng truyền tải, không phải
+ * lệnh mới. Dữ liệu khác rỗng tạo yêu cầu `stdin-sandboxed` khi terminal chạy trong OS sandbox (như
+ * lệnh trong sandbox) và `stdin-unsandboxed` nếu ngược lại. Dispatcher kiểm tra quyền khởi chạy cho
+ * chương trình ngoài sandbox. Phiên không còn thoả policy chặt hơn hiện tại sẽ bị từ chối
+ * ("khởi động terminal mới"), vì việc duyệt không thể áp ngược giới hạn lên tiến trình đang chạy.
  */
 export function evaluateStdin(input: {
   chars: string;
@@ -123,7 +121,7 @@ export function evaluateStdin(input: {
   tty: boolean;
   launch: ExecSandbox;
   current: ExecSandbox;
-  /** `sandbox.autoAllowBashIfSandboxed`; off makes input to a sandboxed terminal ask like any command. */
+  /** `sandbox.autoAllowBashIfSandboxed`; khi tắt, nhập vào terminal trong sandbox phải hỏi như lệnh thường. */
   autoAllow?: boolean;
 }): PermissionDecision {
   if (input.chars.includes('\u0000')) return {effect: 'deny', reason: 'invalid-input'};
@@ -136,9 +134,9 @@ export function evaluateStdin(input: {
 }
 
 /**
- * Patch writes cannot modify Git internals or Cosmew durable state (hard deny). A secret-named file
- * (`SECRET_FILE_RULES`) inside a writable root is an `ask` with reason `secret-file-write` (ADR 0191);
- * outside the writable roots it stays denied.
+ * Ghi patch không được sửa nội bộ Git hay trạng thái bền vững của Cosmew (từ chối cứng). Tệp tên bí mật
+ * (`SECRET_FILE_RULES`) trong thư mục được ghi trả `ask` với lý do `secret-file-write` (ADR 0191);
+ * ngoài các thư mục được ghi vẫn bị từ chối.
  */
 export function evaluateWrite(
   relativePath: string,

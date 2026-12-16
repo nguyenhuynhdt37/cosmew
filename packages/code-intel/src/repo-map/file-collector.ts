@@ -177,7 +177,7 @@ export function collectCandidateFiles(
 
       if (!entry.isFile()) continue;
 
-      // Non-source files do not consume `maxWalkEntries` budget so asset-heavy trees never starve source roots.
+      // Tệp không phải mã nguồn không tiêu tốn hạn mức `maxWalkEntries` để cây chứa nhiều tài nguyên không làm cạn quota thư mục nguồn.
       if (!supportsStaticOutline(entry.name)) {
         nonSourceVisited++;
         if (nonSourceVisited > MAX_NON_SOURCE_ENTRIES) {

@@ -7,12 +7,12 @@ import {useHooksDialog} from './use-hooks-dialog';
 import {LegacyHooksDetailView} from './views/detail-view';
 import {LegacyHooksTabsView} from './views/tabs-view';
 
-/** Primary `/hooks` dialog entry point; uses full HooksManagerDialog when supported, falling back to read-only OpenCode viewer. */
+/** Điểm vào hộp thoại `/hooks` chính; dùng HooksManagerDialog đầy đủ khi được hỗ trợ, fallback về trình xem OpenCode chỉ đọc. */
 export function HooksDialog(props: HooksDialogProps) {
   return <HooksManagerDialog {...props} fallback={<LegacyHooksDialog {...props} />} />;
 }
 
-/** Read-only 1-column OpenCode fallback when backend only exposes `client.hooks()` snapshot. */
+/** Bản fallback OpenCode 1 cột chỉ đọc khi backend chỉ cung cấp snapshot `client.hooks()`. */
 function LegacyHooksDialog(props: HooksDialogProps) {
   const controller = useHooksDialog(props);
 

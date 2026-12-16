@@ -44,7 +44,7 @@ const NATIVE_WRITERS: Partial<Record<NodeJS.Platform, (text: string) => Promise<
   win32: writeWindowsClipboard,
 };
 
-/** Write up to 4 MiB via native clipboard, falling back (or mirroring over SSH) to OSC 52 within 64 KiB. */
+/** Ghi tối đa 4 MiB qua clipboard native, fallback (hoặc nhân bản qua SSH) sang OSC 52 trong giới hạn 64 KiB. */
 export async function copyToClipboard(text: string, options?: CopyToClipboardOptions): Promise<boolean> {
   const bytes = Buffer.byteLength(text);
   if (!text || bytes > MAX_NATIVE_CLIPBOARD_BYTES) return false;
@@ -65,7 +65,7 @@ export async function copyToClipboard(text: string, options?: CopyToClipboardOpt
   return wroteNative || hasTerminalOsc52;
 }
 
-/** The user explicitly requested image paste. Fixed AppleScript reads PNG bytes without a shell or temporary file. */
+/** Người dùng chủ động yêu cầu dán ảnh. AppleScript cố định đọc byte PNG mà không dùng shell hay tệp tạm. */
 export async function readMacClipboardImage(
   timeoutMs = 1500,
   launch = launchMacClipboardImage,
@@ -85,7 +85,7 @@ export async function readMacClipboardImage(
   return {mediaType: 'image/png' as const, data: Buffer.from(match[1]!, 'hex').toString('base64')};
 }
 
-/** Fixed absolute Linux image clipboard readers (`wl-paste` on Wayland, `xclip` on X11), never via a shell. */
+/** Trình đọc ảnh clipboard Linux dùng đường dẫn tuyệt đối cố định (`wl-paste` trên Wayland, `xclip` trên X11), không qua shell. */
 export async function readLinuxClipboardImage(
   timeoutMs = 1500,
   options?: LinuxImageClipboardOptions,
@@ -149,7 +149,7 @@ export async function readLinuxClipboardImage(
   throw new Error('Clipboard does not contain a supported image');
 }
 
-/** Fixed absolute Windows PowerShell reader exporting clipboard images to PNG in memory (no temp files). */
+/** Trình đọc PowerShell Windows đường dẫn tuyệt đối cố định xuất ảnh clipboard ra PNG trong bộ nhớ (không tệp tạm). */
 export async function readWindowsClipboardImage(
   timeoutMs = 3000,
   options?: WindowsImageClipboardOptions,
@@ -177,7 +177,7 @@ export async function readWindowsClipboardImage(
   return {mediaType: 'image/png', data: base64};
 }
 
-/** Platform-dispatched clipboard image reader (macOS osascript, Linux wl-paste/xclip, Windows PowerShell). */
+/** Trình đọc ảnh clipboard điều phối theo nền tảng (macOS osascript, Linux wl-paste/xclip, Windows PowerShell). */
 export async function readClipboardImage(options?: ReadClipboardImageOptions): Promise<ClipboardImage | undefined> {
   const platform = options?.platform ?? process.platform;
   if (platform === 'darwin') return readMacClipboardImage(options?.timeoutMs ?? 1500);
@@ -187,8 +187,8 @@ export async function readClipboardImage(options?: ReadClipboardImageOptions): P
 }
 
 /**
- * Fixed absolute OS clipboard text reader (macOS pbpaste, Linux wl-paste/xclip/xsel, Windows PowerShell).
- * Bounded timeout and 64 KiB cap; never runs a shell. Returns undefined when clipboard is empty or unavailable.
+ * Trình đọc văn bản clipboard hệ điều hành đường dẫn tuyệt đối cố định (macOS pbpaste, Linux wl-paste/xclip/xsel, Windows PowerShell).
+ * Giới hạn timeout và trần 64 KiB; không chạy qua shell. Trả về undefined khi clipboard rỗng hoặc không khả dụng.
  */
 export async function readClipboardText(options?: ReadClipboardTextOptions): Promise<string | undefined> {
   const platform = options?.platform ?? process.platform;

@@ -33,7 +33,7 @@ const KEYS = [
 ];
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Recover only complete top-level JSON members; never evaluate or guess damaged values. */
+/** Chỉ khôi phục các trường JSON cấp cao đầy đủ; không đoán hay chạy giá trị hỏng. */
 function recover(text: string): Record<string, unknown> {
   const raw: Record<string, unknown> = Object.create(null);
   if (!text.trimStart().startsWith('{')) return raw;
@@ -46,7 +46,7 @@ function recover(text: string): Record<string, unknown> {
       const value: unknown = JSON.parse('{' + text.slice(start, end) + '}');
       if (record(value)) Object.assign(raw, value);
     } catch {
-      /* incomplete member is preserved only in the backup */
+      /* trường chưa hoàn chỉnh chỉ giữ trong bản sao lưu */
     }
   };
   for (let at = start; at < text.length; at++) {
@@ -74,11 +74,11 @@ function recover(text: string): Record<string, unknown> {
 
 export interface FileAppearanceOptions {
   stateDirectory: string;
-  /** Read-only, lazy legacy adapter; never deletes or rewrites the SQLite source. */
+  /** Adapter chỉ đọc, tải lười cho dữ liệu cũ; không xóa hay ghi lại nguồn SQLite. */
   importLegacy?: () => PartialAppearanceConfig;
 }
 
-/** User file only. Repository settings are never read by this store. */
+/** Chỉ đọc tệp người dùng. Store này không bao giờ đọc settings của repository. */
 export class FileAppearanceStore implements AppearanceStore, UserPreferencesStore {
   readonly path: string;
   private value = defaultAppearance();
@@ -228,7 +228,7 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     try {
       const raw: unknown = text.trim() ? JSON.parse(text) : {};
       if (!record(raw)) throw new Error('shape');
-      // Permission parser retains the original object, including unknown keys.
+      // Bộ parse quyền giữ nguyên đối tượng gốc, bao gồm cả các khóa lạ.
       this.raw = parseSettings(text).raw;
     } catch {
       this.corrupt = text;
@@ -296,7 +296,7 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     const temporary = `${this.path}.${process.pid}.${randomUUID()}.tmp`;
     try {
       if (this.blocked) throw new Error('unreadable');
-      // rename would otherwise replace a read-only file when its parent is writable.
+      // nếu không rename sẽ ghi đè tệp chỉ đọc khi thư mục cha có quyền ghi.
       try {
         if (!(lstatSync(this.path).mode & 0o222)) throw new Error('read-only');
       } catch (error) {
@@ -332,7 +332,7 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
       try {
         rmSync(temporary, {force: true});
       } catch {
-        /* best effort */
+        /* cố gắng hết mức */
       }
     }
   }

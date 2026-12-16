@@ -6,32 +6,32 @@ import type {HookRanEvent} from '../hooks/types';
 import type {CommandOutputChunk} from './command-runtime';
 
 /**
- * TOOLS1 (ADR 0017): read-only workspace tools. Descriptors carry no executable code; the
- * dispatcher in `@cosmew/tools` is the single enforcement point and `@cosmew/security` decides.
+ * TOOLS1 (ADR 0017): các tool chỉ đọc trong workspace. Descriptor không chứa mã thực thi;
+ * dispatcher trong `@cosmew/tools` là điểm thực thi duy nhất và `@cosmew/security` ra quyết định.
  */
 export const toolCapabilitySchema = z.enum([
   'fs.read',
   'fs.write',
   'process.execute',
-  /** Session state the agent keeps for itself: plan, memory (wave 1, ADR 0042). */
+  /** Trạng thái session do agent tự quản lý: kế hoạch, bộ nhớ (wave 1, ADR 0042). */
   'agent.state',
-  /** Durable agent-state edits (memory write/delete, ADR 0057). */
+  /** Chỉnh sửa bền vững trạng thái agent (ghi/xóa memory, ADR 0057). */
   'agent.state.write',
-  /** Questions to the user (ADR 0042). */
+  /** Đặt câu hỏi cho người dùng (ADR 0042). */
   'user.input',
-  /** Language-server queries (ADR 0043). */
+  /** Truy vấn language server (ADR 0043). */
   'code.intel',
-  /** Web fetch and search (ADR 0044). */
+  /** Tải và tìm kiếm web (ADR 0044). */
   'network.fetch',
   'network.search',
   'mcp.call',
-  /** Delegated subagent execution (Wave 2 S5). */
+  /** Thực thi subagent được ủy thác (Wave 2 S5). */
   'agent.spawn',
 ]);
 export type ToolCapability = z.infer<typeof toolCapabilitySchema>;
 /**
- * Capabilities Plan and Review modes may use (plan section 4): reading, code intelligence, the
- * agent's own state, questions, and outside reads that never change the workspace.
+ * Các năng lực chế độ Plan và Review được phép dùng (mục 4 kế hoạch): đọc, phân tích mã nguồn,
+ * trạng thái riêng của agent, đặt câu hỏi và các lượt đọc bên ngoài không thay đổi workspace.
  */
 export const ANALYSIS_CAPABILITIES: readonly ToolCapability[] = [
   'fs.read',
@@ -45,7 +45,7 @@ export const ANALYSIS_CAPABILITIES: readonly ToolCapability[] = [
 export const analysisCapability = (capability: ToolCapability | undefined): boolean =>
   capability !== undefined && ANALYSIS_CAPABILITIES.includes(capability);
 
-/** `update_plan` (ADR 0042): Codex schema + `cancelled` (OpenCode) + `activeForm` (Claude Code). */
+/** `update_plan` (ADR 0042): lược đồ Codex + `cancelled` (OpenCode) + `activeForm` (Claude Code). */
 export const planStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'cancelled']);
 export const planItemSchema = z.strictObject({
   step: z.string().min(1).max(500),
@@ -59,14 +59,14 @@ export const planStateSchema = z.strictObject({
 });
 export type PlanItem = z.infer<typeof planItemSchema>;
 
-/** Explicit plan review (ADR 0071, ADR 0166). Stored history never restores execution authority. */
+/** Duyệt kế hoạch tường minh (ADR 0071, ADR 0166). Lịch sử đã lưu không bao giờ khôi phục quyền thực thi. */
 export const planProposalSchema = z.strictObject({
   id: z.string().uuid(),
   sessionId: z.string().min(1),
   title: z.string().min(1).max(200).optional(),
   plan: z.string().min(1).max(32000),
   createdAt: z.string().datetime(),
-  /** Absent on legacy rows or hosts without artifact persistence. */
+  /** Vắng mặt ở các dòng dữ liệu cũ hoặc host không lưu bền vững artifact. */
   path: z.string().min(1).optional(),
   revision: z.number().int().positive().optional(),
   status: z.enum(['draft', 'proposed', 'approved', 'feedback', 'cancelled']),
@@ -83,8 +83,8 @@ export type PlanApprovalOutcome =
   | {kind: 'unavailable'; reason: string};
 
 /**
- * `request_user_input` (ADR 0042): Codex schema (1–3 questions, `header` ≤ 24 chars, options with
- * label + description, a free-form "Other" added by the client) plus OpenCode's `multiple`.
+ * `request_user_input` (ADR 0042): lược đồ Codex (1–3 câu hỏi, `header` ≤ 24 ký tự, các lựa chọn gồm
+ * nhãn + mô tả, mục "Other" tự do do client thêm) cộng thêm trường `multiple` của OpenCode.
  */
 export const userQuestionSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9_]{1,64}$/),
@@ -102,7 +102,7 @@ export interface PendingQuestion {
   questions: UserQuestion[];
   createdAt: string;
 }
-/** Codex `RequestUserInputResponse`: answers by question id (labels, or the user's own text). */
+/** Tương ứng `RequestUserInputResponse` của Codex: câu trả lời theo mã câu hỏi (nhãn hoặc chữ người dùng nhập). */
 export type UserAnswers = Record<string, {answers: string[]}>;
 export type UserInputOutcome =
   {kind: 'answered'; answers: UserAnswers} | {kind: 'dismissed'} | {kind: 'unavailable'; reason: string};
@@ -111,44 +111,44 @@ export type PlanState = z.infer<typeof planStateSchema>;
 export interface ToolDescriptor {
   name: string;
   description: string;
-  /** JSON Schema for the arguments, offered to the model. */
+  /** JSON Schema cho các tham số, cung cấp cho model. */
   inputSchema: Record<string, unknown>;
   capability: ToolCapability;
   /**
-   * Codex `supports_parallel_tool_calls` (tools/router.rs → tools/parallel.rs): only a tool that
-   * explicitly declares it may share execution with other parallel tools. Absent means exclusive;
-   * concurrency safety is never inferred from a name or capability.
+   * Tương ứng `supports_parallel_tool_calls` của Codex (tools/router.rs → tools/parallel.rs): chỉ tool
+   * khai báo tường minh mới được chạy song song cùng tool khác. Vắng mặt nghĩa là độc quyền;
+   * không bao giờ suy diễn tính an toàn đồng thời từ tên hay năng lực.
    */
   parallel?: boolean;
 }
 
 /**
- * Tools whose successful result is a file-change receipt (`{status, changes[{path, action, diff}]}`,
- * ADR 0038). They share apply_patch's approval, revalidation and receipt, so consumers that keep,
- * render or track write evidence treat them alike.
+ * Các tool có kết quả thành công là biên nhận thay đổi file (`{status, changes[{path, action, diff}]}`,
+ * ADR 0038). Chúng dùng chung cơ chế duyệt, xác thực lại và biên nhận của apply_patch để mọi bên
+ * lưu trữ, hiển thị hay theo dõi bằng chứng ghi đều xử lý thống nhất.
  */
 export const FILE_CHANGE_TOOLS = ['apply_patch', 'edit', 'multiedit', 'write', 'lsp_rename'] as const;
 export const isFileChangeTool = (name: string): boolean => (FILE_CHANGE_TOOLS as readonly string[]).includes(name);
 
-/** Outcome of evaluating one target against policy. Deny wins over ask, ask over allow. */
+/** Kết quả đánh giá một đích theo policy. Deny thắng ask, ask thắng allow. */
 export interface PermissionDecision {
   effect: 'allow' | 'ask' | 'deny';
-  /** Stable machine-readable reason, e.g. `outside-workspace`, `secret-file`, `default-allow`. */
+  /** Lý do ổn định cho máy đọc, ví dụ `outside-workspace`, `secret-file`, `default-allow`. */
   reason: string;
 }
 
 export const toolResultSchema = z.strictObject({
   lessonEvidence: lessonToolEvidenceSchema.optional(),
-  /** Host-only canonical redacted producer evidence, before host clipping/archive references (ADR 0083). */
+  /** Bằng chứng producer chuẩn hóa đã redact chỉ dùng trên host, trước khi host cắt/gắn tham chiếu lưu trữ (ADR 0083). */
   evidenceDigest: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
-  /** Fresh host archive handle; never accepted from a producer. */
+  /** Handle lưu trữ mới do host cấp; không bao giờ nhận từ producer. */
   evidenceOutputId: z.string().uuid().optional(),
-  /** Media for the model (ADR 0041); at most 8 per result. */
+  /** Media cho model (ADR 0041); tối đa 8 mục mỗi kết quả. */
   attachments: z.array(attachmentSchema).max(8).optional(),
-  /** Historical authorization binding, never a reusable grant. */
+  /** Ràng buộc cấp quyền mang tính lịch sử, không bao giờ là grant tái sử dụng. */
   authorizationScopeHash: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -156,38 +156,38 @@ export const toolResultSchema = z.strictObject({
   callId: z.string().min(1).max(200),
   name: z.string().min(1).max(100),
   status: z.enum(['ok', 'denied', 'error']),
-  /** Bounded, redacted text returned to the model. */
+  /** Văn bản giới hạn đã redact trả về cho model. */
   content: z.string().max(65536),
-  /** S3: directory of the discovered skill, informational only, never an access grant. */
+  /** S3: thư mục của skill đã phát hiện, chỉ mang tính thông tin, không phải grant truy cập. */
   skillDirectory: z.string().max(4096).optional(),
-  /** Workspace-relative target shown to the user (never an absolute path outside it). */
+  /** Đích tương đối theo workspace hiển thị cho người dùng (không bao giờ là đường dẫn tuyệt đối bên ngoài). */
   target: z.string().max(1024).optional(),
   truncated: z.boolean().optional(),
-  /** Safe error code for `denied` / `error`. */
+  /** Mã lỗi an toàn cho `denied` / `error`. */
   code: z.string().max(64).optional(),
-  /** exec_command (ADR 0022): exit code of the command; null when it was killed by a signal. */
+  /** exec_command (ADR 0022): mã thoát của lệnh; null khi bị kết thúc bởi tín hiệu. */
   exitCode: z.number().int().nullable().optional(),
-  /** exec_command: wall-clock run time of the process. */
+  /** exec_command: thời gian chạy thực tế theo đồng hồ tường của tiến trình. */
   sessionId: z.string().uuid().optional(),
   durationMs: z.number().int().min(0).optional(),
 });
 export type ToolResult = z.infer<typeof toolResultSchema>;
 
-/** In-memory request evidence. This never enters the model's tool arguments or the journal. */
+/** Bằng chứng request trên bộ nhớ. Không bao giờ đi vào tham số tool của model hay vào journal. */
 export interface ReadVisibilitySnapshot {
-  /** Unique to this live session and agent lineage. */
+  /** Duy nhất cho session trực tiếp và nhánh phả hệ agent này. */
   scope: object;
-  /** Only attest an intact producer. An optional archive ID needs a current retrieval receipt. */
+  /** Chỉ chứng thực một producer nguyên vẹn. Archive ID tùy chọn cần biên nhận truy xuất hiện hành. */
   visible(callId: string, bodyHash: string): {outputId?: string} | undefined;
-  /** Permit citing these producers only if the host can keep them with the projection. */
+  /** Chỉ cho phép trích dẫn các producer này nếu host có thể giữ chúng đi kèm phép chiếu. */
   retain(callIds: readonly string[]): boolean;
-  /** Stage a model-only projection while returning the full authorized page from invoke. */
+  /** Dựng tạm phép chiếu chỉ dành cho model trong khi trả về trang đầy đủ đã cấp quyền từ invoke. */
   project?(bodyHash: string, content: string, dependencies: readonly string[]): boolean;
 }
 
 const readVisibilityByCall = new WeakMap<ToolCall, {sessionId: string; snapshot: ReadVisibilitySnapshot}>();
 
-/** Bind to the invocation object forwarded by the ToolPort, including through policy wrappers. */
+/** Gắn với đối tượng lời gọi do ToolPort chuyển tiếp, kể cả khi đi qua các lớp bọc policy. */
 export async function withReadVisibility(
   call: ToolCall,
   sessionId: string,
@@ -207,12 +207,12 @@ export function readVisibilityFor(call: ToolCall) {
   return readVisibilityByCall.get(call);
 }
 
-/** What `core` sees: descriptors to offer and one call to run. */
+/** Những gì `core` nhìn thấy: danh sách descriptor cung cấp và một lời gọi để chạy. */
 export interface ToolPort {
   descriptors(): ToolDescriptor[];
-  /** Registered, runtime-available tool names withheld from `descriptors()` by policy or deferral. */
+  /** Tên các tool đã đăng ký, sẵn dùng lúc chạy nhưng bị ẩn khỏi `descriptors()` do policy hoặc tải lười. */
   hiddenToolNames?(): readonly string[];
-  /** Whether a retained archive can be referenced in this context. Does not grant retrieval. */
+  /** Kiểm tra archive còn giữ có thể tham chiếu trong ngữ cảnh này hay không. Không cấp quyền truy xuất. */
   outputArchiveAvailable?(outputId: string): boolean;
   invoke(
     call: ToolCall,

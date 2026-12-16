@@ -5,7 +5,7 @@ export const OFFICIAL_CLAUDE_MARKETPLACE_NAME = 'claude-plugins-official';
 export const OFFICIAL_CLAUDE_MARKETPLACE_URL = `https://github.com/${OFFICIAL_CLAUDE_MARKETPLACE_REPO}.git`;
 
 export const CURATED_PLUGINS: readonly PluginCatalogItem[] = [
-  // Apps & MCP Integrations (12)
+  // Ứng dụng & Tích hợp MCP (12)
   {
     id: 'github',
     name: 'github',
@@ -199,7 +199,7 @@ export const CURATED_PLUGINS: readonly PluginCatalogItem[] = [
     tested: false,
   },
 
-  // Dev & Workflows (6)
+  // Phát triển & Quy trình làm việc (6)
   {
     id: 'frontend-design',
     name: 'frontend-design',

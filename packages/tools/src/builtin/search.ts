@@ -72,7 +72,7 @@ export const grepDescriptor = {
   parallel: true,
 };
 
-/** The grep input as a backend query. */
+/** Đầu vào grep dưới dạng truy vấn backend. */
 export function grepQuery(input: z.infer<typeof grepInput>): GrepQuery {
   return {
     pattern: input.pattern,
@@ -86,7 +86,7 @@ export function grepQuery(input: z.infer<typeof grepInput>): GrepQuery {
   };
 }
 
-/** Clip a long grep line while keeping its first match and nearby context visible. */
+/** Cắt gọn dòng grep quá dài nhưng vẫn giữ phần khớp đầu tiên cùng ngữ cảnh kề cận. */
 export function clipLineAroundMatch(
   text: string,
   maxChars: number,
@@ -110,14 +110,14 @@ export function clipLineAroundMatch(
   }
   let end = start + maxChars;
 
-  // A supplementary code point at the preceding index means the boundary splits its surrogate pair.
+  // Điểm mã bổ trợ ở chỉ số liền trước nghĩa là ranh giới đang tách đôi cặp surrogate của nó.
   if ((text.codePointAt(start - 1) ?? 0) > 0xffff) start += validMatch && start === submatch.start ? -1 : 1;
   if ((text.codePointAt(end - 1) ?? 0) > 0xffff) end += validMatch && end <= submatch.end ? 1 : -1;
 
   return {text: (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : ''), clipped: true};
 }
 
-/** Render backend hits as model text, paged by head_limit/offset and bounded in bytes. */
+/** Kết xuất kết quả backend thành văn bản cho model, phân trang theo head_limit/offset và giới hạn byte. */
 export function formatGrep(
   hits: FileHits[],
   input: z.infer<typeof grepInput>,
@@ -179,7 +179,7 @@ export function formatGrep(
   };
 }
 
-/** Files under a granted directory. Skips `.git` and does not follow symlinks. Paths are absolute. */
+/** Các tệp dưới thư mục được cấp quyền. Bỏ qua `.git` và không theo symlink. Đường dẫn là tuyệt đối. */
 function listGrantedFiles(root: string, deadline: number): {files: string[]; incomplete: boolean} {
   const files: string[] = [];
   let incomplete = false;
@@ -206,7 +206,7 @@ function listGrantedFiles(root: string, deadline: number): {files: string[]; inc
   return {files, incomplete};
 }
 
-/** Files under `base` (a resolved directory or file) that match `pattern`. Project paths stay relative; granted paths are absolute. */
+/** Các tệp dưới `base` (thư mục hoặc tệp đã phân giải) khớp `pattern`. Đường dẫn dự án giữ tương đối; thư mục cấp quyền dùng tuyệt đối. */
 export function candidateFiles(
   workspace: WorkspaceRoot,
   base: ResolvedPath,
@@ -214,7 +214,7 @@ export function candidateFiles(
   deadline: number,
 ): {files: string[]; incomplete: boolean} {
   const gitInternal = (path: string) => path.split('/').some(part => part.toLowerCase() === '.git');
-  // A single file is its own candidate list (the glob is relative to a directory and does not apply).
+  // Một tệp đơn tự làm danh sách ứng viên của chính nó (glob tương đối theo thư mục nên không áp dụng).
   if (base.kind === 'file') return {files: gitInternal(base.relative) ? [] : [base.relative], incomplete: false};
   if (base.root !== workspace.root) {
     const listing = listGrantedFiles(base.absolute, deadline);
@@ -268,7 +268,7 @@ export function runGlob(
   };
 }
 
-/** Most recently modified first (Claude Code Glob), so files being worked on surface early; ties by path. */
+/** Sửa đổi gần nhất đứng trước (như Claude Code Glob) để tệp đang làm nổi lên sớm; bằng nhau xếp theo đường dẫn. */
 function newestFirst(root: string, paths: string[]): string[] {
   const modified = new Map<string, number>();
   for (const path of paths) {
@@ -281,7 +281,7 @@ function newestFirst(root: string, paths: string[]): string[] {
   return [...paths].sort((a, b) => modified.get(b)! - modified.get(a)! || (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** Validate a user/model regex before it reaches the search worker. */
+/** Kiểm tra tính hợp lệ regex từ người dùng/model trước khi gửi sang search worker. */
 export function compilePattern(pattern: string, ignoreCase?: boolean): RegExp | null {
   try {
     return new RegExp(pattern, ignoreCase ? 'i' : '');

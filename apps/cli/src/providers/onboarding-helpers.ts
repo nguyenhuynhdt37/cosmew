@@ -4,7 +4,7 @@ import type {SqliteSettings} from '@cosmew/persistence';
 
 export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 
-/** A compatible wire protocol does not identify the upstream model. Unknown aliases keep apply_patch. */
+/** Giao thức truyền tương thích không định danh được model nguồn. Các alias chưa rõ vẫn giữ apply_patch. */
 export function offersApplyPatch(modelId: string): boolean {
   const name = modelId
     .slice(modelId.lastIndexOf('/') + 1)
@@ -56,7 +56,7 @@ export function resolveSubagentModelSelection(
       if (onDefault) return {selection: {accountId: defaultAccount.id, modelId: onDefault.id}, model: onDefault};
     }
   } catch {
-    /* fallback to other signed-in accounts */
+    /* fallback sang các tài khoản đã đăng nhập khác */
   }
   for (const account of signedInAccounts) {
     if (account.id === defaultAccountId) continue;

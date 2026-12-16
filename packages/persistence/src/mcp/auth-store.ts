@@ -4,7 +4,7 @@ import {basename, join, resolve} from 'node:path';
 import {CosmewError, type CredentialVault} from '@cosmew/contracts';
 import {MemoryDirectory} from '../memory/directory';
 
-/** Deterministic vault key for one MCP server `env` or `headers` secret record. */
+/** Khóa vault tất định cho một bản ghi bí mật `env` hoặc `headers` của MCP server. */
 export function mcpServerValueVaultKey(
   directory: string,
   server: string,
@@ -26,7 +26,7 @@ interface Metadata {
   key?: string;
 }
 
-/** Opaque MCP-only vault records. No model-provider credential is reused. */
+/** Bản ghi vault mờ dành riêng cho MCP. Không tái sử dụng thông tin xác thực của model provider. */
 export class FileMcpAuthStore {
   private readonly root: string;
   private canonicalRoot?: string;
@@ -190,7 +190,7 @@ export class FileMcpAuthStore {
         void ignoredRevision;
         const encoded = Buffer.from(JSON.stringify(contents)).toString('base64url');
         if (encoded.length > 8192) throw new CosmewError('INVALID_INPUT');
-        // Immutable references prevent an interrupted/stale write from replacing active vault data.
+        // Tham chiếu bất biến ngăn lượt ghi bị gián đoạn hoặc cũ ghi đè dữ liệu vault đang hoạt động.
         const key = randomUUID();
         await this.vault.set(key, encoded);
         try {
@@ -216,9 +216,9 @@ export class FileMcpAuthStore {
         try {
           previous = this.metadata(endpoint);
         } catch {
-          /* Logout replaces corrupt reference metadata. */
+          /* Đăng xuất thay thế metadata tham chiếu bị hỏng. */
         }
-        // Durable tombstones fence other processes even when no token currently exists.
+        // Tombstone bền vững rào chắn các tiến trình khác ngay cả khi hiện không có token.
         this.publish(endpoint, {
           version: 2,
           endpoint: this.paths(endpoint).canonical,

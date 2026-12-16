@@ -8,8 +8,8 @@ import {MAX_COMMAND_CHARS} from '@cosmew/security';
 export const READ_ONLY: CommandSandbox = {mode: 'read-only', network: false};
 
 /**
- * Codex `UNIFIED_EXEC_ENV` (unified_exec/process_manager.rs, pinned 75fc67e8). Apart from PATH,
- * nothing is inherited from Cosmew's own environment, so credentials in it never reach commands.
+ * Biến `UNIFIED_EXEC_ENV` của Codex (unified_exec/process_manager.rs, ghim tại 75fc67e8). Trừ PATH,
+ * không gì được kế thừa từ môi trường Cosmew, nên thông tin xác thực trong đó không bao giờ lọt vào lệnh.
  */
 export const EXEC_ENV = {
   NO_COLOR: '1',
@@ -27,11 +27,11 @@ export const EXEC_ENV = {
 };
 
 export interface NativeRuntimeOptions {
-  /** Canonical discovered skill directories; outside-workspace resources are read-only. */
+  /** Các thư mục skill đã phát hiện ở dạng chuẩn hóa; tài nguyên ngoài workspace chỉ được đọc. */
   skillDirectories?: readonly string[];
-  /** User skill resources stay read-only even when home is the workspace. */
+  /** Tài nguyên skill của người dùng luôn chỉ đọc ngay cả khi home là workspace. */
   readOnlySkillDirectories?: readonly string[];
-  /** Resolve catalog-derived read exceptions only when building a command profile. */
+  /** Chỉ phân giải các ngoại lệ đọc rút từ danh mục khi xây dựng profile cho lệnh. */
   loadSkillDirectories?: () => Pick<NativeRuntimeOptions, 'skillDirectories' | 'readOnlySkillDirectories'>;
   workspaceRoot: string;
   stateDirectory?: string;
@@ -39,8 +39,8 @@ export interface NativeRuntimeOptions {
   hostPath?: string;
   home?: string;
   /**
-   * Hide secret-named project files from commands (COSMEW_SANDBOX_HIDE_SECRETS=1). Off by default
-   * like Codex: bun, node and vite read `.env` themselves and fail with EPERM when it is denied.
+   * Ẩn tệp dự án có tên bí mật khỏi lệnh (COSMEW_SANDBOX_HIDE_SECRETS=1). Tắt mặc định như Codex:
+   * bun, node và vite tự đọc `.env` và sẽ lỗi EPERM nếu tệp này bị từ chối.
    */
   hideSecrets?: boolean;
 }
@@ -70,9 +70,9 @@ export function isStrictDescendant(root: string, dir: string): boolean {
 }
 
 /**
- * Pick the parent directory for the sandbox's private scratch dir. If `defaultTmp` resides inside
- * `$XDG_RUNTIME_DIR`, fall back to `/tmp` (when writable and outside `$XDG_RUNTIME_DIR`) so scratch
- * never forces Seatbelt/Bubblewrap to leave `$XDG_RUNTIME_DIR` unmasked (ADR 0189).
+ * Chọn thư mục cha cho thư mục tạm riêng của sandbox. Nếu `defaultTmp` nằm trong `$XDG_RUNTIME_DIR`,
+ * fallback sang `/tmp` (khi ghi được và nằm ngoài `$XDG_RUNTIME_DIR`) để thư mục tạm không bao giờ
+ * buộc Seatbelt/Bubblewrap phải để lộ `$XDG_RUNTIME_DIR` (ADR 0189).
  */
 export function selectScratchBaseDir(
   os: NodeJS.Platform,
@@ -101,7 +101,7 @@ export function selectScratchBaseDir(
       return '/tmp';
     }
   } catch {
-    /* fall back to defaultTmp if /tmp is unavailable or unwritable */
+    /* fallback về defaultTmp nếu /tmp không khả dụng hoặc không ghi được */
   }
   return defaultTmp;
 }
@@ -127,7 +127,7 @@ function findWindowsBash(path: string, env: Record<string, string | undefined>):
   const wslDirectories = new Set(
     ['System32', 'Sysnative', 'SysWOW64'].map(dir => win32.resolve(systemRoot, dir).toLowerCase()),
   );
-  // The OS bash.exe is the WSL launcher. Its processes and paths are outside the Windows host runtime.
+  // bash.exe của OS là trình khởi chạy WSL. Tiến trình và đường dẫn của nó nằm ngoài runtime host Windows.
   const nativePath = path
     .split(';')
     .filter(dir => !wslDirectories.has(win32.resolve(dir).toLowerCase()))
@@ -135,7 +135,7 @@ function findWindowsBash(path: string, env: Record<string, string | undefined>):
   return findExecutable('bash', nativePath, 'win32');
 }
 
-/** The shell never reads project startup files unless a login shell was requested. */
+/** Shell không bao giờ đọc tệp khởi động của dự án trừ khi có yêu cầu login shell. */
 export function shellArgvForPlatform(
   request: Pick<CommandRequest, 'command' | 'shell' | 'login'>,
   os: NodeJS.Platform = process.platform,
@@ -156,7 +156,7 @@ export function shellArgvForPlatform(
   return ['/bin/bash', ...(request.login ? ['--login'] : ['--noprofile', '--norc']), '-c', request.command];
 }
 
-/** Absolute PATH entries only, excluding both lexical and canonical paths under the workspace. */
+/** Chỉ nhận các mục PATH tuyệt đối, loại trừ cả đường dẫn dạng chuỗi lẫn chuẩn hóa nằm trong workspace. */
 export function trustedFormatterPath(root: string, path: string): string {
   const inside = (candidate: string) => {
     const rel = relative(root, candidate);
@@ -215,7 +215,7 @@ export function deduplicateWindowsEnv(env: Record<string, string>): Record<strin
   return Object.fromEntries(byUpper.values());
 }
 
-/** Reuses native backend discovery; it never starts a shell or claims the self-test passed. */
+/** Tái sử dụng cơ chế dò backend gốc; không bao giờ khởi chạy shell hay khẳng định self-test đã đạt. */
 export async function sandboxDependencies(
   options: {
     platform?: NodeJS.Platform;

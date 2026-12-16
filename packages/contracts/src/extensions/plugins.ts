@@ -1,6 +1,6 @@
 import type {HooksConfig} from '../hooks/types';
 
-/** Valid plugin identifier (lowercase kebab/dot/underscore, max 64 chars). */
+/** Định danh plugin hợp lệ (chữ thường dạng kebab/dấu chấm/gạch dưới, tối đa 64 ký tự). */
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export type PluginTrustState = 'no-exec' | 'trusted' | 'untrusted' | 'trust-changed';
@@ -28,17 +28,17 @@ export interface PluginManifest {
   homepage?: string;
   tags?: string[];
   format?: PluginFormatKind;
-  /** Relative paths inside the plugin directory (default: `skills/`). */
+  /** Đường dẫn tương đối bên trong thư mục plugin (mặc định: `skills/`). */
   skills?: string[];
-  /** Relative paths inside the plugin directory (default: `commands/`). */
+  /** Đường dẫn tương đối bên trong thư mục plugin (mặc định: `commands/`). */
   commands?: string[];
-  /** Relative paths inside the plugin directory (default: `agents/`). */
+  /** Đường dẫn tương đối bên trong thư mục plugin (mặc định: `agents/`). */
   agents?: string[];
-  /** Relative path to hooks JSON or inline `HooksConfig`. */
+  /** Đường dẫn tương đối tới tệp JSON hooks hoặc cấu hình `HooksConfig` nội tuyến. */
   hooks?: string | HooksConfig;
-  /** Relative path to `.mcp.json` / `mcp.json` or inline `mcpServers` map. */
+  /** Đường dẫn tương đối tới `.mcp.json` / `mcp.json` hoặc bảng `mcpServers` nội tuyến. */
   mcpServers?: string | Record<string, unknown>;
-  /** Relative path to `.lsp.json` or inline `lspServers` map (informational / grant metadata). */
+  /** Đường dẫn tương đối tới `.lsp.json` hoặc bảng `lspServers` nội tuyến (chỉ mang tính thông tin / metadata cấp quyền). */
   lspServers?: string | Record<string, unknown>;
 }
 
@@ -56,7 +56,7 @@ export interface PluginAssetCounts {
   lspServers?: number;
 }
 
-/** Content-free view of an installed user plugin (ADR 0125, ADR 0167, ADR 0184). Never carries secrets or grants authority directly. */
+/** Chế độ xem không chứa nội dung của plugin người dùng đã cài (ADR 0125, ADR 0167, ADR 0184). Không bao giờ mang bí mật hay tự cấp quyền. */
 export interface InstalledPluginView {
   id: string;
   name: string;
@@ -70,20 +70,20 @@ export interface InstalledPluginView {
   path: string;
   enabled: boolean;
   trustState: PluginTrustState;
-  /** Deterministic SHA-256 over the plugin manifest, hooks, MCP definitions, and file layout. */
+  /** Mã băm SHA-256 tất định tính trên manifest plugin, hooks, định nghĩa MCP và cấu trúc tệp. */
   contentHash: string;
   trustedHash: string | null;
   installedAt: string;
   counts: PluginAssetCounts;
-  /** Names of MCP servers declared by this plugin (used for MCP Studio handoff & doctor checks). */
+  /** Tên các MCP server do plugin này khai báo (dùng cho bàn giao sang MCP Studio và kiểm tra doctor). */
   mcpServerNames?: string[];
-  /** Names of LSP servers declared by this plugin. */
+  /** Tên các LSP server do plugin này khai báo. */
   lspServers?: string[];
-  /** Number of saved rollback snapshots available for this plugin. */
+  /** Số lượng snapshot khôi phục đã lưu hiện có cho plugin này. */
   rollbackCount?: number;
-  /** Version label of the most recent rollback snapshot, if any. */
+  /** Nhãn phiên bản của snapshot khôi phục gần nhất, nếu có. */
   previousVersion?: string;
-  /** Human-readable description of every hook command / MCP server requiring user SHA-256 trust. */
+  /** Mô tả dễ đọc về từng lệnh hook / MCP server yêu cầu người dùng xác nhận tin cậy SHA-256. */
   grants: PluginGrantSummary[];
   diagnostics: string[];
 }
@@ -114,7 +114,7 @@ export interface PluginMarketplaceView {
 
 export type PluginCatalogSourceKind = 'curated' | 'marketplace' | 'github' | 'npm';
 
-/** Metadata-only plugin discovery entry returned by `recommended` and `search` (ADR 0184). Never executed automatically. */
+/** Mục khám phá plugin chỉ gồm metadata do `recommended` và `search` trả về (ADR 0184). Không bao giờ tự động thực thi. */
 export interface PluginCatalogItem {
   id: string;
   name: string;
@@ -128,7 +128,7 @@ export interface PluginCatalogItem {
   provides?: string[];
   sourceKind: PluginCatalogSourceKind;
   marketplace?: string;
-  /** Install spec passed directly to `{type: 'install', sourcePath}` (e.g. `github@claude-plugins-official`, `owner/repo`, `npm:pkg`). */
+  /** Đặc tả cài đặt truyền trực tiếp vào `{type: 'install', sourcePath}` (vd `github@claude-plugins-official`, `owner/repo`, `npm:pkg`). */
   installSpec: string;
   sourceSummary: string;
   installed?: boolean;

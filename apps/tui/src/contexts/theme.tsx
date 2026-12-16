@@ -21,7 +21,7 @@ function buildView(engine: ThemeEngine, manifest: ThemeManifest, mode: 'dark' | 
 }
 export type ThemeValue = ReturnType<typeof buildView>;
 const views = new WeakMap<ThemeEngine, WeakMap<ThemeManifest, Map<string, ThemeValue>>>();
-/** Cache presentation only; preview never mutates ThemeEngine or its committed appearance. */
+/** Chỉ cache phần hiển thị; xem trước không bao giờ làm thay đổi ThemeEngine hay giao diện đã áp dụng. */
 export function themeView(
   engine: ThemeEngine,
   manifest: ThemeManifest,
@@ -86,7 +86,7 @@ export function ThemePreviewScope(props: {themeId: string; children: JSX.Element
   });
   return <ThemeContext.Provider value={value}>{props.children}</ThemeContext.Provider>;
 }
-/** Stable object: read its getters in a reactive computation or JSX, without destructuring them. */
+/** Đối tượng ổn định: đọc getter của nó trong biểu thức reactive hoặc JSX mà không destructure. */
 export function useTheme(): ThemeValue {
   const value = useContext(ThemeContext);
   return {

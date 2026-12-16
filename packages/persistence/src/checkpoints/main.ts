@@ -36,7 +36,7 @@ import {
 
 export type {RedoSnapshot};
 
-/** Turn checkpoint metadata and preimages; durable writes belong exclusively to persistence. */
+/** Metadata và preimage checkpoint của turn; các thao tác ghi bền vững thuộc riêng tầng persistence. */
 export class CheckpointStore {
   private readonly ctx: CheckpointContext;
 
@@ -63,7 +63,7 @@ export class CheckpointStore {
     return listCheckpointViews(this.db, sessionId, workspace);
   }
 
-  /** Earliest retained preimages; omitted checkpoints fail closed rather than silently changing the base. */
+  /** Các preimage sớm nhất còn giữ; checkpoint bị bỏ sót sẽ fail closed thay vì âm thầm đổi gốc. */
   sessionDiffBaseline(
     sessionId: string,
     workspace: string,
@@ -85,7 +85,7 @@ export class CheckpointStore {
     saveWorkspaceDiffSnapshot(this.ctx, id, snapshot);
   }
 
-  /** Persist the expected post-state before the patch writes anything. A crash never loses the preimage. */
+  /** Lưu bền vững trạng thái hậu kỳ vọng trước khi bản vá ghi xuống đĩa. Sự cố đột ngột không làm mất preimage. */
   capture(id: string, changes: CheckpointFile[]): void {
     captureCheckpointChanges(this.ctx, id, changes);
   }
@@ -98,7 +98,7 @@ export class CheckpointStore {
     markCheckpointField(this.db, id, 'untrackedEffects');
   }
 
-  /** A fork inherits only checkpoints before the turn that created it. */
+  /** Nhánh fork chỉ kế thừa các checkpoint trước turn đã tạo ra nó. */
   undoTarget(
     sessionId: string,
     workspace: string,
@@ -111,7 +111,7 @@ export class CheckpointStore {
     return acceptsRedoChanges(this.ctx, changes);
   }
 
-  /** Binaries sharing this private workspace database must wait for in-flight restores. */
+  /** Các tiến trình dùng chung cơ sở dữ liệu workspace riêng tư này phải chờ quá trình khôi phục đang chạy xong. */
   assertNoLiveRestore(workspace: string): void {
     assertNoLiveRestore(this.db, workspace);
   }
@@ -132,7 +132,7 @@ export class CheckpointStore {
     return readRedoSnapshot(this.db, workspace, sessionId);
   }
 
-  /** Persist inverse preimages before any file is restored. Incomplete intents are never replayable. */
+  /** Lưu bền vững các preimage nghịch đảo trước khi khôi phục bất kỳ tệp nào. Ý định dở dang không bao giờ được phát lại. */
   stageUndo(workspace: string, payload: RedoPayload): string {
     return stageUndoSnapshot(this.ctx, workspace, payload);
   }
@@ -157,7 +157,7 @@ export class CheckpointStore {
     releaseRedoSnapshot(this.db, id);
   }
 
-  /** Undo this checkpoint and every later turn of the same session, comparing the latest poststate. */
+  /** Hoàn tác checkpoint này và mọi turn sau đó của cùng session, đối chiếu với trạng thái hậu mới nhất. */
   restoration(id: string, sessionId: string, workspace: string): CheckpointRecord {
     return buildRestoration(this.db, id, sessionId, workspace);
   }

@@ -95,7 +95,7 @@ export class ProviderAdapter implements ModelPort {
     );
   }
 
-  /** Single bounded review sample, without provider compatibility replays. */
+  /** Một mẫu đánh giá có giới hạn duy nhất, không phát lại để dò tương thích provider. */
   streamOnce(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
     return this.doStream(request, signal, false, {disablePromptCacheRetention: true, disableTextVerbosity: true}, 0);
   }
@@ -139,8 +139,8 @@ export class ProviderAdapter implements ModelPort {
     const pending = new Set<string>();
     const unknownCalls = new Set<string>();
     const recoverableInvalidCalls = new Set<string>();
-    // The SDK may flush a truncated argument fragment as both an invalid call
-    // and a tool-error. Wait for the finish reason before deciding its outcome.
+    // SDK có thể đẩy mảnh đối số bị cắt cụt dưới cả dạng lời gọi không hợp lệ
+    // và tool-error. Chờ lý do kết thúc trước khi quyết định kết quả.
     const held = new Map<string, {name: string; input: unknown}>();
     let invalidToolError = false;
     const afterInvalidTool: ToolCall[] = [];
@@ -170,7 +170,7 @@ export class ProviderAdapter implements ModelPort {
         } else if (part.type === 'text-delta') {
           yield {type: 'textDelta', text: part.text};
         } else if (part.type === 'tool-call') {
-          // No size or count ceiling (Codex); a repeated call id is still a broken stream.
+          // Không áp trần kích thước hay số lượng (Codex); trùng call id vẫn coi là stream hỏng.
           if (calls.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
           calls.add(part.toolCallId);
           pending.delete(part.toolCallId);
@@ -181,8 +181,8 @@ export class ProviderAdapter implements ModelPort {
           } else {
             if (classified.unknown) unknownCalls.add(part.toolCallId);
             const call = normalizeToolCall(part.toolCallId, part.toolName, part.input);
-            // A non-length tool error ends the response. Hold later calls until
-            // we know they belong to a length-limited response.
+            // Lỗi tool không do vượt độ dài sẽ kết thúc phản hồi. Giữ các lời gọi đến sau cho tới khi
+            // chắc chắn chúng thuộc một phản hồi bị giới hạn độ dài.
             if (invalidToolError) afterInvalidTool.push(call);
             else {
               emittedCallIds.push(call.id);
@@ -216,8 +216,8 @@ export class ProviderAdapter implements ModelPort {
               yield {type: 'toolCallComplete', call: normalized};
             }
           }
-          // Codex Completed { end_turn: Some(false) }: the only such signal these transports expose is
-          // Anthropic's `pause_turn` (the AI SDK folds it into "stop" but keeps the raw reason).
+          // Codex Completed { end_turn: Some(false) }: tín hiệu duy nhất các transport này cung cấp là
+          // `pause_turn` của Anthropic (AI SDK gộp nó thành "stop" nhưng giữ lại lý do gốc).
           const raw = (part as {rawFinishReason?: unknown}).rawFinishReason;
           const rawReplay =
             length && (pending.size || held.size) ? undefined : this.captureReplay(await result.content);
@@ -290,7 +290,7 @@ export class ProviderAdapter implements ModelPort {
     compat: CompatibilityAttemptOptions = {},
     onObservedOutput?: () => void,
   ): Promise<GenerateOutput> {
-    // ChatGPT plan inference requires stream=true and store=false, including validation probes.
+    // Suy luận gói ChatGPT yêu cầu stream=true và store=false, kể cả các yêu cầu thăm dò kiểm tra.
     if (this.transport.provider.auth === 'oauth' && this.transport.provider.protocol === 'responses') {
       return collectStreamEvents(this.doStream(request, signal, true, compat), onObservedOutput);
     }
@@ -315,7 +315,7 @@ export class ProviderAdapter implements ModelPort {
         finishReason: result.finishReason.replaceAll('-', '_'),
       };
     } catch (e) {
-      // Gateways such as 9Router may always return SSE (`text/event-stream`) even for non-streaming calls.
+      // Các gateway như 9Router có thể luôn trả về SSE (`text/event-stream`) ngay cả khi gọi không streaming.
       const contentType = options.responseHeaders.value?.get('content-type')?.toLowerCase() ?? '';
       if (!signal?.aborted && contentType.includes('text/event-stream')) {
         sseFallback = true;

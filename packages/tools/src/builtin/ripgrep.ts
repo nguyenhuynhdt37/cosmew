@@ -6,10 +6,10 @@ import {FutrynError} from '@cosmew/contracts';
 import {LIMITS} from '../limits';
 
 /**
- * ripgrep backend for the grep tool (ADR 0038). rg only lists matches; Cosmew still decides what
- * the model sees: every reported path is re-resolved inside the workspace and judged by the read
- * policy, so secret, Git and Cosmew-state files never reach the model and symlink escapes are
- * dropped. rg runs without a config file, without following symlinks and with an empty environment.
+ * Backend ripgrep cho tool grep (ADR 0038). rg chỉ liệt kê vị trí khớp; Cosmew vẫn quyết định
+ * nội dung model thấy: mọi đường dẫn báo về đều được phân giải lại trong workspace và xét theo
+ * policy đọc, nên tệp bí mật, Git và trạng thái Cosmew không bao giờ tới model, còn symlink thoát
+ * ra ngoài bị loại. rg chạy không tệp cấu hình, không theo symlink và với môi trường rỗng.
  */
 
 export type GrepMode = 'content' | 'files_with_matches' | 'count';
@@ -25,25 +25,25 @@ export interface GrepQuery {
   after: number;
 }
 
-/** One file's results in rg order: match and context lines, or a match count. */
+/** Kết quả của một tệp theo thứ tự rg: dòng khớp và ngữ cảnh, hoặc số lượng khớp. */
 export interface FileHits {
   path: string;
   lines: {
     line: number;
     text: string;
     match: boolean;
-    /** UTF-16 code-unit offsets within text, with an exclusive end. */
+    /** Vị trí đơn vị mã UTF-16 trong văn bản, với mốc kết thúc không bao gồm. */
     submatch?: {start: number; end: number};
   }[];
   count: number;
 }
 
-/** Bytes of rg output read before stopping it; results beyond are reported as cut short. */
+/** Số byte đầu ra rg đọc trước khi dừng; kết quả vượt ngưỡng được báo là đã cắt ngắn. */
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
- * A usable rg executable: absolute and outside the workspace, so a repository cannot plant its own
- * `rg` through a relative or project-local PATH entry. `null` means use the built-in search.
+ * Tệp thực thi rg dùng được: đường dẫn tuyệt đối ngoài workspace để repository không thể cài sẵn
+ * `rg` riêng qua mục PATH tương đối hay cục bộ dự án. `null` nghĩa là dùng bộ tìm kiếm tích hợp.
  */
 export function locateRipgrep(workspaceRoot: string, candidate = Bun.which('rg')): string | null {
   if (!candidate || !isAbsolute(candidate)) return null;
@@ -52,12 +52,12 @@ export function locateRipgrep(workspaceRoot: string, candidate = Bun.which('rg')
   try {
     canonicalWorkspace = realpathSync.native(workspaceRoot);
   } catch {
-    /* keep raw root if unavailable */
+    /* giữ gốc thô nếu không khả dụng */
   }
   try {
     canonicalCandidate = realpathSync.native(candidate);
   } catch {
-    /* keep raw candidate in unit tests with synthetic paths */
+    /* giữ ứng viên thô trong unit test với đường dẫn giả lập */
   }
   for (const [root, target] of [
     [workspaceRoot, candidate],
@@ -74,7 +74,7 @@ function argsFor(query: GrepQuery, base: ResolvedPath): string[] {
   args.push('--no-messages');
   if (query.ignoreCase) args.push('--ignore-case');
   if (query.multiline) args.push('--multiline', '--multiline-dotall');
-  // A --glob include overrides .gitignore in rg, so the user's glob is applied in visibleHits.
+  // Cờ --glob include ghi đè .gitignore trong rg, nên glob của người dùng được áp ở visibleHits.
   if (query.type) args.push('--type', query.type);
   if (query.mode === 'files_with_matches') args.push('--files-with-matches', '--null');
   else if (query.mode === 'count') args.push('--count-matches', '--null', '--with-filename');
@@ -84,13 +84,13 @@ function argsFor(query: GrepQuery, base: ResolvedPath): string[] {
     if (query.after) args.push('--after-context', String(query.after));
   }
   args.push('--regexp', query.pattern);
-  // A granted directory's identity is absolute, so rg is given that path and prints absolute hits.
+  // Định danh thư mục được cấp quyền là tuyệt đối, nên truyền đường dẫn đó cho rg để in kết quả tuyệt đối.
   if (isAbsolute(base.relative)) args.push('--', base.absolute);
   else if (base.relative !== '.') args.push('--', base.relative);
   return args;
 }
 
-/** Collect rg stdout up to the byte budget; stops rg on deadline, cancellation or overflow. */
+/** Thu stdout của rg đến hạn mức byte; dừng rg khi quá hạn, bị huỷ hoặc tràn ngưỡng. */
 async function runRg(
   rg: string,
   args: string[],
@@ -126,7 +126,7 @@ async function runRg(
     if (signal?.aborted) throw new FutrynError('CANCELLED');
     if (timedOut) throw new FutrynError('TIMEOUT');
     const stdout = new TextDecoder().decode(Buffer.concat(chunks));
-    // A cut stream may end in the middle of a record; drop the incomplete tail.
+    // Luồng bị cắt có thể dừng giữa một bản ghi; loại bỏ phần đuôi dở dang.
     const delimiter = args.includes('--files-with-matches') ? '\0' : '\n';
     return {stdout: cut ? stdout.slice(0, stdout.lastIndexOf(delimiter) + 1) : stdout, stderr, exitCode, cut};
   } finally {
@@ -176,7 +176,7 @@ function parseHits(stdout: string, mode: GrepMode): FileHits[] {
         continue;
       }
       if (event.type !== 'match' && event.type !== 'context') continue;
-      // Non-UTF-8 paths or lines arrive as base64 `bytes`; they are skipped, never decoded loosely.
+      // Đường dẫn hoặc dòng không phải UTF-8 về dạng base64 `bytes`; bỏ qua, không bao giờ giải mã lỏng.
       const {path, lines, line_number: first} = event.data;
       if (path.text === undefined || lines.text === undefined || first === null) continue;
       const hits = entry(path.text);
@@ -196,7 +196,7 @@ function parseHits(stdout: string, mode: GrepMode): FileHits[] {
         const nextLineStart = lineStart + rawLine.length + 1;
         const text = rawLine.replace(/\r$/, '');
         const line: FileHits['lines'][number] = {line: first + i, text, match};
-        // Newline bytes belong to the preceding line. Clip their span to the displayed text.
+        // Byte xuống dòng thuộc về dòng trước đó. Cắt phạm vi của chúng theo văn bản hiển thị.
         if (submatch && submatch.start < nextLineStart && (submatch.end > lineStart || submatch.start === lineStart)) {
           line.submatch = {
             start: Math.min(text.length, Math.max(0, submatch.start - lineStart)),
@@ -212,7 +212,7 @@ function parseHits(stdout: string, mode: GrepMode): FileHits[] {
   return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-/** Keep only files the read policy allows without approval; count the secret-looking ones skipped. */
+/** Chỉ giữ các tệp được policy đọc cho phép không cần hỏi; đếm số tệp nghi bí mật đã bỏ qua. */
 export function visibleHits(
   workspace: WorkspaceRoot,
   hits: FileHits[],
@@ -226,7 +226,7 @@ export function visibleHits(
   const prefix = !filter || filter.base === '.' ? '' : filter.base + '/';
   let skippedSecret = 0;
   for (const hit of hits) {
-    // Same meaning as the built-in search: the glob is relative to the searched directory.
+    // Cùng ngữ nghĩa với bộ tìm tích hợp: glob tương đối theo thư mục đang tìm kiếm.
     if (glob && !(hit.path.startsWith(prefix) && glob.match(hit.path.slice(prefix.length)))) continue;
     let file: ResolvedPath;
     try {
@@ -260,7 +260,7 @@ export async function ripgrepSearch(options: {
     options.deadline,
     options.signal,
   );
-  // 0 = matches, 1 = none, 2 = error (with --no-messages only fatal ones such as a bad pattern).
+  // 0 = có kết quả, 1 = không khớp, 2 = lỗi (với --no-messages chỉ báo lỗi nghiêm trọng như mẫu sai).
   if (exitCode === 2 && !stdout.trim() && !cut)
     return {error: (stderr.trim().split('\n').slice(0, 6).join('\n') || 'ripgrep failed').slice(0, LIMITS.lineChars)};
   const roots = options.base.root === options.workspace.root ? [] : [options.base.root];

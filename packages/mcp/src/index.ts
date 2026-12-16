@@ -48,7 +48,7 @@ export {
 export {parseMcpSnippet, parseMcpImportFile, MAX_MCP_SNIPPET_BYTES, MAX_MCP_IMPORT_FILE_BYTES} from './config/snippet';
 export type {McpImportCandidate} from '@cosmew/contracts';
 export {McpHub} from './hub/main';
-export {killMcpChildren} from './hub/transports';
+export {killMcpChildren} from './hub/transport-stdio';
 export {
   type McpHubOptions,
   type McpServerStatus,

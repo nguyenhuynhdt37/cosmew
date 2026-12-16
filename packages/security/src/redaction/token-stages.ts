@@ -9,7 +9,7 @@ import {
 } from './patterns';
 
 export function redactLiteral(secret: string, preserveLineBreaks: boolean): RedactionStage {
-  // Failure links keep a partial literal match linear, even with repeated prefixes.
+  // Liên kết thất bại (failure link) giữ khớp literal từng phần ở độ phức tạp tuyến tính, kể cả khi lặp tiền tố.
   const fallback = [0];
   for (let index = 1, prefixLength = 0; index < secret.length; index++) {
     while (prefixLength && secret[index] !== secret[prefixLength]) prefixLength = fallback[prefixLength - 1]!;
@@ -27,7 +27,7 @@ export function redactLiteral(secret: string, preserveLineBreaks: boolean): Reda
         output.push(value.slice(start, match), replacement);
         start = match + secret.length;
       }
-      // After all complete substitutions, only a viable prefix at the end could grow into a secret.
+      // Sau mọi phép thay thế hoàn chỉnh, chỉ còn tiền tố hợp lệ ở cuối mới có thể nối dài thành bí mật.
       let reserve = 0;
       for (let index = Math.max(start, value.length - secret.length + 1); index < value.length; index++) {
         while (reserve && value[index] !== secret[reserve]) reserve = fallback[reserve - 1]!;
@@ -152,7 +152,7 @@ export function redactKey(): RedactionStage {
   let inValue = false;
   return {
     push(chunk) {
-      // Supply the previous word boundary to the regex without emitting the sentinel.
+      // Cung cấp ranh giới từ trước đó cho regex mà không xuất ký tự canh.
       const text = (previousWord ? 'x' : ' ') + prefix + chunk;
       prefix = '';
       const output: string[] = [];

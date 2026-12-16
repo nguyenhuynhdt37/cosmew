@@ -1,9 +1,14 @@
-import type {MouseEvent} from '@opentui/core';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {safeText} from '../../ui/primitives/text-layout';
 import type {HeroQuickStartKey} from './types';
 
-/** Keep the final directory visible, using terminal cell width (including wide characters). */
+export interface HeroClickEvent {
+  button: number;
+  modifiers: {shift?: boolean; alt?: boolean; ctrl?: boolean};
+  stopPropagation(): void;
+}
+
+/** Giữ thư mục cuối luôn hiện rõ, tính theo độ rộng ô terminal (kể cả ký tự rộng). */
 export function welcomePath(path: string, width: number): string {
   const clean = safeText(path).replace(/\n/g, ' ');
   if (Bun.stringWidth(clean) <= width) return clean;
@@ -12,8 +17,8 @@ export function welcomePath(path: string, width: number): string {
   return width >= 3 ? `/…/${tail}` : '…'.slice(0, width);
 }
 
-/** Dispatch left-click hero actions while preserving modified clicks for terminal selection. */
-export function activateHeroAction(event: MouseEvent, value: string, callback?: (value: string) => void): void {
+/** Điều phối thao tác nhấp chuột trái trên vùng hero trong khi giữ nguyên nhấp kèm phím bổ trợ để chọn văn bản terminal. */
+export function activateHeroAction(event: HeroClickEvent, value: string, callback?: (value: string) => void): void {
   if (!callback || event.button !== 0 || event.modifiers.shift || event.modifiers.alt || event.modifiers.ctrl) return;
   event.stopPropagation();
   callback(value);
@@ -33,10 +38,10 @@ export function welcomeQuickCommands(room: number): readonly string[] {
   return ['/help'] as const;
 }
 
-export function dispatchQuickStartKey(
-  event: MouseEvent,
+export function dispatchQuickStartKey<TEvent extends HeroClickEvent>(
+  event: TEvent,
   key: HeroQuickStartKey,
-  trigger: (event: MouseEvent, value: string, callback?: (value: string) => void) => void,
+  trigger: (event: TEvent, value: string, callback?: (value: string) => void) => void,
   handlers: {
     onCommand?: (command: string) => void;
     onPrefill?: (text: string) => void;
@@ -49,7 +54,7 @@ export function dispatchQuickStartKey(
 }
 
 export function resolveWelcomeReadiness(
-  status: ReturnType<FutrynClient['status']>,
+  status: ReturnType<CosmewClient['status']>,
   tr: (en: string, vi: string) => string,
 ) {
   const account = status.activeAccount;

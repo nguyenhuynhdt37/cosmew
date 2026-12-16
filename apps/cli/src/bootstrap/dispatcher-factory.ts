@@ -21,7 +21,8 @@ import {
 } from '@cosmew/tools';
 import type {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
 import type {SubagentManager} from '@cosmew/agents';
-import type {McpManager} from './mcp-manager';
+import {createDebugLog} from './debug-log';
+import type {McpManager} from '../mcp/main';
 
 export interface ScopedToolDispatcherOptions {
   workspace: WorkspaceRoot;
@@ -57,152 +58,108 @@ export interface ScopedToolDispatcherOptions {
 }
 
 /**
- * Shared ToolDispatcher factory used for both the root session and every subagent turn,
- * enforcing the invariant that all tool execution passes through a single policy gate.
+ * Factory dùng chung cho ToolDispatcher của cả session gốc lẫn mọi turn subagent,
+ * đảm bảo bất biến rằng toàn bộ thực thi tool đều đi qua một cổng policy duy nhất.
  */
 export function createScopedToolDispatcher(options: ScopedToolDispatcherOptions): ToolDispatcher {
+  const {outputArchive, redactor, auditStore, lessonsEnabled, settingsView, ...passthrough} = options;
+  const debugLog = createDebugLog(process.env, text => redactor.text(text));
   return new ToolDispatcher({
-    workspace: options.workspace,
-    ...(options.lessonsEnabled ? {lessonsEnabled: options.lessonsEnabled} : {}),
+    ...passthrough,
+    ...(lessonsEnabled ? {lessonsEnabled} : {}),
+    ...(settingsView ? {settingsView} : {}),
     outputArchive: {
-      store: options.outputArchive.store,
-      scope: options.outputArchive.scope,
-      permissionContext: () => JSON.stringify(options.permissionRules() ?? []),
-      policy: () => permissionRuleDecision(options.permissionRules(), {tool: 'Tool', target: 'tool_output'}),
+      store: outputArchive.store,
+      scope: outputArchive.scope,
+      permissionContext: () => JSON.stringify(passthrough.permissionRules() ?? []),
+      policy: () => permissionRuleDecision(passthrough.permissionRules(), {tool: 'Tool', target: 'tool_output'}),
     },
-    skills: options.skills,
-    memories: options.memories,
-    grants: options.grants,
-    analysisOnly: options.analysisOnly,
-    stateDirectory: options.stateDirectory,
-    ...(options.settingsView ? {settingsView: options.settingsView} : {}),
-    toolPolicy: tool => permissionRuleDecision(options.permissionRules(), {tool: 'Tool', target: tool}),
-    permissionRules: options.permissionRules,
-    commandPolicy: request => permissionRuleDecision(options.permissionRules(), request),
-    readPolicy: relative => permissionRuleDecision(options.permissionRules(), {tool: 'Read', target: relative}),
-    writePolicy: relative => permissionRuleDecision(options.permissionRules(), {tool: 'Edit', target: relative}),
-    commands: options.commands,
-    formatter: options.formatter,
-    sandbox: options.sandbox,
-    proxy: options.proxy,
-    sessionId: options.sessionId,
-    turnId: options.turnId,
-    codeIntel: options.codeIntel,
-    codeIntelDiscoverable: options.codeIntelDiscoverable,
-    web: options.web,
-    mcp: options.mcp,
-    agentState: options.agentState,
-    subagents: options.subagents,
-    hooks: options.hooks,
-    redact: (text, incomplete) => (incomplete ? options.redactor.stream().push(text) : options.redactor.text(text)),
-    redactStream: () => options.redactor.scopedStream(),
-    checkpoints: options.checkpoints,
-    audit: record => options.auditStore.append(record),
-    approve: options.approve,
+    toolPolicy: tool => permissionRuleDecision(passthrough.permissionRules(), {tool: 'Tool', target: tool}),
+    commandPolicy: request => permissionRuleDecision(passthrough.permissionRules(), request),
+    readPolicy: relative => permissionRuleDecision(passthrough.permissionRules(), {tool: 'Read', target: relative}),
+    writePolicy: relative => permissionRuleDecision(passthrough.permissionRules(), {tool: 'Edit', target: relative}),
+    redact: (text, incomplete) => (incomplete ? redactor.stream().push(text) : redactor.text(text)),
+    redactStream: () => redactor.scopedStream(),
+    audit: record => {
+      debugLog?.write('tool', {...record});
+      auditStore.append(record);
+    },
   });
 }
 
-export function createRootScopedToolDispatcher(deps: {
-  workspace: WorkspaceRoot;
-  stateDirectory: string;
-  permissionRules: () => PermissionRuleSet | undefined;
-  lessonsEnabled: () => boolean;
-  outputArchive: SqliteToolOutputArchive;
-  sessionId: () => string | undefined;
-  turnId: () => string | undefined;
-  skills: SkillCatalog;
-  memories?: ToolDispatcherOptions['memories'];
-  checkpoints: NonNullable<ToolDispatcherOptions['checkpoints']>;
-  grants: SessionGrants;
-  analysisOnly: () => boolean;
+export interface RootSettingsViewDeps {
   mcpManager: McpManager;
+  redactor: Redactor;
+  sandbox: () => SandboxConfig;
   getClientStatus: () =>
     | {selection?: {modelId: string} | null; activeProvider?: {id: string} | null; reasoningEffort?: string | null}
     | undefined;
   getClientAppearance: () => {theme: string; mode: string; syncWithSystem: boolean} | undefined;
-  sandbox: () => SandboxConfig;
-  commands: CommandRuntime;
-  formatter: ToolDispatcherOptions['formatter'];
-  proxy: ToolDispatcherOptions['proxy'];
-  codeIntel: LspManager;
-  codeIntelDiscoverable: () => boolean;
-  web: ToolDispatcherOptions['web'];
-  mcp: ToolDispatcherOptions['mcp'];
-  agentState: ToolDispatcherOptions['agentState'];
-  subagents: SubagentManager;
-  hooks: HookPort;
-  redactor: Redactor;
-  auditStore: ToolAuditStore;
-  approve: ToolDispatcherOptions['approve'];
-}): ToolDispatcher {
-  return createScopedToolDispatcher({
-    workspace: deps.workspace,
-    lessonsEnabled: deps.lessonsEnabled,
-    outputArchive: {
-      store: deps.outputArchive,
-      scope: () => ({workspace: deps.workspace.root, session: deps.sessionId() ?? ''}),
-    },
-    skills: deps.skills,
-    memories: deps.memories,
-    checkpoints: deps.checkpoints,
-    grants: deps.grants,
-    analysisOnly: deps.analysisOnly,
-    stateDirectory: deps.stateDirectory,
-    settingsView: section => {
-      const visible = (value: string) => terminalText(deps.redactor.text(value)).slice(0, 128);
-      switch (section) {
-        case 'mcp':
-          return deps.mcpManager.settingsView();
-        case 'model': {
-          const status = deps.getClientStatus();
-          return {
-            model: status?.selection ? visible(status.selection.modelId) : null,
-            provider: status?.activeProvider ? visible(status.activeProvider.id) : null,
-            reasoningEffort: status?.reasoningEffort ? visible(status.reasoningEffort) : null,
-            management: '/model',
-          };
-        }
-        case 'appearance': {
-          const appearance = deps.getClientAppearance();
-          return appearance
-            ? {
-                theme: visible(appearance.theme),
-                mode: appearance.mode,
-                syncWithSystem: appearance.syncWithSystem,
-                management: '/config',
-              }
-            : {available: false, management: '/config'};
-        }
-        case 'permissions': {
-          const sandbox = deps.sandbox();
-          return {
-            permissionMode: sandbox.permissionMode,
-            sandboxEnabled: sandbox.enabled,
-            autoAllowBashIfSandboxed: sandbox.autoAllowBash,
-            allowsUnsandboxedCommands: sandbox.allowUnsandboxed,
-            additionalDirectoryCount: sandbox.additionalDirectories.length,
-            management: '/permissions',
-          };
-        }
+}
+
+export type RootScopedToolDispatcherDeps = Omit<ScopedToolDispatcherOptions, 'outputArchive' | 'settingsView'> &
+  Omit<RootSettingsViewDeps, 'redactor' | 'sandbox'> & {
+    outputArchive: SqliteToolOutputArchive;
+    lessonsEnabled: () => boolean;
+    hooks: HookPort;
+  };
+
+export function createRootSettingsView(deps: RootSettingsViewDeps): NonNullable<ToolDispatcherOptions['settingsView']> {
+  return section => {
+    const visible = (value: string) => terminalText(deps.redactor.text(value)).slice(0, 128);
+    switch (section) {
+      case 'mcp':
+        return deps.mcpManager.settingsView();
+      case 'model': {
+        const status = deps.getClientStatus();
+        return {
+          model: status?.selection ? visible(status.selection.modelId) : null,
+          provider: status?.activeProvider ? visible(status.activeProvider.id) : null,
+          reasoningEffort: status?.reasoningEffort ? visible(status.reasoningEffort) : null,
+          management: '/model',
+        };
       }
+      case 'appearance': {
+        const appearance = deps.getClientAppearance();
+        return appearance
+          ? {
+              theme: visible(appearance.theme),
+              mode: appearance.mode,
+              syncWithSystem: appearance.syncWithSystem,
+              management: '/config',
+            }
+          : {available: false, management: '/config'};
+      }
+      case 'permissions': {
+        const sandbox = deps.sandbox();
+        return {
+          permissionMode: sandbox.permissionMode,
+          sandboxEnabled: sandbox.enabled,
+          autoAllowBashIfSandboxed: sandbox.autoAllowBash,
+          allowsUnsandboxedCommands: sandbox.allowUnsandboxed,
+          additionalDirectoryCount: sandbox.additionalDirectories.length,
+          management: '/permissions',
+        };
+      }
+    }
+  };
+}
+
+export function createRootScopedToolDispatcher(deps: RootScopedToolDispatcherDeps): ToolDispatcher {
+  const {outputArchive, mcpManager, getClientStatus, getClientAppearance, ...shared} = deps;
+  return createScopedToolDispatcher({
+    ...shared,
+    outputArchive: {
+      store: outputArchive,
+      scope: () => ({workspace: shared.workspace.root, session: shared.sessionId() ?? ''}),
     },
-    permissionRules: deps.permissionRules,
-    commands: deps.commands,
-    formatter: deps.formatter,
-    sandbox: deps.sandbox,
-    proxy: deps.proxy,
-    sessionId: deps.sessionId,
-    turnId: deps.turnId,
-    codeIntel: deps.codeIntel,
-    codeIntelDiscoverable: deps.codeIntelDiscoverable,
-    web: deps.web,
-    mcp: deps.mcp,
-    agentState: deps.agentState,
-    subagents: deps.subagents,
-    hooks: deps.hooks,
-    redactor: deps.redactor,
-    auditStore: deps.auditStore,
-    approve: deps.approve,
+    settingsView: createRootSettingsView({
+      mcpManager,
+      redactor: shared.redactor,
+      sandbox: shared.sandbox,
+      getClientStatus,
+      getClientAppearance,
+    }),
   });
 }
 
@@ -334,7 +291,7 @@ export function createRootToolPort(deps: {
               const resolved = deps.workspaceTree().resolve(result.target);
               if (resolved.relative && resolved.relative !== '.') deps.rememberRuleFile(id, resolved.relative);
             } catch {
-              /* ignore outside-workspace targets for repo rule matching */
+              /* bỏ qua các đích ngoài workspace khi so khớp rule của repo */
             }
           }
         }

@@ -1,5 +1,5 @@
 import {
-  FutrynError,
+  CosmewError,
   type Message,
   type ModelInfo,
   type ModelPort,
@@ -25,7 +25,7 @@ export interface SummaryResult {
   usage: Usage | null;
 }
 
-/** Optional routed model target used for compaction summaries (`[model_routing]`, ADR 0188). */
+/** Model đích định tuyến tuỳ chọn cho tóm tắt compaction (`[model_routing]`, ADR 0188). */
 export interface CompactionModelTarget {
   model: ModelPort;
   selection: Selection;
@@ -39,32 +39,32 @@ export interface SummarizeWithModelInput {
   visible: readonly Message[];
   instructions?: string;
   additionalInstructions?: () => string | undefined;
-  /** The current main request projection, which can take an appended summary prompt when it fits. */
+  /** Bản chiếu request chính hiện tại, có thể nối thêm prompt tóm tắt khi còn đủ chỗ. */
   cachePrefix?: Pick<ModelRequest, 'cacheKey' | 'messages' | 'instructions' | 'tools'>;
   onCachePrefix?: () => void;
   replay?: PromptReplayProfile;
-  /** Keep every prior tool result in the summary request or defer compaction. */
+  /** Giữ mọi kết quả tool trước đó trong request tóm tắt hoặc hoãn compaction. */
   preserveEvidence?: boolean;
   /**
-   * Refuse silently dropping leading exchanges (`[Older exchanges omitted...]`) and throw
-   * `CONTEXT_LIMIT` instead so routed smaller-window models fall back cleanly to the primary model.
+   * Từ chối lược âm thầm các lượt trao đổi đầu (`[Older exchanges omitted...]`) mà ném lỗi
+   * `CONTEXT_LIMIT` để model định tuyến cửa sổ nhỏ fallback sạch về model chính.
    */
   disallowHistoryOmission?: boolean;
-  /** Model context window, including the summarizer's own output reservation. */
+  /** Cửa sổ ngữ cảnh model, bao gồm cả phần dự trữ đầu ra của chính bộ tóm tắt. */
   window: number;
   outputLimit?: number;
   maxEstimatedCostUSD?: number;
   signal?: AbortSignal;
-  /** Model-reported reasoning support or current turn effort; summary requests use at most `'medium'` when supported. */
+  /** Mức hỗ trợ reasoning của model hoặc effort turn hiện tại; request tóm tắt dùng tối đa `'medium'` khi hỗ trợ. */
   reasoningEffort?: string;
   supportsReasoning?: boolean;
-  /** Optional sleep hook for transient retry backoff (tests). */
+  /** Hook ngủ tuỳ chọn phục vụ backoff thử lại lỗi tạm thời (dùng trong test). */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-  /** Maximum transient retries for `RATE_LIMIT`/`TRANSPORT` errors (default 1; 0 on routed fallback attempts). */
+  /** Số lần thử lại tạm tối đa cho lỗi `RATE_LIMIT`/`TRANSPORT` (mặc định 1; 0 khi fallback model định tuyến). */
   maxTransientRetries?: number;
-  /** Invoked when the model stream is about to start. */
+  /** Được gọi ngay trước khi stream model bắt đầu. */
   onDispatch?: () => void;
-  /** Final request snapshot, exactly once even if validation, transport or cancellation fails. */
+  /** Snapshot request cuối cùng, báo đúng một lần kể cả khi kiểm tra, truyền tải hay huỷ bị lỗi. */
   onUsage?: (usage: Usage) => void;
 }
 
@@ -77,35 +77,30 @@ function stripAttachmentsForCompaction(messages: readonly Message[]): Message[] 
   });
 }
 
-/** Ask the current model for a handoff summary of `visible`. Throws on any failure; the caller falls back. */
-export async function summarizeWithModel(input: SummarizeWithModelInput): Promise<SummaryResult> {
-  const {model, selection, visible, window, signal} = input;
-  signal?.throwIfAborted();
-  const maxOutputTokens = Math.max(
-    1,
-    Math.min(SUMMARY_MAX_OUTPUT_TOKENS, Math.floor(window / 6), input.outputLimit ?? Infinity),
-  );
-  const prompt = [
-    COMPACTION_PROMPT,
-    input.instructions?.trim() ? `\nAdditional focus from the user:\n${input.instructions.trim()}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+function fitSummaryMessages(
+  input: SummarizeWithModelInput,
+  prompt: string,
+  maxOutputTokens: number,
+): {messages: Message[]; useCachedPrefix: boolean} {
+  const {visible, window} = input;
   const fits = (candidate: Message[], headerTokens = 0) =>
     estimateContextTokens(candidate, input.replay) + headerTokens + maxOutputTokens <= window * 0.95;
+
   const full: Message[] | undefined = input.preserveEvidence
     ? [...visible, {role: 'user', content: prompt}]
     : undefined;
-  if (full && !fits(full)) throw new FutrynError('CONTEXT_LIMIT');
+  if (full && !fits(full)) throw new CosmewError('CONTEXT_LIMIT');
+
   const selectFitting = (source: readonly Message[]): Message[] | undefined => {
-    const full: Message[] = [...source, {role: 'user', content: prompt}];
-    if (fits(full)) return full;
+    const candidateFull: Message[] = [...source, {role: 'user', content: prompt}];
+    if (fits(candidateFull)) return candidateFull;
     for (const limit of SUMMARIZER_TOOL_LIMITS) {
       const candidate = [...truncateToolResults(source, limit), {role: 'user', content: prompt} as Message];
       if (fits(candidate)) return candidate;
     }
     return undefined;
   };
+
   const prefix = input.preserveEvidence ? undefined : input.cachePrefix;
   const cachedMessages = prefix && [...prefix.messages, {role: 'user' as const, content: prompt}];
   const useCachedPrefix = !!(
@@ -113,8 +108,9 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
     fits(cachedMessages, estimateContextTokens(prefix.tools) + estimateContextTokens(prefix.instructions))
   );
   let messages = useCachedPrefix ? cachedMessages : (full ?? selectFitting(visible));
+
   if (!messages) {
-    // Media tokens can dominate history even after text truncation.
+    // Token media vẫn có thể chiếm phần lớn lịch sử ngay cả sau khi đã cắt bớt văn bản.
     const withoutMedia = stripAttachmentsForCompaction(visible);
     if (visible.some(message => message.attachments?.length)) messages = selectFitting(withoutMedia);
     if (!messages && !input.disallowHistoryOmission) {
@@ -125,8 +121,8 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
         content:
           '[Older exchanges omitted from the summary request to fit the context window. Summarize only the available evidence.]',
       };
-      // Search from the oldest possible boundary to preserve as much recent history as fits.
-      // Every boundary starts a user exchange, so assistant tool calls and results stay paired.
+      // Tìm từ ranh giới cũ nhất có thể để giữ tối đa lịch sử gần đây vừa cửa sổ.
+      // Mọi ranh giới đều mở đầu lượt user nên tool call và kết quả của assistant luôn đi cặp.
       let start = 0;
       let end = boundaries.length;
       while (start < end) {
@@ -137,14 +133,14 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
       if (start < boundaries.length) messages = selectFitting([omitted, ...withoutMedia.slice(boundaries[start]!)]);
     }
   }
-  // If the newest exchange alone is too large, the caller can extract a checkpoint locally.
-  if (!messages) throw new FutrynError('CONTEXT_LIMIT');
+  // Nếu riêng lượt trao đổi mới nhất đã quá lớn, caller có thể tự trích xuất checkpoint cục bộ.
+  if (!messages) throw new CosmewError('CONTEXT_LIMIT');
+  return {messages, useCachedPrefix};
+}
 
-  let text = '';
-  let usage: Usage | null = null;
-  let finish: string | undefined;
-  // When replaying a warm KV-cache prefix, retain the active turn's reasoningEffort so gateways
-  // that include effort/thinking config in their cache key do not invalidate the cached prefix.
+function resolveCompactionEfforts(input: SummarizeWithModelInput, useCachedPrefix: boolean): (string | undefined)[] {
+  // Khi replay tiền tố KV-cache nóng, giữ nguyên reasoningEffort của turn hiện tại để các gateway
+  // đưa cấu hình effort/thinking vào cache key không làm vô hiệu tiền tố đã cache.
   const compactionEffort = useCachedPrefix
     ? input.reasoningEffort
     : input.reasoningEffort !== undefined
@@ -154,7 +150,33 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
       : input.supportsReasoning
         ? 'medium'
         : undefined;
-  const streamSummary = async (effort: string | undefined) => {
+  // Một số model reasoning chỉ công bố mức cao/thấp hơn (vd ['high'] hoặc ['low']) và từ chối 'medium'.
+  const fallbackEfforts: (string | undefined)[] =
+    compactionEffort === 'medium'
+      ? input.reasoningEffort !== undefined && input.reasoningEffort !== 'medium'
+        ? [input.reasoningEffort]
+        : input.supportsReasoning && input.reasoningEffort === undefined
+          ? ['low', undefined]
+          : []
+      : [];
+  return [compactionEffort, ...fallbackEfforts];
+}
+
+async function streamSummaryWithRetries(params: {
+  input: SummarizeWithModelInput;
+  messages: Message[];
+  useCachedPrefix: boolean;
+  maxOutputTokens: number;
+}): Promise<{text: string; usage: Usage | null; finish: string | undefined}> {
+  const {input, messages, useCachedPrefix, maxOutputTokens} = params;
+  const {model, selection, signal} = input;
+  const prefix = input.preserveEvidence ? undefined : input.cachePrefix;
+
+  let text = '';
+  let usage: Usage | null = null;
+  let finish: string | undefined;
+
+  const streamOnce = async (effort: string | undefined) => {
     const instructions = useCachedPrefix ? prefix?.instructions : input.additionalInstructions?.();
     if (useCachedPrefix) input.onCachePrefix?.();
     input.onDispatch?.();
@@ -172,36 +194,29 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
       },
       signal,
     )) {
-      // Capture billing before cancellation checks: the provider may have already reported it.
+      // Ghi nhận chi phí trước khi kiểm tra huỷ: provider có thể đã gửi thông tin sử dụng rồi.
       if (event.type === 'usage' || event.type === 'completed') usage = event.usage ?? usage;
       signal?.throwIfAborted();
       if (event.type === 'textDelta' && text.length <= SUMMARY_MAX_CHARS)
         text += event.text.slice(0, SUMMARY_MAX_CHARS + 1 - text.length);
       else if (event.type === 'completed') {
         finish = event.finishReason;
-      } else if (event.type === 'toolCallComplete') throw new FutrynError('PROTOCOL');
+      } else if (event.type === 'toolCallComplete') throw new CosmewError('PROTOCOL');
     }
   };
+
   const isRetryableUnsupported = (error: unknown) =>
-    error instanceof FutrynError && error.code === 'UNSUPPORTED' && !text && !usage && !signal?.aborted;
-  // Some reasoning models advertise only higher/lower efforts (e.g. ['high'] or ['low']) and reject 'medium'.
-  const fallbackEfforts: (string | undefined)[] =
-    compactionEffort === 'medium'
-      ? input.reasoningEffort !== undefined && input.reasoningEffort !== 'medium'
-        ? [input.reasoningEffort]
-        : input.supportsReasoning && input.reasoningEffort === undefined
-          ? ['low', undefined]
-          : []
-      : [];
+    error instanceof CosmewError && error.code === 'UNSUPPORTED' && !text && !usage && !signal?.aborted;
+
   try {
     let lastError: unknown;
     let completed = false;
     let transientRetries = 0;
     const maxTransientRetries = input.maxTransientRetries ?? 1;
-    for (const effort of [compactionEffort, ...fallbackEfforts]) {
+    for (const effort of resolveCompactionEfforts(input, useCachedPrefix)) {
       for (;;) {
         try {
-          await streamSummary(effort);
+          await streamOnce(effort);
           completed = true;
           break;
         } catch (error) {
@@ -222,10 +237,10 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
             try {
               await (input.sleep ?? defaultCompactionSleep)(delayMs, signal);
             } catch (sleepError) {
-              if (signal?.aborted) throw new FutrynError('CANCELLED');
+              if (signal?.aborted) throw new CosmewError('CANCELLED');
               throw sleepError;
             }
-            if (signal?.aborted) throw new FutrynError('CANCELLED');
+            if (signal?.aborted) throw new CosmewError('CANCELLED');
             continue;
           }
           if (isRetryableUnsupported(error)) break;
@@ -238,18 +253,48 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
   } finally {
     if (usage) input.onUsage?.(usage);
   }
+  return {text, usage, finish};
+}
+
+/** Yêu cầu model hiện tại tạo bản tóm tắt handoff của `visible`; ném lỗi khi thất bại để caller fallback. */
+export async function summarizeWithModel(input: SummarizeWithModelInput): Promise<SummaryResult> {
+  const {window, signal} = input;
   signal?.throwIfAborted();
-  text = text.trim();
+  const maxOutputTokens = Math.max(
+    1,
+    Math.min(SUMMARY_MAX_OUTPUT_TOKENS, Math.floor(window / 6), input.outputLimit ?? Infinity),
+  );
+  const prompt = [
+    COMPACTION_PROMPT,
+    input.instructions?.trim() ? `\nAdditional focus from the user:\n${input.instructions.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const {messages, useCachedPrefix} = fitSummaryMessages(input, prompt, maxOutputTokens);
+  const {
+    text: rawText,
+    usage,
+    finish,
+  } = await streamSummaryWithRetries({
+    input,
+    messages,
+    useCachedPrefix,
+    maxOutputTokens,
+  });
+
+  signal?.throwIfAborted();
+  let text = rawText.trim();
   const validLength = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/g, '').trim().length;
-  if (finish === undefined || !text || (finish === 'length' && validLength < 200)) throw new FutrynError('PROTOCOL');
+  if (finish === undefined || !text || (finish === 'length' && validLength < 200)) throw new CosmewError('PROTOCOL');
   if (text.length > SUMMARY_MAX_CHARS) text = text.slice(0, SUMMARY_MAX_CHARS) + '\n[summary truncated]';
   return {text, usage};
 }
 
 /**
- * Resolve a routed compaction target only when it identifies a model/account distinct from the
- * session's primary selection. Same-model or failing resolvers yield `undefined` so primary-model
- * compaction (and warm KV-cache prefix replay) stays untouched.
+ * Chỉ phân giải đích compaction định tuyến khi nó trỏ tới model/tài khoản khác với lựa chọn
+ * chính của session. Trùng model hoặc bộ phân giải lỗi sẽ trả `undefined` để giữ nguyên
+ * compaction bằng model chính (và replay tiền tố KV-cache nóng).
  */
 export function resolveDistinctCompactionTarget(
   primarySelection: Selection,

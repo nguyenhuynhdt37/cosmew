@@ -21,7 +21,7 @@ import {
   type RequestPermissionInput,
 } from './types';
 
-/** Allow or withhold workspace tools for this client (the TUI enables them after folder consent). */
+/** Bật hoặc giữ lại các tool workspace cho client này (TUI bật sau khi người dùng đồng ý tin cậy thư mục). */
 export function setToolsEnabled(host: PermissionGateHost, state: PermissionGateState, enabled: boolean): void {
   if (!enabled) {
     host.cancelPlanApproval();
@@ -66,12 +66,12 @@ export async function awaitWorkspacePrep(state: PermissionGateState, signal: Abo
   });
 }
 
-/** Whether this canonical workspace has already received persistent interactive folder consent. */
+/** Cho biết workspace chuẩn hoá này đã nhận đồng thuận thư mục tương tác bền vững hay chưa. */
 export function workspaceTrusted(host: PermissionGateHost): boolean {
   return host.ports.settings.read().trustedWorkspaces?.includes(host.ports.workspace) ?? false;
 }
 
-/** Persist explicit folder consent and enable workspace tools for this launch. */
+/** Lưu bền vững đồng thuận thư mục tường minh và bật các tool workspace cho lần khởi chạy này. */
 export function trustWorkspace(host: PermissionGateHost, state: PermissionGateState): void {
   const workspace = host.ports.workspace;
   host.ports.settings.update(settings => {
@@ -82,7 +82,7 @@ export function trustWorkspace(host: PermissionGateHost, state: PermissionGateSt
   setToolsEnabled(host, state, true);
 }
 
-/** Approve a pending repository settings file after the user reviewed it (`/permissions`). */
+/** Phê duyệt tệp settings repository đang chờ sau khi người dùng rà soát (`/permissions`). */
 export function approvePendingSettings(
   host: PermissionGateHost,
   state: PermissionGateState,
@@ -96,7 +96,7 @@ export function approvePendingSettings(
 }
 
 /**
- * Offer every repository settings file that would loosen something, once per exact content (ADR 0061).
+ * Đề nghị duyệt mọi tệp settings repository có nội dung nới quyền, mỗi lần một bản nội dung khớp chính xác (ADR 0061).
  */
 export function reviewSettingsTrust(host: PermissionGateHost, state: PermissionGateState): void {
   if (!state.toolsAllowed || !state.trustPromptsEnabled) return;
@@ -144,7 +144,7 @@ function evaluateRequestRule(
   commandRule: boolean,
 ): PermissionRuleEffect | undefined {
   const {ruleTarget, ruleSegments, extraRule, ignoreAllowRules} = input;
-  // Allow rules judge only structured targets (a real command or real paths), never display labels.
+  // Rule cho phép chỉ xét đối tượng có cấu trúc (lệnh thật hoặc đường dẫn thật), không xét nhãn hiển thị.
   const judged: PermissionRuleSet = ignoreAllowRules ? {allow: [], ask: rules.ask, deny: rules.deny} : rules;
   const target =
     ruleTarget === null || (tool === 'Tool' && ruleTarget === undefined) ? null : (ruleTarget ?? input.target);
@@ -158,8 +158,8 @@ function evaluateRequestRule(
       ...(commandRule && ruleSegments !== undefined ? {segments: ruleSegments} : {}),
     });
   } else {
-    // Fail closed: deny/ask rules still apply to the best text we have, and an unverifiable request
-    // never slips past a deny/ask rule of its tool through a permissive mode such as bypass.
+    // Mặc định đóng chặt: rule deny/ask vẫn áp lên chuỗi tốt nhất hiện có, và yêu cầu không xác minh được
+    // không bao giờ lọt qua rule deny/ask của tool nhờ chế độ thoáng như bypass.
     ruled =
       permissionRuleDecision(
         {allow: [], ask: rules.ask, deny: rules.deny},
@@ -167,7 +167,7 @@ function evaluateRequestRule(
       ) ??
       ([...rules.deny, ...rules.ask].some(rule => rule === tool || rule.startsWith(tool + '(')) ? 'ask' : undefined);
   }
-  // Rules saved before `WebSearch` existed name the tool as `Tool(web_search)`; they keep working.
+  // Rule lưu trước khi có `WebSearch` gọi tên tool là `Tool(web_search)`; chúng vẫn tiếp tục hoạt động.
   if (input.capability === 'network.search' && target !== null) {
     ruled = strongest(ruled, permissionRuleDecision(judged, {tool: 'Tool', target: 'web_search'}));
   }
@@ -183,8 +183,8 @@ function evaluateRequestRule(
 }
 
 /**
- * Decide one request (ADR 0061): deny rules, then `plan` (refuses writes and execution), then
- * ask/allow rules, then the permission mode; whatever remains `ask` goes to the user.
+ * Quyết định một yêu cầu (ADR 0061): rule deny, rồi `plan` (từ chối ghi và thực thi), rồi
+ * rule ask/allow, rồi chế độ quyền; bất cứ gì còn ở mức `ask` sẽ hỏi người dùng.
  */
 export function requestPermission(
   host: PermissionGateHost,
@@ -195,7 +195,7 @@ export function requestPermission(
 ): Promise<PermissionResolutionScope> {
   if (signal?.aborted) return Promise.resolve('deny');
   reviewSettingsTrust(host, state);
-  // The mode answers only what policy left as `ask`; a fs.read that reaches here is a secret file.
+  // Chế độ chỉ xử lý phần policy để lại là `ask`; một lệnh fs.read đi tới đây là tệp bí mật.
   const {
     kind: explicitKind,
     ruleTarget,
@@ -214,7 +214,7 @@ export function requestPermission(
   const explicitCommandApproval = input.capability === 'process.execute' && requiresApproval && ignoreAllowRules;
   let decision: 'allow' | 'ask' | 'deny';
   if (ruled === 'deny') decision = 'deny';
-  // Plan mode refuses writes and execution whatever an allow rule says.
+  // Chế độ Plan từ chối mọi thao tác ghi và thực thi bất kể rule allow quy định gì.
   else if (mode === 'plan' && PLAN_REFUSED_KINDS.has(kind)) decision = 'deny';
   else if (explicitCommandApproval) decision = 'ask';
   else {
@@ -232,15 +232,13 @@ export function requestPermission(
     onPromptUnavailable?.();
     return Promise.resolve('deny');
   }
-  // For a command preview, sanitize the full text so a truncation cannot split a secret.
+  // Với bản xem trước lệnh, làm sạch toàn bộ chuỗi trước để cắt ngắn không làm tách đôi bí mật.
   if (commandRule && ruleTarget && ruleTarget.length > 1024 && prompt.target === `${ruleTarget.slice(0, 1023)}…`)
     prompt.target = ruleTarget;
   return askPermission(host, state, prompt, signal);
 }
 
-/**
- * The sandbox network gate (ADR 0061): may a command reach this host?
- */
+/** Cổng kiểm soát mạng của sandbox (ADR 0061): lệnh có được phép kết nối tới host này không? */
 export function authorizeNetwork(
   host: PermissionGateHost,
   state: PermissionGateState,

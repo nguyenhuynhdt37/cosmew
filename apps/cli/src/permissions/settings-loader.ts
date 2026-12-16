@@ -49,14 +49,14 @@ export interface SettingsFileLoaderOptions {
 }
 
 /**
- * Low-level settings/hooks file loader: parent-directory symlink/escape validation, mtime/inode
- * read caching, SHA-256 repository trust state, and atomic read-modify-write persistence.
+ * Bộ tải tệp settings/hooks tầng thấp: kiểm tra symlink/thoát thư mục cha, cache đọc theo mtime/inode,
+ * trạng thái tin cậy SHA-256 của repository và lưu trữ đọc-sửa-ghi nguyên tử.
  */
 export class SettingsFileLoader {
   readonly paths: Record<PermissionSettingsScope, string>;
   readonly hooksPaths: {user: string; project: string};
   private readonly cache = new Map<string, {key: string; loaded: LoadedSettingsFile}>();
-  /** Content approved for this session only (`session` answer); never persisted. */
+  /** Nội dung chỉ được duyệt cho phiên này (lựa chọn `session`); không bao giờ lưu xuống đĩa. */
   private readonly sessionTrusted = new Set<string>();
   private readonly dirCheckCache = new Map<string, {key: string; result: ParentDirValidationResult}>();
 
@@ -101,7 +101,7 @@ export class SettingsFileLoader {
       const wsStat = lstatSync(workspacePath);
       wsKey = `${wsStat.dev}:${wsStat.ino}:${wsStat.isSymbolicLink() ? 1 : 0}`;
     } catch {
-      /* workspace may be synthetic in tests */
+      /* workspace có thể là thư mục giả lập trong test */
     }
     const cacheKey = `${wsKey}|${dirStat.dev}:${dirStat.ino}:${dirStat.mtimeMs}`;
     const cached = this.dirCheckCache.get(dir);
@@ -155,7 +155,7 @@ export class SettingsFileLoader {
       stat = lstatSync(path);
       key = `${dirCheck.dirKey}|${stat.mtimeMs}:${stat.size}:${stat.ino}`;
     } catch {
-      /* no file */
+      /* không có tệp */
     }
     const cached = this.cache.get(path);
     if (cached && cached.key === key) return cached.loaded;
@@ -192,7 +192,7 @@ export class SettingsFileLoader {
 
   isPersistentlyTrusted(loaded: LoadedSettingsFile): boolean {
     if (loaded.scope === 'user') return true;
-    // A missing, empty or purely tightening file has nothing to approve; it is trusted by construction.
+    // Tệp không tồn tại, rỗng hoặc chỉ siết chặt quyền thì không cần duyệt; mặc nhiên được tin cậy.
     return (
       !loaded.exists ||
       describeLoosening(loaded.file).length === 0 ||
@@ -214,7 +214,7 @@ export class SettingsFileLoader {
     if (!scope && !isProjectHooks) throw new FutrynError('INVALID_INPUT');
     const dirCheck = this.validateSettingsParentDirectory(isProjectHooks ? 'project' : scope!, path);
     if (!dirCheck.ok) throw createCosmewError('POLICY', dirCheck.reason);
-    // The approval is for the content the user saw; a file changed since then stays untrusted.
+    // Quyết định duyệt chỉ áp cho nội dung người dùng đã xem; tệp bị sửa sau đó sẽ không còn tin cậy.
     const currentHash = isProjectHooks ? this.loadHooks('project').hash : this.load(scope!).hash;
     if (currentHash !== hash) throw new FutrynError('POLICY');
     this.options.onInvalidate();
@@ -228,7 +228,7 @@ export class SettingsFileLoader {
     });
   }
 
-  /** Read-modify-write one JSON settings/hooks file atomically while preserving unrelated keys. */
+  /** Đọc-sửa-ghi nguyên tử một tệp JSON settings/hooks trong khi giữ nguyên các khóa không liên quan. */
   private mutateFile(
     path: string,
     scope: PermissionSettingsScope,
@@ -251,16 +251,16 @@ export class SettingsFileLoader {
     writeSettingsFileAtomically(path, text, assertParentDir);
     this.cache.delete(path);
     this.options.onInvalidate();
-    // Preserve the existing trust scope only when `preserveTrust` is true: never silently promote
-    // session-only trust into persistent trust, never auto-trust previously unapproved loosening
-    // entries, and NEVER auto-trust newly written repository hooks (`preserveTrust: false`).
+    // Chỉ giữ phạm vi tin cậy hiện tại khi `preserveTrust` là true: không âm thầm nâng
+    // tin cậy theo phiên thành tin cậy vĩnh viễn, không tự tin cậy các mục nới quyền chưa duyệt,
+    // và KHÔNG BAO GIỜ tự tin cậy các hook repository mới ghi (`preserveTrust: false`).
     if (scope !== 'user' && preserveTrust) {
       if (wasPersistentlyTrusted) this.trust(path, settingsHash(text), true);
       else if (wasSessionTrusted) this.trust(path, settingsHash(text), false);
     }
   }
 
-  /** Read-modify-write one settings file, keeping every key this program does not own. */
+  /** Đọc-sửa-ghi một tệp settings, giữ lại mọi khóa mà chương trình này không sở hữu. */
   mutate(
     scope: PermissionSettingsScope,
     change: (raw: Record<string, unknown>) => void,
@@ -269,7 +269,7 @@ export class SettingsFileLoader {
     this.mutateFile(this.paths[scope], scope, this.load(scope), change, options);
   }
 
-  /** Read-modify-write one standalone `hooks.json` file (`user` or `project`). */
+  /** Đọc-sửa-ghi một tệp `hooks.json` độc lập (`user` hoặc `project`). */
   mutateHooksFile(
     scope: 'user' | 'project',
     change: (raw: Record<string, unknown>) => void,

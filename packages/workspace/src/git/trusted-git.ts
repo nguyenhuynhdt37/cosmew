@@ -22,7 +22,7 @@ export function trustedGitExecutable(root: string): string | undefined {
       const executable = realpathSync.native(join(physical, 'git.exe'));
       if (outside(executable) && statSync(executable).isFile()) return executable;
     } catch {
-      // The next installed location may have Git.
+      // Vị trí cài đặt tiếp theo có thể chứa Git.
     }
   }
 }

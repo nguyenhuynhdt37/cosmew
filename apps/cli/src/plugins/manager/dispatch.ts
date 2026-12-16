@@ -22,7 +22,7 @@ export function notifyPluginChanged(options: PluginManagerOptions, registryPath:
   try {
     options.onConfigChange?.({source: 'plugin_settings', filePath: registryPath});
   } catch {
-    /* config-change observers must never disrupt plugin operations */
+    /* các observer theo dõi đổi cấu hình không được làm gián đoạn thao tác plugin */
   }
 }
 

@@ -76,7 +76,7 @@ export async function handlePostCancel(ctx: WebCompanionContext, req: Request): 
       ctx.client.dismissPermissionDialog(pending.approvalId);
       ctx.broadcast('permissionResolved', {approvalId: pending.approvalId, decision: 'deny'});
     } catch {
-      // Ignore already settled permissions.
+      // Bỏ qua các quyền đã được xử lý xong.
     }
   }
   for (const question of ctx.client.listPendingQuestions()) {
@@ -84,7 +84,7 @@ export async function handlePostCancel(ctx: WebCompanionContext, req: Request): 
       ctx.client.dismissQuestion(question.questionId);
       ctx.broadcast('questionResolved', {questionId: question.questionId, outcome: 'dismissed'});
     } catch {
-      // Ignore already settled questions.
+      // Bỏ qua các câu hỏi đã được xử lý xong.
     }
   }
   if (ctx.client.pendingPlanApproval()) ctx.cancelPendingPlan();
@@ -124,7 +124,7 @@ export async function handlePostPermission(ctx: WebCompanionContext, req: Reques
     try {
       ctx.client.dismissPermissionDialog(pending.approvalId);
     } catch {
-      // Ignore already dismissed.
+      // Bỏ qua mục đã được đóng.
     }
     return ctx.jsonError(403, 'Repository settings trust must be approved in the Cosmew TUI');
   }

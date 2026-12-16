@@ -1,9 +1,9 @@
 /**
- * Model-family prompt profiles for agentic persistence, engineering craft, and verification.
+ * Hồ sơ prompt theo họ model cho tính bền bỉ tác tử, tay nghề kỹ thuật và kiểm chứng.
  *
- * Output is 100% static for a given `(family, capabilities)` pair so request prefixes remain
- * byte-identical for provider KV prompt caching. It never includes repository or user text and
- * never references tools or capabilities that were not offered.
+ * Đầu ra tĩnh 100% với mỗi cặp `(family, capabilities)` để tiền tố request khớp từng byte
+ * cho KV prompt cache của provider. Không bao giờ chứa văn bản từ repo hay người dùng và
+ * không tham chiếu tool hoặc năng lực không được cung cấp.
  */
 
 export type PromptModelFamily = 'openai-gpt' | 'anthropic-claude' | 'gemini' | 'default';

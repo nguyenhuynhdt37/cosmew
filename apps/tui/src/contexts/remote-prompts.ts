@@ -20,7 +20,7 @@ function deferred<T>() {
   return {entry, promise};
 }
 
-/** Connect existing feature dialogs to backend reverse prompts, with exactly one decision per request. */
+/** Kết nối hộp thoại tính năng hiện có với prompt ngược từ backend, đảm bảo đúng một quyết định cho mỗi yêu cầu. */
 export function installRemotePrompts(client: CosmewClient): () => void {
   if (!isRemoteClient(client)) return () => {};
   const remote = client as CosmewClient & Pick<RemoteCosmewClient, 'call' | 'setUiHandlers' | 'onBackendExited'>;
@@ -43,8 +43,8 @@ export function installRemotePrompts(client: CosmewClient): () => void {
   };
   const cancelled = () => new CosmewError('CANCELLED');
 
-  // Read RPCs are barriers: the host applies the reverse answer and pushes the
-  // resulting snapshot before the dialog may read pending state or close.
+  // Các RPC đọc đóng vai trò rào chắn: host áp dụng câu trả lời ngược và đẩy
+  // snapshot kết quả trước khi hộp thoại được đọc trạng thái chờ hoặc đóng.
   const acknowledge = async <T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> => {
     const deadline = Date.now() + 5000;
     await Promise.resolve();
@@ -160,7 +160,7 @@ export function installRemotePrompts(client: CosmewClient): () => void {
     }
     pruning = true;
     try {
-      // Query the backend rather than interpreting a possibly older pushed snapshot.
+      // Truy vấn trực tiếp backend thay vì diễn giải một snapshot đẩy có thể đã cũ.
       await remote.call('listPendingPermissions');
       if (!active) return;
       const pendingPermissions = new Set(remote.listPendingPermissions().map(item => item.approvalId));
@@ -182,13 +182,13 @@ export function installRemotePrompts(client: CosmewClient): () => void {
           plans.delete(id);
         }
     } catch {
-      /* Backend exit/disposal rejects outstanding handlers. */
+      /* Thoát/hủy backend sẽ từ chối các handler đang chờ. */
     } finally {
       pruning = false;
     }
   };
-  // Backend cancellation may arrive after the last interaction event. Prune only
-  // registered callbacks; the timer never makes a permission decision.
+  // Lệnh hủy từ backend có thể đến sau sự kiện tương tác cuối. Chỉ dọn
+  // các callback đã đăng ký; bộ đếm thời gian không bao giờ tự quyết định quyền.
 
   const dispose = () => {
     if (!active) return;
@@ -204,7 +204,7 @@ export function installRemotePrompts(client: CosmewClient): () => void {
     try {
       remote.setUiHandlers({});
     } catch {
-      // Transport may already be closing during teardown.
+      // Transport có thể đang đóng trong quá trình dọn dẹp.
     } finally {
       stopExit();
     }

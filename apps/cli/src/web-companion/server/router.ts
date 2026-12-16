@@ -63,7 +63,7 @@ function authenticateApiRequest(req: Request, ctx: WebCompanionContext): AuthOut
       response: ctx.jsonError(401, 'Unauthorized', {'WWW-Authenticate': 'Bearer realm="cosmew-web"'}),
     };
   }
-  // Defense-in-depth CSRF guard for cookie-authenticated requests (blocks cross-port same-site).
+  // Lớp bảo vệ CSRF nhiều tầng cho yêu cầu xác thực bằng cookie (chặn cross-port same-site).
   if (!bearerValid && matchedCookie) {
     const fetchSite = req.headers.get('sec-fetch-site')?.toLowerCase();
     if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {

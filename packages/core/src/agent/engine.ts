@@ -39,10 +39,10 @@ export {
 const DEFAULT_STEER_DEDUP_WINDOW_MS = 1000;
 
 /**
- * Conversation runtime (Codex `Session`). Tools run only through the injected ToolPort; no provider
- * SDK enters core. `send` runs one turn at a time (see `TurnRun`); while it runs, `steer` queues user
- * input into it. History, pending input, the task checkpoint and the context snapshot are durable in
- * the store and re-read after every turn.
+ * Runtime hội thoại (Codex `Session`). Tool chỉ chạy qua ToolPort được tiêm vào; không đưa provider
+ * SDK vào core. `send` chạy từng turn một (xem `TurnRun`); khi đang chạy, `steer` xếp hàng input người
+ * dùng vào turn đó. Lịch sử, input chờ, checkpoint tác vụ và snapshot ngữ cảnh được lưu bền vững
+ * trong store và đọc lại sau mỗi turn.
  */
 export class Conversation {
   readonly id: string;
@@ -64,7 +64,7 @@ export class Conversation {
     private readonly store: ConversationStore,
     existing?: {id: string; messages: Message[]},
     private readonly tools?: ToolPort,
-    /** Called when the provider rejects the tool definitions themselves (ADR 0017). */
+    /** Gọi khi chính provider từ chối các định nghĩa tool (ADR 0017). */
     private readonly onToolsRejected?: () => void,
     private readonly projectContext?: ProjectContextPort,
     private readonly options: ConversationOptions = {},
@@ -87,7 +87,7 @@ export class Conversation {
     return this.state.messages.map(m => ({...m}));
   }
 
-  /** Completed main requests for this live conversation, in request order. */
+  /** Các request chính đã hoàn tất cho cuộc hội thoại trực tiếp này, theo thứ tự gửi. */
   cacheTelemetry(): readonly CacheRequestTelemetry[] {
     return this.cacheTracker.entries();
   }
@@ -109,20 +109,20 @@ export class Conversation {
 
   private requestToolDescriptors(capture: boolean): ToolDescriptor[] {
     const live = this.tools?.descriptors() ?? [];
-    // A disabled workspace or a tools-unsupported model must still get no tools.
+    // Workspace đã tắt hoặc model không hỗ trợ tool vẫn không được cấp tool.
     if (!live.length) return live;
     if (capture) this.builtinToolOffers ??= structuredClone(live.filter(tool => !isLiveToolOffer(tool)));
     return this.builtinToolOffers ? [...this.builtinToolOffers, ...live.filter(isLiveToolOffer)] : live;
   }
 
-  /** Explicit host action on two durable requirements in the idle conversation. */
+  /** Hành động tường minh của host lên hai yêu cầu bền vững trong cuộc hội thoại đang rảnh. */
   supersedeRequirement(id: string, byId: string): void {
     if (this.running) throw new FutrynError('POLICY');
     if (!this.store.supersedeRequirement) throw new FutrynError('UNSUPPORTED');
     this.store.supersedeRequirement(this.id, id, byId);
   }
 
-  /** Accepted instructions that no turn processed yet; the next `send` delivers them first. */
+  /** Các chỉ dẫn đã nhận chưa turn nào xử lý; lần `send` kế tiếp sẽ chuyển chúng trước. */
   queuedInput(): readonly {steerId: string; content: string}[] {
     return [...this.state.pendingInput, ...(this.active?.pending ?? [])].map(p => ({
       steerId: p.steerId,
@@ -130,7 +130,7 @@ export class Conversation {
     }));
   }
 
-  /** Synchronous claim/retract boundary: no await between durable removal and runtime removal. */
+  /** Ranh giới nhận/rút đồng bộ: không await giữa bước xóa bền vững và bước xóa trên runtime. */
   retractQueuedInput(): string {
     return this.retractQueuedEntries()
       .map(p => p.content)
@@ -157,30 +157,30 @@ export class Conversation {
     this.lastSteer = undefined;
   }
 
-  /** Identity of the turn that currently accepts steering, if any. */
+  /** Định danh của turn hiện đang nhận điều hướng, nếu có. */
   activeTurnId(): string | undefined {
     return this.active?.accepting ? this.active.id : undefined;
   }
 
-  /** The request sampled by the active turn, including any model-only history projections. */
+  /** Request đang được turn hoạt động lấy mẫu, gồm cả các phép chiếu lịch sử chỉ dành cho model. */
   promptPrefix(): ForkedPromptPrefix | undefined {
     return this.active?.promptPrefix?.();
   }
 
   /**
-   * Snapshot of conversation history including completed rounds of the active turn, used when a
-   * subagent is spawned with `fork_context: true` (Codex FullHistory, Wave 2 S5).
+   * Snapshot lịch sử hội thoại gồm cả các vòng đã xong của turn hiện tại, dùng khi spawn
+   * subagent với `fork_context: true` (Codex FullHistory, Wave 2 S5).
    */
   forkableHistory(): Message[] {
     return (this.active?.inTurnMessages?.() ?? this.state.messages).map(m => ({...m}));
   }
 
-  /** Caps and usage of the running turn (undefined when idle); subagents inherit what remains (S5c). */
+  /** Giới hạn và mức dùng của turn đang chạy (undefined khi rảnh); subagent kế thừa phần còn lại (S5c). */
   turnLimits(): TurnLimitsSnapshot | undefined {
     return this.active?.limits?.();
   }
 
-  /** Fold a subagent's usage into the active turn's receipt (or the latest stored turn when idle). */
+  /** Gộp mức dùng của subagent vào biên nhận turn đang chạy (hoặc turn lưu gần nhất khi rảnh). */
   addSubagentUsage(usage: Usage): void {
     if (this.active?.addUsage) {
       this.active.addUsage(usage);
@@ -190,9 +190,9 @@ export class Conversation {
   }
 
   /**
-   * Codex `Session::steer_input`: queue user input against the active regular turn. The input is
-   * journaled before acceptance is reported, and becomes model-visible before the next model request.
-   * Steering never changes policy.
+   * Tương ứng Codex `Session::steer_input`: xếp hàng input người dùng vào turn thường đang chạy.
+   * Input được ghi journal trước khi báo chấp nhận và hiển thị cho model trước request kế tiếp.
+   * Điều hướng không bao giờ thay đổi policy.
    */
   steer(content: string, expectedTurnId?: string, options?: {preempt?: boolean; dedupWindowMs?: number}): SteerOutcome {
     const turn = this.active;
@@ -223,11 +223,11 @@ export class Conversation {
     if (!preempt) markNonPreemptivePending(entry);
     turn.pending.push(entry);
     this.lastSteer = {turnId: turn.id, content: message.content, steerId, at: now};
-    if (preempt) turn.wake?.(); // Codex watch_user_input: arriving input preempts the response being sampled.
+    if (preempt) turn.wake?.(); // Codex watch_user_input: input mới tới chen ngang phản hồi đang lấy mẫu.
     return {accepted: true, turnId: turn.id, steerId};
   }
 
-  /** Run one turn for `content`. Only one turn runs at a time. */
+  /** Chạy một turn cho `content`. Mỗi thời điểm chỉ chạy một turn. */
   async *send(
     content: string,
     signal?: AbortSignal,
@@ -262,7 +262,7 @@ export class Conversation {
     }
   }
 
-  /** Triggers `SessionEnd` lifecycle hooks once for this conversation (idempotent). */
+  /** Kích hoạt lifecycle hook `SessionEnd` một lần cho cuộc hội thoại này (lũy đẳng). */
   async endSession(reason: HookSessionEndReason = 'other', signal?: AbortSignal): Promise<HookOutcome> {
     if (this.sessionEnded || !this.options.hooks) return {action: 'continue', events: []};
     this.sessionEnded = true;
@@ -282,8 +282,8 @@ export class Conversation {
   }
 
   /**
-   * Manual `/compact` (ADR 0054). Only an idle conversation can be compacted: during a turn the
-   * running loop owns the context (`POLICY`). Durable history is untouched; the checkpoint is durable.
+   * Chạy `/compact` thủ công (ADR 0054). Chỉ hội thoại rảnh mới compact được: trong turn, vòng lặp
+   * đang chạy sở hữu ngữ cảnh (`POLICY`). Lịch sử bền vững giữ nguyên; checkpoint được lưu bền vững.
    */
   async compact(instructions?: string, signal?: AbortSignal): Promise<CompactionOutcome> {
     if (this.running) throw new FutrynError('POLICY');

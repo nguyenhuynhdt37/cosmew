@@ -1,19 +1,19 @@
 import {MEMORY_READ_GUIDANCE} from '@cosmew/contracts';
 import {modelFamilyGuidance, resolvePromptFamily} from './prompt-profiles';
 /**
- * Host guidance for progressive code exploration (ADR 0020).
+ * Chỉ dẫn từ host cho quá trình khám phá mã nguồn tăng dần (ADR 0020).
  *
- * The text is static for a given tool set, budget, and model family, so providers can cache the
- * request prefix. It names only the tools that are actually offered and never contains repository
- * or user text.
+ * Văn bản là tĩnh với cùng bộ tool, ngân sách và họ model để provider có thể cache tiền tố
+ * request. Nó chỉ nêu tên các tool thực sự được cung cấp và không bao giờ chứa nội dung repo
+ * hay văn bản của người dùng.
  */
 export function explorationGuidance(
   toolNames: readonly string[],
   budget: {steps?: number; calls?: number} = {},
   modelId?: string,
 ): string {
-  // Exclude dynamically activated MCP server tools (`mcp__*`) from the system-prompt tool list so
-  // activating deferred MCP tools via `tool_search` keeps the prompt prefix byte-identical for KV caching.
+  // Loại trừ các tool MCP server kích hoạt động (`mcp__*`) khỏi danh sách tool trong system prompt để
+  // việc bật tool MCP tải lười qua `tool_search` giữ tiền tố prompt giống hệt từng byte cho KV-cache.
   const stableNames = toolNames.filter(name => !name.startsWith('mcp__'));
   const has = (name: string) => stableNames.includes(name);
   const canWrite = has('edit') || has('multiedit') || has('write') || has('apply_patch');
@@ -96,7 +96,7 @@ export function explorationGuidance(
         ]
       : []),
     ...modelFamilyGuidance(resolvePromptFamily(modelId), {canWrite, canExec, canPlanMode}),
-    // ADR 0030: no hidden per-turn ceiling; only a budget the user configured is mentioned.
+    // ADR 0030: không có trần ngầm cho mỗi turn; chỉ nhắc đến ngân sách do người dùng cấu hình.
     ...(budget.calls || budget.steps
       ? [
           `Turn budget: ${[budget.calls ? `max ${budget.calls} calls` : '', budget.steps ? `max ${budget.steps} rounds` : ''].filter(Boolean).join(', ')}.`,
@@ -107,7 +107,7 @@ export function explorationGuidance(
   ].join('\n');
 }
 
-/** Guide planning vs immediate coding based on live interactive plan tools (ADR 0166). */
+/** Định hướng lập kế hoạch so với code ngay dựa trên các tool lập kế hoạch tương tác trực tiếp (ADR 0166). */
 function implementationGuidance(has: (name: string) => boolean): string {
   if (has('exit_plan_mode')) {
     return (
@@ -122,7 +122,7 @@ function implementationGuidance(has: (name: string) => boolean): string {
   return 'implement once affected code, callers, and constraints are understood.';
 }
 
-/** How to change files with the write tools that are actually offered (ADR 0038). */
+/** Cách sửa đổi file bằng các tool ghi thực sự được cung cấp (ADR 0038). */
 function writeGuidance(has: (name: string) => boolean): string {
   const tools = [
     has('edit') ? 'edit (after read)' : '',
@@ -142,7 +142,7 @@ const STOP_TEXT: Record<string, string> = {
   context_window:
     'the model context window is nearly full and the remaining active evidence cannot be safely compacted further',
 };
-/** Appended for the final, tool-less round after a budget or the context window stops tool use. */
+/** Nối thêm cho vòng cuối không dùng tool sau khi ngân sách hoặc cửa sổ ngữ cảnh dừng việc gọi tool. */
 export function budgetExhaustedNotice(reason = 'budget_tool_calls'): string {
   return `No tools are available now: ${STOP_TEXT[reason] ?? 'tool use was stopped for this turn'}. Answer from the evidence already gathered. State plainly which parts you verified, what is still unfinished, and which evidence is missing; do not guess the rest.`;
 }

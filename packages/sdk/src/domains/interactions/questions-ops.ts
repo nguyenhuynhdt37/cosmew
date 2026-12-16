@@ -13,7 +13,7 @@ interface PendingQuestionEntry {
   settle: (outcome: UserInputOutcome) => void;
 }
 
-/** Owns `request_user_input` pending questions and interactive UI availability (ADR 0042). */
+/** Quản lý các câu hỏi chờ của `request_user_input` và trạng thái sẵn sàng của UI tương tác (ADR 0042). */
 export class QuestionsOperations {
   private readonly questions = new Map<string, PendingQuestionEntry>();
   private userInputAvailable = false;
@@ -35,7 +35,7 @@ export class QuestionsOperations {
     }
   }
 
-  /** True while an interactive UI can answer questions. */
+  /** Bằng true khi có UI tương tác sẵn sàng trả lời câu hỏi. */
   userInputReady(): boolean {
     return this.userInputAvailable;
   }
@@ -48,8 +48,8 @@ export class QuestionsOperations {
   }
 
   /**
-   * Ask the user and wait. Without a UI it resolves `unavailable` at once; an aborted turn removes
-   * the question and rejects with CANCELLED. Answers are text for the model and never grant anything.
+   * Hỏi người dùng và chờ phản hồi. Nếu thiếu UI sẽ trả `unavailable` ngay; turn bị huỷ sẽ xoá
+   * câu hỏi và reject bằng CANCELLED. Câu trả lời chỉ là văn bản cho mô hình, không cấp quyền gì.
    */
   askUser(questions: UserQuestion[], signal?: AbortSignal): Promise<UserInputOutcome> {
     if (!this.userInputAvailable)
@@ -91,7 +91,7 @@ export class QuestionsOperations {
     });
   }
 
-  /** Answer by question id; every question needs at least one answer (a label or free text). */
+  /** Trả lời theo id câu hỏi; mỗi câu hỏi cần ít nhất một câu trả lời (nhãn chọn hoặc văn bản tự do). */
   answerQuestion(questionId: string, answers: UserAnswers): void {
     const entry = this.questions.get(questionId);
     const currentSessionId = this.host.currentSessionId();
@@ -113,7 +113,7 @@ export class QuestionsOperations {
     this.settleQuestion(questionId, {kind: 'answered', answers: clean});
   }
 
-  /** Closing the dialog is an answer too: the model continues without one. */
+  /** Đóng hộp thoại cũng tính là một phản hồi: mô hình sẽ tiếp tục mà không có câu trả lời. */
   dismissQuestion(questionId: string): void {
     const entry = this.questions.get(questionId);
     const currentSessionId = this.host.currentSessionId();

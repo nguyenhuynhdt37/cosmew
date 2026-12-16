@@ -6,17 +6,17 @@ import type {DisplayMode} from '@cosmew/sdk';
 export type SurfaceScreenMode = 'alternate-screen' | 'split-footer';
 
 export interface DisplayModeController {
-  /** User-selected product mode: first-class Inline scrollback or Fullscreen workspace. */
+  /** Chế độ sản phẩm người dùng chọn: scrollback Inline hạng nhất hoặc workspace Fullscreen. */
   displayMode: Accessor<DisplayMode>;
-  /** Active native terminal surface: split-footer for Inline, alternate-screen for Fullscreen or temporary Studios. */
+  /** Bề mặt terminal gốc đang hoạt động: split-footer cho Inline, alternate-screen cho Fullscreen hoặc Studio tạm. */
   surfaceMode: Accessor<SurfaceScreenMode>;
-  /** True when the shell is actively rendering into the Inline split-footer surface. */
+  /** True khi shell đang chủ động render vào bề mặt split-footer của chế độ Inline. */
   inlineActive: Accessor<boolean>;
-  /** True when Inline mode has temporarily entered alternate-screen for a Full-Screen Studio or Ctrl+O viewer. */
+  /** True khi chế độ Inline tạm thời chuyển sang alternate-screen cho Studio toàn màn hình hoặc trình xem Ctrl+O. */
   temporaryFullscreen: Accessor<boolean>;
-  /** True when the underlying CliRenderer supports native split-footer scrollback commits. */
+  /** True khi CliRenderer bên dưới hỗ trợ commit scrollback split-footer gốc. */
   nativeSplitSupported: Accessor<boolean>;
-  /** Monotonic revision incremented after each native surface transition completes. */
+  /** Số phiên bản tăng đơn điệu sau mỗi lần chuyển đổi bề mặt gốc hoàn tất. */
   surfaceRevision: Accessor<number>;
   setDisplayMode(mode: DisplayMode): void;
   setTemporaryFullscreen(active: boolean): void;
@@ -76,12 +76,12 @@ export function DisplayModeProvider(props: DisplayModeProviderProps) {
 
   const applyMouseForSurface = (surface: SurfaceScreenMode, textSelection: boolean) => {
     if (!renderer || renderer.isDestroyed || !nativeSplit()) return;
-    // Inline mode leaves terminal mouse reporting off so native terminal scrollback and drag-to-copy work untouched.
+    // Chế độ Inline tắt báo cáo chuột terminal để cuộn scrollback và kéo chọn sao chép gốc hoạt động bình thường.
     const wantMouse = surface === 'alternate-screen' ? !textSelection : false;
     try {
       if (renderer.useMouse !== wantMouse) renderer.useMouse = wantMouse;
     } catch {
-      /* ignore during renderer suspension or teardown */
+      /* bỏ qua khi renderer đang tạm dừng hoặc dọn dẹp */
     }
   };
 
@@ -111,7 +111,7 @@ export function DisplayModeProvider(props: DisplayModeProviderProps) {
         lastAppliedSurface = targetSurface;
         setSurfaceRevision(n => n + 1);
       } catch {
-        /* preserve current surface if a native transition is already in flight */
+        /* giữ nguyên bề mặt hiện tại nếu quá trình chuyển đổi gốc đang diễn ra */
       }
     } else {
       applyMouseForSurface(targetSurface, selection);
@@ -144,7 +144,7 @@ export function DisplayModeProvider(props: DisplayModeProviderProps) {
       try {
         renderer.footerHeight = clamped;
       } catch {
-        /* ignore while renderer is mid-transition */
+        /* bỏ qua khi renderer đang giữa quá trình chuyển đổi */
       }
     },
     syncMousePolicy(textSelection) {

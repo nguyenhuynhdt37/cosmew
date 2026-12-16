@@ -1,7 +1,8 @@
 import {callClient} from '../../platform/client-call';
 import {CosmewError} from '@cosmew/contracts';
 import {parseSlashCommand, type CommandHandler} from '@cosmew/sdk';
-import {commandTranslator, type CommandAction, type CommandHost} from './types';
+import {commandTranslator} from './helpers';
+import type {CommandAction, CommandHost} from './types';
 import {sessionHandlers} from './session-commands';
 import {configHandlers} from './config-commands';
 import {systemHandlers} from './system-commands';
@@ -17,7 +18,7 @@ const handlers: Record<CommandHandler, CommandAction> = {
   ...workspaceHandlers,
 };
 
-/** Canonical SDK parser is shared with autocomplete/help; no duplicate command registry. */
+/** Trình phân tích SDK chuẩn được dùng chung với autocomplete/help; không có bảng lệnh trùng lặp. */
 export async function routeCommand(host: CommandHost, raw: string): Promise<boolean | void> {
   const {client} = host;
   const tr = commandTranslator(host);

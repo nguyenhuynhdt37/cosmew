@@ -8,7 +8,7 @@ export interface PickerItem {
   keywords?: string;
   group?: string;
   disabled?: boolean;
-  /** Visually dimmed (e.g. not-connected provider models) while remaining selectable. */
+  /** Làm mờ về mặt hiển thị (vd model của provider chưa kết nối) nhưng vẫn chọn được. */
   dim?: boolean;
   current?: boolean;
 }
@@ -21,7 +21,7 @@ export interface ListPickerProps<T extends PickerItem = PickerItem> {
   placeholder?: string;
   filterable?: boolean;
   onTextKey?: (input: string, query: string, item: T | undefined) => boolean;
-  /** Draw the bordered search box even before typing (default: lists longer than eight rows). */
+  /** Vẽ hộp tìm kiếm có viền ngay cả trước khi gõ (mặc định: danh sách dài hơn tám hàng). */
   showSearch?: boolean;
   initialQuery?: string;
   onQueryChange?: (query: string) => void;
@@ -31,16 +31,16 @@ export interface ListPickerProps<T extends PickerItem = PickerItem> {
   onHighlight?: (item: T) => void;
   numbered?: boolean;
   hint?: string | false;
-  /** Group heading drawn under the search box (`demo2` in `/resume`). */
+  /** Tiêu đề nhóm vẽ dưới hộp tìm kiếm (`demo2` trong `/resume`). */
   heading?: string;
-  /** Text shown instead of `No matches` when there are no items at all. */
+  /** Văn bản hiển thị thay cho `No matches` khi hoàn toàn không có mục nào. */
   empty?: string;
-  /** Settings: `/` starts a search; Space changes the highlighted value outside search. */
+  /** Cài đặt: `/` bắt đầu tìm kiếm; phím Space đổi giá trị đang nổi bật khi ngoài chế độ tìm. */
   settingsKeys?: boolean;
-  /** Settings: ←/→ step the highlighted row's inline value directly without switching pages. */
+  /** Cài đặt: ←/→ chuyển trực tiếp giá trị tại chỗ của hàng đang chọn mà không đổi trang. */
   onStep?: (item: T, delta: 1 | -1) => void;
-  /** Values are part of each row (e.g. ON/OFF in settings). Keep them visible at narrow widths. */
+  /** Giá trị là một phần của mỗi hàng (vd ON/OFF trong cài đặt). Giữ hiển thị khi bề rộng hẹp. */
   keepDescriptions?: boolean;
-  /** Draw group headings as sections: accent heading, blank line between groups, indented rows. */
+  /** Vẽ tiêu đề nhóm như các phân mục: tiêu đề màu nhấn, dòng trống giữa các nhóm, hàng thụt lề. */
   sectionGroups?: boolean;
 }

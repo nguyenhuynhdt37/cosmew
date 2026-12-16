@@ -20,7 +20,7 @@ export {
   type DiffLine,
   type DiffStats,
 } from './diff-logic';
-/** Folded diff disclosure; the shared keymap owns the expand shortcut. */
+/** Hiển thị mục mở rộng diff gập gọn; keymap dùng chung quản lý phím tắt mở rộng. */
 export function Diff(props: DiffProps) {
   const [local, setLocal] = createSignal(false);
   const open = () => props.expanded ?? local();
@@ -60,8 +60,8 @@ interface ViewRow {
   text: string;
 }
 /**
- * Claude Code style diff body (spec 3/8). Rows are `[pad][number][space][sign]content`, wrapped by cell width with a blank
- * gutter on continuation rows. The caller positions it (the transcript puts it under `  ⎿  `, the diff panel in its pane).
+ * Thân diff kiểu Claude Code (spec 3/8). Mỗi hàng có dạng `[pad][number][space][sign]content`, ngắt theo độ rộng ô với lề trống
+ * trên các hàng nối tiếp. Bên gọi tự định vị (transcript đặt dưới `  ⎿  `, panel diff đặt trong khung của nó).
  */
 export function DiffView(input: DiffViewProps) {
   const props = mergeProps(
@@ -100,7 +100,7 @@ export function DiffView(input: DiffViewProps) {
   const gutter = () => 1 + digits() + 1 + (props.variant === 'update' ? 1 : 0);
   const total = () => Math.max(gutter() + 2, Math.floor(props.width));
   const body = () => Math.max(1, total() - gutter());
-  // Only plain layout is cached for the file. Highlighting and colour work are viewport bounded.
+  // Chỉ cache bố cục thuần cho file. Việc tô sáng cú pháp và màu sắc bị giới hạn theo viewport.
   const physical = createMemo(() => {
     const tail = Math.min(props.tailLines, limit() - 1);
     const folded = all().length > limit() && tail > 0;

@@ -11,7 +11,7 @@ import {
 import {renderSkillCatalog} from './invocations';
 import {SKILL_NAME, parseCommandDocument, parseSkillDocument} from './parser';
 
-/** Snapshot discovery. Only exact discovered SKILL.md files can subsequently be resolved/read. */
+/** Phát hiện dạng snapshot. Chỉ đúng các file SKILL.md đã phát hiện mới được phân giải/đọc về sau. */
 export class SkillCatalog {
   private readonly entries = new Map<string, SkillEntry>();
   private readonly errors: SkillDiagnostic[] = [];
@@ -25,7 +25,7 @@ export class SkillCatalog {
     this.reload();
   }
 
-  /** Rescan project, user, and system skill roots in place so live sessions pick up edits. */
+  /** Quét lại tại chỗ gốc skill của dự án, người dùng và hệ thống để session đang chạy nhận thay đổi. */
   reload(): void {
     this.entries.clear();
     this.errors.length = 0;
@@ -48,7 +48,7 @@ export class SkillCatalog {
 
   allowsInvocation(name: string, user: boolean): boolean {
     const entry = this.entries.get(name);
-    if (!entry) return true; // Resolution reports unknown names through the normal path.
+    if (!entry) return true; // Bước phân giải báo tên không xác định qua luồng thường.
     const visibility = this.visibility(entry.metadata, this.overrides?.() ?? {});
     return visibility !== 'off' && (visibility !== 'user-invocable-only' || user);
   }
@@ -101,7 +101,7 @@ export class SkillCatalog {
     return {content, directory: entry.root.root};
   }
 
-  /** Only directories of discovered user skills, never the entire home skills root. */
+  /** Chỉ gồm thư mục của các skill người dùng đã phát hiện, không bao giờ là toàn bộ gốc skill trong home. */
   userDirectories(): string[] {
     return [...this.entries.values()].filter(e => e.metadata.source === 'user').map(e => e.root.root);
   }

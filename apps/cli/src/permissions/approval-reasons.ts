@@ -6,7 +6,7 @@ export type PermissionInput = Parameters<CosmewClient['requestPermission']>[0];
 export type ApprovalKind = PermissionInput['kind'];
 type Offer = Pick<PermissionInput, 'decisions' | 'alwaysRule'>;
 
-/** Why an action needs approval, in words the permission dialog can show. */
+/** Lý do một hành động cần duyệt quyền, diễn đạt dễ hiểu để hộp thoại quyền hiển thị. */
 export const APPROVAL_REASONS: Record<string, string> = {
   'outside-working-directories': 'This path is outside the working directories and needs your permission.',
   'outside-command-path': 'A command argument refers to a path outside the working directories or a protected path.',
@@ -35,8 +35,8 @@ export const APPROVAL_REASONS: Record<string, string> = {
 export const reasonText = (reason: string): string => APPROVAL_REASONS[reason] ?? reason;
 
 /**
- * The approvals a prompt offers (ADR 0055, Codex `available_decisions`): once and session always;
- * `always` only when a project Allow rule can stand for the request (Codex: an execpolicy amendment).
+ * Các lựa chọn duyệt mà hộp thoại đưa ra (ADR 0055, Codex `available_decisions`): luôn có once và session;
+ * chỉ có `always` khi một rule Allow cấp dự án có thể đại diện cho yêu cầu (Codex: bổ sung execpolicy).
  */
 export function offer(rule: string | null): Offer {
   return rule ? {decisions: ['once', 'session', 'always'], alwaysRule: rule} : {decisions: ['once', 'session']};
@@ -48,13 +48,13 @@ export function withAlwaysRule(reason: string, rule: string | null): string {
   return reason.slice(0, Math.max(0, 400 - note.length)) + note;
 }
 
-/** A command prompt's `always` rule: only for exactly one parsed sub-command; an unparsed script never matches an allow rule. */
+/** Rule `always` của prompt lệnh: chỉ áp cho đúng một lệnh con đã phân tích; script chưa phân tích không bao giờ khớp rule allow. */
 export function commandRule(tool: PermissionRuleTool, request: ApprovalRequest): string | null {
   if (!request.commands || request.commands.length !== 1) return null;
   const rule = suggestPermissionRule({
     tool,
     target: request.commands[0]!,
-    // Commands that leave the sandbox and dangerous commands are never generalized to a prefix.
+    // Các lệnh thoát khỏi sandbox và lệnh nguy hiểm không bao giờ được khái quát hóa thành tiền tố.
     exact: Boolean(request.unsandboxed) || Boolean(request.excluded) || Boolean(request.dangerous),
   });
   return rule &&
@@ -135,7 +135,7 @@ export function buildWritePermissionInput(request: ApprovalRequest, kind: Approv
     capability: 'fs.write',
     ...(kind ? {kind} : {}),
     requiresApproval: forcedAsk,
-    // The dispatcher already judged each path; a joined multi-file label cannot override an ask.
+    // Dispatcher đã đánh giá từng đường dẫn riêng; nhãn gộp nhiều tệp không thể ghi đè quyết định hỏi quyền.
     ignoreAllowRules: forcedAsk,
     ...(isImage ? {extraRule: {tool: 'Tool' as const, target: 'generate_image'}} : {}),
     action: isImage ? 'Generate image and write file' : 'Apply verified file patch',
@@ -211,7 +211,7 @@ export function buildProcessPermissionInput(request: ApprovalRequest, kind: Appr
         : kind
           ? {kind}
           : {}),
-    // Rules judge Codex's parsed sub-commands; an unparsed script never matches an allow rule.
+    // Các rule đánh giá trên từng lệnh con mà Codex đã phân tích; script chưa phân tích không bao giờ khớp rule allow.
     ...(request.commands !== undefined ? {ruleSegments: request.commands} : {}),
     ruleTool: 'Bash',
     ruleTarget: request.target,

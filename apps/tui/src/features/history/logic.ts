@@ -9,7 +9,7 @@ export function searchHistory(history: readonly string[], query: string, before 
   }
   return -1;
 }
-/** Indices of entries that match `query`, newest first (Ctrl+R lists newest at the top). */
+/** Chỉ mục các mục khớp `query`, xếp mới nhất trước (Ctrl+R đưa mục mới nhất lên đầu). */
 export function filterHistory(history: readonly string[], query: string): number[] {
   const needle = query.normalize('NFC').toLocaleLowerCase();
   const found: number[] = [];
@@ -17,7 +17,7 @@ export function filterHistory(history: readonly string[], query: string): number
     if (history[i]!.normalize('NFC').toLocaleLowerCase().includes(needle)) found.push(i);
   return found;
 }
-/** Split `text` into NFC spans marking case-insensitive occurrences of `query`. */
+/** Tách `text` thành các đoạn NFC đánh dấu các vị trí khớp `query` không phân biệt hoa/thường. */
 export function splitQueryMatches(text: string, query: string): {text: string; match: boolean}[] {
   const source = text.normalize('NFC');
   const needle = query.normalize('NFC');
@@ -71,7 +71,7 @@ export function splitQueryMatches(text: string, query: string): {text: string; m
   }
   return parts;
 }
-/** Unknown legacy timestamps are displayed honestly. */
+/** Mốc thời gian cũ không xác định được hiển thị trung thực. */
 export function historyAge(timestamp: string, now = Date.now()): string {
   const at = Date.parse(timestamp);
   if (!Number.isFinite(at)) return '—';

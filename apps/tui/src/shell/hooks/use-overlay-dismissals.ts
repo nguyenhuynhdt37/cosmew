@@ -1,7 +1,7 @@
 import {createKeybindings} from '../../contexts/keymap';
 import type {OverlayRouter} from '../../contexts/overlay';
 
-/** Fallback overlay dismissal below Select/dialog contexts so multi-step wizards step back first. */
+/** Đóng overlay fallback nằm dưới ngữ cảnh Select/hộp thoại để wizard nhiều bước lùi lại trước. */
 export function useOverlayDismissals(
   overlay: OverlayRouter,
   closeOverlay: () => void,

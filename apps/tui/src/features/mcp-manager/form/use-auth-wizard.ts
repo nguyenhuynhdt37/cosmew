@@ -3,7 +3,7 @@ import {McpManagementError, type McpManagedServer, type McpManagerSnapshot} from
 import {useClient} from '../../../contexts/client';
 import {useTranslateText} from '../../../contexts/ui-language';
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
-import {setupError, useSetupTask} from '../views/setup-ui';
+import {setupError, useSetupTask} from '../hooks/use-setup-task';
 import {
   buildAuthBrowserOptions,
   buildAuthChooseOptions,

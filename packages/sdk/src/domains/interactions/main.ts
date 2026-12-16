@@ -15,8 +15,8 @@ import type {PlanAndQuestionsHost} from './types';
 export type {PlanAndQuestionsHost};
 
 /**
- * Owns plan mode transitions, Markdown plan drafts, plan approval dialogs,
- * and `request_user_input` pending questions (ADR 0042, ADR 0166).
+ * Quản lý chuyển đổi chế độ kế hoạch, bản nháp kế hoạch Markdown, hộp thoại duyệt kế hoạch
+ * và các câu hỏi chờ của `request_user_input` (ADR 0042, ADR 0166).
  */
 export class PlanAndQuestionsController {
   private readonly questions: QuestionsOperations;
@@ -83,7 +83,7 @@ export class PlanAndQuestionsController {
     this.plans.cancelPlanApproval();
   }
 
-  /** An interactive UI is attached and can answer questions (the TUI sets it; `exec` never does). */
+  /** UI tương tác đang gắn kết và có thể trả lời câu hỏi (TUI bật cờ này; `exec` thì không). */
   setUserInputAvailable(available: boolean): void {
     if (!available) this.plans.cancelPlanApproval();
     this.questions.setUserInputAvailable(available);

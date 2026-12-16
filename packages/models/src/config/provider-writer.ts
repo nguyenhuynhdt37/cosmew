@@ -1,12 +1,12 @@
 import type {Provider} from '@cosmew/contracts';
 import {Invalid, defaultAuthForProtocol, defaultCatalogForProtocol, type HostProviderEntry} from './types';
 
-// Writing: text edits that keep the rest of the user's file (comments, other tables) untouched.
+// Ghi cấu hình: chỉnh sửa văn bản sao cho phần còn lại trong tệp người dùng (comment, bảng khác) vẫn nguyên vẹn.
 
 const tomlString = (value: string) => JSON.stringify(value);
 const tomlKey = (key: string) => (/^[A-Za-z0-9_-]+$/.test(key) ? key : tomlString(key));
 
-/** TOML text of one provider definition, the inverse of `loadHostConfig` for the fields it writes. */
+/** Văn bản TOML của một định nghĩa provider, chiều nghịch của `loadHostConfig` cho các trường nó ghi. */
 export function renderProviderToml(entry: HostProviderEntry): string {
   const {provider, tokenCommand: command} = entry;
   const head = `model_providers.${tomlKey(provider.id)}`;
@@ -82,7 +82,7 @@ export function renderProviderToml(entry: HostProviderEntry): string {
 const parseToml = (text: string) => Bun.TOML.parse(text) as Record<string, unknown>;
 const providerTables = (parsed: Record<string, unknown>) => (parsed.model_providers ?? {}) as Record<string, unknown>;
 
-/** Append a provider table. Throws when the id is already defined in the text. */
+/** Nối thêm bảng provider. Ném lỗi nếu ID đã được định nghĩa trong văn bản. */
 export function appendProvider(text: string, entry: HostProviderEntry): string {
   if (Object.hasOwn(providerTables(parseToml(text)), entry.provider.id)) throw new Invalid('provider already defined');
   const separator = text.length && !text.endsWith('\n\n') ? (text.endsWith('\n') ? '\n' : '\n\n') : '';
@@ -96,7 +96,7 @@ function tableHeader(line: string): Record<string, unknown> | undefined {
   try {
     return parseToml(line);
   } catch {
-    // An array continuation or multiline string can contain a line beginning with '['.
+    // Mảng viết nhiều dòng hoặc chuỗi nhiều dòng có thể chứa dòng bắt đầu bằng '['.
     return;
   }
 }
@@ -129,7 +129,7 @@ function rewriteProvider(text: string, id: string, entry?: HostProviderEntry): s
     if (!inProvider || /^\s*(?:#|$)/.test(line)) pieces.push(line);
   }
   const next = pieces.join('');
-  // Reject ambiguous syntax rather than risk rewriting another table or a multiline value.
+  // Từ chối cú pháp mơ hồ thay vì mạo hiểm ghi đè nhầm bảng khác hoặc giá trị nhiều dòng.
   delete known[id];
   if (entry) known[entry.provider.id] = providerTables(parseToml(renderProviderToml(entry)))[entry.provider.id];
   if (!Object.keys(known).length) delete before.model_providers;
@@ -139,12 +139,12 @@ function rewriteProvider(text: string, id: string, entry?: HostProviderEntry): s
   return next;
 }
 
-/** Remove a provider's tables while preserving comments and unrelated settings. */
+/** Xóa các bảng của một provider trong khi giữ nguyên comment và cài đặt không liên quan. */
 export function removeProvider(text: string, id: string): string {
   return rewriteProvider(text, id);
 }
 
-/** Replace an existing provider's tables in place, preserving comments and unrelated settings. */
+/** Thay thế tại chỗ các bảng của provider hiện có, giữ nguyên comment và cài đặt không liên quan. */
 export function replaceProvider(text: string, previousId: string, entry: HostProviderEntry): string {
   return rewriteProvider(text, previousId, entry);
 }

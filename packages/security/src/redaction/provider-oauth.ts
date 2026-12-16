@@ -1,9 +1,10 @@
 import {FutrynError, type ProviderAuthChallenge} from '@cosmew/contracts';
 import type {Redactor} from './main';
 
-/** Official OpenRouter headless PKCE flow. No consumer subscription tokens,
- * browser cookies, credential imports, dynamic token endpoints or vault access.
- * https://openrouter.ai/docs/guides/overview/auth/oauth (2026-11-14). */
+/**
+ * Luồng PKCE headless chính thức của OpenRouter (không cookie, token gói tiêu dùng, endpoint động hay vault).
+ * https://openrouter.ai/docs/guides/overview/auth/oauth (2026-11-14).
+ */
 export class OpenRouterPKCE {
   private readonly challenges = new Map<string, {verifier: string; expires: number}>();
   constructor(
@@ -33,7 +34,7 @@ export class OpenRouterPKCE {
 
   async complete(id: string, code: string, signal?: AbortSignal): Promise<string> {
     const challenge = this.challenges.get(id);
-    this.challenges.delete(id); // Single-use, including failure and cancellation.
+    this.challenges.delete(id); // Chỉ dùng một lần, kể cả khi lỗi hoặc huỷ.
     if (!challenge || challenge.expires <= this.now()) throw new FutrynError('AUTH');
     if (!code || code.length > 8192 || /[\x00-\x20\x7f]/.test(code)) throw new FutrynError('INVALID_INPUT');
     if (signal?.aborted) throw new FutrynError('CANCELLED');

@@ -50,7 +50,7 @@ export {
   type ToolDispatcherOptions,
 };
 
-/** Compatible ToolPort facade; composition only. All invocations use the same orchestrator. */
+/** Lớp facade tương thích ToolPort; chỉ dùng để ghép nối. Mọi lệnh gọi đều qua cùng orchestrator. */
 export class ToolDispatcher implements ToolPort {
   private readonly registry = new ToolRegistry();
   private readonly mcpTools: McpToolSource;
@@ -83,7 +83,7 @@ export class ToolDispatcher implements ToolPort {
     this.instructions = new InstructionReader(options, this.orchestrator, filesystem);
   }
   descriptors() {
-    // Exposure is separate from invocation: explicit slash/mentions and direct calls still use the dispatcher.
+    // Hiển thị tool tách biệt với thực thi: lệnh slash/mention tường minh và gọi trực tiếp vẫn qua dispatcher.
     const execDenied = isToolDiscoveryDenied(this.options, 'exec_command');
     const builtin = this.registry
       .descriptors()

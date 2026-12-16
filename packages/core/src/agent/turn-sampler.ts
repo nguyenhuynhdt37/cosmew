@@ -1,5 +1,5 @@
 import {
-  FutrynError,
+  CosmewError,
   codexBackoffMs,
   type ModelEvent,
   type ModelRequest,
@@ -15,17 +15,17 @@ import {SAFETY_LIMITS, type PreparedRequest, type SampleResult, type StagnationA
 const MAX_CONSECUTIVE_ERROR_ROUNDS = 12;
 
 /**
- * Streams one model response, validates events, dispatches tool calls concurrently as they arrive,
- * coalesces journal text writes, and tracks stagnation across consecutive tool rounds.
+ * Stream một phản hồi model, kiểm tra event, điều phối tool call đồng thời ngay khi nhận,
+ * gộp lượt ghi text vào journal và theo dõi đình trệ qua các vòng tool liên tiếp.
  */
 export class TurnSampler {
-  /** Consecutive stagnant tool rounds (unchanged reads, denials, or repeated identical failures). */
+  /** Số vòng tool đình trệ liên tiếp (đọc không đổi, bị từ chối hoặc lặp lỗi giống nhau). */
   private stagnant = 0;
-  /** Signature of the previous non-ok round so distinct debugging errors do not trigger false STALLED kills. */
+  /** Chữ ký vòng lỗi trước để các lỗi debug khác nhau không kích hoạt nhầm dừng STALLED. */
   private lastFailureSignature = '';
-  /** Total consecutive rounds with zero `ok` non-unchanged evidence (safety ceiling against endless distinct errors). */
+  /** Tổng vòng liên tiếp không có bằng chứng `ok` mới (trần an toàn chống lỗi khác nhau vô tận). */
   private consecutiveErrorRounds = 0;
-  /** Avoid appending duplicate STAGNATION_NOTICE entries while stagnant stays >= 3. */
+  /** Tránh chèn trùng STAGNATION_NOTICE khi bộ đếm đình trệ vẫn >= 3. */
   private stagnationNoticeShown = false;
 
   constructor(private readonly ctx: TurnSamplerContext) {}
@@ -40,25 +40,25 @@ export class TurnSampler {
   }
 
   /**
-   * Codex run_sampling_request + responses_retry: a retryable stream error re-samples with the
-   * history recorded so far. Streamed text stays provisional, so it is discarded visibly;
-   * completed tools keep their results and never re-run.
+   * Codex run_sampling_request + responses_retry: lỗi stream có thể thử lại sẽ lấy mẫu lại bằng
+   * lịch sử đã ghi. Văn bản stream chỉ tạm thời nên bị huỷ công khai;
+   * các tool đã xong giữ nguyên kết quả và không chạy lại.
    */
   async *prepareRetry(sample: SampleResult, attempt: number): AsyncGenerator<ModelEvent> {
     const error = sample.streamError;
     const {host, signal} = this.ctx;
-    if (signal.aborted) throw new FutrynError('CANCELLED');
+    if (signal.aborted) throw new CosmewError('CANCELLED');
     const maxRetries = host.options.streamMaxRetries?.() ?? SAFETY_LIMITS.roundRetries;
-    const retryable = error instanceof FutrynError && error.retryable && attempt < maxRetries;
-    if (!retryable || !(error instanceof FutrynError)) throw error;
+    const retryable = error instanceof CosmewError && error.retryable && attempt < maxRetries;
+    if (!retryable || !(error instanceof CosmewError)) throw error;
     yield {type: 'responseDiscarded', reason: 'retry', attempt: attempt + 1, maxRetries};
     const sleep = host.options.sleep ?? defaultRetrySleep;
     await sleep(error.retryAfterMs ?? codexBackoffMs(attempt + 1), signal);
   }
 
   /**
-   * Stream one model response. Complete tool calls are dispatched as they arrive; live tool output
-   * is interleaved with model events; arriving steering may preempt the response.
+   * Stream một phản hồi model. Tool call hoàn chỉnh được chạy ngay khi tới; output tool trực tiếp
+   * xen kẽ với event model; steering mới tới có thể ngắt ngang phản hồi.
    */
   async *sample(prepared: PreparedRequest, requests: number, round: number): AsyncGenerator<ModelEvent, SampleResult> {
     const {ctx} = this;
@@ -71,13 +71,13 @@ export class TurnSampler {
       preempted: false,
     };
     const flights: InFlight[] = [];
-    const usageBefore = ctx.getModelUsage(); // totals of earlier parent requests
+    const usageBefore = ctx.getModelUsage(); // tổng từ các request cha trước đó
     const state = {requested: false, drained: false};
     const stepId = crypto.randomUUID();
-    // Preemption requests another model call, so it is off once a budget or the context window has
-    // stopped tool use: then steering waits (deferred) instead of bypassing the stop.
+    // Ngắt ngang sẽ gọi thêm model nên bị tắt khi ngân sách hoặc cửa sổ ngữ cảnh đã dừng dùng tool:
+    // lúc đó steering sẽ đợi (hoãn lại) thay vì vượt qua lệnh dừng.
     const preemptable = !ctx.getStop();
-    // Aborting the request closes only the model stream; dispatched tools keep the turn signal.
+    // Huỷ request chỉ đóng stream model; các tool đã điều phối vẫn giữ signal của turn.
     const requestAbort = new AbortController();
     const sampler = this;
 
@@ -88,7 +88,7 @@ export class TurnSampler {
         samplingKind: 'sampling',
         signal,
         onBlocked: reason => {
-          const err = new FutrynError('POLICY');
+          const err = new CosmewError('POLICY');
           err.message = reason || 'Model request was blocked by a PreModelRequest hook.';
           throw err;
         },
@@ -156,10 +156,10 @@ export class TurnSampler {
             const iterator = host.model
               .stream(request, AbortSignal.any([signal, requestAbort.signal]))
               [Symbol.asyncIterator]();
-            yield* readModelStream(ctx, iterator, requestAbort, preemptable, prepared, result, flights, usageBefore);
+            yield* readModelStream({ctx, iterator, requestAbort, preemptable, prepared, result, flights, usageBefore});
           } catch (error) {
-            // The caller closed the stream and closing the model stream failed: that error is the
-            // turn's outcome (a nested generator in closing mode would otherwise swallow it).
+            // Caller đã đóng stream và việc đóng stream model bị lỗi: lỗi đó là kết quả của turn
+            // (nếu không generator lồng nhau ở chế độ đóng sẽ nuốt mất lỗi này).
             if (result.closedByConsumer) throw error;
             result.streamError = error;
           }
@@ -171,7 +171,7 @@ export class TurnSampler {
               terminal.endTurn !== false &&
               !result.text.trim() &&
               !result.calls.length;
-            if (!terminal || emptyStop) result.streamError = new FutrynError('PROTOCOL', true);
+            if (!terminal || emptyStop) result.streamError = new CosmewError('PROTOCOL', true);
             else ctx.record({type: 'model.completed', stepId});
           }
 
@@ -182,8 +182,8 @@ export class TurnSampler {
           const cancelled =
             signal.aborted ||
             result.closedByConsumer ||
-            (result.streamError instanceof FutrynError && result.streamError.code === 'CANCELLED');
-          // An abandoned iterator must not leave tools running after the turn is finalized.
+            (result.streamError instanceof CosmewError && result.streamError.code === 'CANCELLED');
+          // Iterator bị bỏ dở không được để tool chạy sót sau khi turn đã kết thúc.
           if (flights.length && !state.drained) {
             turnAbort.abort();
             await Promise.all(flights.map(flight => flight.settled));
@@ -224,7 +224,7 @@ export class TurnSampler {
     );
   }
 
-  /** Drain completed tool calls, fire `PostToolBatch`, and update stagnation state. */
+  /** Thu gom tool call đã xong, kích hoạt `PostToolBatch` và cập nhật trạng thái đình trệ. */
   private async *drainTools(
     flights: InFlight[],
     result: SampleResult,
@@ -235,8 +235,8 @@ export class TurnSampler {
     let suspended = false;
     let errored = false;
     try {
-      // Complete calls are answered and recorded even when the response failed afterwards, so a
-      // retry or a later turn sees their real outcome instead of repeating them.
+      // Các lệnh hoàn tất vẫn được trả lời và ghi nhận kể cả khi phản hồi lỗi sau đó,
+      // để lần thử lại hoặc turn kế thấy kết quả thật thay vì chạy lại.
       suspended = true;
       const {results, failure} = yield* tools.drain(flights);
       suspended = false;
@@ -246,8 +246,8 @@ export class TurnSampler {
         yield {type: 'usage', usage: receipt.usage};
         suspended = false;
       }
-      // Unfinished text of a response that did not complete is not history (Codex discards items
-      // that never reached OutputItemDone); its completed calls and their results are.
+      // Văn bản dang dở của phản hồi chưa hoàn tất không đưa vào lịch sử (Codex loại các mục
+      // chưa đạt OutputItemDone); còn các lời gọi đã xong và kết quả của chúng thì giữ lại.
       const committed = result.terminal && result.streamError === undefined && !result.preempted;
       ctx.pushSteps(
         {

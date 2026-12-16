@@ -48,7 +48,7 @@ const capability = (value: unknown): ModelInfo['capabilities'][keyof ModelInfo['
   return null;
 };
 
-/** Apply only capabilities explicitly advertised by a provider catalog. Model ids are not evidence. */
+/** Chỉ áp dụng các khả năng được danh mục provider công bố tường minh. Model ID không phải bằng chứng. */
 export const applyAdvertisedCapabilities = (model: ModelInfo, item: Record<string, unknown>): void => {
   const advertised = record(item.capabilities);
   if (advertised) {
@@ -93,8 +93,8 @@ export const applyAdvertisedCapabilities = (model: ModelInfo, item: Record<strin
 };
 
 /**
- * Apply explicitly advertised limits, capabilities and pricing from any provider `/models` entry.
- * Only documented/explicit provider fields are read; model IDs are never guessed (ADR 0078, ADR 0113).
+ * Áp dụng giới hạn, khả năng và biểu giá công bố tường minh từ mọi mục `/models` của provider.
+ * Chỉ đọc các trường có tài liệu/tường minh của provider; không bao giờ đoán theo model ID (ADR 0078, ADR 0113).
  */
 export function applyCatalogMetadata(
   model: ModelInfo,
@@ -220,7 +220,7 @@ export function applyCatalogMetadata(
   }
 }
 
-/** Parse one `/models` (or `/api/tags`) JSON response page into normalized `ModelInfo` records. */
+/** Phân tích một trang phản hồi JSON `/models` (hoặc `/api/tags`) thành các bản ghi `ModelInfo` chuẩn hóa. */
 export function parseCatalogPage(
   raw: unknown,
   kind: Provider['catalog'],
@@ -238,7 +238,7 @@ export function parseCatalogPage(
   const models: ModelInfo[] = [];
   for (const value of items) {
     const item = object(value);
-    // Compatible ChatGPT endpoints may omit visibility; hide only an explicit non-list entry.
+    // Các endpoint tương thích ChatGPT có thể bỏ trống visibility; chỉ ẩn mục được đánh dấu không hiển thị tường minh.
     if (chatgpt && item.visibility !== undefined && item.visibility !== 'list') continue;
     if (
       kind === 'bedrock' &&
@@ -271,7 +271,7 @@ export function parseCatalogPage(
   return {models, data};
 }
 
-/** Shared pagination for login and catalog refresh. */
+/** Phân trang dùng chung cho bước đăng nhập và làm mới danh mục. */
 export async function readCatalogPages(
   first: unknown,
   kind: Provider['catalog'],

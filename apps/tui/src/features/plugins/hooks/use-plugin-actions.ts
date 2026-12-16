@@ -9,7 +9,7 @@ import type {PluginsController} from './use-plugins-controller';
 export function usePluginActions(props: PluginsDialogProps, ctrl: PluginsController) {
   const {translate, language, runner} = ctrl;
 
-  // ── Security Gate (SHA-256 Trust Invariant) ──────────────────────────────
+  // ── Cổng bảo mật (Bất biến tin cậy SHA-256) ──────────────────────────────
 
   const maybePromptTrust = (plugin: InstalledPluginView | undefined, mode: 'push' | 'replace' = 'push') => {
     if (!plugin || !pluginNeedsTrust(plugin)) return false;
@@ -80,7 +80,7 @@ export function usePluginActions(props: PluginsDialogProps, ctrl: PluginsControl
   const handleDoctorQuickFix = (plugin: InstalledPluginView, check: PluginDoctorCheck) => {
     switch (check.quickFix) {
       case 'trust':
-        // Security invariant: always route trust approval through explicit SHA-256 + grants confirmation.
+        // Bất biến bảo mật: luôn điều hướng duyệt tin cậy qua bước xác nhận tường minh SHA-256 + quyền cấp.
         if (plugin.contentHash) ctrl.pushModal({kind: 'confirm-trust', pluginId: plugin.id});
         return;
       case 'mcp-env':

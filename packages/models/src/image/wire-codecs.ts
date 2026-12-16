@@ -16,7 +16,7 @@ import type {ImageWireOutput} from './types';
 
 export {MAX_IMAGE_GENERATION_BYTES};
 
-/** Verify real image magic bytes (PNG, JPEG, WebP, GIF); alias of `@cosmew/contracts` `sniffImageMimeType`. */
+/** Kiểm tra magic byte ảnh (PNG, JPEG, WebP, GIF); alias của `sniffImageMimeType` (`@cosmew/contracts`). */
 export const sniffImageBytes = sniffImageMimeType;
 
 type DecodedImage = {bytes: Uint8Array; mimeType: ImageMimeType};
@@ -54,7 +54,7 @@ function sanitizeSnippet(raw: string, sanitize?: (text: string) => string): stri
   return cleaned.length > 200 ? `${cleaned.slice(0, 199).trimEnd()}…` : cleaned;
 }
 
-/** Decode base64 image payload with strict padding validation, zero-copy view, size cap, and magic-byte verification. */
+/** Giải mã payload ảnh base64 với kiểm tra padding chặt, view zero-copy, giới hạn cỡ và magic byte. */
 export function decodeBase64Image(raw: string, maxBytes: number): DecodedImage {
   const cleaned = raw.replace(/\s+/g, '').replaceAll('-', '+').replaceAll('_', '/');
   if (!cleaned || !BASE64_RE.test(cleaned)) throw new CosmewError('PROTOCOL');
@@ -70,12 +70,12 @@ export function decodeBase64Image(raw: string, maxBytes: number): DecodedImage {
 }
 
 function decodeDataUrlImage(raw: string, maxBytes: number): DecodedImage | null {
-  // Never fetch external http(s) URLs (SSRF invariant): only inline base64 data URLs are accepted.
+  // Không tải URL http(s) ngoài (bất biến SSRF): chỉ nhận data URL base64 nội tuyến.
   const match = DATA_URL_IMAGE_RE.exec(raw.trim());
   return match?.[1] ? decodeBase64Image(match[1], maxBytes) : null;
 }
 
-/** Map a canonical aspect ratio to an OpenAI-compatible image size string for the target model. */
+/** Ánh xạ tỷ lệ khung hình chuẩn tắc sang chuỗi kích thước ảnh tương thích OpenAI cho model đích. */
 export function mapAspectRatioToOpenAISize(aspectRatio: ImageAspectRatio, modelId: string): string {
   const isGptImage = /(?:^|\/)gpt-image/i.test(modelId);
   const isDallE3 = /(?:^|\/)dall-e-3/i.test(modelId);
@@ -91,7 +91,7 @@ export function mapAspectRatioToOpenAISize(aspectRatio: ImageAspectRatio, modelI
   return isDallE3 ? '1024x1792' : '1024x1536';
 }
 
-/** Map canonical image quality (`standard` | `high`) to the provider/model-specific OpenAI Images `quality` value. */
+/** Ánh xạ chất lượng ảnh chuẩn (`standard` | `high`) sang `quality` OpenAI Images theo provider/model. */
 export function mapOpenAIImageQuality(
   quality: ImageQuality | undefined,
   _provider: Provider,
@@ -129,7 +129,7 @@ function openAIImagesUrl(provider: Provider, modelId: string): string {
   return `${baseURL}/images/generations`;
 }
 
-/** Build the pure HTTP request URL and JSON body for one image wire adapter call. */
+/** Tạo URL yêu cầu HTTP thuần và body JSON cho một lượt gọi wire adapter tạo ảnh. */
 export function buildWireRequest(
   provider: Provider,
   candidate: ImageModelCandidate,
@@ -335,7 +335,7 @@ function parseChatModalities(payload: unknown, maxBytes: number): ImageWireOutpu
   return {...image, ...(texts.length ? {revisedPrompt: texts.join('\n')} : {})};
 }
 
-/** Parse and validate a decoded JSON response from one of the 4 image generation wire protocols. */
+/** Phân tích và kiểm tra phản hồi JSON đã giải mã từ một trong 4 giao thức tạo ảnh. */
 export function parseWireResponse(
   wire: ImageWireKind,
   payload: unknown,

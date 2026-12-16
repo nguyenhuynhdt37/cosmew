@@ -67,7 +67,7 @@ export class ApplyPatchRuntime {
     return {located, targets, caseMoves};
   }
 
-  /** Hard protected-path / deny-rule check without reading file contents. */
+  /** Kiểm tra cứng đường dẫn được bảo vệ / rule deny mà không đọc nội dung file. */
   checkProtectedTargets(targets: readonly WriteTarget[]): void {
     checkProtectedWriteTargets(this.options, targets);
   }
@@ -76,7 +76,7 @@ export class ApplyPatchRuntime {
     checkLocatedTargets(this.options, targets, caseMoves);
   }
 
-  /** Build a pre-authorization plan that does not read target contents from disk until approved. */
+  /** Tạo kế hoạch tiền cấp quyền, không đọc nội dung đích từ đĩa cho đến khi được duyệt. */
   createDeferredPlan(
     targets: WriteTarget[],
     diff: string,
@@ -113,10 +113,9 @@ export class ApplyPatchRuntime {
   verify(operations: PatchOperation[]): PatchPlan {
     const files = new SecureFiles(this.options.workspace);
     const changes: PatchChange[] = [];
-    // Validate every operation target before de-duplicating the lookup map.  A
-    // duplicate path in a single patch must be rejected before an approval is
-    // requested; otherwise two operations could snapshot the same file and
-    // produce a plan whose writes silently overlap.
+    // Xác thực mọi đích thao tác trước khi khử trùng lặp bản đồ tra cứu. Đường dẫn
+    // trùng lặp trong cùng một patch phải bị từ chối trước khi xin duyệt; nếu không,
+    // hai thao tác có thể snapshot cùng một file và tạo kế hoạch ghi đè ngầm lên nhau.
     const {located, targets: locatedTargets, caseMoves} = this.locateOperations(operations);
     checkLocatedTargets(this.options, locatedTargets, caseMoves);
     const take = (path: string, exactName?: true) => {
@@ -179,9 +178,9 @@ export class ApplyPatchRuntime {
   }
 
   /**
-   * Plan replacing one file's whole content (the edit and write tools, ADR 0038). `next` receives
-   * the current content (null when the file does not exist) and returns the new content or throws
-   * a PatchError. Same path policy, snapshot, approval diff and revalidation as apply_patch.
+   * Lập kế hoạch thay thế toàn bộ nội dung một file (cho tool edit và write, ADR 0038). `next` nhận
+   * nội dung hiện tại (null nếu file chưa tồn tại) và trả về nội dung mới hoặc ném
+   * PatchError. Áp dụng cùng policy đường dẫn, snapshot, diff duyệt và xác thực lại như apply_patch.
    */
   verifyFile(path: string, next: (before: string | null) => string): PatchPlan {
     const target = locateWritePath(this.options, path);
@@ -201,8 +200,8 @@ export class ApplyPatchRuntime {
   }
 
   /**
-   * Plan replacing several files' whole content at once (LSP rename, ADR 0043): one approval with
-   * the complete diff, the same path policy, snapshots and revalidation as apply_patch.
+   * Lập kế hoạch thay toàn bộ nội dung nhiều file cùng lúc (LSP rename, ADR 0043): một lần duyệt với
+   * diff đầy đủ, áp dụng cùng policy đường dẫn, snapshot và xác thực lại như apply_patch.
    */
   verifyFiles(paths: string[], next: (path: string, before: string) => string): PatchPlan {
     const located = paths.map(path => locateWritePath(this.options, path));
@@ -221,17 +220,17 @@ export class ApplyPatchRuntime {
     );
   }
 
-  /** Trusted preimages use the same protected path checks, snapshot and approval as every edit. */
+  /** Các bản gốc (preimage) đáng tin dùng cùng kiểm tra đường dẫn bảo vệ, snapshot và duyệt như mọi thao tác sửa. */
   verifyRestore(entries: CheckpointFile[], trustedRootsOnly = false): PatchPlan {
     return verifyRestorePlan(this.options, entries, trustedRootsOnly);
   }
 
-  /** Reverse only the actual writes, using the exact snapshots that the dispatcher approved. */
+  /** Chỉ hoàn tác các lượt ghi thực tế, dùng đúng các snapshot mà dispatcher đã duyệt. */
   inverse(plan: PatchPlan): CheckpointFile[] {
     return changedPatchFiles(plan).map(c => checkpointFileFromChange(this.options, c, {additions: 0, deletions: 0}));
   }
 
-  /** Update the same plan captured by the file handlers, retaining its verified preimages. */
+  /** Cập nhật cùng đối tượng kế hoạch mà các file handler nắm giữ, bảo toàn các preimage đã xác minh. */
   replaceContent(change: PatchChange, after: string): void {
     const diff = unifiedDiff(changeId(change.snapshot), change.snapshot.content, after);
     change.diff =

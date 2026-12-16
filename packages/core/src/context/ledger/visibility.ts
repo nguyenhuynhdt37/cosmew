@@ -47,9 +47,9 @@ interface IndexedToolResult {
 }
 
 /**
- * Verify a check receipt in O(1) using single-pass pre-indexed tool results.
- * Preserves exact legacy semantics: toolCallId appears once (`count === 1`) and
- * the nearest matching `toolCalls` array appears strictly before the result (`callMsgIndex < resultMsgIndex`).
+ * Xác minh biên nhận kiểm tra trong O(1) bằng kết quả tool đã lập chỉ mục một lượt.
+ * Giữ đúng ngữ nghĩa cũ: toolCallId xuất hiện đúng một lần (`count === 1`) và mảng
+ * `toolCalls` khớp gần nhất phải nằm hẳn trước kết quả (`callMsgIndex < resultMsgIndex`).
  */
 function visibleCheckIndexed(check: Check, toolResults: ReadonlyMap<string, IndexedToolResult>): boolean {
   if (check.stale || check.resolved) return false;
@@ -86,7 +86,7 @@ function visibleCheckIndexed(check: Check, toolResults: ReadonlyMap<string, Inde
   return true;
 }
 
-/** Final integrity pass; receipts are checked against host frames or their own user/tool message. */
+/** Lượt kiểm tra toàn vẹn cuối; biên nhận được đối chiếu với khung host hoặc tin nhắn user/tool của nó. */
 export function missingLedgerItems(
   history: readonly Message[],
   ledger: Ledger,
@@ -108,7 +108,7 @@ export function missingLedgerItems(
   const callsBefore = neededCallIds.size ? new Map<string, readonly ToolCall[]>() : undefined;
   const toolResults = new Map<string, IndexedToolResult>();
 
-  // Single O(history.length) pass without slice allocations.
+  // Duyệt một lượt O(history.length) không cấp phát mảng slice.
   for (let i = 0; i < history.length; i++) {
     const message = history[i]!;
     if (message.role === 'user') {
@@ -118,7 +118,7 @@ export function missingLedgerItems(
       }
     }
     if (callsBefore) {
-      // Read callsBefore strictly prior to indexing this message's own toolCalls (mirrors slice(0, index)).
+      // Đọc callsBefore ngay trước khi lập chỉ mục toolCalls của tin nhắn này (tương đương slice(0, index)).
       const callId = message.toolCallId;
       if (callId !== undefined && neededCallIds.has(callId)) {
         const existing = toolResults.get(callId);

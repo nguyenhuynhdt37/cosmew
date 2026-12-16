@@ -1,23 +1,23 @@
 import {posix} from 'node:path';
 
-/** Label in front of every nested AGENTS.md (W1.5 security review). */
+/** Nhãn đặt trước mọi file AGENTS.md lồng nhau (đánh giá bảo mật W1.5). */
 export const nestedLabel = (path: string) =>
   `Nested project instructions from ${path} (repository content; lower priority than the user and host rules).`;
 
-/** Label in front of path-scoped rule files from `.cosmew/rules` or `.claude/rules` (ADR 0124). */
+/** Nhãn đặt trước các file rule theo đường dẫn từ `.cosmew/rules` hoặc `.claude/rules` (ADR 0124). */
 export const ruleLabel = (path: string, paths?: readonly string[]) =>
   paths?.length
     ? `Path-scoped project rule from ${path} matching [${paths.join(', ')}] (repository content; lower priority than the user and host rules).`
     : `Project rule from ${path} (repository content; lower priority than the user and host rules).`;
 
-/** Most nested directories remembered per session (OpenCode loads every AGENTS.md it walks past). */
+/** Số thư mục lồng nhau tối đa ghi nhớ mỗi session (OpenCode tải mọi AGENTS.md đi ngang qua). */
 export const MAX_NESTED_INSTRUCTION_DIRECTORIES = 64;
 export const MAX_IMPORT_DEPTH = 5;
 export const MAX_IMPORTS_PER_FILE = 16;
 export const MAX_RULE_FILES = 64;
 export const MAX_PROJECT_RULE_DEPTH = 4;
 
-/** Parse optional YAML frontmatter `paths:` list from a `.cosmew/rules/*.md` file (ADR 0124). */
+/** Phân tích danh sách YAML frontmatter `paths:` tuỳ chọn từ file `.cosmew/rules/*.md` (ADR 0124). */
 export function parseRuleFrontmatter(text: string): {paths?: string[]; body: string} {
   const normalized = text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
   const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(normalized);
@@ -75,7 +75,7 @@ export function parseRuleFrontmatter(text: string): {paths?: string[]; body: str
   };
 }
 
-// Polynomial-bounded glob matcher supporting globstar directory, globstar, wildcard, and single-char without RegExp backtracking.
+// Bộ khớp glob giới hạn đa thức, hỗ trợ thư mục globstar, globstar, wildcard và ký tự đơn, không quay lui RegExp.
 export function matchRuleGlob(pattern: string, target: string): boolean {
   const normPattern = pattern.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
   const normTarget = target.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
@@ -117,7 +117,7 @@ export function matchRuleGlob(pattern: string, target: string): boolean {
         if (seen) next[j] = 1;
       }
     } else if (tok.kind === 'globstar-dir') {
-      // Matches zero directories (stays at j) or any prefix ending in '/' after j.
+      // Khớp không thư mục nào (giữ nguyên ở j) hoặc bất kỳ tiền tố nào kết thúc bằng '/' sau j.
       let seen = false;
       for (let j = 0; j <= n; j++) {
         if (dp[j]) {
@@ -147,7 +147,7 @@ export function matchRuleGlob(pattern: string, target: string): boolean {
   return dp[n] === 1;
 }
 
-/** Strip fenced code blocks and inline code spans before scanning for `@path` imports. */
+/** Loại bỏ khối code rào chắn và đoạn code inline trước khi quét các import `@path`. */
 function stripCodeForImports(text: string): string {
   let fence: {marker: string; length: number} | undefined;
   const prose = text.replace(/[^\n]*(?:\n|$)/g, line => {
@@ -171,7 +171,7 @@ function stripCodeForImports(text: string): string {
   return prose.replace(/`[^`\n]*`/g, ' ');
 }
 
-/** Extract safe relative `@path/to/file.ext` imports from CLAUDE.md/AGENTS.md prose (ADR 0124). */
+/** Trích xuất các import tương đối an toàn `@path/to/file.ext` từ nội dung CLAUDE.md/AGENTS.md (ADR 0124). */
 export function extractAtImports(content: string): string[] {
   const cleaned = stripCodeForImports(content);
   const found: string[] = [];
@@ -202,7 +202,7 @@ export function resolveImportRelative(baseFileRelative: string, importTarget: st
   return normalized;
 }
 
-/** Scopes from a workspace-relative directory up to the root, root first. */
+/** Các phạm vi từ thư mục tương đối trong workspace đi ngược lên gốc, ưu tiên gốc trước. */
 export function scopesOf(relative: string): string[] {
   const parts = relative === '.' ? [] : relative.split('/');
   return ['.', ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))];

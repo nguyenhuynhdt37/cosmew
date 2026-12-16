@@ -36,7 +36,7 @@ export function sessionDisplayCost(usage: ReturnType<CosmewClient['usage']> | nu
 
 const usd = (value: number | null | undefined) => (value == null ? '—' : `$${value.toFixed(2)}`);
 
-/** Local time for today's resets, otherwise the date; the raw value if it does not parse. */
+/** Giờ địa phương cho các mốc đặt lại trong hôm nay, ngày tháng nếu khác ngày; giữ nguyên giá trị thô nếu không phân tích được. */
 export function resetLabel(iso: string, now = new Date()): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return iso;
@@ -82,7 +82,7 @@ export function limitSnapshotText(account: AccountLimits, now = Date.now()): str
   return `source ${account.source} · observed ${account.observedAt ?? 'unknown'} · ${age}${account.stale ? ' · STALE' : ''}`;
 }
 
-/** Reply percentages need a provider-reported reset to be presented as part of a current window. */
+/** Tỷ lệ phần trăm từ phản hồi cần có mốc đặt lại do provider báo để hiển thị như một phần của cửa sổ hiện tại. */
 export function isHistoricalLimit(account: AccountLimits, item: LimitItem, now = Date.now()): boolean {
   const source = item.source ?? account.source;
   const reset = item.resetAt ? Date.parse(item.resetAt) : NaN;
@@ -94,7 +94,7 @@ export function isHistoricalLimit(account: AccountLimits, item: LimitItem, now =
   );
 }
 
-/** Each item can come from a different reply or credit lookup. Never borrow the newest sibling timestamp. */
+/** Mỗi mục có thể đến từ phản hồi hoặc lần tra cứu credit khác nhau. Không bao giờ mượn mốc thời gian mới nhất của mục kế bên. */
 export function limitItemSnapshotText(account: AccountLimits, item: LimitItem, now = Date.now()): string {
   const legacy = !item.source && account.source !== 'mixed';
   const source = item.source ?? (legacy ? account.source : 'unavailable');
@@ -108,7 +108,7 @@ export function limitItemSnapshotText(account: AccountLimits, item: LimitItem, n
   return isHistoricalLimit(account, item, now) ? `${snapshot} · Current quota unknown` : snapshot;
 }
 
-/** One block per connected account; only provider-reported numbers, never local guesses. */
+/** Một khối cho mỗi tài khoản đã kết nối; chỉ dùng số liệu do provider báo, không bao giờ đoán cục bộ. */
 export function limitRows(limits: AccountLimits[]): string[] {
   const rows = ['LIMITS BY PROVIDER / ACCOUNT'];
   if (!limits.length) return [...rows, 'No connected accounts. Use /login.'];

@@ -66,6 +66,6 @@ export interface OpenDialogLayoutProps {
   detail?: JSX.Element;
   footer?: JSX.Element;
   children: JSX.Element;
-  /** When embedded inside another full-viewport host (like Extensions Hub), skip outer top padding. */
+  /** Khi nhúng trong host toàn viewport khác (như Extensions Hub), bỏ khoảng đệm trên ngoài. */
   embedded?: boolean;
 }

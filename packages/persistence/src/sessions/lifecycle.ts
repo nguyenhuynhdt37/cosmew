@@ -32,21 +32,21 @@ function retagEmptyWorkspace(ctx: SessionStoreContext, id: string, from: string,
   return result.changes > 0;
 }
 
-/** Immutable workspace identity; resuming elsewhere never relabels old prompts. */
+/** Danh tính workspace bất biến; khôi phục ở nơi khác không bao giờ gắn nhãn lại prompt cũ. */
 export function bindWorkspace(ctx: SessionStoreContext, id: string, workspace: string): void {
   ctx.db.query('UPDATE conversations SET workspace=? WHERE id=? AND workspace IS NULL').run(workspace, id);
   invalidateSession(ctx, id);
 }
 
 /**
- * A project-independent chat (ADR 0196) that gained workspace tools before its first message becomes a
- * project session. A session with history keeps its identity.
+ * Cuộc trò chuyện độc lập dự án (ADR 0196) được cấp tool workspace trước tin nhắn đầu tiên sẽ chuyển thành
+ * session dự án. Session đã có lịch sử giữ nguyên danh tính.
  */
 export function promoteEmptyGlobalSession(ctx: SessionStoreContext, id: string, workspace: string): boolean {
   return retagEmptyWorkspace(ctx, id, GLOBAL_WORKSPACE_ID, workspace);
 }
 
-/** A new chat-only session is created under the launch workspace and retagged before it has any message. */
+/** Session chỉ chat mới được tạo dưới workspace khởi chạy và gắn nhãn lại trước khi có tin nhắn. */
 export function demoteEmptyToGlobal(ctx: SessionStoreContext, id: string, workspace: string): boolean {
   return retagEmptyWorkspace(ctx, id, workspace, GLOBAL_WORKSPACE_ID);
 }
@@ -89,7 +89,7 @@ export function updateSelection(ctx: SessionStoreContext, id: string, selection:
   }
 }
 
-/** Copied/synthetic context is not a new prompt submission and must not enter prompt history. */
+/** Ngữ cảnh sao chép hoặc tổng hợp không phải lượt gửi prompt mới và không được vào lịch sử prompt. */
 export function copyContextPrefix(
   ctx: SessionStoreContext,
   id: string,
@@ -105,7 +105,7 @@ export function copyContextPrefix(
       const userRevisions = new Map<string, number>();
       const inheritedByIndex = new Map<number, InheritedContinuation>();
       let matched = 0;
-      // Only matching prefix occurrences can contribute metadata (call ids can repeat in later turns).
+      // Chỉ các lần khớp trong tiền tố mới đóng góp metadata (call id có thể lặp lại ở các turn sau).
       for (; matched < prefix.length; matched++) {
         const copy = prefix[matched]!;
         const original = recovery.messages[matched];
@@ -256,7 +256,7 @@ export function deleteSession(ctx: SessionStoreContext, id: string): boolean {
               const parsed = JSON.parse(planRow.data) as {path?: unknown};
               if (typeof parsed.path === 'string' && parsed.path) candidatePaths.add(parsed.path);
             } catch {
-              // Corrupt plan metadata should not block session deletion.
+              // Metadata kế hoạch bị hỏng không được cản trở việc xoá session.
             }
           }
           ctx.db.query('DELETE FROM subagent_sessions WHERE id=? OR parent_conversation=?').run(targetId, targetId);

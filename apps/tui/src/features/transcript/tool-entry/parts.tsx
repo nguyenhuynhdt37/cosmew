@@ -70,7 +70,7 @@ export function Emphasis(props: {line: string; color?: string; searchQuery?: str
   return <>{view()}</>;
 }
 
-/** A merged summary line: `  Ran 1 shell command · 1 failed`, dim, numbers bold, failures in error role. */
+/** Dòng tóm tắt gộp: `  Ran 1 shell command · 1 failed`, làm mờ, số in đậm, lỗi dùng vai trò màu error. */
 export function SummaryLine(props: {
   text: string;
   width?: number;
@@ -108,7 +108,7 @@ export function SummaryLine(props: {
   );
 }
 
-/** Expanded output keeps its full logical height and mounts only rows near the terminal viewport. */
+/** Đầu ra mở rộng giữ nguyên chiều cao logic đầy đủ và chỉ gắn các dòng gần viewport terminal. */
 export function WindowedOutput(props: {lines: string[]; width: number; color?: string; searchQuery?: string}) {
   const ui = useUiTheme();
   const rows = createMemo(() =>

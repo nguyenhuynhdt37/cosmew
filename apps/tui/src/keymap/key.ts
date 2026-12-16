@@ -1,4 +1,4 @@
-/** Decoded terminal key consumed by the framework-neutral keymap. */
+/** Phím terminal đã giải mã được tiêu thụ bởi keymap độc lập framework. */
 export interface Key {
   upArrow: boolean;
   downArrow: boolean;

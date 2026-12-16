@@ -84,31 +84,44 @@ export function parseHooksObject(
   return hooks;
 }
 
-export function parseRawMcpServers(raw: unknown, pluginRoot: string, diagnostics: string[]): Record<string, unknown> {
+interface ParseRawServerMapOptions {
+  raw: unknown;
+  pluginRoot: string;
+  diagnostics: string[];
+  keys: readonly [string, string];
+  fieldLabel: string;
+  kindLabel: string;
+  maxServers: number;
+  namePattern: RegExp;
+}
+
+function parseRawServerMap(options: ParseRawServerMapOptions): Record<string, unknown> {
+  const {raw, pluginRoot, diagnostics, keys, fieldLabel, kindLabel, maxServers, namePattern} = options;
+  const [camelKey, snakeKey] = keys;
   const source =
-    isPlainObject(raw) && isPlainObject(raw.mcpServers)
-      ? raw.mcpServers
-      : isPlainObject(raw) && isPlainObject(raw.mcp_servers)
-        ? raw.mcp_servers
+    isPlainObject(raw) && isPlainObject(raw[camelKey])
+      ? raw[camelKey]
+      : isPlainObject(raw) && isPlainObject(raw[snakeKey])
+        ? raw[snakeKey]
         : raw;
   if (!isPlainObject(source)) {
-    diagnostics.push('Plugin mcpServers definition must be an object.');
+    diagnostics.push(`Plugin ${fieldLabel} definition must be an object.`);
     return {};
   }
   const out: Record<string, unknown> = {};
   let count = 0;
   for (const [serverName, spec] of Object.entries(source)) {
     if (serverName === '$schema' && typeof spec === 'string') continue;
-    if (count >= MAX_PLUGIN_MCP_SERVERS) {
-      diagnostics.push(`Plugin mcpServers truncated at ${MAX_PLUGIN_MCP_SERVERS} servers.`);
+    if (count >= maxServers) {
+      diagnostics.push(`Plugin ${fieldLabel} truncated at ${maxServers} servers.`);
       break;
     }
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(serverName) || FORBIDDEN_KEYS.has(serverName)) {
-      diagnostics.push(`Invalid plugin MCP server name "${serverName}" ignored.`);
+    if (!namePattern.test(serverName) || FORBIDDEN_KEYS.has(serverName)) {
+      diagnostics.push(`Invalid plugin ${kindLabel} server name "${serverName}" ignored.`);
       continue;
     }
     if (!isPlainObject(spec)) {
-      diagnostics.push(`Invalid MCP server definition "${serverName}" ignored.`);
+      diagnostics.push(`Invalid ${kindLabel} server definition "${serverName}" ignored.`);
       continue;
     }
     out[serverName] = expandPluginRootDeep(spec, pluginRoot);
@@ -117,37 +130,30 @@ export function parseRawMcpServers(raw: unknown, pluginRoot: string, diagnostics
   return out;
 }
 
+export function parseRawMcpServers(raw: unknown, pluginRoot: string, diagnostics: string[]): Record<string, unknown> {
+  return parseRawServerMap({
+    raw,
+    pluginRoot,
+    diagnostics,
+    keys: ['mcpServers', 'mcp_servers'],
+    fieldLabel: 'mcpServers',
+    kindLabel: 'MCP',
+    maxServers: MAX_PLUGIN_MCP_SERVERS,
+    namePattern: /^[A-Za-z0-9_-]{1,32}$/,
+  });
+}
+
 export function parseRawLspServers(raw: unknown, pluginRoot: string, diagnostics: string[]): Record<string, unknown> {
-  const source =
-    isPlainObject(raw) && isPlainObject(raw.lspServers)
-      ? raw.lspServers
-      : isPlainObject(raw) && isPlainObject(raw.lsp_servers)
-        ? raw.lsp_servers
-        : raw;
-  if (!isPlainObject(source)) {
-    diagnostics.push('Plugin lspServers definition must be an object.');
-    return {};
-  }
-  const out: Record<string, unknown> = {};
-  let count = 0;
-  for (const [serverName, spec] of Object.entries(source)) {
-    if (serverName === '$schema' && typeof spec === 'string') continue;
-    if (count >= MAX_PLUGIN_LSP_SERVERS) {
-      diagnostics.push(`Plugin lspServers truncated at ${MAX_PLUGIN_LSP_SERVERS} servers.`);
-      break;
-    }
-    if (!LSP_SERVER_NAME_PATTERN.test(serverName) || FORBIDDEN_KEYS.has(serverName)) {
-      diagnostics.push(`Invalid plugin LSP server name "${serverName}" ignored.`);
-      continue;
-    }
-    if (!isPlainObject(spec)) {
-      diagnostics.push(`Invalid LSP server definition "${serverName}" ignored.`);
-      continue;
-    }
-    out[serverName] = expandPluginRootDeep(spec, pluginRoot);
-    count++;
-  }
-  return out;
+  return parseRawServerMap({
+    raw,
+    pluginRoot,
+    diagnostics,
+    keys: ['lspServers', 'lsp_servers'],
+    fieldLabel: 'lspServers',
+    kindLabel: 'LSP',
+    maxServers: MAX_PLUGIN_LSP_SERVERS,
+    namePattern: LSP_SERVER_NAME_PATTERN,
+  });
 }
 
 export function summarizeMcpGrant(serverName: string, spec: unknown): string {
@@ -201,7 +207,7 @@ export function countSkillsInDir(pathOrDir: string, canonicalRoot: string, rejec
         }
       }
     } catch {
-      /* ignore */
+      /* bỏ qua */
     }
   };
   walk(pathOrDir, 0);
@@ -235,21 +241,24 @@ export function countMarkdownFiles(
         }
       }
     } catch {
-      /* ignore */
+      /* bỏ qua */
     }
   };
   walk(pathOrDir, 0);
   return count;
 }
 
-export function normalizePathList(
-  raw: unknown,
-  defaultRel: string,
-  pluginRoot: string,
-  diagnostics: string[],
-  label: string,
-  rejectAllSymlinks: boolean,
-): string[] {
+export interface NormalizePathListOptions {
+  raw: unknown;
+  defaultRel: string;
+  pluginRoot: string;
+  diagnostics: string[];
+  label: string;
+  rejectAllSymlinks: boolean;
+}
+
+export function normalizePathList(options: NormalizePathListOptions): string[] {
+  const {raw, defaultRel, pluginRoot, diagnostics, label, rejectAllSymlinks} = options;
   const candidates: string[] = [];
   if (raw === undefined || typeof raw === 'boolean') {
     const def = join(pluginRoot, defaultRel);
@@ -289,16 +298,19 @@ export function normalizePathList(
   return candidates;
 }
 
-export function loadPluginJsonAsset<T>(
-  root: string,
-  rawField: unknown,
-  label: string,
-  candidates: readonly string[],
-  fallback: T,
-  diagnostics: string[],
-  parse: (raw: unknown) => T,
-  rejectAllSymlinks: boolean,
-): T {
+export interface LoadPluginJsonAssetOptions<T> {
+  root: string;
+  rawField: unknown;
+  label: string;
+  candidates: readonly string[];
+  fallback: T;
+  diagnostics: string[];
+  parse: (raw: unknown) => T;
+  rejectAllSymlinks: boolean;
+}
+
+export function loadPluginJsonAsset<T>(options: LoadPluginJsonAssetOptions<T>): T {
+  const {root, rawField, label, candidates, fallback, diagnostics, parse, rejectAllSymlinks} = options;
   if (typeof rawField === 'string') {
     const resolved = resolveSafePluginSubpath(root, rawField.trim());
     const real = resolved ? resolveSafePluginFile(root, resolved, rejectAllSymlinks) : undefined;

@@ -8,6 +8,10 @@ node_modules/
 coverage/
 dist/
 .claude/worktrees/
+.superpowers/
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
 uat-*/
 apps/web/.astro/
 apps/web/dist/

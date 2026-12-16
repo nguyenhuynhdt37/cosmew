@@ -161,7 +161,7 @@ export function PickerDialog<T extends PickerItem>(props: PickerDialogProps<T>) 
   );
 }
 
-/** Input stays with the feature so tabs cannot steal text-entry or approval keys. */
+/** Quyền nhận nhập liệu vẫn ở lại tính năng để các tab không cướp phím gõ văn bản hay phím duyệt. */
 export function DialogTabs(props: PanelTabsProps) {
   return <PanelTabs {...props} />;
 }

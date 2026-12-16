@@ -16,7 +16,7 @@ import {ComposerStandardFooter} from './views/composer-standard-footer';
 import {HeroFooter} from './views/hero-footer';
 import {QueuedMessages} from './views/queued-messages';
 
-/** Controlled view lets the shell share interrupt ownership without refs. */
+/** View có kiểm soát giúp shell chia sẻ quyền ngắt lệnh mà không cần dùng ref. */
 export function ComposerView(props: ComposerViewProps) {
   const vm = useComposerViewModel(props);
 

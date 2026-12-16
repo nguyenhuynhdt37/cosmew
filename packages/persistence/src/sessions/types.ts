@@ -9,9 +9,9 @@ import type {
 import type {ExecutionJournal} from '../journal/main';
 import type {SharedDbRevisions} from '../journal/revisions';
 
-/** Media kept per conversation (ADR 0041); older results lose their media first. */
+/** Dung lượng media giữ cho mỗi hội thoại (ADR 0041); kết quả cũ hơn mất phần media trước. */
 export const MAX_SESSION_ATTACHMENT_BYTES = 64 * 1024 * 1024;
-/** Nested AGENTS.md directories remembered per session (matches the workspace loader bound). */
+/** Số thư mục AGENTS.md lồng nhau ghi nhớ mỗi session (khớp giới hạn của bộ nạp workspace). */
 export const MAX_SESSION_INSTRUCTION_DIRECTORIES = 64;
 export const MAX_SESSION_CACHE_ENTRIES = 64;
 
@@ -78,8 +78,8 @@ export function invalidateSession(ctx: SessionStoreContext, id: string): void {
 }
 
 export function retainMediaFor(ctx: SessionStoreContext, id: string): void {
-  // A media-heavy conversation can use the full durable media allowance. Keep one such
-  // conversation in the read caches and let older records reload their original bytes from SQLite.
+  // Hội thoại nhiều media có thể dùng hết hạn mức lưu media bền vững. Giữ một hội thoại như vậy
+  // trong cache đọc và để các bản ghi cũ hơn tải lại byte gốc từ SQLite.
   const previous = ctx.cachedMediaSession;
   if (previous !== undefined && previous !== id) {
     ctx.sessionCache.delete(previous);

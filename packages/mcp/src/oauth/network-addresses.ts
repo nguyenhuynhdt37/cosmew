@@ -1,5 +1,6 @@
 import {lookup} from 'node:dns/promises';
 import {BlockList, isIP} from 'node:net';
+import {extractEmbeddedIpv4Octets, formatIpv4Octets, isNat64WellKnownPrefix, parseIpv6Hextets} from '@cosmew/contracts';
 
 export type McpOAuthLookup = (hostname: string) => Promise<readonly {address: string; family: number}[]>;
 export interface ResolvedOAuthAddress {
@@ -38,42 +39,6 @@ privateAddresses.addSubnet('2001:db8::', 32, 'ipv6');
 privateAddresses.addSubnet('2002::', 16, 'ipv6');
 privateAddresses.addSubnet('3fff::', 20, 'ipv6');
 
-function parseIpv6Hextets(raw: string): number[] | undefined {
-  const input = raw.trim().toLowerCase();
-  if (!input || input.includes('%') || input.includes(':::') || isIP(input) !== 6) return undefined;
-  let normalized = input;
-  if (normalized.includes('.')) {
-    const lastColon = normalized.lastIndexOf(':');
-    if (lastColon < 0) return undefined;
-    const v4Part = normalized.slice(lastColon + 1);
-    if (isIP(v4Part) !== 4) return undefined;
-    const [a, b, c, d] = v4Part.split('.').map(Number) as [number, number, number, number];
-    const hi = ((a << 8) | b).toString(16);
-    const lo = ((c << 8) | d).toString(16);
-    normalized = `${normalized.slice(0, lastColon + 1)}${hi}:${lo}`;
-  }
-  const halves = normalized.split('::');
-  if (halves.length > 2) return undefined;
-  const parseGroup = (part: string): number[] | undefined => {
-    if (!part) return [];
-    const groups = part.split(':');
-    const out: number[] = [];
-    for (const group of groups) {
-      if (!/^[0-9a-f]{1,4}$/.test(group)) return undefined;
-      out.push(parseInt(group, 16));
-    }
-    return out;
-  };
-  const left = parseGroup(halves[0]!);
-  if (!left) return undefined;
-  if (halves.length === 1) return left.length === 8 ? left : undefined;
-  const right = parseGroup(halves[1]!);
-  if (!right) return undefined;
-  const missing = 8 - left.length - right.length;
-  if (missing < 1) return undefined;
-  return [...left, ...Array<number>(missing).fill(0), ...right];
-}
-
 function isDirectPublicAddress(address: string, family: number): boolean {
   if (family === 4) return isIP(address) === 4 && !privateAddresses.check(address, 'ipv4');
   if (family === 6) {
@@ -87,23 +52,12 @@ function isDirectPublicAddress(address: string, family: number): boolean {
   return false;
 }
 
-/** True only for RFC 6052 Well-Known Prefix 64:ff9b::/96 wrapping a public IPv4 address. */
+/** Chỉ đúng với tiền tố Well-Known Prefix 64:ff9b::/96 theo RFC 6052 bọc một địa chỉ IPv4 công khai. */
 function isPublicNat64Synthesized(address: string, family: number): boolean {
   if (family !== 6 || isIP(address) !== 6) return false;
-  const hextets = parseIpv6Hextets(address);
-  if (
-    !hextets ||
-    hextets[0] !== 0x0064 ||
-    hextets[1] !== 0xff9b ||
-    hextets[2] !== 0 ||
-    hextets[3] !== 0 ||
-    hextets[4] !== 0 ||
-    hextets[5] !== 0
-  )
-    return false;
-  const h6 = hextets[6]!;
-  const h7 = hextets[7]!;
-  const embeddedIpv4 = `${(h6 >> 8) & 0xff}.${h6 & 0xff}.${(h7 >> 8) & 0xff}.${h7 & 0xff}`;
+  const hextets = parseIpv6Hextets(address, {stripBrackets: false});
+  if (!hextets || !isNat64WellKnownPrefix(hextets)) return false;
+  const embeddedIpv4 = formatIpv4Octets(extractEmbeddedIpv4Octets(hextets));
   return isIP(embeddedIpv4) === 4 && !privateAddresses.check(embeddedIpv4, 'ipv4');
 }
 

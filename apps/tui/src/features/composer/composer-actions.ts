@@ -67,7 +67,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     if (chosen && ctx?.prefix === '/') {
       const typed = expandPastes(current);
       const parsed = parseSlashCommand(typed);
-      // Preserve exact aliases and existing arguments unless the user chose a different command.
+      // Giữ nguyên bí danh chính xác và các tham số hiện có trừ khi người dùng chọn lệnh khác.
       if (chosen.kind === 'command' && parsed.definition?.command === chosen.label) void submitController.submit(typed);
       else void submitController.submit(expandPastes(completions.complete(current, chosen)));
       return;
@@ -75,7 +75,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     void submitController.submit();
   };
 
-  /** Wire to Shell.onInterrupt; Shell is the sole owner of Esc. */
+  /** Gắn vào Shell.onInterrupt; Shell là chủ sở hữu duy nhất của phím Esc. */
   const interrupt = () => {
     if (dismissShortcuts()) return true;
     if (images.selectedImage() !== null) {
@@ -84,7 +84,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     }
     if (draftBuffer.applyVim('escape')) return true;
     if (submitController.abortShell()) return true;
-    if (busy()) return false; // Host owns the active generation AbortController.
+    if (busy()) return false; // Host sở hữu AbortController của lượt sinh đang chạy.
     if (historySearch.isOpen()) {
       historySearch.closeSearch(true);
       return true;
@@ -98,7 +98,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     if (escapeAt !== null && now - escapeAt < 1500) {
       setEscapeAt(null);
       if (draftBuffer.current.value) {
-        // The cleared draft goes to the history (Up brings it back) and to the kill ring (Ctrl+Y).
+        // Bản nháp bị xóa được đưa vào lịch sử (phím Lên gọi lại) và kill ring (Ctrl+Y).
         historySearch.record(expandPastes(draftBuffer.current));
         draftBuffer.remember(draftBuffer.current);
         draftBuffer.change(createPasteState(), false);
@@ -119,7 +119,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
     return true;
   };
 
-  /** Shell must call this before exit; its startup/teardown lifecycle stays authoritative. */
+  /** Shell phải gọi hàm này trước khi thoát; vòng đời khởi động/dọn dẹp của nó vẫn là nguồn chuẩn. */
   const confirmExit = () => {
     dismissShortcuts();
     if (historySearch.isOpen()) {
@@ -127,7 +127,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
       return false;
     }
     if (draftBuffer.current.value) {
-      // Ctrl+C on text clears it (Ctrl+Y brings it back); it does not arm the exit.
+      // Nhấn Ctrl+C trên văn bản sẽ xóa văn bản (Ctrl+Y khôi phục lại) và không kích hoạt chờ thoát.
       draftBuffer.remember(draftBuffer.current);
       draftBuffer.change(createPasteState(), false);
       setNotice('');
@@ -148,8 +148,8 @@ export function createComposerActions(deps: ComposerActionsDeps) {
   };
 
   /**
-   * Ctrl+D: with text it deletes the character after the cursor; on an empty input the first press shows a hint and a
-   * second one within 1500 ms returns true (the shell then exits).
+   * Ctrl+D: khi có chữ thì xóa ký tự sau con trỏ; khi ô nhập rỗng, lần đầu hiện gợi ý và lần
+   * thứ hai trong vòng 1500 ms trả về true (shell sẽ thoát).
    */
   const pressEof = () => {
     dismissShortcuts();

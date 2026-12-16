@@ -1,6 +1,6 @@
 import {defaultKeymap, type Keymap} from './keymap';
 
-/** Process-wide effective keymap; hot reload swaps it and every router reads it at dispatch time. */
+/** Keymap hiệu lực toàn tiến trình; hot reload hoán đổi nó và mọi router đều đọc tại thời điểm điều phối. */
 export class KeymapStore {
   private current: Keymap = defaultKeymap();
   private listeners = new Set<() => void>();

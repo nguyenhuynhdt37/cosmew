@@ -86,7 +86,7 @@ export function createProjectInstructionsRuntime(deps: ProjectInstructionsDeps) 
   };
 
   const skillReport = () => buildSanitizedSkillReport(deps.skills(), deps.redactor);
-  // Core delivers this catalog as untrusted user/project context, never host instructions.
+  // Core truyền danh mục này dưới dạng ngữ cảnh người dùng/dự án không tin cậy, không bao giờ xem là chỉ dẫn cấp host.
   const skillPort: SkillsPort = {
     instructions: () => (deps.toolsEnabled() ? renderSkillCatalog(skillReport().skills).instructions : ''),
     loadPrompt: (prompt, signal) => loadPromptGuidance(deps, prompt, signal),

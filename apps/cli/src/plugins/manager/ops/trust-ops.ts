@@ -39,12 +39,12 @@ export function setPluginEnabled(ctx: PluginManagerContext, id: string, enabled:
   return persistPluginStateMutation(ctx, id, current, {enabled}, `${enabled ? 'Enabled' : 'Disabled'} plugin "${id}".`);
 }
 
-/** Approve executable capabilities (`hooks` / `mcpServers`) for the exact SHA-256 hash shown to the user (TOCTOU-safe). */
+/** Duyệt năng lực thực thi (`hooks` / `mcpServers`) cho đúng mã băm SHA-256 đã hiển thị cho người dùng (chống TOCTOU). */
 export function trustPlugin(ctx: PluginManagerContext, id: string, expectedHash: string): PluginManagementResult {
   if (!PLUGIN_ID_PATTERN.test(id) || !/^[a-f0-9]{64}$/.test(expectedHash)) {
     throw new FutrynError('INVALID_INPUT');
   }
-  // Re-read on disk immediately before persisting trust so modifications after display are rejected.
+  // Đọc lại trên đĩa ngay trước khi lưu tin cậy để từ chối mọi sửa đổi xảy ra sau lúc hiển thị.
   ctx.reload();
   const current = ctx.getEntries().get(id);
   if (!current) failPluginError('NOT_FOUND', `Plugin "${id}" is not installed.`);

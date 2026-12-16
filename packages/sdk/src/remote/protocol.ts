@@ -47,7 +47,7 @@ import type {AccountLimits} from '../limits';
 import type {SerializedError} from './errors';
 import type {WireValue} from './wire-codec';
 
-/** Versioned IPC protocol between UI (`RemoteCosmewClient`) and backend child process (ADR 0129 §2.2). */
+/** Giao thức IPC có phiên bản giữa UI (`RemoteCosmewClient`) và tiến trình con backend (ADR 0129 §2.2). */
 export const REMOTE_IPC_PROTOCOL_VERSION = 6 as const;
 
 export type RemoteEventChannel =
@@ -68,8 +68,8 @@ export interface BackendExitedEvent {
 }
 
 /**
- * State snapshot pushed by the backend after every state change so synchronous
- * getters on `RemoteCosmewClient` serve fresh, consistent data without blocking IPC.
+ * Snapshot trạng thái do backend đẩy xuống sau mỗi lần đổi trạng thái để các getter
+ * đồng bộ trên `RemoteCosmewClient` trả dữ liệu mới, nhất quán mà không chặn IPC.
  */
 export interface RemoteStateSnapshot {
   activeStreamId?: string | null;
@@ -101,7 +101,7 @@ export interface RemoteStateSnapshot {
   isSending: boolean;
   activeSession: {id: string; selection: Selection; messages: Message[]} | null;
   sessions: SessionSummary[];
-  /** Every project's sessions (`scope`/`workspace` set); `sessions` is the resumable subset. */
+  /** Mọi session của các dự án (có đặt `scope`/`workspace`); `sessions` là tập con tiếp tục được. */
   allSessions: SessionSummary[];
   checkpoints: CheckpointView[];
   imageAttachments: ImageAttachmentView[];
@@ -146,7 +146,7 @@ export interface RemoteStateSnapshot {
   customThemes: {themes: ThemeManifest[]; errors: {file: string; message: string}[]};
 }
 
-/** Messages sent from UI (`RemoteCosmewClient`) to backend child process. */
+/** Thông điệp gửi từ UI (`RemoteCosmewClient`) tới tiến trình con backend. */
 export type RemoteClientMessage =
   | {type: 'hello'; protocolVersion: number; restartWhenIdle?: boolean}
   | {type: 'call'; id: string; method: string; args: WireValue[]}
@@ -160,7 +160,7 @@ export type RemoteClientMessage =
   | {type: 'client-focus'; focused: boolean}
   | {type: 'shutdown'; timeoutMs?: number};
 
-/** Messages sent from backend child process to UI (`RemoteCosmewClient`). */
+/** Thông điệp gửi từ tiến trình con backend tới UI (`RemoteCosmewClient`). */
 export type RemoteBackendMessage =
   | {type: 'hello-ack'; protocolVersion: number; revision: number; state: WireValue}
   | {type: 'hello-error'; protocolVersion: number; message: string}

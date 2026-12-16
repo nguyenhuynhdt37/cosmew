@@ -1,6 +1,6 @@
 export type McpTranslate = (en: string, vi: string) => string;
 
-/** Keeps the existing English output when formatting outside a localized view. */
+/** Giữ nguyên đầu ra tiếng Anh hiện có khi định dạng bên ngoài khung giao diện đã bản địa hóa. */
 export const englishMcpText: McpTranslate = en => en;
 
 const MANAGER_MESSAGES: ReadonlyMap<string, string> = new Map([

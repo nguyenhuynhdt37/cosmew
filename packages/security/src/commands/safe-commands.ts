@@ -21,7 +21,7 @@ const GIT_READ_COMMANDS = new Set(['status', 'log', 'diff', 'show', 'branch']);
 
 export const SAFE_GIT_GLOBAL_OPTIONS = ['--no-pager', '--no-optional-locks', '--literal-pathspecs'] as const;
 
-// Allowlist options because Git accepts abbreviations for some long options and future flags may write.
+// Lập allowlist cho tuỳ chọn vì Git chấp nhận viết tắt một số cờ dài và cờ mới có thể ghi dữ liệu.
 const GIT_READ_OPTIONS = new Set([
   'short',
   'porcelain',
@@ -106,26 +106,26 @@ const GIT_BRANCH_OPTIONS = new Set([
 const gitLongOption = (arg: string, allowed: ReadonlySet<string>) =>
   arg.startsWith('--') && allowed.has(arg.slice(2).split('=', 1)[0]!);
 
-/** Conservative adaptation of Codex is_known_safe_command / is_safe_to_call_with_exec. */
+/** Bản điều chỉnh thận trọng từ is_known_safe_command / is_safe_to_call_with_exec của Codex. */
 export function isKnownSafeCommand([name, ...args]: readonly string[]): boolean {
-  // Bare executable names select trusted PATH entries. Repository-relative executables never qualify.
+  // Tên thực thi trần chọn mục trong PATH tin cậy. File thực thi tương đối trong repository không đạt.
   if (!name) return false;
   if (READ_ONLY_COMMANDS.has(name)) return true;
   switch (name) {
-    // Recursive traversal through symlinks can escape all explicit path arguments.
+    // Duyệt đệ quy qua symlink có thể thoát khỏi mọi đối số đường dẫn tường minh.
     case 'grep':
       return !args.some(arg => /^--d(?!ir)|^-[^-]*[RDS]/.test(arg));
     case 'ls':
       return !args.some(arg => /^--d|^-[^-]*L/.test(arg));
     case 'tail':
-      // Follow can reopen a different file long after the dispatcher checked the operand.
+      // Chế độ follow có thể mở lại tệp khác rất lâu sau khi dispatcher đã kiểm tra toán hạng.
       return !args.some(arg => /^--f|^-[^-]*[fF]/.test(arg));
     case 'wc':
-      return !args.some(arg => arg.startsWith('--f')); // GNU --files0-from reads implicit paths.
+      return !args.some(arg => arg.startsWith('--f')); // GNU --files0-from đọc các đường dẫn ngầm.
     case 'cd':
       return args.length === 1 && !!args[0] && !args[0].startsWith('-');
     case 'find':
-      // find treats predicates as options even after its optional '--'.
+      // find vẫn xem các vị từ là tuỳ chọn ngay cả sau dấu '--' tuỳ chọn.
       return !args.some(arg =>
         /^-(?:[EHLPXdsx]*L|(?:exec|execdir|ok|okdir|delete|fls|fprint.*|fprintf|files0-from|follow)$)/.test(arg),
       );
@@ -138,7 +138,7 @@ export function isKnownSafeCommand([name, ...args]: readonly string[]): boolean 
         (args[2] === '--' || args.slice(2).every(arg => !arg.startsWith('-') || arg === '-'))
       );
     case 'base64':
-      // An option that takes a value can consume an apparent `--` terminator.
+      // Tuỳ chọn nhận giá trị có thể nuốt luôn dấu kết thúc `--` ngay sau nó.
       return !args.some(arg => /^--(?:o|ou|out|outp|outpu|output)(?:=|$)|^-[^-]*o/.test(arg));
     case 'uniq': {
       const first = args.findIndex(arg => arg === '-' || arg === '--' || !arg.startsWith('-'));

@@ -1,25 +1,7 @@
 import {dlopen, ptr} from 'bun:ffi';
 import {win32} from 'node:path';
-import {
-  FileInfo,
-  WinFlags,
-  WindowsFileError,
-  classifyNtStatus,
-  fileRenameInfo,
-  kernelSymbols,
-  ntSymbols,
-  objectAttributes,
-  splitWindowsDrivePath,
-  unicodeString,
-  unsupportedInfoClass,
-  unsupportedNtRenameInfoClass,
-  validWindowsName,
-  windowsLayouts,
-  type WindowsArch,
-  type WindowsFileIdentity,
-  type WindowsFileStat,
-  type WindowsHandle,
-} from './windows-file-abi';
+import * as abi from './windows-file-abi';
+import type {WindowsArch, WindowsFileIdentity, WindowsFileStat, WindowsHandle} from './windows-file-abi';
 
 export {
   WindowsFileError,
@@ -33,18 +15,20 @@ export {
   type WindowsFileIdentity,
   type WindowsFileStat,
   type WindowsHandle,
-};
+} from './windows-file-abi';
+
+const F = abi.WinFlags;
 
 export class WindowsFiles {
   static load(): WindowsFiles | null {
     if (process.platform !== 'win32' || (process.arch !== 'x64' && process.arch !== 'arm64')) return null;
-    const root = splitWindowsDrivePath(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? '');
+    const root = abi.splitWindowsDrivePath(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? '');
     if (!root?.parts.length) return null;
     const system = win32.join(root.drive + '\\', ...root.parts, 'System32');
     try {
-      const nt = dlopen(win32.join(system, 'ntdll.dll'), ntSymbols);
+      const nt = dlopen(win32.join(system, 'ntdll.dll'), abi.ntSymbols);
       try {
-        return new WindowsFiles(process.arch, nt, dlopen(win32.join(system, 'kernel32.dll'), kernelSymbols));
+        return new WindowsFiles(process.arch, nt, dlopen(win32.join(system, 'kernel32.dll'), abi.kernelSymbols));
       } catch {
         nt.close();
         return null;
@@ -56,8 +40,8 @@ export class WindowsFiles {
 
   private constructor(
     private readonly arch: WindowsArch,
-    private readonly ntLibrary: ReturnType<typeof dlopen<typeof ntSymbols>>,
-    private readonly kernelLibrary: ReturnType<typeof dlopen<typeof kernelSymbols>>,
+    private readonly ntLibrary: ReturnType<typeof dlopen<typeof abi.ntSymbols>>,
+    private readonly kernelLibrary: ReturnType<typeof dlopen<typeof abi.kernelSymbols>>,
   ) {}
 
   private get nt() {
@@ -76,38 +60,38 @@ export class WindowsFiles {
     disposition: number,
     directory: boolean,
   ): WindowsHandle | undefined {
-    if (parent !== null && !validWindowsName(name)) throw new WindowsFileError('unsafe');
+    if (parent !== null && !abi.validWindowsName(name)) throw new abi.WindowsFileError('unsafe');
     const text = Buffer.from(name + '\0', 'utf16le');
-    const {attributesSize, unicodeSize} = windowsLayouts[this.arch];
+    const {attributesSize, unicodeSize} = abi.windowsLayouts[this.arch];
     const textOffset = attributesSize + unicodeSize;
-    // Keep every nested pointee in the same allocation passed to FFI.
+    // Giữ mọi vùng đích lồng nhau trong cùng khối cấp phát truyền sang FFI.
     const attributes = Buffer.alloc(textOffset + text.length);
     const address = BigInt(ptr(attributes));
-    objectAttributes(this.arch, parent ?? 0n, address + BigInt(attributesSize)).copy(attributes);
-    unicodeString(this.arch, text.length - 2, address + BigInt(textOffset)).copy(attributes, attributesSize);
+    abi.objectAttributes(this.arch, parent ?? 0n, address + BigInt(attributesSize)).copy(attributes);
+    abi.unicodeString(this.arch, text.length - 2, address + BigInt(textOffset)).copy(attributes, attributesSize);
     text.copy(attributes, textOffset);
     const output = Buffer.alloc(8);
     const status = this.nt.NtCreateFile(
       output,
-      access | WinFlags.READ_ATTRIBUTES | WinFlags.SYNCHRONIZE,
+      access | F.READ_ATTRIBUTES | F.SYNCHRONIZE,
       attributes,
-      Buffer.alloc(16), // IO_STATUS_BLOCK
+      Buffer.alloc(16), // Cấu trúc IO_STATUS_BLOCK
       null,
       directory ? 0 : 0x80, // FILE_ATTRIBUTE_NORMAL
       share,
       disposition,
-      0x00200000 | 0x20 | (directory ? 0x1 : 0x40), // OPEN_REPARSE_POINT | SYNCHRONOUS_IO_NONALERT | type
+      0x00200000 | 0x20 | (directory ? 0x1 : 0x40), // Cờ OPEN_REPARSE_POINT | SYNCHRONOUS_IO_NONALERT | loại tệp
       null,
       0,
     );
-    const result = classifyNtStatus(status);
+    const result = abi.classifyNtStatus(status);
     if (result === 'missing') return;
-    if (result !== 'ok') throw new WindowsFileError(result);
+    if (result !== 'ok') throw new abi.WindowsFileError(result);
     const handle = output.readBigUInt64LE();
-    if (handle === 0n) throw new WindowsFileError();
+    if (handle === 0n) throw new abi.WindowsFileError();
     try {
-      const tag = this.info(handle, FileInfo.AttributeTag, 8);
-      if (tag.readUInt32LE(0) & 0x400) throw new WindowsFileError('unsafe'); // FILE_ATTRIBUTE_REPARSE_POINT
+      const tag = this.info(handle, abi.FileInfo.AttributeTag, 8);
+      if (tag.readUInt32LE(0) & 0x400) throw new abi.WindowsFileError('unsafe'); // FILE_ATTRIBUTE_REPARSE_POINT
       return handle;
     } catch (error) {
       this.close(handle);
@@ -116,28 +100,28 @@ export class WindowsFiles {
   }
 
   openDrive(drive: string, list: boolean): WindowsHandle {
-    if (!/^[A-Z]:$/.test(drive)) throw new WindowsFileError('unsafe');
+    if (!/^[A-Z]:$/.test(drive)) throw new abi.WindowsFileError('unsafe');
     const handle = this.open(
       null,
       '\\??\\' + drive + '\\',
-      WinFlags.TRAVERSE | (list ? WinFlags.READ_DATA : 0),
-      WinFlags.SHARE_READ | WinFlags.SHARE_WRITE,
-      WinFlags.FILE_OPEN,
+      F.TRAVERSE | (list ? F.READ_DATA : 0),
+      F.SHARE_READ | F.SHARE_WRITE,
+      F.FILE_OPEN,
       true,
     );
-    if (handle === undefined) throw new WindowsFileError();
+    if (handle === undefined) throw new abi.WindowsFileError();
     return handle;
   }
 
-  /** Walk from a drive root and keep each ancestor pinned until the caller closes the chain. */
+  /** Duyệt từ gốc ổ đĩa và giữ ghim từng thư mục cha tới khi bên gọi đóng chuỗi. */
   openPath(
     path: string,
     suffix: readonly string[] = [],
     createFrom = Infinity,
     list = false,
   ): WindowsHandle[] | undefined {
-    const root = splitWindowsDrivePath(path);
-    if (!root || !suffix.every(validWindowsName)) throw new WindowsFileError('unsafe');
+    const root = abi.splitWindowsDrivePath(path);
+    if (!root || !suffix.every(abi.validWindowsName)) throw new abi.WindowsFileError('unsafe');
     const parts = [...root.parts, ...suffix];
     const handles = [this.openDrive(root.drive, list && parts.length === 0)];
     let complete = false;
@@ -168,46 +152,39 @@ export class WindowsFiles {
     return this.open(
       parent,
       name,
-      WinFlags.TRAVERSE | (list ? WinFlags.READ_DATA : 0),
-      WinFlags.SHARE_READ | WinFlags.SHARE_WRITE,
-      how === 'open' ? WinFlags.FILE_OPEN : how === 'create' ? WinFlags.FILE_CREATE : WinFlags.FILE_OPEN_IF,
+      F.TRAVERSE | (list ? F.READ_DATA : 0),
+      F.SHARE_READ | F.SHARE_WRITE,
+      how === 'open' ? F.FILE_OPEN : how === 'create' ? F.FILE_CREATE : F.FILE_OPEN_IF,
       true,
     );
   }
 
   directoryForDeletion(parent: WindowsHandle, name: string): WindowsHandle | undefined {
-    return this.open(parent, name, WinFlags.READ_DATA | WinFlags.DELETE, WinFlags.SHARE_READ, WinFlags.FILE_OPEN, true);
+    return this.open(parent, name, F.READ_DATA | F.DELETE, F.SHARE_READ, F.FILE_OPEN, true);
   }
 
   file(parent: WindowsHandle, name: string, how: 'read' | 'delete' | 'temp' | 'lock'): WindowsHandle | undefined {
     switch (how) {
       case 'read':
-        return this.open(parent, name, WinFlags.READ_DATA, WinFlags.SHARE_READ, WinFlags.FILE_OPEN, false);
+        return this.open(parent, name, F.READ_DATA, F.SHARE_READ, F.FILE_OPEN, false);
       case 'delete':
-        return this.open(
-          parent,
-          name,
-          WinFlags.READ_DATA | WinFlags.DELETE,
-          WinFlags.SHARE_READ,
-          WinFlags.FILE_OPEN,
-          false,
-        );
+        return this.open(parent, name, F.READ_DATA | F.DELETE, F.SHARE_READ, F.FILE_OPEN, false);
       case 'temp':
-        return this.open(parent, name, WinFlags.GENERIC_WRITE | WinFlags.DELETE, 0, WinFlags.FILE_CREATE, false);
+        return this.open(parent, name, F.GENERIC_WRITE | F.DELETE, 0, F.FILE_CREATE, false);
       case 'lock':
         return this.open(
           parent,
           name,
-          WinFlags.READ_DATA | WinFlags.GENERIC_WRITE,
-          WinFlags.SHARE_READ | WinFlags.SHARE_WRITE,
-          WinFlags.FILE_OPEN_IF,
+          F.READ_DATA | F.GENERIC_WRITE,
+          F.SHARE_READ | F.SHARE_WRITE,
+          F.FILE_OPEN_IF,
           false,
         );
     }
   }
 
   close(handle: WindowsHandle): void {
-    if (this.nt.NtClose(handle) !== 0) throw new WindowsFileError();
+    if (this.nt.NtClose(handle) !== 0) throw new abi.WindowsFileError();
   }
 
   closeChain(handles: WindowsHandle[]): void {
@@ -215,46 +192,46 @@ export class WindowsFiles {
     while (handles.length) {
       if (this.nt.NtClose(handles.pop()!) !== 0) failed = true;
     }
-    if (failed) throw new WindowsFileError();
+    if (failed) throw new abi.WindowsFileError();
   }
 
   private info(handle: WindowsHandle, kind: number, size: number): Buffer {
     const result = Buffer.alloc(size);
-    if (!this.kernel.GetFileInformationByHandleEx(handle, kind, result, size)) throw new WindowsFileError();
+    if (!this.kernel.GetFileInformationByHandleEx(handle, kind, result, size)) throw new abi.WindowsFileError();
     return result;
   }
 
-  /** Resolve the opened entry's name to reject DOS short-name aliases at policy boundaries. */
+  /** Phân giải tên mục đã mở để từ chối bí danh tên ngắn DOS tại ranh giới policy. */
   entryName(handle: WindowsHandle): string {
-    const normalizedWithoutVolume = 4; // FILE_NAME_NORMALIZED | VOLUME_NAME_NONE
+    const normalizedWithoutVolume = 4; // Cờ FILE_NAME_NORMALIZED | VOLUME_NAME_NONE
     let text = Buffer.alloc(1024);
     let length = this.kernel.GetFinalPathNameByHandleW(handle, text, text.length / 2, normalizedWithoutVolume);
     if (length >= text.length / 2 && length <= 32768) {
       text = Buffer.alloc(length * 2);
       length = this.kernel.GetFinalPathNameByHandleW(handle, text, text.length / 2, normalizedWithoutVolume);
     }
-    if (!length || length >= text.length / 2) throw new WindowsFileError();
+    if (!length || length >= text.length / 2) throw new abi.WindowsFileError();
     const path = text.toString('utf16le', 0, length * 2);
     const name = path.slice(path.lastIndexOf('\\') + 1);
-    if (!validWindowsName(name)) throw new WindowsFileError('unsafe');
+    if (!abi.validWindowsName(name)) throw new abi.WindowsFileError('unsafe');
     return name;
   }
 
   identity(handle: WindowsHandle): WindowsFileIdentity {
-    const info = this.info(handle, FileInfo.Id, 24);
+    const info = this.info(handle, abi.FileInfo.Id, 24);
     return {dev: info.toString('hex', 0, 8), ino: info.toString('hex', 8, 24)};
   }
 
   stat(handle: WindowsHandle): WindowsFileStat {
-    const info = this.info(handle, FileInfo.Standard, 24);
-    const basic = this.info(handle, FileInfo.Basic, 40);
+    const info = this.info(handle, abi.FileInfo.Standard, 24);
+    const basic = this.info(handle, abi.FileInfo.Basic, 40);
     const size = Number(info.readBigInt64LE(8));
-    if (!Number.isSafeInteger(size) || size < 0 || info[20] || info[21]) throw new WindowsFileError('unsafe');
+    if (!Number.isSafeInteger(size) || size < 0 || info[20] || info[21]) throw new abi.WindowsFileError('unsafe');
     return {size, links: info.readUInt32LE(16), modified: basic.readBigInt64LE(16), changed: basic.readBigInt64LE(24)};
   }
 
   modified(handle: WindowsHandle): bigint {
-    return this.info(handle, FileInfo.Basic, 40).readBigInt64LE(16);
+    return this.info(handle, abi.FileInfo.Basic, 40).readBigInt64LE(16);
   }
 
   read(handle: WindowsHandle, limit: number): Buffer {
@@ -264,8 +241,8 @@ export class WindowsFiles {
     while (offset < bytes.length) {
       const rest = bytes.subarray(offset);
       if (!this.kernel.ReadFile(handle, rest, rest.length, done, null)) {
-        if (this.kernel.GetLastError() === 38) break; // ERROR_HANDLE_EOF
-        throw new WindowsFileError();
+        if (this.kernel.GetLastError() === 38) break; // Mã lỗi ERROR_HANDLE_EOF (hết tệp)
+        throw new abi.WindowsFileError();
       }
       const count = done.readUInt32LE();
       if (!count) break;
@@ -279,12 +256,12 @@ export class WindowsFiles {
     let offset = 0;
     while (offset < bytes.length) {
       const rest = bytes.subarray(offset);
-      if (!this.kernel.WriteFile(handle, rest, rest.length, done, null)) throw new WindowsFileError();
+      if (!this.kernel.WriteFile(handle, rest, rest.length, done, null)) throw new abi.WindowsFileError();
       const count = done.readUInt32LE();
-      if (!count) throw new WindowsFileError();
+      if (!count) throw new abi.WindowsFileError();
       offset += count;
     }
-    if (!this.kernel.FlushFileBuffers(handle)) throw new WindowsFileError();
+    if (!this.kernel.FlushFileBuffers(handle)) throw new abi.WindowsFileError();
   }
 
   private set(handle: WindowsHandle, kind: number, buffer: Buffer): number {
@@ -293,64 +270,65 @@ export class WindowsFiles {
   }
 
   rename(handle: WindowsHandle, parent: WindowsHandle, name: string, replace: boolean): void {
-    if (!validWindowsName(name)) throw new WindowsFileError('unsafe');
+    if (!abi.validWindowsName(name)) throw new abi.WindowsFileError('unsafe');
     const ioStatus = Buffer.alloc(16);
-    const info = fileRenameInfo(this.arch, parent, name, replace ? 3 : 0); // REPLACE_IF_EXISTS | POSIX_SEMANTICS
-    // NtSetInformationFile accepts the pinned parent handle in RootDirectory.
+    const info = abi.fileRenameInfo(this.arch, parent, name, replace ? 3 : 0); // Cờ REPLACE_IF_EXISTS | POSIX_SEMANTICS
+    // NtSetInformationFile nhận handle thư mục cha đã ghim trong RootDirectory.
     let status = this.nt.NtSetInformationFile(
       handle,
       ioStatus,
       info,
       info.length,
-      replace ? WinFlags.FileRenameInformationEx : WinFlags.FileRenameInformation,
+      replace ? F.FileRenameInformationEx : F.FileRenameInformation,
     );
-    if (replace && unsupportedNtRenameInfoClass(status)) {
-      info.writeUInt32LE(1); // ReplaceIfExists in the classic structure.
-      status = this.nt.NtSetInformationFile(handle, ioStatus, info, info.length, WinFlags.FileRenameInformation);
+    if (replace && abi.unsupportedNtRenameInfoClass(status)) {
+      info.writeUInt32LE(1); // Trường ReplaceIfExists trong cấu trúc cổ điển.
+      status = this.nt.NtSetInformationFile(handle, ioStatus, info, info.length, F.FileRenameInformation);
     }
-    const result = classifyNtStatus(status);
-    if (result !== 'ok') throw new WindowsFileError(result === 'missing' ? 'failed' : result);
+    const result = abi.classifyNtStatus(status);
+    if (result !== 'ok') throw new abi.WindowsFileError(result === 'missing' ? 'failed' : result);
   }
 
   delete(handle: WindowsHandle): void {
-    const error = this.set(handle, FileInfo.DispositionEx, Buffer.from([3, 0, 0, 0])); // DELETE | POSIX_SEMANTICS
+    const error = this.set(handle, abi.FileInfo.DispositionEx, Buffer.from([3, 0, 0, 0])); // DELETE | POSIX_SEMANTICS
     if (!error) return;
-    if (unsupportedInfoClass(error) && !this.set(handle, FileInfo.Disposition, Buffer.from([1]))) return;
-    throw new WindowsFileError();
+    if (abi.unsupportedInfoClass(error) && !this.set(handle, abi.FileInfo.Disposition, Buffer.from([1]))) return;
+    throw new abi.WindowsFileError();
   }
 
   *names(handle: WindowsHandle): Generator<string> {
     const bytes = Buffer.alloc(64 * 1024);
-    let kind: number = FileInfo.FullDirectoryRestart;
+    let kind: number = abi.FileInfo.FullDirectoryRestart;
     for (;;) {
       if (!this.kernel.GetFileInformationByHandleEx(handle, kind, bytes, bytes.length)) {
-        if (this.kernel.GetLastError() === 18) return; // ERROR_NO_MORE_FILES
-        throw new WindowsFileError();
+        if (this.kernel.GetLastError() === 18) return; // Mã lỗi ERROR_NO_MORE_FILES (không còn tệp)
+        throw new abi.WindowsFileError();
       }
-      kind = FileInfo.FullDirectory;
+      kind = abi.FileInfo.FullDirectory;
       let offset = 0;
       for (;;) {
-        // FILE_FULL_DIR_INFO with its inline UTF-16 name at byte 68.
-        if (offset + 68 > bytes.length) throw new WindowsFileError();
+        // FILE_FULL_DIR_INFO với tên UTF-16 nội tuyến bắt đầu tại byte 68.
+        if (offset + 68 > bytes.length) throw new abi.WindowsFileError();
         const next = bytes.readUInt32LE(offset);
         const length = bytes.readUInt32LE(offset + 60);
-        if (!length || length % 2 || length > 510 || offset + 68 + length > bytes.length) throw new WindowsFileError();
+        if (!length || length % 2 || length > 510 || offset + 68 + length > bytes.length)
+          throw new abi.WindowsFileError();
         const name = bytes.toString('utf16le', offset + 68, offset + 68 + length);
         if (name !== '.' && name !== '..') yield name;
         if (!next) break;
-        if (next < 68 + length || next % 8) throw new WindowsFileError();
+        if (next < 68 + length || next % 8) throw new abi.WindowsFileError();
         offset += next;
       }
     }
   }
 
   tryLock(handle: WindowsHandle): boolean {
-    if (this.kernel.LockFileEx(handle, 3, 0, 1, 0, Buffer.alloc(32))) return true; // EXCLUSIVE | FAIL_IMMEDIATELY
+    if (this.kernel.LockFileEx(handle, 3, 0, 1, 0, Buffer.alloc(32))) return true; // Cờ EXCLUSIVE | FAIL_IMMEDIATELY
     if (this.kernel.GetLastError() === 33) return false; // ERROR_LOCK_VIOLATION
-    throw new WindowsFileError();
+    throw new abi.WindowsFileError();
   }
 
   unlock(handle: WindowsHandle): void {
-    if (!this.kernel.UnlockFileEx(handle, 0, 1, 0, Buffer.alloc(32))) throw new WindowsFileError();
+    if (!this.kernel.UnlockFileEx(handle, 0, 1, 0, Buffer.alloc(32))) throw new abi.WindowsFileError();
   }
 }

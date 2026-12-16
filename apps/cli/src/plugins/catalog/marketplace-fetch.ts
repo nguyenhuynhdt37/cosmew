@@ -131,9 +131,9 @@ async function fetchManifestCandidate(
 }
 
 /**
- * Fast HTTP marketplace manifest fetcher for public GitHub repositories.
- * Fetches `marketplace.json` directly from `raw.githubusercontent.com` without running `git clone`,
- * returning `undefined` on 404 or transport errors so callers can fall back to `cloneGitRepositoryHardened`.
+ * Bộ tải manifest marketplace qua HTTP nhanh cho các kho GitHub công khai.
+ * Tải trực tiếp `marketplace.json` từ `raw.githubusercontent.com` không cần chạy `git clone`,
+ * trả về `undefined` khi gặp 404 hoặc lỗi truyền tải để bên gọi fallback sang `cloneGitRepositoryHardened`.
  */
 export async function fetchMarketplaceManifestFast(
   repoOrUrl: string,
@@ -241,7 +241,7 @@ function writeOfficialDiskCache(cacheDir: string, catalog: ParsedMarketplaceCata
     writeFileSync(temp, `${JSON.stringify({fetchedAt, catalog}, null, 2)}\n`, {mode: 0o600});
     renameSync(temp, filePath);
   } catch {
-    /* best effort disk cache */
+    /* ghi cache đĩa hết mức có thể */
   }
 }
 

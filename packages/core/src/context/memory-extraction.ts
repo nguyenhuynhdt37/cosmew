@@ -48,7 +48,7 @@ const SENSITIVE_MEMORY_PATTERNS: readonly RegExp[] = [
   /\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|password|passwd|db[_-]?pass)\s*[:=]\s*["']?[^\s"']{8,}/i,
 ];
 
-/** Hard guard rejecting candidates that look like credentials, tokens, or secrets (ADR 0124). */
+/** Bộ chặn cứng từ chối các ứng viên giống thông tin xác thực, token hoặc bí mật (ADR 0124). */
 export function looksLikeSensitiveMemory(text: string): boolean {
   if (!text) return false;
   return SENSITIVE_MEMORY_PATTERNS.some(pattern => pattern.test(text));
@@ -77,7 +77,7 @@ function extractJsonBlock(raw: string): string {
   return end > start ? trimmed.slice(start, end + 1) : trimmed.slice(start);
 }
 
-/** Parse and strictly validate JSON candidates produced by the extraction model. */
+/** Parse và kiểm tra nghiêm ngặt các ứng viên JSON do model trích xuất tạo ra. */
 export function parseExtractedMemories(raw: string): MemoryWrite[] {
   let parsed: unknown;
   try {
@@ -133,8 +133,8 @@ export interface AutoMemoryExtractionResult {
 }
 
 /**
- * Runs one bounded, tool-free extraction request after a completed chat turn when `memories.auto_extract = true`.
- * Rejects secret-bearing candidates and never overwrites existing user-authored memories with the same name.
+ * Chạy một request trích xuất có giới hạn, không dùng tool sau turn chat hoàn tất khi `memories.auto_extract = true`.
+ * Từ chối ứng viên chứa bí mật và không bao giờ ghi đè bộ nhớ trùng tên do người dùng tự viết.
  */
 export async function extractAutoMemories(options: AutoMemoryExtractionOptions): Promise<AutoMemoryExtractionResult> {
   if (options.signal?.aborted) throw new FutrynError('CANCELLED');
@@ -144,7 +144,7 @@ export async function extractAutoMemories(options: AutoMemoryExtractionOptions):
     .slice(-10);
   if (conversational.length < 2) return {candidates: [], rejectedSensitive: 0, skippedExisting: 0};
 
-  // Build bounded transcript excerpt from newest messages backwards.
+  // Dựng đoạn trích transcript có giới hạn lùi dần từ các tin nhắn mới nhất.
   const lines: string[] = [];
   let totalBytes = 0;
   for (let i = conversational.length - 1; i >= 0; i--) {

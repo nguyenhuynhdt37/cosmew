@@ -29,7 +29,7 @@ import {
   parsePluginDirectory,
   type PluginOverlayManifest,
 } from '@cosmew/workspace';
-import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
+import {McpManager} from '../../apps/cli/src/mcp/main';
 import {CURATED_PLUGINS} from '../../apps/cli/src/plugins/catalog/curated-plugins';
 import {discoverPluginImports} from '../../apps/cli/src/plugins/import/scanners';
 import {PluginManager} from '../../apps/cli/src/plugins/manager/main';

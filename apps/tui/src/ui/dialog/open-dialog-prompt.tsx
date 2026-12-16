@@ -10,7 +10,7 @@ import {useOpenDialogPrompt, type OpenDialogPromptProps} from './use-open-dialog
 export type {OpenDialogPromptAction} from './open-dialog-prompt-helpers';
 export type {OpenDialogPromptProps} from './use-open-dialog-prompt';
 
-/** Full-viewport prompt dialog modeled after OpenCode's DialogPrompt with immediate typing, paste, masking, and inline validation. */
+/** Hộp thoại nhập liệu toàn viewport theo mẫu DialogPrompt của OpenCode với gõ trực tiếp, dán, che ký tự và kiểm tra tại chỗ. */
 export function OpenDialogPrompt(props: OpenDialogPromptProps) {
   const theme = useTheme();
   const ui = useUiTheme();

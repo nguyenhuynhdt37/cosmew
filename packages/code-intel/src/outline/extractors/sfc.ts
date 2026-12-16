@@ -10,8 +10,8 @@ function shiftSymbolLocations(symbols: StaticSymbol[], lineOffset: number, first
 }
 
 /**
- * Extract `<script ...>...</script>` blocks from Vue / Svelte Single-File Components
- * (skipping HTML comments) and delegate to the TypeScript/JS outline with exact line/column offsets.
+ * Trích xuất các khối `<script ...>...</script>` từ Vue / Svelte Single-File Components
+ * (bỏ qua comment HTML) và ủy quyền cho bộ trích outline TypeScript/JS kèm offset dòng/cột chính xác.
  */
 export function extractSfcOutline(text: string): StaticSymbol[] {
   const results: StaticSymbol[] = [];
@@ -30,7 +30,7 @@ export function extractSfcOutline(text: string): StaticSymbol[] {
     }
 
     if (lower.startsWith('<script', lt) && (lt + 7 >= text.length || /[\s/>]/.test(text[lt + 7]!))) {
-      // Scan attributes until closing `>` (respecting quoted attribute values).
+      // Quét các thuộc tính cho tới dấu đóng `>` (tôn trọng giá trị thuộc tính trong dấu nháy).
       let j = lt + 7;
       let attrQuote: '"' | "'" | null = null;
       while (j < text.length) {
@@ -46,7 +46,7 @@ export function extractSfcOutline(text: string): StaticSymbol[] {
       }
       if (j >= text.length) break;
 
-      // Self-closing `<script src="..." />` has no inline body.
+      // Thẻ tự đóng `<script src="..." />` không có phần thân nội tuyến.
       if (text[j - 1] === '/') {
         i = j + 1;
         continue;

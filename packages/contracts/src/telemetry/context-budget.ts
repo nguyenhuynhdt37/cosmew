@@ -11,9 +11,9 @@ export const contextMeasurementSchema = z.strictObject({
 export type ContextMeasurement = z.infer<typeof contextMeasurementSchema>;
 
 export const CONTEXT_COMPACTION_FRACTION = 0.8;
-/** Lower safety floor for `COSMEW_AUTO_COMPACT_PCT` overrides (10%). */
+/** Mức sàn an toàn dưới cho giá trị ghi đè `COSMEW_AUTO_COMPACT_PCT` (10%). */
 export const AUTO_COMPACT_MIN_FRACTION = 0.1;
-/** Upper safety ceiling for `COSMEW_AUTO_COMPACT_PCT` overrides (85%). */
+/** Mức trần an toàn trên cho giá trị ghi đè `COSMEW_AUTO_COMPACT_PCT` (85%). */
 export const AUTO_COMPACT_MAX_FRACTION = 0.85;
 
 function parseAutoCompactFraction(env: Readonly<Record<string, string | undefined>>): number {
@@ -34,9 +34,9 @@ function parseAutoCompactTokenLimit(env: Readonly<Record<string, string | undefi
 }
 
 /**
- * Effective auto-compaction trigger in tokens for a usable context `window` (single source of
- * truth shared by Core, SDK and TUI; ADR 0183 & ADR 0193). Honors `COSMEW_AUTO_COMPACT_PCT`
- * (clamped to `[10%, 85%]`) and `COSMEW_AUTO_COMPACT_TOKEN_LIMIT` (never exceeding the fraction limit).
+ * Ngưỡng kích hoạt auto-compaction hiệu dụng theo token cho `window` ngữ cảnh khả dụng (nguồn chân lý
+ * duy nhất dùng chung bởi Core, SDK và TUI; ADR 0183 & ADR 0193). Tuân theo `COSMEW_AUTO_COMPACT_PCT`
+ * (kẹp trong `[10%, 85%]`) và `COSMEW_AUTO_COMPACT_TOKEN_LIMIT` (không bao giờ vượt ngưỡng theo tỷ lệ).
  */
 export function effectiveAutoCompactThreshold(
   window: number,
@@ -48,7 +48,7 @@ export function effectiveAutoCompactThreshold(
   return tokenLimit !== undefined ? Math.min(fractionLimit, tokenLimit) : fractionLimit;
 }
 
-/** Local estimate of a single prepared model request, with its effective window. */
+/** Ước lượng cục bộ cho một request model đã chuẩn bị, kèm cửa sổ hiệu dụng của nó. */
 export const requestContextSchema = z.strictObject({
   estimateTokens: z.number().int().nonnegative(),
   limitTokens: z.number().int().positive(),
@@ -59,10 +59,10 @@ export const requestContextSchema = z.strictObject({
 export type RequestContext = z.infer<typeof requestContextSchema>;
 
 /**
- * Why a turn stopped (ADR 0030). `completed`: the model ended with no tool request. `budget_*`: a
- * user-configured work budget ran out and the model gave a final answer without tools.
- * `context_window`: safe compaction could not sufficiently reduce context; tools were withdrawn or the limit was reported.
- * `safety_limit`: an internal safety bound (e.g. a runaway external bridge loop) ended the turn.
+ * Lý do turn dừng (ADR 0030). `completed`: model kết thúc không gọi tool. `budget_*`: hết ngân sách
+ * công việc do người dùng cấu hình và model trả lời cuối không dùng tool.
+ * `context_window`: compaction an toàn không giảm đủ ngữ cảnh; tool bị rút lại hoặc báo giới hạn.
+ * `safety_limit`: ngưỡng an toàn nội bộ (vd vòng lặp bridge bên ngoài mất kiểm soát) dừng turn.
  */
 export const turnStopReasonSchema = z.enum([
   'completed',
@@ -82,7 +82,7 @@ export type TurnStopReason = z.infer<typeof turnStopReasonSchema>;
 export const responseContextSchema = z.strictObject({
   usedTokens: z.number().int().nonnegative(),
   modelLimitTokens: z.number().int().positive().nullable(),
-  /** Durable checkpoint active when the response was sampled. */
+  /** Checkpoint bền vững đang hoạt động tại thời điểm lấy mẫu phản hồi. */
   checkpoint: z.strictObject({createdAt: z.string().datetime(), sourceHash: z.string().min(1)}).optional(),
 });
 export type ResponseContext = z.infer<typeof responseContextSchema>;
@@ -97,7 +97,7 @@ export const turnReceiptSchema = z.strictObject({
   outcome: z.enum(['pending', 'completed', 'cancelled', 'failed', 'interrupted']),
   usage: usageSchema.nullable(),
   context: contextMeasurementSchema.nullable(),
-  /** Null marks a context reset during this turn. Absent denotes no observed response. */
+  /** Null đánh dấu ngữ cảnh được đặt lại trong turn này. Vắng mặt nghĩa là chưa quan sát thấy phản hồi nào. */
   responseContext: responseContextSchema.nullable().optional(),
   stopReason: turnStopReasonSchema.optional(),
   errorCode: z
@@ -109,8 +109,8 @@ export const turnReceiptSchema = z.strictObject({
 export type TurnReceipt = z.infer<typeof turnReceiptSchema>;
 
 /**
- * Optional user-configured work budget for one turn (ADR 0030). Absent fields mean no limit: Cosmew
- * has no hidden per-turn round or call ceiling. Internal safety bounds are separate and named.
+ * Ngân sách công việc tùy chọn do người dùng cấu hình cho một turn (ADR 0030). Trường bỏ trống là không giới hạn:
+ * Cosmew không có trần vòng hay trần lời gọi ngầm. Các ngưỡng an toàn nội bộ tách biệt và có tên riêng.
  */
 export const turnBudgetSchema = z.strictObject({
   maxSteps: z.number().int().min(1).max(100000).optional(),

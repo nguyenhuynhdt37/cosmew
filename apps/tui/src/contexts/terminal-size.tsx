@@ -5,7 +5,7 @@ import {useRenderer, useTerminalDimensions, type JSX} from '@opentui/solid';
 export interface TerminalSize {
   columns: number;
   rows: number;
-  /** Physical terminal height even when OpenTUI renders into a split-footer slice. */
+  /** Chiều cao terminal vật lý ngay cả khi OpenTUI render trong vùng cắt split-footer. */
   terminalRows: number;
 }
 const TerminalSizeContext = createContext<Accessor<TerminalSize>>();
@@ -24,7 +24,7 @@ function createTerminalSize(): Accessor<TerminalSize> {
     return {columns, rows: height, terminalRows};
   });
 }
-/** Share one renderer resize subscription across transcript rows and dialogs. */
+/** Dùng chung một đăng ký resize của renderer cho các hàng bản ghi và hộp thoại. */
 export function TerminalSizeProvider(props: {children: JSX.Element}) {
   const size = createTerminalSize();
   return <TerminalSizeContext.Provider value={size}>{props.children}</TerminalSizeContext.Provider>;

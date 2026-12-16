@@ -3,8 +3,8 @@ import type {CommandOutputChunk, Message, Selection, ToolCall, ToolResult, TurnR
 import type {SqliteConversations} from '@cosmew/persistence';
 
 /**
- * Persist a user shell invocation through the same execution journal as agent tools. The injected
- * invocation is the existing dispatcher; the journal stores evidence and never replays commands.
+ * Lưu lượt chạy lệnh shell của người dùng qua cùng nhật ký thực thi như tool của agent. Lệnh gọi
+ * được truyền vào chính là dispatcher hiện có; nhật ký chỉ lưu bằng chứng và không chạy lại lệnh.
  */
 export async function runUserShellCommand(options: {
   store: Pick<SqliteConversations, 'beginExecution' | 'recordExecution' | 'complete' | 'interrupt'>;
@@ -35,7 +35,7 @@ export async function runUserShellCommand(options: {
   try {
     store.recordExecution(sessionId, receipt.requestId, {type: 'tool.call', call});
     steps.push({role: 'assistant', content: '', toolCalls: [call]});
-    // Dispatch intent is not proof of permission or execution. An unconfirmed outcome recovers as unknown.
+    // Ý định điều phối không chứng minh đã có quyền hay đã thực thi. Kết quả chưa xác nhận sẽ khôi phục là không rõ.
     store.recordExecution(sessionId, receipt.requestId, {
       type: 'tool.intent',
       callId: call.id,

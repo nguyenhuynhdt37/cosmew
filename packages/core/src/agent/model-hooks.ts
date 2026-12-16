@@ -52,8 +52,8 @@ function resolveHookOutcome(
 }
 
 /**
- * Shared `PreModelRequest` / `PostModelRequest` lifecycle guard used by both main turn sampling
- * and in-turn model compaction so hook payloads, billing telemetry and cancellation order stay identical.
+ * Lớp bảo vệ vòng đời `PreModelRequest` / `PostModelRequest` dùng chung cho cả lấy mẫu turn chính
+ * và model compaction giữa turn để payload hook, telemetry tính phí và thứ tự hủy luôn đồng nhất.
  */
 export async function* withModelHooks<T>(
   spec: ModelHooksSpec<T>,
@@ -110,7 +110,7 @@ export async function* withModelHooks<T>(
   }
 }
 
-/** Promise-returning adapter over `withModelHooks` for callers that collect hook events into a queue. */
+/** Adapter trả về Promise bọc trên `withModelHooks` cho caller gom sự kiện hook vào hàng đợi. */
 export async function runWithModelHooks<T>(
   spec: ModelHooksSpec<T> & {notices: ModelEvent[]},
   run: (ctx: ModelHooksContext) => Promise<T>,

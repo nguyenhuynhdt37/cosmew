@@ -28,7 +28,7 @@ export function recordRecentModel(host: AccountsAndModelsHost, selection: Select
       settings.recentModels = next;
     });
   } catch {
-    /* Recent list is advisory; never fail model selection if persistence declines it. */
+    /* Danh sách gần đây chỉ mang tính tham khảo; không làm lỗi bước chọn mô hình nếu lưu thất bại. */
   }
 }
 
@@ -66,7 +66,7 @@ export async function discoverModels(
   return {...base, models, account};
 }
 
-/** Starts advisory work without blocking input/turns; consumers share its completion. */
+/** Khởi chạy tác vụ tham khảo không chặn đầu vào/turn; các bên tiêu thụ dùng chung kết quả. */
 export function refreshModelMetadata(
   host: AccountsAndModelsHost,
   state: AccountsModelState,
@@ -100,7 +100,7 @@ export function refreshModelMetadata(
     state.metadataRefreshes.set(key, pending);
     return pending;
   } catch {
-    // Advisory lookup must never prevent selecting or using an account.
+    // Tra cứu tham khảo không bao giờ được cản trở việc chọn hay sử dụng tài khoản.
     return;
   }
 }
@@ -198,7 +198,7 @@ export function selectModel(
       try {
         host.ports.setSessionSelection(sessionId, previousSelection!);
       } catch {
-        /* preserve primary error */
+        /* giữ nguyên lỗi chính */
       }
       throw error;
     }
@@ -214,7 +214,7 @@ export function selectModel(
   host.setSessionSelection(null);
   const selection = host.ports.selectModel(account, model, options?.projectScoped ? host.ports.workspace : undefined);
   if (resetFastMode) state.sessionFastMode.delete(fastModeKey);
-  // Fallback for minimal embeddings without in-place session selection updates.
+  // Fallback cho bản nhúng tối giản không có cơ chế cập nhật lựa chọn session tại chỗ.
   if (
     previousSelection &&
     (previousSelection.accountId !== selection.accountId || previousSelection.modelId !== selection.modelId)

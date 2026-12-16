@@ -18,7 +18,7 @@ export {
 export {useAutocomplete} from './use-autocomplete';
 export type {AutocompleteProps} from './types';
 
-/** The selected result stays visible in a fixed-height list of single-row matches. */
+/** Kết quả đang chọn luôn hiển thị trong danh sách chiều cao cố định gồm các dòng khớp đơn. */
 export function Autocomplete(props: AutocompleteProps) {
   const vm = useAutocompleteView(props);
 

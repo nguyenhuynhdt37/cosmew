@@ -20,28 +20,28 @@ import {
 import type {FormatterOverride} from '@cosmew/tools';
 
 /**
- * The user-level host config (ADR 0046): `<state directory>/config.toml`. It is read from the state
- * directory only. A workspace never contributes providers, so a cloned repository cannot point
- * prompts at its own host or make Cosmew run its commands.
+ * Cấu hình host cấp người dùng (ADR 0046): `<state directory>/config.toml`. Chỉ đọc từ thư mục
+ * trạng thái. Workspace không bao giờ đóng góp provider, nhờ đó repository vừa clone không thể
+ * chuyển hướng prompt sang host của nó hoặc buộc Cosmew chạy lệnh của nó.
  */
 export const HOST_CONFIG_MAX_BYTES = 256 * 1024;
 
 export interface LoadedHostConfig {
   path: string;
   providers: HostProviderEntry[];
-  /** Permission defaults (`sandbox_mode`, `approval_policy`, `[sandbox_workspace_write]`; ADR 0055). */
+  /** Các giá trị quyền mặc định (`sandbox_mode`, `approval_policy`, `[sandbox_workspace_write]`; ADR 0055). */
   permissions: HostPermissionConfig;
-  /** Subagent configuration (`[agents]` and `[agents.<role>]`; Wave 2 S5). */
+  /** Cấu hình subagent (`[agents]` và `[agents.<role>]`; Wave 2 S5). */
   agents: HostAgentsConfig;
-  /** User-level model routing (`[model_routing]`; ADR 0188). Never read from repositories. */
+  /** Định tuyến model cấp người dùng (`[model_routing]`; ADR 0188). Không bao giờ đọc từ repository. */
   modelRouting: Omit<HostModelRoutingConfig, 'diagnostics'>;
   diagnostics: HostConfigDiagnostic[];
-  /** False when the file exists but could not be used as a whole (unsafe, unreadable, not TOML). */
+  /** Giá trị false khi tệp có tồn tại nhưng không thể dùng trọn vẹn (không an toàn, không đọc được, không phải TOML). */
   usable: boolean;
   memoriesEnabled: boolean;
   memoriesAutoExtract: boolean;
   memoryMaxUnusedDays: number;
-  /** User-declared custom LSP servers (`[lsp.<id>]`, ADR 0124). Never read from repositories. */
+  /** Các LSP server tùy chỉnh do người dùng khai báo (`[lsp.<id>]`, ADR 0124). Không bao giờ đọc từ repository. */
   lspServers: CustomLspServerConfig[];
   formatterEnabled: boolean;
   formatterOverrides: FormatterOverride[];
@@ -143,7 +143,7 @@ export function loadHostConfigFromFile(path: string, reserved: ReadonlySet<strin
 const LSP_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const LSP_EXT = /^\.[a-z0-9][a-z0-9._-]{0,15}$/i;
 
-/** Parse user-level `[lsp.<id>]` tables from `~/.cosmew/config.toml` (ADR 0124). Never reads repo config. */
+/** Phân tích các bảng `[lsp.<id>]` cấp người dùng từ `~/.cosmew/config.toml` (ADR 0124). Không bao giờ đọc cấu hình repo. */
 export function loadHostLspServers(parsed: unknown): {
   servers: CustomLspServerConfig[];
   diagnostics: HostConfigDiagnostic[];
@@ -230,7 +230,7 @@ export function loadHostLspServers(parsed: unknown): {
   return {servers, diagnostics};
 }
 
-/** User-only formatter settings, loaded through the same trusted file reader as LSP. */
+/** Cấu hình formatter chỉ ở cấp người dùng, được tải qua cùng bộ đọc tệp tin cậy như LSP. */
 function loadHostFormatters(parsed: unknown): {
   enabled: boolean;
   overrides: FormatterOverride[];

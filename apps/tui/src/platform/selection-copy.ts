@@ -1,6 +1,6 @@
 import type {CliRenderer} from '@opentui/core';
 
-/** Receipt boundary: hosts publish only after clipboard transport accepts rendered selection text. */
+/** Ranh giới biên nhận: host chỉ công bố sau khi clipboard transport chấp nhận văn bản vùng chọn đã render. */
 const listeners = new WeakMap<CliRenderer, Set<(text: string) => void>>();
 export function onSelectionCopied(renderer: CliRenderer, listener: (text: string) => void): () => void {
   let owned = listeners.get(renderer);

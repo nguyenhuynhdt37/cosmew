@@ -3,7 +3,7 @@ import type {WorkspaceDiffReport} from '@cosmew/sdk';
 import {useClientState} from './client';
 import {callClient, isRemoteClient} from '../platform/client-call';
 
-/** Presentation-only facade for shared synchronous report formatters. */
+/** Lớp facade chỉ phục vụ hiển thị cho các trình định dạng báo cáo đồng bộ dùng chung. */
 export function useWorkspaceReportClient() {
   const state = useClientState();
   const client = state.client;

@@ -44,9 +44,9 @@ export {
 };
 
 /**
- * Run compaction summarization via an optional distinct routed model (ADR 0188), without sharing
- * the primary model's KV-cache prefix or reasoning effort. Any non-cancellation failure on the
- * routed model falls back immediately to the session's primary model.
+ * Chạy tóm tắt compaction qua một model định tuyến riêng tuỳ chọn (ADR 0188), không dùng chung
+ * tiền tố KV-cache hay mức reasoning effort của model chính. Mọi lỗi không phải huỷ trên model
+ * định tuyến sẽ fallback ngay về model chính của session.
  */
 export async function summarizeWithCompactionRouting(
   input: Omit<SummarizeWithModelInput, 'onUsage'> & {
@@ -98,7 +98,7 @@ export async function summarizeWithCompactionRouting(
     } catch (error) {
       if (isCompactionCancelled(error, primary.signal) || (error instanceof FutrynError && error.code === 'STORAGE'))
         throw error;
-      // Routed compaction model failed or lacked window capacity; fall back cleanly to the primary model.
+      // Model compaction định tuyến bị lỗi hoặc thiếu cửa sổ ngữ cảnh; fallback sạch về model chính.
     }
   }
   return await attempt(primary, providerId);

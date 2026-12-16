@@ -18,7 +18,7 @@ export function takeStateMigrationNotices(): string[] {
   return pending;
 }
 
-/** Another live Cosmew process holding the database must exit before the directory can move. */
+/** Tiến trình Cosmew khác đang giữ cơ sở dữ liệu phải thoát trước khi di chuyển thư mục. */
 function databaseIsOpen(path: string): boolean {
   if (process.platform === 'win32' || !existsSync(path)) return false;
   const probe = spawnSync('lsof', ['-t', '--', path], {encoding: 'utf8'});
@@ -35,8 +35,8 @@ function safeLstat(path: string): ReturnType<typeof lstatSync> | undefined {
 }
 
 /**
- * Return `parent/.cosmew`, moving one legacy directory there when the canonical directory is absent.
- * Never merges two databases, never follows symlinks, and never reads a leftover legacy directory after `.cosmew` exists.
+ * Trả về `parent/.cosmew`, tự động chuyển một thư mục cũ sang khi thư mục chuẩn chưa tồn tại.
+ * Không bao giờ gộp hai cơ sở dữ liệu, không đi theo symlink và không đọc thư mục cũ còn sót khi `.cosmew` đã có.
  */
 export function adoptLegacyStateDirectory(parent: string): string {
   const target = join(parent, '.cosmew');
@@ -66,7 +66,7 @@ export function adoptLegacyStateDirectory(parent: string): string {
       throw error;
     }
     try {
-      // Same-filesystem rename keeps credential files and their inodes. No copy, no merge.
+      // Đổi tên trên cùng hệ thống tệp giúp giữ nguyên tệp thông tin xác thực và inode. Không sao chép, không gộp.
       renameSync(legacy, target);
     } catch {
       const error = new CosmewError('STORAGE');
@@ -79,7 +79,7 @@ export function adoptLegacyStateDirectory(parent: string): string {
   return target;
 }
 
-/** `COSMEW_HOME` when set; otherwise `~/.cosmew` after a one-time legacy move. */
+/** Dùng `COSMEW_HOME` nếu được thiết lập; nếu không thì `~/.cosmew` sau khi di chuyển một lần từ thư mục cũ. */
 export function defaultStateDirectory(
   environment: Record<string, string | undefined> = process.env,
   home = homedir(),

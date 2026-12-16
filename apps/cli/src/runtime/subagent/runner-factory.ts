@@ -6,10 +6,10 @@ import {createChildTurnRunner} from './child-turn';
 import type {HooksAndAutomationDeps, SubagentManagerFactoryOptions} from './types';
 
 /**
- * Apply user-level `[model_routing].small_model` (ADR 0188) strictly to read-only built-in roles
- * (`explore` and `plan`) when no explicit `[agents.<role>].model` is set and the target resolves
- * to a tool-capable model. Mutating roles (`worker`, `general`) are never forced onto `small_model`,
- * and unresolvable `small_model` values fall back silently to `[agents].default_model` / parent.
+ * Chỉ áp dụng `[model_routing].small_model` cấp người dùng (ADR 0188) cho các vai trò tích hợp chỉ đọc
+ * (`explore` và `plan`) khi chưa cấu hình tường minh `[agents.<role>].model` và đích phân giải
+ * thành model hỗ trợ tool. Vai trò có ghi (`worker`, `general`) không bao giờ bị ép dùng `small_model`,
+ * và giá trị `small_model` không phân giải được sẽ fallback âm thầm về `[agents].default_model` / cha.
  */
 function effectiveAgentsConfig(deps: HooksAndAutomationDeps, getParentSelection: () => Selection) {
   const base = deps.currentAgentsConfig();
@@ -78,7 +78,7 @@ function emitBackgroundSubagentEvent(deps: HooksAndAutomationDeps, event: Subage
     try {
       listener({parentSessionId: owner, event});
     } catch {
-      /* observers cannot break child execution */
+      /* observer không được làm gián đoạn quá trình chạy của tác vụ con */
     }
   }
 }

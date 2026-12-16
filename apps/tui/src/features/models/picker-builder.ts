@@ -31,10 +31,10 @@ function modelDescription(model: ModelInfo, language: UiLanguage, prefix?: strin
 }
 
 /**
- * Build the unified `/model` list grouped like OpenCode:
- * 1. Recent (most recently used connected account+model pairs)
- * 2. Connected providers / accounts (active account first)
- * 3. Not-connected providers (dimmed, selecting opens `/login` for that provider)
+ * Xây dựng danh sách `/model` thống nhất được gom nhóm theo kiểu OpenCode:
+ * 1. Gần đây (các cặp tài khoản+model đã kết nối dùng gần nhất)
+ * 2. Provider / tài khoản đã kết nối (tài khoản đang hoạt động đứng trước)
+ * 3. Provider chưa kết nối (làm mờ, chọn sẽ mở `/login` cho provider đó)
  */
 export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltModelPickerList {
   const {
@@ -91,7 +91,7 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
   const items: ModelPickerEntry[] = [];
   const recentKeys = new Set<string>();
 
-  // 1. Recent models (top group, up to 5)
+  // 1. Các model dùng gần đây (nhóm đầu, tối đa 5)
   for (const recent of recentModels) {
     if (recentKeys.size >= 5) break;
     const account = connectedAccounts.find(a => a.id === recent.accountId);
@@ -123,7 +123,7 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
     });
   }
 
-  // 2. Connected providers / accounts
+  // 2. Provider / tài khoản đã kết nối
   for (const account of connectedAccounts) {
     const provider = providerById.get(account.providerId);
     const providerName = provider?.name ?? account.providerId;
@@ -163,7 +163,7 @@ export function buildModelPickerItems(options: BuildModelPickerOptions): BuiltMo
     }
   }
 
-  // 3. Not-connected providers (dimmed)
+  // 3. Provider chưa kết nối (làm mờ)
   const connectedProviderIds = new Set(connectedAccounts.map(a => a.providerId));
   const disconnectedIntegrations = [...integrations]
     .filter(integration => {

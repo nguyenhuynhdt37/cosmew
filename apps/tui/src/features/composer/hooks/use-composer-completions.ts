@@ -44,7 +44,7 @@ export function useComposerCompletions(options: ComposerCompletionOptions) {
     const ctx = context();
     return completionActive() && (ctx?.prefix === '/' || ctx?.prefix === '$') && client.toolsEnabled();
   });
-  // Filter the same catalog while a completion menu is open. The SDK still validates a skill when submitted.
+  // Lọc cùng danh mục trong lúc trình đơn gợi ý đang mở. SDK vẫn xác thực skill khi gửi.
   const completionSkills = createMemo(() => {
     if (!needsSkills()) return [];
     try {

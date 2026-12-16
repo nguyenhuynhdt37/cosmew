@@ -9,10 +9,10 @@ import type {
 import {readClipboardText} from '../../../platform/clipboard/main';
 import type {McpTranslate} from '../copy';
 import {submitMcpFormStep} from '../form/server-form-state';
-import type {McpOpenTab} from '../views/mcp-studio-tabs';
+import {shortPath, type McpOpenTab} from '../logic/studio-tabs';
 import {serverStatus} from '../presentation';
 import {catalogInstalledServer, looksLikeMcpSnippet, suggestedServerName} from '../presentation-actions';
-import {shortPath, type McpConfirmRequest, type McpForm, type McpFormCallbacks, type McpStep} from '../types';
+import type {McpConfirmRequest, McpForm, McpFormCallbacks, McpStep} from '../types';
 
 export interface McpFlowDeps {
   tr: McpTranslate;

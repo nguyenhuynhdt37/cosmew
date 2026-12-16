@@ -138,7 +138,7 @@ export interface QuotaAccount {
   windows: QuotaWindow[];
 }
 
-/** True when ←/→ directly toggles or cycles the row's value instead of opening a sub-dialog. */
+/** Trả về true khi ←/→ bật/tắt hoặc chuyển vòng trực tiếp giá trị của dòng thay vì mở hộp thoại con. */
 export function isInlineValueAction(action: ConfigurationAction | undefined, appearance: AppearanceConfig): boolean {
   if (!action) return false;
   if (
@@ -182,7 +182,7 @@ export function stepBudget(
   return budget;
 }
 
-/** Computes both the next optimistic appearance and the matching ThemeEngine mutation for an inline appearance row. */
+/** Tính cả trạng thái giao diện lạc quan tiếp theo lẫn thay đổi ThemeEngine tương ứng cho dòng giao diện trực tiếp. */
 export function stepAppearanceSetting(
   index: number,
   appearance: AppearanceConfig,

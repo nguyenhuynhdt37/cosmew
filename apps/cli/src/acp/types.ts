@@ -113,7 +113,7 @@ export function workspacePath(cwd: unknown): string {
     const path = realpathSync.native(cwd);
     if (path.length <= 4096 && statSync(path).isDirectory()) return path;
   } catch {
-    // Report a fixed diagnostic without echoing the supplied path.
+    // Báo thông điệp chẩn đoán cố định mà không lặp lại đường dẫn được truyền vào.
   }
   throw invalidParams('cwd must be an existing directory');
 }

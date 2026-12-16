@@ -3,7 +3,7 @@ import {KeyHint} from '../../../ui/input/key-hint';
 import {Box} from '../../../ui/primitives/primitives';
 import {safeText, TextLine} from '../../../ui/primitives/text-line';
 
-/** Tool receipts have a host controlled expansion state. */
+/** Biên nhận tool có trạng thái mở rộng do host điều khiển. */
 export function Truncate(props: {text: string; maxLines: number; expanded?: boolean; width?: number}) {
   const lines = () => safeText(props.text).split('\n');
   const limit = () => Math.max(1, props.maxLines);

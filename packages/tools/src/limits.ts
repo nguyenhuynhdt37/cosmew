@@ -1,11 +1,11 @@
-/** Bounds shared by the read-only tools (ADR 0017; aligned with OpenCode's documented limits). */
+/** Các giới hạn dùng chung cho nhóm tool chỉ đọc (ADR 0017; căn khớp tài liệu giới hạn của OpenCode). */
 export const LIMITS = {
   readLines: 2000,
   readOutputBytes: 50 * 1024,
   lineChars: 2000,
   readFileBytes: 8 * 1024 * 1024,
   results: 100,
-  /** Largest grep page (head_limit) and context window (ADR 0038). */
+  /** Kích thước trang grep tối đa (head_limit) và cửa sổ ngữ cảnh (ADR 0038). */
   grepEntries: 2000,
   grepContext: 20,
   searchFileBytes: 1024 * 1024,
@@ -13,7 +13,7 @@ export const LIMITS = {
   deadlineMs: 30000,
 } as const;
 
-/** Cut text to a UTF-8 byte budget without splitting a character. */
+/** Cắt văn bản theo ngân sách byte UTF-8 mà không làm đứt gãy ký tự. */
 export function clipBytes(text: string, maxBytes: number): {text: string; clipped: boolean} {
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.byteLength <= maxBytes) return {text, clipped: false};

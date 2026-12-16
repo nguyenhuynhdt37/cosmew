@@ -3,7 +3,7 @@ import type {UiLanguage} from '@cosmew/sdk';
 
 export const levelsFor = (model?: ModelInfo | null) => model?.reasoningEfforts ?? [];
 
-/** Cycle reasoning effort cleanly across ['default', ...levels] in either direction. */
+/** Chuyển vòng mức reasoning effort mượt mà qua ['default', ...levels] theo cả hai chiều. */
 export function stepEffort(levels: readonly string[], current: string | null | undefined, step: 1 | -1): string {
   const cycle = ['default', ...levels.filter(level => level !== 'default')];
   if (cycle.length <= 1) return 'default';

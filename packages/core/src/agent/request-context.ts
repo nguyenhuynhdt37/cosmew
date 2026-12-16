@@ -48,7 +48,7 @@ export function requestContextTokens(
   );
 }
 
-/** Preview the next regular request from known input, with no tool invocation or prompt loading. */
+/** Xem trước request thông thường tiếp theo từ dữ liệu sẵn có, không gọi tool hay nạp prompt. */
 export function estimateInitialContext(
   history: readonly Message[],
   tools: Pick<ToolPort, 'descriptors'> | undefined,
@@ -64,7 +64,7 @@ export function estimateInitialContext(
   const budget = options.budget?.() ?? {};
   const extra = options.additionalInstructions?.();
   const size = contextSize(history);
-  // The cached prefix and draft are JSON arrays. Join their entries with a comma when both have content.
+  // Tiền tố đã cache và bản nháp đều là mảng JSON; nối phần tử bằng dấu phẩy khi cả hai không rỗng.
   const joinBytes = prefix ? prefix.bytes - 2 + Number(prefix.count > 0 && history.length > 0) : 0;
   const messageTokens = Math.ceil((size.bytes + joinBytes) / 3) + size.media + (prefix?.media ?? 0);
   const estimate = (compact: boolean) =>

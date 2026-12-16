@@ -4,7 +4,7 @@ type UsageCounts = Partial<
   Pick<Usage, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens' | 'reasoningTokens'>
 >;
 
-/** Input includes cache buckets. Output already includes reasoning. */
+/** Input đã bao gồm các nhóm cache. Output đã bao gồm reasoning. */
 export function estimateUsageCost(usage: UsageCounts, pricing: ModelInfo['pricing']): number | null {
   const {inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0} = usage;
   if (!pricing || inputTokens == null || outputTokens == null || cacheReadTokens == null || cacheWriteTokens == null)

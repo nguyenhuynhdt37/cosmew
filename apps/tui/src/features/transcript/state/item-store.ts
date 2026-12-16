@@ -3,7 +3,7 @@ import {createStore, reconcile} from 'solid-js/store';
 import {activityIds} from '../presentation';
 import type {TranscriptItem} from '../model';
 
-/** The native list subscribes to ids; each row owns its immutable snapshot and text signal. */
+/** Danh sách native đăng ký theo các id; mỗi dòng tự sở hữu snapshot bất biến và signal văn bản của nó. */
 export function createTranscriptItems(source: Accessor<readonly TranscriptItem[]>) {
   type Record = {
     read: Accessor<TranscriptItem>;

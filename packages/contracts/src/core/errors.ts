@@ -43,7 +43,7 @@ const safeMessages: Record<ErrorCode, string> = {
     'Estimated cost guard denied the request: pricing is unknown or the estimate exceeds your limit. Refresh metadata or explicitly change the limit; this is not a billing guarantee.',
 };
 
-/** Fixed diagnostics only: never display arbitrary provider exception text. */
+/** Chỉ dùng thông báo chẩn đoán cố định: không bao giờ hiển thị chuỗi ngoại lệ tùy ý từ provider. */
 const reasoningMessages = {
   levels:
     'No effort levels known for this model. Declare them in ~/.cosmew/config.toml (model_providers.<id>.reasoning).',
@@ -79,7 +79,7 @@ export class CosmewError extends Error {
   }
 }
 
-/** The transport may attach a bounded, redacted diagnostic for a provider billing failure. */
+/** Lớp truyền tải có thể đính kèm thông tin chẩn đoán đã redact và giới hạn cho lỗi thanh toán từ provider. */
 export class ProviderBillingError extends CosmewError {
   constructor(readonly providerHint?: string) {
     super('PROVIDER_BILLING');
@@ -87,5 +87,5 @@ export class ProviderBillingError extends CosmewError {
   }
 }
 
-/** Compatibility aliases for consumers before the Cosmew rename. */
+/** Bí danh tương thích ngược cho các bên tiêu thụ trước đợt đổi tên sang Cosmew. */
 export {CosmewError as FutrynError, CosmewError as HannesError};

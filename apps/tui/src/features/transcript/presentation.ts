@@ -18,11 +18,11 @@ export function activityIds(item: Item): string[] {
         : [],
   );
 }
-/** Bound live Markdown work by both lines and viewport width, including unbroken paragraphs. */
+/** Giới hạn công việc render Markdown trực tiếp theo cả số dòng lẫn độ rộng viewport, gồm cả đoạn không ngắt dòng. */
 export function liveTail(text: string, rows: number, width = 80): string {
   const lineLimit = Math.max(1, Math.floor(rows));
-  // Two UTF-16 units per cell accommodate astral characters without passing a huge
-  // single paragraph to the Markdown renderer on every delta. The source item stays intact.
+  // Hai đơn vị UTF-16 mỗi ô đủ cho ký tự astral mà không đẩy cả một đoạn văn bản khổng lồ
+  // vào trình render Markdown ở mỗi delta. Mục nguồn vẫn giữ nguyên vẹn.
   const characterLimit = lineLimit * Math.max(1, Math.floor(width)) * 2;
   let lineStart = 0;
   let scan = text.length;
@@ -45,7 +45,7 @@ export function liveTail(text: string, rows: number, width = 80): string {
   const label = start === lineStart ? `${hiddenLines} earlier lines` : 'earlier text';
   return `… ${label} (shown in full when the answer completes)\n${text.slice(start)}`;
 }
-/** `11:00 PM` from local time (12-hour, no locale data: ICU spacing differs between runtimes). */
+/** Định dạng `11:00 PM` theo giờ địa phương (12 giờ, không dùng dữ liệu locale vì khoảng trắng ICU khác nhau giữa các runtime). */
 export function formatClock(ms: number): string {
   const date = new Date(ms);
   const hours = date.getHours();
@@ -66,7 +66,7 @@ export function promptRuns(text: string): WrapRun[] {
   if (cursor < rest.length) runs.push({text: rest.slice(cursor)});
   return runs;
 }
-/** Calls the user started with `!command` keep their own entry and output, as in Claude Code's bash mode. */
+/** Các lệnh người dùng chạy bằng `!command` giữ mục và đầu ra riêng, giống chế độ bash của Claude Code. */
 export const isUserShell = (callId: string) => callId.startsWith('shell-');
 
 export function previewToolLines(lines: string[], live: boolean) {
@@ -107,7 +107,7 @@ export function itemPresentation(item: Item): ItemPresentation {
         const clean = citations.prefixes[textPart++]!.content;
         let text = clean.slice(renderedTextLength);
         renderedTextLength = clean.length;
-        // Strip leading horizontal whitespace inherited from the prior text part's trimEnd() across hooks/tools.
+        // Xóa khoảng trắng ngang đầu dòng kế thừa từ trimEnd() của phần văn bản trước qua các hook/tool.
         if (text && (!/^\s/.test(part.text) || blocks.at(-1)?.kind === 'hook')) text = text.replace(/^[ \t]+/, '');
         if (text) blocks.push({kind: 'text', index, text, at: part.at});
       } else if (part.kind === 'reasoning') blocks.push({kind: 'reasoning', index, text: part.text});
@@ -128,7 +128,7 @@ export function itemPresentation(item: Item): ItemPresentation {
         normalBlocks[normalBlocks.length - 1] = {...last, callIds: [...last.callIds, ...block.callIds]};
       else normalBlocks.push(block);
     }
-    // Citations can straddle text deltas or parts, so extract file names from the joined prefix.
+    // Trích dẫn có thể vắt qua nhiều delta hoặc phần văn bản, nên trích xuất tên tệp từ phần đầu đã ghép.
     return {
       detailedBlocks: blocks,
       normalBlocks,

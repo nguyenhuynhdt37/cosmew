@@ -117,7 +117,7 @@ function buildPluginAndSchedulePorts(deps: AutomationAndMcpPortsDeps) {
       }
       if (MCP_RECONNECT_PLUGIN_ACTIONS.has(action.type)) {
         await deps.mcpManager.connect(signal).catch(() => {
-          /* Individual MCP failures are captured in MCP status/diagnostics. */
+          /* Lỗi của từng MCP riêng lẻ được ghi nhận trong trạng thái/chẩn đoán MCP. */
         });
       }
       return result;
@@ -126,7 +126,7 @@ function buildPluginAndSchedulePorts(deps: AutomationAndMcpPortsDeps) {
       const snapshot = deps.pluginManager.reload();
       deps.reloadCatalogs();
       await deps.mcpManager.connect(signal).catch(() => {
-        /* Individual MCP failures are captured in MCP status/diagnostics. */
+        /* Lỗi của từng MCP riêng lẻ được ghi nhận trong trạng thái/chẩn đoán MCP. */
       });
       return snapshot;
     },

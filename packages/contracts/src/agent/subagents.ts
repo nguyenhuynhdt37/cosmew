@@ -12,37 +12,37 @@ import type {Usage} from '../telemetry/usage';
 import type {ToolDescriptor} from '../tools/tools';
 import type {SubagentEvent} from './subagent-events';
 
-/** In-memory snapshot of a parent's sampled request, used only to construct a same-selection fork. */
+/** Snapshot trong bộ nhớ của yêu cầu mẫu từ cha, chỉ dùng để dựng nhánh fork cùng cấu hình. */
 export interface ForkedPromptPrefix {
   readonly cacheKey: string;
   readonly instructions: string;
   readonly additionalInstructions?: string;
-  /** Responses can encode host instructions in a different role when reasoning effort is set. */
+  /** Responses có thể mã hóa chỉ thị host dưới vai trò khác khi thiết lập mức reasoning effort. */
   readonly usesReasoningEffort: boolean;
   readonly tools: readonly ToolDescriptor[];
   readonly projectMessages: readonly Message[];
-  /** The exact model-visible history, already including the leading project messages. */
+  /** Lịch sử chính xác mà model nhìn thấy, đã bao gồm các tin nhắn dự án mở đầu. */
   readonly messages: readonly Message[];
-  /** Archive dependencies of model-only cuts in the exact history. */
+  /** Các phụ thuộc lưu trữ của những điểm cắt chỉ phía model trong lịch sử chính xác. */
   readonly archiveOutputIds?: readonly string[];
 }
 
-/** Codex `DEFAULT_AGENT_MAX_THREADS` (`codex-rs/core/src/config/mod.rs:277`, pinned 090be4df). */
+/** Hằng số `DEFAULT_AGENT_MAX_THREADS` của Codex (`codex-rs/core/src/config/mod.rs:277`, chốt tại 090be4df). */
 export const DEFAULT_AGENT_MAX_THREADS = 6;
-/** Codex `DEFAULT_AGENT_MAX_DEPTH` (`codex-rs/core/src/config/mod.rs:287`, pinned 090be4df). */
+/** Hằng số `DEFAULT_AGENT_MAX_DEPTH` của Codex (`codex-rs/core/src/config/mod.rs:287`, chốt tại 090be4df). */
 export const DEFAULT_AGENT_MAX_DEPTH = 1;
 
 export const BUILTIN_SUBAGENT_TYPES = ['explore', 'worker', 'general', 'plan'] as const;
 export type BuiltinSubagentType = (typeof BUILTIN_SUBAGENT_TYPES)[number];
 
 export const subagentStatusSchema = z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted', 'closed']);
-/** `completed` doubles as "idle after a turn": a finished child accepts `agent_message` follow-ups until closed. */
+/** `completed` cũng mang nghĩa "nhàn rỗi sau một turn": tác vụ con đã xong vẫn nhận tin nối tiếp `agent_message` tới khi đóng. */
 export type SubagentStatus = z.infer<typeof subagentStatusSchema>;
 
 /**
- * Input schema for the `agent` tool (Wave 2 S5a): combines OpenCode's `subagent`
- * (`description`, `prompt`, `model`) and Codex's `spawn_agent` (`agent_type`,
- * `reasoning_effort`, `fork_context`) plus `background` for S5b.
+ * Schema đầu vào cho tool `agent` (Wave 2 S5a): kết hợp `subagent` của OpenCode
+ * (`description`, `prompt`, `model`) và `spawn_agent` của Codex (`agent_type`,
+ * `reasoning_effort`, `fork_context`) cùng `background` cho S5b.
  */
 export const agentToolInputSchema = z.strictObject({
   agent_type: z.string().min(1).max(64),
@@ -52,18 +52,18 @@ export const agentToolInputSchema = z.strictObject({
   reasoning_effort: z.string().max(40).optional(),
   background: z.boolean().optional(),
   fork_context: z.boolean().optional(),
-  /** S5c: run the child in its own Git worktree (Claude Code `isolation`); only `worktree` exists. */
+  /** S5c: chạy tác vụ con trong Git worktree riêng (`isolation` của Claude Code); chỉ hỗ trợ giá trị `worktree`. */
   isolation: z.enum(['worktree']).optional(),
 });
 export type AgentToolInput = z.infer<typeof agentToolInputSchema>;
 
-/** `agent_message` (Codex `send_input`): append a follow-up to a running or finished child. */
+/** `agent_message` (Codex `send_input`): gửi thêm tin nhắn nối tiếp tới tác vụ con đang chạy hoặc đã hoàn tất. */
 export const agentMessageInputSchema = z.strictObject({
   id: z.string().min(1).max(200),
   message: z.string().min(1).max(100_000),
 });
 export type AgentMessageInput = z.infer<typeof agentMessageInputSchema>;
-/** Codex `wait`: default 30 s, clamped to 10 s .. 1 h (`multi_agents_common.rs`, `config/mod.rs`). */
+/** Lệnh `wait` của Codex: mặc định 30 giây, kẹp trong khoảng 10 giây .. 1 giờ (`multi_agents_common.rs`, `config/mod.rs`). */
 export const AGENT_WAIT_DEFAULT_MS = 30_000;
 export const AGENT_WAIT_MIN_MS = 10_000;
 export const AGENT_WAIT_MAX_MS = 3_600_000;
@@ -109,42 +109,42 @@ export interface HostAgentsConfig {
   maxDepth: number;
   defaultModel?: string;
   defaultReasoningEffort?: string;
-  /** S5c: optional per-child ceilings (`[agents] max_child_tokens / max_child_duration_ms / max_child_cost_usd`). */
+  /** S5c: mức trần tùy chọn cho từng tác vụ con (`[agents] max_child_tokens / max_child_duration_ms / max_child_cost_usd`). */
   maxChildTokens?: number;
   maxChildDurationMs?: number;
   maxChildCostUSD?: number;
   roles: Record<string, HostAgentRoleConfig>;
 }
 
-/** Caps and usage of the parent's running turn, which children inherit (S5c security fix). */
+/** Hạn mức và mức dùng của turn đang chạy ở cha mà các tác vụ con kế thừa (bản vá bảo mật S5c). */
 export interface SubagentParentLimits {
   maxOutputTokens?: number;
   maxEstimatedCostUSD?: number;
   budget: TurnBudget;
-  /** Parent model usage plus subagent usage already folded into the parent's receipt. */
+  /** Mức dùng model của cha cộng với mức dùng subagent đã được gộp vào biên nhận của cha. */
   usage: Usage | null;
   elapsedMs: number;
 }
 
-/** What a child turn may use: per-request caps for `send` plus the child's own work budget. */
+/** Ngân sách một turn con được dùng: hạn mức mỗi yêu cầu cho `send` cùng ngân sách thực thi riêng của con. */
 export interface SubagentChildLimits {
   maxOutputTokens?: number;
   maxEstimatedCostUSD?: number;
   budget: TurnBudget;
 }
 
-/** Host-owned Git worktree for an isolated child (S5c). Only `path` is writable for the child. */
+/** Git worktree do host quản lý cho tác vụ con cô lập (S5c). Tác vụ con chỉ được phép ghi vào `path`. */
 export interface SubagentWorktree {
   path: string;
   branch: string;
-  /** Main repository's Git directory, readable (never writable) so `git status` works in the worktree. */
+  /** Thư mục Git của repository chính, chỉ được đọc (không bao giờ ghi) để `git status` chạy được trong worktree. */
   gitCommonDir: string;
 }
 
 export interface SubagentWorktreePort {
-  /** Create the child's worktree (or reopen it when it still exists); refuses non-Git workspaces. */
+  /** Tạo worktree cho tác vụ con (hoặc mở lại nếu vẫn tồn tại); từ chối các workspace không phải Git. */
   acquire(agentId: string): {ok: true; worktree: SubagentWorktree} | {ok: false; code: string; message: string};
-  /** Delete the worktree when nothing changed; keep it (and say so) when it holds changes. */
+  /** Xóa worktree khi không có thay đổi; giữ lại (và thông báo) khi có chứa thay đổi. */
   finish(agentId: string): {changed: boolean; worktree: SubagentWorktree} | undefined;
 }
 
@@ -171,28 +171,28 @@ export interface SubagentExecutionPort {
     onEvent?: (event: SubagentEvent) => void,
   ): Promise<SubagentToolOutcome>;
   /**
-   * S5b: true once this session has had a subagent; `agent_message`, `agent_wait` and `agent_close` are only
-   * offered then, which keeps every request without subagents byte-identical to S5a.
+   * S5b: bằng true khi session này đã có subagent; `agent_message`, `agent_wait` và `agent_close` chỉ được
+   * cung cấp khi đó, giúp mọi yêu cầu không có subagent giữ nguyên giống hệt từng byte so với S5a.
    */
   hasChildren?(): boolean;
-  /** S5b: `agent_message`, `agent_wait` and `agent_close` (Codex send_input / wait / close_agent). */
+  /** S5b: các tool `agent_message`, `agent_wait` và `agent_close` (tương ứng send_input / wait / close_agent của Codex). */
   message?(input: unknown, signal?: AbortSignal): Promise<SubagentToolOutcome>;
   wait?(input: unknown, signal?: AbortSignal): Promise<SubagentToolOutcome>;
   close?(input: unknown, signal?: AbortSignal): Promise<SubagentToolOutcome>;
 }
 
-/** One agent type offered to `agent_type` (S5b): built-in role or a custom definition. */
+/** Một loại agent cung cấp cho `agent_type` (S5b): vai trò tích hợp sẵn hoặc định nghĩa tùy chỉnh. */
 export interface AgentTypeView {
   name: string;
   source: 'builtin' | 'project' | 'user';
   description: string;
-  /** Tool names the type is limited to; `null` means every tool a general subagent receives. */
+  /** Danh sách tên tool giới hạn cho loại này; `null` nghĩa là mọi tool mà subagent tổng quát được nhận. */
   tools: string[] | null;
   model?: string;
   reasoningEffort?: string;
-  /** Short display path (`.cosmew/agents/x.md`, `~/.cosmew/agents/x.md`) of a custom definition. */
+  /** Đường dẫn hiển thị ngắn gọn (`.cosmew/agents/x.md`, `~/.cosmew/agents/x.md`) của định nghĩa tùy chỉnh. */
   path?: string;
-  /** Installed plugin id when provided by a user plugin (ADR 0125). */
+  /** ID plugin đã cài khi được cung cấp bởi plugin người dùng (ADR 0125). */
   pluginId?: string;
 }
 export interface AgentDefinitionDiagnostic {
@@ -205,14 +205,14 @@ export interface AgentTypesReport {
   warnings: AgentDefinitionDiagnostic[];
 }
 
-/** Out-of-turn notice for a background subagent that finished (S5b); the summary itself goes to the model. */
+/** Thông báo ngoài turn cho subagent chạy nền đã hoàn tất (S5b); phần tóm tắt sẽ được gửi cho model. */
 export interface SubagentNotice {
   agentId: string;
   parentSessionId: string;
   agentType: string;
   description: string;
   status: 'completed' | 'failed' | 'cancelled';
-  /** `steered`: joined the running parent turn; `queued`: durable input for the parent's next turn. */
+  /** `steered`: đã nhập vào parent turn đang chạy; `queued`: đầu vào bền vững cho turn kế tiếp của cha. */
   delivery: 'steered' | 'queued' | 'consumed';
 }
 
@@ -237,19 +237,19 @@ export interface SubagentSummaryView {
   summary: string;
 }
 
-/** A custom agent definition (`.cosmew/agents/*.md`, `.futryn/agents/*.md`, `.claude/agents/*.md`, ...); all of it is untrusted data (S5b). */
+/** Định nghĩa agent tùy chỉnh (`.cosmew/agents/*.md`, `.futryn/agents/*.md`, `.claude/agents/*.md`, ...); toàn bộ đều là dữ liệu không tin cậy (S5b). */
 export interface CustomAgentDefinition {
   name: string;
   description: string;
-  /** Tool names as written in frontmatter; `null` when `tools` is absent (inherit). Only ever narrows. */
+  /** Tên các tool ghi trong frontmatter; bằng `null` khi không có trường `tools` (kế thừa). Chỉ có thể thu hẹp phạm vi. */
   tools: string[] | null;
   model?: string;
   reasoningEffort?: string;
   source: 'project' | 'user';
   shortPath: string;
-  /** Markdown body: the child's task guidance. Never host instructions. */
+  /** Nội dung Markdown: hướng dẫn nhiệm vụ cho tác vụ con. Không bao giờ là chỉ thị hệ thống của host. */
   body: string;
-  /** Installed plugin id when provided by a user plugin (ADR 0125). */
+  /** ID plugin đã cài khi được cung cấp bởi plugin người dùng (ADR 0125). */
   pluginId?: string;
 }
 export interface AgentDefinitionsReport {

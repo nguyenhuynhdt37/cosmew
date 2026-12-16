@@ -1,33 +1,28 @@
 import {FutrynError, readOptimizationFlags} from '@cosmew/contracts';
 import {abortable} from '../client/result-normalizer';
-import {McpHttpFailure, type McpPromptGetResult, type McpResourceReadResult} from '../client/types';
+import type {McpPromptGetResult, McpResourceReadResult} from '../client/types';
 import type {McpServerSpec} from '../config/config';
-import {MissingMcpValue} from '../config/config-values';
-import {connectHttp, connectStdio} from './transports';
-import {
-  createDebouncedRefresh,
-  StdioStartupError,
-  type DebouncedRefreshState,
-  type InternalConnectOptions,
-  type LiveServer,
-  type McpHubOptions,
-  type McpPromptRecord,
-  type McpResourceItem,
-  type McpResourceTemplateItem,
-  type McpSnapshot,
-  type McpToolCallResult,
-  type McpToolRecord,
-  type ServerEntry,
+import {buildServerConnectOptions, createServerEntry, mapStartErrorStatus, stopServerEntry} from './server-lifecycle';
+import {connectHttp} from './transport-http';
+import {connectStdio} from './transport-stdio';
+import type {
+  LiveServer,
+  McpHubOptions,
+  McpPromptRecord,
+  McpResourceItem,
+  McpResourceTemplateItem,
+  McpSnapshot,
+  McpToolCallResult,
+  McpToolRecord,
+  ServerEntry,
 } from './types';
 
-const AUTO_RECONNECT_COOLDOWN_MS = 30_000;
 const MAX_DISCOVERIES = 4;
-const LIST_CHANGED_DEBOUNCE_MS = 75;
 
 /**
- * User-configured MCP servers (ADR 0068). Stdio processes are spawned only from specs the
- * composition root parsed out of the user file. Results are redacted text (and validated media).
- * The hub does not decide permissions: ToolDispatcher does, before `call`.
+ * Các MCP server do người dùng cấu hình (ADR 0068). Tiến trình stdio chỉ được khởi chạy từ đặc tả mà
+ * composition root đọc từ tệp người dùng. Kết quả là văn bản đã redact (và media đã kiểm chứng).
+ * Hub không quyết định quyền: ToolDispatcher đảm nhận trước khi gọi `call`.
  */
 export class McpHub {
   private readonly runtime = readOptimizationFlags().runtime;
@@ -41,20 +36,7 @@ export class McpHub {
     specs: readonly McpServerSpec[],
     private readonly options: McpHubOptions,
   ) {
-    for (const spec of specs) this.entries.set(spec.name, this.entry(spec));
-  }
-
-  private entry(spec: McpServerSpec): ServerEntry {
-    const enabled = spec.enabled !== false;
-    return {
-      identity: crypto.randomUUID(),
-      spec: structuredClone(spec),
-      enabled,
-      generation: 0,
-      toolsEpoch: 0,
-      warnings: [],
-      status: {name: spec.name, transport: spec.transport, state: enabled ? 'stopped' : 'disabled', tools: 0},
-    };
+    for (const spec of specs) this.entries.set(spec.name, createServerEntry(spec));
   }
 
   snapshot(): McpSnapshot {
@@ -68,7 +50,7 @@ export class McpHub {
     };
   }
 
-  /** Lightweight catalog fingerprint for O(1) cache checks without cloning every tool schema. */
+  /** Dấu vân tay danh mục gọn nhẹ để kiểm tra cache O(1) mà không cần sao chép từng tool schema. */
   toolsVersion(): string {
     const parts: string[] = [this.identity];
     for (const entry of this.entries.values()) {
@@ -125,7 +107,7 @@ export class McpHub {
   async connect(signal?: AbortSignal): Promise<McpSnapshot> {
     this.check(signal);
     const entries = [...this.entries.values()];
-    // Worker pool (concurrency 4) so one slow or unresponsive server never stalls the rest of the queue.
+    // Worker pool (đồng thời 4) để một server chậm hoặc không phản hồi không làm nghẽn cả hàng đợi.
     let next = 0;
     const worker = async () => {
       while (next < entries.length && !this.closed && !signal?.aborted) {
@@ -142,7 +124,7 @@ export class McpHub {
     const entries = name ? [this.require(name)] : [...this.entries.values()];
     await Promise.all(
       entries.map(async entry => {
-        await this.stop(entry);
+        await stopServerEntry(entry, this.options.onStatusChange);
         if (entry.enabled) await this.start(entry, signal, true);
       }),
     );
@@ -153,7 +135,7 @@ export class McpHub {
     this.check(signal);
     const entry = this.require(name);
     entry.enabled = enabled;
-    if (!enabled) await this.stop(entry);
+    if (!enabled) await stopServerEntry(entry, this.options.onStatusChange);
     else await this.start(entry, signal);
     return this.snapshot();
   }
@@ -165,10 +147,10 @@ export class McpHub {
     for (const [name, entry] of this.entries) {
       if (!next.has(name) || JSON.stringify(entry.spec) !== JSON.stringify(next.get(name))) {
         this.entries.delete(name);
-        stopping.push(this.stop(entry));
+        stopping.push(stopServerEntry(entry, this.options.onStatusChange));
       }
     }
-    for (const spec of specs) if (!this.entries.has(spec.name)) this.entries.set(spec.name, this.entry(spec));
+    for (const spec of specs) if (!this.entries.has(spec.name)) this.entries.set(spec.name, createServerEntry(spec));
     await Promise.all(stopping);
     return this.connect(signal);
   }
@@ -183,24 +165,15 @@ export class McpHub {
   }
 
   async listResources(server: string, signal?: AbortSignal): Promise<readonly McpResourceItem[]> {
-    this.check(signal);
-    const entry = this.entries.get(server);
-    if (!entry || entry.status.state !== 'connected' || !entry.live) throw new FutrynError('NOT_FOUND');
-    return entry.live.listResources(signal);
+    return this.connectedLive(server, signal).listResources(signal);
   }
 
   async listResourceTemplates(server: string, signal?: AbortSignal): Promise<readonly McpResourceTemplateItem[]> {
-    this.check(signal);
-    const entry = this.entries.get(server);
-    if (!entry || entry.status.state !== 'connected' || !entry.live) throw new FutrynError('NOT_FOUND');
-    return entry.live.listResourceTemplates(signal);
+    return this.connectedLive(server, signal).listResourceTemplates(signal);
   }
 
   async readResource(server: string, uri: string, signal?: AbortSignal): Promise<string | McpResourceReadResult> {
-    this.check(signal);
-    const entry = this.entries.get(server);
-    if (!entry || entry.status.state !== 'connected' || !entry.live) throw new FutrynError('NOT_FOUND');
-    return entry.live.readResource(uri, signal);
+    return this.connectedLive(server, signal).readResource(uri, signal);
   }
 
   async call(qualifiedName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpToolCallResult> {
@@ -223,7 +196,7 @@ export class McpHub {
 
   async close(): Promise<void> {
     this.closed = true;
-    await Promise.all([...this.entries.values()].map(entry => this.stop(entry)));
+    await Promise.all([...this.entries.values()].map(entry => stopServerEntry(entry, this.options.onStatusChange)));
   }
 
   private check(signal?: AbortSignal): void {
@@ -236,23 +209,11 @@ export class McpHub {
     return entry;
   }
 
-  private async stop(entry: ServerEntry): Promise<void> {
-    entry.generation++;
-    entry.lifetime?.abort();
-    if (entry.toolsRefresh?.timer) clearTimeout(entry.toolsRefresh.timer);
-    if (entry.promptsRefresh?.timer) clearTimeout(entry.promptsRefresh.timer);
-    entry.toolsRefresh = undefined;
-    entry.promptsRefresh = undefined;
-    const live = entry.live;
-    const pending = entry.pending;
-    entry.live = undefined;
-    entry.pending = undefined;
-    entry.status = {...entry.status, state: entry.enabled ? 'stopped' : 'disabled', tools: 0, error: undefined};
-    this.options.onStatusChange?.();
-    const stopping = Promise.allSettled([entry.stopping, live?.close(), pending]).then(() => undefined);
-    entry.stopping = stopping;
-    await stopping;
-    if (entry.stopping === stopping) entry.stopping = undefined;
+  private connectedLive(server: string, signal?: AbortSignal): LiveServer {
+    this.check(signal);
+    const entry = this.entries.get(server);
+    if (!entry || entry.status.state !== 'connected' || !entry.live) throw new FutrynError('NOT_FOUND');
+    return entry.live;
   }
 
   private async acquireDiscovery(signal: AbortSignal): Promise<() => void> {
@@ -276,82 +237,15 @@ export class McpHub {
     entry.status = {...entry.status, state: reconnecting ? 'reconnecting' : 'connecting', tools: 0, error: undefined};
     this.options.onStatusChange?.();
     const startup = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
-    const current = () =>
+    const isCurrent = () =>
       !this.closed && entry.enabled && entry.generation === generation && this.entries.get(entry.spec.name) === entry;
-    const isLiveCurrent = () => current() && Boolean(entry.live);
-    const toolsRefreshState: DebouncedRefreshState = {refreshing: false, pending: false};
-    const promptsRefreshState: DebouncedRefreshState = {refreshing: false, pending: false};
-    entry.toolsRefresh = toolsRefreshState;
-    entry.promptsRefresh = promptsRefreshState;
-    const options: InternalConnectOptions = {
-      ...this.options,
-      warnings: entry.warnings,
-      onDisconnect: () => {
-        if (!current()) return;
-        const live = entry.live;
-        const now = performance.now();
-        const recover = live && now >= (entry.autoReconnectAfter ?? 0);
-        entry.live = undefined;
-        entry.status = {
-          ...entry.status,
-          state: recover ? 'reconnecting' : 'failed',
-          tools: 0,
-          prompts: 0,
-          error: 'connection closed',
-        };
-        lifetime.abort();
-        if (live) {
-          // The old registration is invalid immediately. Only discovery runs on
-          // the new connection, independent of the interrupted request's signal.
-          if (recover) entry.autoReconnectAfter = now + AUTO_RECONNECT_COOLDOWN_MS;
-          const stopping = Promise.allSettled([entry.stopping, live.close()]).then(() => undefined);
-          entry.stopping = stopping;
-          void stopping.then(() => {
-            if (entry.stopping !== stopping) return;
-            entry.stopping = undefined;
-            if (recover && current()) void this.start(entry, undefined, true);
-          });
-        }
-        this.options.onStatusChange?.();
-      },
-      onToolsListChanged: createDebouncedRefresh(
-        LIST_CHANGED_DEBOUNCE_MS,
-        isLiveCurrent,
-        toolsRefreshState,
-        async () => {
-          const live = entry.live!;
-          const previousSignature = JSON.stringify(live.tools);
-          const nextTools = await live.refreshTools(entry.lifetime?.signal);
-          if (!isLiveCurrent()) return false;
-          entry.live!.tools = nextTools;
-          entry.status = {...entry.status, tools: nextTools.length};
-          if (JSON.stringify(nextTools) !== previousSignature) {
-            // Bump toolsEpoch so any in-flight approval bound to the previous tool catalog is invalidated (TOCTOU guard).
-            entry.toolsEpoch++;
-            this.options.onToolsChanged?.();
-          }
-          this.options.onStatusChange?.();
-          return true;
-        },
-      ),
-      onPromptsListChanged: createDebouncedRefresh(
-        LIST_CHANGED_DEBOUNCE_MS,
-        isLiveCurrent,
-        promptsRefreshState,
-        async () => {
-          const live = entry.live!;
-          const nextPrompts = await live.refreshPrompts(entry.lifetime?.signal);
-          if (!isLiveCurrent()) return false;
-          entry.live!.prompts = nextPrompts;
-          entry.status = {...entry.status, prompts: nextPrompts.length};
-          this.options.onStatusChange?.();
-          return true;
-        },
-      ),
-      onResourcesListChanged: () => {
-        if (current()) this.options.onStatusChange?.();
-      },
-    };
+    const options = buildServerConnectOptions({
+      entry,
+      hubOptions: this.options,
+      lifetime,
+      isCurrent,
+      onReconnect: () => void this.start(entry, undefined, true),
+    });
     const priorStopping = entry.stopping;
     const pending = (async () => {
       let live: LiveServer | undefined;
@@ -359,14 +253,14 @@ export class McpHub {
       try {
         if (priorStopping) await priorStopping;
         if (this.runtime) release = await this.acquireDiscovery(startup);
-        if (!current() || startup.aborted) throw new FutrynError('CANCELLED');
+        if (!isCurrent() || startup.aborted) throw new FutrynError('CANCELLED');
         const spec = options.resolveSpec ? await options.resolveSpec(entry.spec) : entry.spec;
-        if (!current() || startup.aborted) throw new FutrynError('CANCELLED');
+        if (!isCurrent() || startup.aborted) throw new FutrynError('CANCELLED');
         live =
           spec.transport === 'stdio'
             ? await connectStdio(spec, options, startup, lifetime.signal)
             : await connectHttp(spec, options, startup, lifetime.signal);
-        if (!current() || startup.aborted) {
+        if (!isCurrent() || startup.aborted) {
           await live.close();
           throw new FutrynError('CANCELLED');
         }
@@ -374,26 +268,13 @@ export class McpHub {
         entry.status = live.status;
         this.options.onStatusChange?.();
       } catch (error) {
-        if (current()) {
-          entry.status = {
-            ...entry.status,
-            state: error instanceof FutrynError && error.code === 'AUTH' ? 'needs-auth' : 'failed',
-            tools: 0,
-            error:
-              error instanceof MissingMcpValue || error instanceof StdioStartupError
-                ? this.options.redact(error.message)
-                : error instanceof McpHttpFailure
-                  ? error.diagnostic
-                  : error instanceof FutrynError && error.code === 'AUTH'
-                    ? 'authentication required'
-                    : error instanceof FutrynError && error.code === 'TIMEOUT'
-                      ? 'timed out'
-                      : error instanceof FutrynError && error.code === 'PROTOCOL'
-                        ? 'protocol error'
-                        : signal?.aborted || this.closed
-                          ? 'cancelled'
-                          : 'failed to start',
-          };
+        if (isCurrent()) {
+          entry.status = mapStartErrorStatus({
+            status: entry.status,
+            error,
+            redact: this.options.redact,
+            cancelled: Boolean(signal?.aborted || this.closed),
+          });
           this.options.onStatusChange?.();
         }
       } finally {

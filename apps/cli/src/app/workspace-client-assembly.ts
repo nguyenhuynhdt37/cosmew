@@ -1,6 +1,9 @@
-import type {FutrynError} from '@cosmew/contracts';
+import {CosmewError} from '@cosmew/contracts';
+import type {FutrynClient} from '@cosmew/sdk';
+import {toolPermissionRequest} from '../permissions/approvals';
 import {createHistoryController, type WorkspaceDiffTracker} from '../runtime/rewind-diff/main';
 import {createConversationWiring, createSessionLifecycleHelpers, type WorkspaceCatalogs} from '../runtime/session/main';
+import {createHooksAndAutomationRuntime} from '../runtime/subagent/main';
 import type {
   CreateClientOptions,
   ProjectInstructionsRuntime,
@@ -8,7 +11,6 @@ import type {
   WorkspaceSecurityState,
   WorkspaceSessionState,
 } from './types';
-import {assembleWorkspaceAutomation} from './workspace-client-automation';
 import {createRootToolsWiring} from './workspace-client-tools';
 
 export type {WorkspaceClientFactoryDeps};
@@ -23,90 +25,124 @@ export interface WorkspaceAssemblyParams {
   execOptions?: CreateClientOptions['exec'];
 }
 
-function assembleSessionHelpers(
-  params: WorkspaceAssemblyParams,
-  rootTools: ReturnType<typeof createRootToolsWiring>,
-  wiring: ReturnType<typeof createConversationWiring>,
+function buildClientAutomationCallbacks(
+  getClient: () => FutrynClient | undefined,
+  getFirstExecModelError: () => CosmewError | undefined,
 ) {
-  const {deps, session, catalogs, diffTracker} = params;
-  const {storage, security, runtimeState} = deps;
-  return createSessionLifecycleHelpers({
-    db: storage.db,
-    canonicalWorkspace: session.canonicalWorkspace,
-    conversations: storage.conversations,
-    checkpointStore: storage.checkpointStore,
-    redactor: security.redactor,
-    toolPort: rootTools.toolPort,
-    activeConversations: session.activeConversations,
-    workspaceTurns: runtimeState.workspaceTurns,
-    historyTransitions: runtimeState.historyTransitions,
-    toolsEnabled: session.toolsEnabled,
-    lessons: catalogs.lessons,
-    lessonsEnabled: catalogs.lessonsEnabled,
-    getDispatcher: rootTools.getDispatcher,
-    getCurrentTurnConversation: session.getCurrentTurnConversation,
-    setCurrentTurnConversation: session.setCurrentTurnConversation,
-    setActiveCheckpoint: session.setActiveCheckpoint,
-    markDiscoveryReady: session.markDiscoveryReady,
-    activeSessionId: () => session.getClient()?.activeSession()?.id,
-    assertSessionWorkspace: id => deps.assertSessionWorkspace(id, session.canonicalWorkspace),
-    captureSessionSnapshot: diffTracker.captureSessionSnapshot,
-    ensureTurnSnapshot: diffTracker.ensureTurnSnapshot,
-    persistTurnSnapshot: diffTracker.persistTurnSnapshot,
-    restoreSavedSnapshot: diffTracker.restoreSavedSnapshot,
-    createConversationForSelection: deps.createConversationForSelection,
-    wiring,
-  });
-}
-
-function assembleHistoryController(
-  params: WorkspaceAssemblyParams,
-  rootTools: ReturnType<typeof createRootToolsWiring>,
-  automation: ReturnType<typeof assembleWorkspaceAutomation>,
-) {
-  const {deps, session, catalogs} = params;
-  const {storage, security, providers, runtimeState} = deps;
-  const {cachedModel, modelPort, requireSessionSelection} = providers.providerRuntime;
-  return createHistoryController({
-    db: storage.db,
-    canonicalWorkspace: session.canonicalWorkspace,
-    checkpointStore: storage.checkpointStore,
-    conversations: storage.conversations,
-    accounts: providers.accounts,
-    cachedModel,
-    modelPort: (account, selection, info) => modelPort(account, selection, info),
-    requireSessionSelection,
-    redactor: security.redactor,
-    tools: rootTools.tools,
-    toolsEnabled: session.toolsEnabled,
-    lessons: catalogs.lessons,
-    lessonsEnabled: catalogs.lessonsEnabled,
-    assertSessionWorkspace: id => deps.assertSessionWorkspace(id, session.canonicalWorkspace),
-    workspaceTurns: runtimeState.workspaceTurns,
-    historyTransitions: runtimeState.historyTransitions,
-    hasRunningTasksOrSubagents: sessionId =>
-      catalogs.backgroundTasks.list(sessionId).some(task => task.status === 'running') ||
-      automation.rootSubagents.listSubagents(sessionId).some(agent => agent.status === 'running'),
-    getCheckpointRestore: session.getCheckpointRestore,
-    setCheckpointRestore: session.setCheckpointRestore,
-  });
+  return {
+    getMode: () => getClient()?.mode() ?? 'chat',
+    getPermissionMode: () => getClient()?.permissionMode() ?? 'default',
+    getPermissionRules: () => getClient()?.permissionRules(),
+    activeSession: () => getClient()?.activeSession() ?? null,
+    currentTurnId: () => getClient()?.currentTurnId(),
+    isClientSending: () => Boolean(getClient()?.isSending()),
+    pendingPermissionsCount: () => getClient()?.listPendingPermissions().length ?? 0,
+    pendingQuestionsCount: () => getClient()?.listPendingQuestions().length ?? 0,
+    sessionCostUSD: () => getClient()?.status().usage?.costUSD ?? 0,
+    statusReasoningEffort: () => getClient()?.status().reasoningEffort ?? undefined,
+    executeScheduledTurn: (
+      job: Parameters<FutrynClient['executeScheduledTurn']>[0],
+      iteration: Parameters<FutrynClient['executeScheduledTurn']>[1],
+      signal: Parameters<FutrynClient['executeScheduledTurn']>[2],
+    ) => {
+      const client = getClient();
+      if (!client) throw new CosmewError('UNSUPPORTED');
+      return client.executeScheduledTurn(job, iteration, signal);
+    },
+    executeGoalTurn: (
+      prompt: Parameters<FutrynClient['executeGoalTurn']>[0],
+      context: Parameters<FutrynClient['executeGoalTurn']>[1],
+      signal: Parameters<FutrynClient['executeGoalTurn']>[2],
+    ) => {
+      const client = getClient();
+      if (!client) throw new CosmewError('POLICY');
+      return client.executeGoalTurn(prompt, context, signal);
+    },
+    getFirstExecModelError,
+    requestClientPermission: (
+      request: Parameters<typeof toolPermissionRequest>[0],
+      signal: AbortSignal | undefined,
+      onPromptUnavailable: (() => void) | undefined,
+      attribution: Parameters<typeof toolPermissionRequest>[1],
+    ) => {
+      const client = getClient();
+      if (client)
+        return client.requestPermission(toolPermissionRequest(request, attribution), signal, onPromptUnavailable);
+      onPromptUnavailable?.();
+      return Promise.resolve('deny' as const);
+    },
+  };
 }
 
 export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
-  const {deps, session, workspaceSecurity, catalogs, projectInstructions} = params;
-  let firstExecModelError: FutrynError | undefined;
+  const {deps, session, workspaceSecurity, catalogs, diffTracker, projectInstructions} = params;
+  const {storage, security, providers, extensions, runtimeState, services} = deps;
+  const {cachedModel, modelPort, requireSessionSelection, resolveSubagentModel} = providers.providerRuntime;
+  let firstExecModelError: CosmewError | undefined;
 
-  const automation = assembleWorkspaceAutomation({
-    deps,
-    session,
-    workspaceSecurity,
-    catalogs,
-    projectInstructions,
-    getFirstExecModelError: () => firstExecModelError,
+  const automation = createHooksAndAutomationRuntime({
+    directory: deps.directory,
+    workspaceRoot: session.workspaceRoot,
+    canonicalWorkspace: session.canonicalWorkspace,
+    stateDirectory: session.stateDirectory,
+    permissionSettings: workspaceSecurity.permissionSettings,
+    redactor: security.redactor,
+    conversations: storage.conversations,
+    goalStore: storage.goalStore,
+    router: providers.router,
+    outputArchive: storage.outputArchive,
+    toolAudit: storage.toolAudit,
+    grants: session.grants,
+    sandboxProxy: workspaceSecurity.sandboxProxy,
+    webSearch: security.webSearch,
+    userMcp: extensions.userMcp,
+    activeHooksRef: session.activeHooksRef,
+    activeConversations: session.activeConversations,
+    subagentConversationIds: new Set<string>(),
+    subagentNoticeListeners: session.subagentNoticeListeners,
+    subagentEventListeners: session.subagentEventListeners,
+    languageServerManagers: runtimeState.languageServerManagers,
+    backgroundTasks: catalogs.backgroundTasks,
+    activeGoalRuns: runtimeState.activeGoalRuns,
+    activeGoalRunners: runtimeState.activeGoalRunners,
+    runningScheduledSessions: runtimeState.runningScheduledSessions,
+    subagentShutdowns: runtimeState.subagentShutdowns,
+    sessionHookShutdowns: runtimeState.sessionHookShutdowns,
+    workspaceTree: session.workspaceTree,
+    skills: catalogs.skills,
+    agentDefinitions: catalogs.agentDefinitions,
+    discoveryReady: session.isDiscoveryReady,
+    hasAgentCatalog: catalogs.hasAgentCatalog,
+    commands: catalogs.commands,
+    commandRuntimesClosed: () => runtimeState.commandRuntimes.closed,
+    customCommandFactory: services.commands,
+    languageServers: catalogs.languageServers,
+    lspServers: () => session.hostLoadedNow.lspServers,
+    currentAgentsConfig: catalogs.currentAgentsConfig,
+    currentModelRouting: catalogs.currentModelRouting,
+    extraHooks: () => extensions.pluginManager.activeHooks(),
+    extraUntrustedHooksCount: () => extensions.pluginManager.untrustedHooksCount(),
+    extraInstalledHooksByEvent: () => extensions.pluginManager.installedHooksByEvent(),
+    extraHookDiagnostics: () => extensions.pluginManager.hookDiagnostics(),
+    sandboxConfigNow: workspaceSecurity.sandboxConfigNow,
+    formatterConfig: catalogs.formatterConfig,
+    autoFormatPreference: () => storage.appearanceStore.readPreferences().autoFormat,
+    untrackedEffect: session.untrackedEffect,
+    toolsEnabled: session.toolsEnabled,
+    ...buildClientAutomationCallbacks(session.getClient, () => firstExecModelError),
+    resolveRootConversation: catalogs.resolveRootConversation,
+    resolveSubagentModel,
+    availableSubagentModels: catalogs.availableSubagentModels,
+    requireSessionSelection,
+    modelPort: (account, selection, info) => modelPort(account, selection, info),
+    projectContext: projectInstructions.projectContext,
+    skillPort: projectInstructions.skillPort,
+    withNestedInstructions: projectInstructions.withNestedInstructions,
+    createConversationForSelection: deps.createConversationForSelection,
   });
 
   let resolvingActiveAccount = false;
-  const imageGeneration = deps.providers.imageGeneration.forSession(() => {
+  const imageGeneration = providers.imageGeneration.forSession(() => {
     if (resolvingActiveAccount) return null;
     resolvingActiveAccount = true;
     try {
@@ -139,7 +175,7 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     lessonsEnabled: catalogs.lessonsEnabled,
     memories: catalogs.memories,
     toolsEnabled: session.toolsEnabled,
-    redactor: deps.security.redactor,
+    redactor: security.redactor,
     rootSubagents: automation.rootSubagents,
     activeHooks: automation.activeHooks,
     getClient: session.getClient,
@@ -150,8 +186,57 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     getFirstExecModelError: () => firstExecModelError,
   });
 
-  const sessionHelpers = assembleSessionHelpers(params, rootTools, wiring);
-  const history = assembleHistoryController(params, rootTools, automation);
+  const sessionHelpers = createSessionLifecycleHelpers({
+    db: storage.db,
+    canonicalWorkspace: session.canonicalWorkspace,
+    conversations: storage.conversations,
+    checkpointStore: storage.checkpointStore,
+    redactor: security.redactor,
+    toolPort: rootTools.toolPort,
+    activeConversations: session.activeConversations,
+    workspaceTurns: runtimeState.workspaceTurns,
+    historyTransitions: runtimeState.historyTransitions,
+    toolsEnabled: session.toolsEnabled,
+    lessons: catalogs.lessons,
+    lessonsEnabled: catalogs.lessonsEnabled,
+    getDispatcher: rootTools.getDispatcher,
+    getCurrentTurnConversation: session.getCurrentTurnConversation,
+    setCurrentTurnConversation: session.setCurrentTurnConversation,
+    setActiveCheckpoint: session.setActiveCheckpoint,
+    markDiscoveryReady: session.markDiscoveryReady,
+    activeSessionId: () => session.getClient()?.activeSession()?.id,
+    assertSessionWorkspace: id => deps.assertSessionWorkspace(id, session.canonicalWorkspace),
+    captureSessionSnapshot: diffTracker.captureSessionSnapshot,
+    ensureTurnSnapshot: diffTracker.ensureTurnSnapshot,
+    persistTurnSnapshot: diffTracker.persistTurnSnapshot,
+    restoreSavedSnapshot: diffTracker.restoreSavedSnapshot,
+    createConversationForSelection: deps.createConversationForSelection,
+    wiring,
+  });
+
+  const history = createHistoryController({
+    db: storage.db,
+    canonicalWorkspace: session.canonicalWorkspace,
+    checkpointStore: storage.checkpointStore,
+    conversations: storage.conversations,
+    accounts: providers.accounts,
+    cachedModel,
+    modelPort: (account, selection, info) => modelPort(account, selection, info),
+    requireSessionSelection,
+    redactor: security.redactor,
+    tools: rootTools.tools,
+    toolsEnabled: session.toolsEnabled,
+    lessons: catalogs.lessons,
+    lessonsEnabled: catalogs.lessonsEnabled,
+    assertSessionWorkspace: id => deps.assertSessionWorkspace(id, session.canonicalWorkspace),
+    workspaceTurns: runtimeState.workspaceTurns,
+    historyTransitions: runtimeState.historyTransitions,
+    hasRunningTasksOrSubagents: sessionId =>
+      catalogs.backgroundTasks.list(sessionId).some(task => task.status === 'running') ||
+      automation.rootSubagents.listSubagents(sessionId).some(agent => agent.status === 'running'),
+    getCheckpointRestore: session.getCheckpointRestore,
+    setCheckpointRestore: session.setCheckpointRestore,
+  });
 
   return {automation, rootTools, wiring, sessionHelpers, history, imageGeneration};
 }

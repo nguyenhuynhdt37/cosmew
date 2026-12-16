@@ -2,7 +2,7 @@
 
 ## Hợp đồng `1.116` & Gia cố Tools / Permissions / Sandbox (ADR 0187–0200)
 
-Mọi lời gọi công cụ đều đi qua duy nhất `ToolDispatcher` (`packages/tools/src/dispatcher.ts`): **validate → normalize target → `PreToolUse` hook → evaluate policy → approval → revalidate → audit → execute → redact**.
+Mọi lời gọi công cụ đều đi qua duy nhất `ToolDispatcher` (`packages/tools/src/dispatch/main.ts`): **validate → normalize target → `PreToolUse` hook → evaluate policy → approval → revalidate → audit → execute → redact**.
 
 - **30 built-in tools & ngân sách wire:** Tổng số built-in tools đăng ký tối đa là **30** (khớp `PUBLIC_BUILTIN_TOOLS_COUNT = 30` trong `apps/web/src/lib/site-config.ts`): `read`, `glob`, `grep`, `edit`, `multiedit`, `write`, `apply_patch`, `exec_command`, `write_stdin`, `lsp`, `lsp_rename`, `web_search`, `web_fetch`, `generate_image`, `update_plan`, `enter_plan_mode`, `write_plan`, `exit_plan_mode`, `request_user_input`, `agent`, `agent_message`, `agent_wait`, `agent_close`, `skill`, `memory`, cùng các công cụ có điều kiện (`inspect_settings`, `tool_output`, `tool_search`, `mcp_resource`) và handler nội bộ `restore_checkpoint` (không lộ trong danh sách descriptor). Chuẩn `ToolDispatcher.descriptors()` tiếp tục tối ưu ngân sách wire theo [ADR 0187](../adr/0187-static-repo-map-and-symbol-outline.md) và ẩn `generate_image` khi không có tài khoản hỗ trợ tạo ảnh hoặc bị chặn bởi deny rule vô điều kiện; nhóm công cụ Host Verification Engine đã được gỡ hoàn toàn ở contract `1.112` ([ADR 0186](../adr/0186-remove-verification-feature.md)).
 - **Tạo ảnh đa tài khoản `generate_image` ([ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md)):**
@@ -71,14 +71,14 @@ Execution approval is bound to command + canonical cwd + effective sandbox ID (o
 
 **Đề xuất v1. TOOLS1 đã triển khai một phần con chỉ đọc (`read`/`glob`/`grep`, quyết định allow/ask/deny, approval once/session/deny, audit) theo [ADR 0017](../adr/0017-read-only-tools-and-permission-engine.md); general write/edit, shell, lease, revision và artifact vẫn Not implemented; apply_patch được cho phép riêng theo ADR 0025.** Allow/Ask/Deny là quyết định policy, không là nhãn do tool/plugin tự khai. Dispatcher là enforcement point, security là decision owner; executor không nhận raw bypass path.
 
-| Record | Fields | Invariants |
-|---|---|---|
-| ToolDescriptor | namespace, name, version, inputSchema, outputSchema?, effects, concurrencyClass, supportsCancel, timeoutClass | Registry generation cố định cho invocation |
-| ToolInvocation | invocationId, sessionId, runId, toolRef, args, inputHash, target, expectedRevision, deadline | Schema validation trước permission; IDs không tái sử dụng payload khác |
-| PermissionRequest | principal, capability, canonicalTargets, networkOrigin?, commandDigest?, inputHash, policyRevision | Targets được normalize, không chỉ raw strings |
-| Decision | allow/ask/deny, reasonCode, constraints, approvalId?, expiresAt? | Deny thắng; ask không chạy tool |
-| Lease | leaseId, principal, scopeHash, targetRevision, policyRevision, expiresAt, remainingUses | Không transferable; revoke áp dụng tại execution |
-| ToolResult | invocationId, status, contentParts, artifactRefs, effectsReceipt, verified, error? | Output validated và bounded; model text không xác minh effects |
+| Record            | Fields                                                                                                        | Invariants                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ToolDescriptor    | namespace, name, version, inputSchema, outputSchema?, effects, concurrencyClass, supportsCancel, timeoutClass | Registry generation cố định cho invocation                             |
+| ToolInvocation    | invocationId, sessionId, runId, toolRef, args, inputHash, target, expectedRevision, deadline                  | Schema validation trước permission; IDs không tái sử dụng payload khác |
+| PermissionRequest | principal, capability, canonicalTargets, networkOrigin?, commandDigest?, inputHash, policyRevision            | Targets được normalize, không chỉ raw strings                          |
+| Decision          | allow/ask/deny, reasonCode, constraints, approvalId?, expiresAt?                                              | Deny thắng; ask không chạy tool                                        |
+| Lease             | leaseId, principal, scopeHash, targetRevision, policyRevision, expiresAt, remainingUses                       | Không transferable; revoke áp dụng tại execution                       |
+| ToolResult        | invocationId, status, contentParts, artifactRefs, effectsReceipt, verified, error?                            | Output validated và bounded; model text không xác minh effects         |
 
 Capability scopes: fs.read/write theo canonical root/path; process.execute theo executable/args/env/cwd; network.connect theo origin; mcp.call theo server identity/tool/schema version; extension.service theo method. Shell string phức tạp không được allow bằng prefix mơ hồ; pipeline/redirection/substitution có thể phát sinh effects vượt parser, cần Ask hoặc sandbox ceiling.
 
@@ -214,7 +214,6 @@ If redaction changes a handoff or decoded patch, the entire machine patch is
 suppressed for manual review; a redacted replacement is never offered.
 See [ADR 0097](../adr/0097-worktree-review-handoff.md).
 
-
 ## MCP manager (contract 1.54, ADR0102)
 
 Human CLI/TUI management uses SDK host ports; no model install/login tool is registered. File settings mutation is user-scoped, locked and compare-and-swap. Model tools continue through ToolDispatcher. Exposed MCP registrations include an opaque connection identity generation in handler/approval keys, invalidating stale routes when the same display name/schema points to a new endpoint. Login/logout/credentials and configuration changes revoke session grants and pending approvals. Tool annotations never grant permission; plan/read-only still deny MCP calls.
@@ -224,7 +223,6 @@ Contract 1.79 adds user-scoped MCP import and vault-backed env/header values. Th
 ## Tự động format (1.81)
 
 `edit`, `multiedit`, `write` và `apply_patch` có thể format nội dung qua stdin/stdout trước khi duyệt diff. Quyền `process.execute` áp dụng riêng cho formatter. Với sandbox bật, filter chạy chỉ đọc và offline. Receipt có thể có trường `format` với thông báo ngắn. Entry đã đổi qua formatter dùng `additions` và `deletions` thay cho diff trong receipt. Các hash, mode và checkpoint phản ánh nội dung cuối cùng. `autoFormat` trong settings người dùng mặc định true. Cấu hình `[formatter]` của người dùng có thể tắt hoặc thay preset. [ADR 0143](../adr/0143-auto-format-edited-files.md).
-
 
 ## Host verification proposals and receipts (introduced in 1.86; removed in 1.112)
 

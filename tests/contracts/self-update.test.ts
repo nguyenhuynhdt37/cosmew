@@ -11,23 +11,27 @@ import {routeCommand, type CommandHost} from '../../apps/tui/src/shell/commands/
 import {
   checkForUpdate,
   checkForUpdateQuietly,
-  compareSemver,
-  detectInstallMethod,
-  hostReleaseAssetName,
   isAllowedRegistryUrl,
-  isNewerVersion,
-  isProductionRuntime,
   MAX_PEEK_CACHE_AGE_MS,
-  packageManagerUpgradeCommand,
-  parseSemver,
-  parseSha256Sums,
   peekCachedUpdate,
   readUpdateCache,
   readUserUpdatePreferences,
+  writeUpdateCache,
+} from '../../apps/cli/src/updater/check';
+import {
+  compareSemver,
+  detectInstallMethod,
+  hostReleaseAssetName,
+  isNewerVersion,
+  isProductionRuntime,
+  parseSemver,
+} from '../../apps/cli/src/updater/detect';
+import {
+  packageManagerUpgradeCommand,
+  parseSha256Sums,
   replaceStandaloneBinary,
   runSelfUpdate,
-  writeUpdateCache,
-} from '../../apps/cli/src/updater';
+} from '../../apps/cli/src/updater/install';
 
 function withTempDir<T>(fn: (dir: string) => T | Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'cosmew-update-test-'));

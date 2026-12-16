@@ -3,15 +3,15 @@ import {FutrynError, providerReplaySchema, type Message, type Provider, type Pro
 import {isAnthropicWire, replayNamespaceFor} from '../wire/prompt-cache';
 
 export interface MediaOptions {
-  /** Private continuation state is replayed only to its exact originating endpoint/model. */
+  /** Trạng thái tiếp nối riêng tư chỉ được phát lại cho đúng endpoint/model nguồn đã tạo ra nó. */
   replayBinding?: Pick<ProviderReplay, 'providerId' | 'accountId' | 'protocol' | 'modelId' | 'endpointHash'>;
-  /** Send assistant reasoning back as `reasoning_content` (DeepSeek, ADR 0048). */
+  /** Gửi lại phần suy luận của trợ lý dưới trường `reasoning_content` (DeepSeek, ADR 0048). */
   replayReasoning?: boolean;
-  /** Wire protocol of the provider; decides where tool media goes (ADR 0041). */
+  /** Giao thức truyền tải của provider; quyết định nơi đặt media của tool (ADR 0041). */
   protocol?: Provider['protocol'];
-  /** Override whether fallback user messages may carry PDF attachments (Chat Completions cannot). */
+  /** Ghi đè việc tin nhắn người dùng fallback có được đính kèm PDF hay không (Chat Completions không hỗ trợ). */
   supportsPdf?: boolean;
-  /** The model's vision capability; `unsupported` never receives media. */
+  /** Khả năng thị giác của model; `unsupported` không bao giờ nhận media. */
   vision?: 'supported' | 'unsupported' | 'unknown';
 }
 
@@ -22,10 +22,10 @@ const mediaNote = (count: number) =>
   `[${count} attachment(s) from this result were not sent: the current model cannot view images or PDFs.]`;
 
 /**
- * Cosmew messages → AI SDK messages, including assistant tool calls and tool results. Tool media
- * (ADR 0041): Anthropic carries images and PDFs inside the tool result; other protocols cannot, so
- * the media follows the run of tool results as one user message (OpenAI chat: images only). A model
- * known to lack vision gets a note instead of the media.
+ * Chuyển tin nhắn Cosmew → tin nhắn AI SDK, gồm cả tool call của trợ lý và kết quả tool. Media từ tool
+ * (ADR 0041): Anthropic mang ảnh và PDF ngay trong kết quả tool; các giao thức khác không hỗ trợ nên
+ * media được nối sau chuỗi kết quả tool dưới dạng một tin nhắn người dùng (OpenAI chat: chỉ ảnh). Model
+ * không hỗ trợ thị giác sẽ nhận ghi chú thay cho media.
  */
 export function toModelMessages(messages: Message[], media: MediaOptions = {}): ModelMessage[] {
   const out: ModelMessage[] = [];
@@ -138,8 +138,8 @@ export function toModelMessages(messages: Message[], media: MediaOptions = {}): 
       out.push({
         role: 'assistant',
         content: [
-          // Bound Chat envelopes from the same Chat provider cannot cross model/account switches (ADR 0082),
-          // while histories from other providers/protocols preserve `reasoning` for DeepSeek Reasoner.
+          // Phong bì Chat ràng buộc cùng Chat provider không thể vượt qua ranh giới đổi model/tài khoản (ADR 0082),
+          // trong khi lịch sử từ provider/giao thức khác vẫn giữ `reasoning` cho DeepSeek Reasoner.
           ...(media.replayReasoning &&
           m.reasoning &&
           (!m.providerReplay ||
@@ -159,7 +159,7 @@ export function toModelMessages(messages: Message[], media: MediaOptions = {}): 
   return out;
 }
 
-/** Stable, non-reversible per-conversation cache key (`prompt_cache_key`). */
+/** Khóa cache ổn định, không thể đảo ngược cho từng hội thoại (`prompt_cache_key`). */
 export function promptCacheKey(conversationId: string): string {
   return (
     'futryn-' +

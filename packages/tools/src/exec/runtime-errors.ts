@@ -9,7 +9,7 @@ const PY_ERROR = /^(?:(?:[\w.]+\.)?[A-Za-z_]\w*:|(?:[\w.]+\.)?\w*(?:Error|Except
 const CRASH =
   /^(?:panic:|fatal error:|thread ['"].+['"] panicked at(?:\b|:)|(?:.*?:\s*)?(?:\d+\s+)?(?:Segmentation fault|SIGSEGV|SIGABRT|Out of memory)\b)/i;
 
-/** Accepts bounded streams. The caller supplies its host secret redactor for the reported lines. */
+/** Nhận các stream có giới hạn. Bên gọi cung cấp bộ redact bí mật của host cho các dòng được báo cáo. */
 export function detectRuntimeErrors(
   stderr: string,
   stdout = '',

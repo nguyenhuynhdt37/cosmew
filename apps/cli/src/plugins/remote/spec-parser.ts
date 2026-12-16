@@ -183,9 +183,9 @@ function parseHttpsInstallSpec(trimmed: string, ctx: SpecParseContext): ParsedPl
 }
 
 /**
- * Parses a unified plugin install spec across local paths, `npm:<pkg>[@version]`,
- * `plugin@marketplace` / `plugin@owner/repo`, GitHub shorthands (`owner/repo`, `github:owner/repo/subpath#ref`),
- * and HTTPS Git URLs.
+ * Phân tích cú pháp cài đặt plugin thống nhất cho đường dẫn cục bộ, `npm:<pkg>[@version]`,
+ * `plugin@marketplace` / `plugin@owner/repo`, dạng rút gọn GitHub (`owner/repo`, `github:owner/repo/subpath#ref`),
+ * và URL Git HTTPS.
  */
 export function parsePluginInstallSpec(
   rawSpec: string,
@@ -233,7 +233,7 @@ function parseLocalMarketplaceSpec(resolvedPath: string, ctx: SpecParseContext):
     : {kind: 'local', path: resolvedPath};
 }
 
-/** Parses a marketplace source (`./dir`, `/repo.git`, `owner/repo`, `github:owner/repo#ref`, or `https://...`). */
+/** Phân tích nguồn marketplace (`./dir`, `/repo.git`, `owner/repo`, `github:owner/repo#ref` hoặc `https://...`). */
 export function parseMarketplaceSourceSpec(
   rawSource: string,
   options?: {ref?: string; cwd?: string; allowLocalGitPaths?: boolean},

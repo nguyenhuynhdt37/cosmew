@@ -57,7 +57,7 @@ export function createHistoryController(deps: HistoryControllerDeps) {
           return learnFromUndo(deps.lessons(), session.id, session.recovery, userRevision, checkpoint);
         }
       } catch {
-        // Lesson storage is best effort, including after an already-published undo.
+        // Lưu bài học kinh nghiệm theo cơ chế best-effort, kể cả sau khi thao tác hoàn tác đã được công bố.
       }
     },
   });

@@ -21,9 +21,9 @@ export {
 };
 
 /**
- * Hidden child-process entry (`bun apps/cli/src/index.ts __backend`).
- * Routes `--socket` launches to the detached Unix-socket daemon and default launches
- * to the parent-owned Bun IPC host.
+ * Điểm vào ẩn cho tiến trình con (`bun apps/cli/src/index.ts __backend`).
+ * Điều hướng lệnh có `--socket` sang daemon Unix-socket tách rời và lệnh mặc định
+ * sang host Bun IPC do tiến trình cha sở hữu.
  */
 export async function runBackendHost(argv: string[]): Promise<void> {
   if (argv.some(arg => arg === '--socket' || arg.startsWith('--socket='))) {

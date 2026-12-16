@@ -47,13 +47,13 @@ export type ReactiveAgentEventKind =
   | 'permission'
   | 'error'
   | 'done'
-  /** Wave 1 notifications (contract 1.19); they never replace the current activity state. */
+  /** Thông báo Wave 1 (hợp đồng 1.19); chúng không bao giờ thay thế trạng thái hoạt động hiện tại. */
   | 'plan.updated'
   | 'plan.proposed'
   | 'plan.resolved'
   | 'question.asked'
   | 'question.answered'
-  /** Wave 2 S5a subagent notifications (contract 1.32); they never replace the current activity state. */
+  /** Thông báo subagent Wave 2 S5a (hợp đồng 1.32); chúng không bao giờ thay thế trạng thái hoạt động hiện tại. */
   | 'subagent.started'
   | 'subagent.progress'
   | 'subagent.finished'
@@ -91,7 +91,7 @@ export interface ConnectAccountInput {
   credential: CredentialRef;
   secret?: string;
   manualModelId?: string;
-  /** Save the account without switching away from the current conversation. */
+  /** Lưu tài khoản mà không chuyển rời khỏi hội thoại hiện tại. */
   activate?: boolean;
   reauthenticateAccountId?: string;
   validate?: boolean | 'non-billable';
@@ -108,14 +108,14 @@ export interface FetchCustomModelsInput {
 }
 
 export interface QuickConnectProviderInput {
-  /** One-line format: `https://host/v1 | api-key | model (optional)`. */
+  /** Định dạng một dòng: `https://host/v1 | api-key | model (optional)`. */
   raw?: string;
   baseURL?: string;
   apiKey?: string;
   modelId?: string;
   alias?: string;
   project?: string;
-  /** Choose a model before generation or storage. An empty list allows a manual ID. */
+  /** Chọn mô hình trước khi sinh kết quả hoặc lưu trữ. Danh sách rỗng cho phép nhập ID thủ công. */
   chooseModel?: (models: readonly ModelInfo[], signal?: AbortSignal) => Promise<string>;
 }
 
@@ -134,14 +134,14 @@ export interface TerminalRuntimeReport {
   label: string;
   available: boolean;
   reason?: string;
-  /** `enabled`: OS sandbox with the domain-filtering proxy; `disabled`: `sandbox.enabled` is false in settings. */
+  /** `enabled`: sandbox hệ điều hành kèm proxy lọc tên miền; `disabled`: `sandbox.enabled` đang tắt trong settings. */
   sandbox: 'enabled' | 'disabled' | 'unavailable';
-  /** `sandbox.allowUnsandboxedCommands` is not false (the `dangerouslyDisableSandbox` escape hatch exists). */
+  /** `sandbox.allowUnsandboxedCommands` khác false (lối thoát `dangerouslyDisableSandbox` được phép dùng). */
   unsandboxedAllowed: boolean;
   limitations: string[];
 }
 
-/** What `/mcp` may show. No command line, environment, URL or headers. */
+/** Thông tin `/mcp` được phép hiển thị. Không kèm dòng lệnh, biến môi trường, URL hay header. */
 export interface McpStatusReport {
   configPath: string;
   servers: {name: string; transport: 'stdio' | 'http'; state: McpConnectionState; tools: number; error?: string}[];
@@ -155,7 +155,7 @@ export type AccountVerificationFailure =
 export type AccountVerification = {ok: true; cached?: true} | AccountVerificationFailure;
 
 export interface VerifyAccountOptions {
-  /** Opt in to reusing a recent durable verification of the current selection. */
+  /** Cho phép dùng lại kết quả xác minh bền vững gần đây của lựa chọn hiện tại. */
   reuseRecent?: boolean;
 }
 
@@ -205,7 +205,7 @@ export interface ClientSessionState {
   title?: string;
 }
 
-/** Session persistence, turn streaming, steering/queueing, theme and diff ports embedded in `CosmewBackendPorts`. */
+/** Các cổng lưu session, streaming turn, steering/hàng đợi, chủ đề và diff nhúng trong `CosmewBackendPorts`. */
 export interface CosmewSessionAndWorkspacePorts {
   listSessions(): SessionSummary[];
   getSession(id: string): SessionRecord | undefined;
@@ -225,16 +225,16 @@ export interface CosmewSessionAndWorkspacePorts {
     attachments?: Attachment[],
     fastMode?: boolean,
   ): AsyncIterable<ModelEvent>;
-  /** Compact the idle conversation `sessionId` with its current model (ADR 0054). Absent when unsupported. */
+  /** Nén hội thoại đang rảnh `sessionId` bằng mô hình hiện tại của nó (ADR 0054). Vắng mặt khi không hỗ trợ. */
   compactSession?(
     sessionId: string,
     instructions: string | undefined,
     signal?: AbortSignal,
   ): Promise<CompactionOutcome>;
   supersedeRequirement?(sessionId: string, id: string, byId: string): void;
-  /** Steer the active turn of `sessionId` (ADR 0033). Absent when the backend cannot steer. */
+  /** Điều hướng turn đang chạy của `sessionId` (ADR 0033). Vắng mặt khi backend không hỗ trợ steering. */
   steerTurn?(sessionId: string, content: string, expectedTurnId?: string): SteerOutcome;
-  /** Accepted instructions of `sessionId` that no turn processed yet (durable; they open its next turn). */
+  /** Các chỉ dẫn đã chấp nhận của `sessionId` chưa turn nào xử lý (bền vững; mở đầu turn kế tiếp). */
   retractQueuedInput?(sessionId: string): string;
   retractQueuedEntries?(
     sessionId: string,
@@ -248,7 +248,7 @@ export interface CosmewSessionAndWorkspacePorts {
   }): PromptHistoryEntry[];
   queueSteeringForNextTurn?(sessionId: string): void;
   queuedInput?(sessionId: string): readonly {steerId: string; content: string}[];
-  /** Finishing-turn input is durable before the SDK reports it accepted. */
+  /** Đầu vào gửi lúc kết thúc turn được lưu bền vững trước khi SDK báo đã chấp nhận. */
   enqueueNextTurn?(sessionId: string, content: string): {id: string; content: string};
   listNextTurn?(sessionId: string): readonly {id: string; content: string}[];
   loadCustomThemes(): {themes: ThemeManifest[]; errors: {file: string; message: string}[]};
@@ -257,7 +257,7 @@ export interface CosmewSessionAndWorkspacePorts {
   listWorkspaceFiles(query?: string): string[];
   getWorkspaceDiff(options?: WorkspaceDiffOptions): WorkspaceDiffReport;
   refreshWorkspaceDiff?(options?: WorkspaceDiffOptions): Promise<WorkspaceDiffReport>;
-  /** True only when the read policy lets this workspace path's content reach the model without approval. */
+  /** Chỉ true khi policy đọc cho phép nội dung đường dẫn workspace này gửi tới mô hình mà không cần hỏi duyệt. */
   readAllowedWithoutApproval?(relativePath: string): boolean;
   sanitizeText(text: string): string;
 }

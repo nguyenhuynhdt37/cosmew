@@ -11,7 +11,7 @@ import {DiffDialogBody} from './views/dialog-body';
 import {DiffDialogSubject} from './views/dialog-subject';
 import {isPrimaryClick} from './views/diff-header';
 
-/** Full-width workspace diff dialog for narrow terminals (< 110 columns) and standalone wide views. */
+/** Hộp thoại diff workspace toàn chiều rộng cho terminal hẹp (< 110 cột) và khung xem rộng độc lập. */
 export function DiffDialog(props: DiffDialogProps) {
   const {color} = useTheme();
   const ui = useUiTheme();

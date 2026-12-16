@@ -17,6 +17,7 @@ import {isRemoteClient} from '../../platform/client-call';
 import {useNotices} from '../../ui/feedback/notices';
 import type {ShellController, ShellCore, ShellPaletteRenderOptions, ShellRuntimeFlags, SolidShellProps} from '../types';
 import {useShellChromeActions} from './use-shell-chrome-actions';
+import {useShellSurfaceControls} from './use-shell-surface-controls';
 import {useShellDiff} from './use-shell-diff';
 import {useShellKeybindings} from './use-shell-keybindings';
 import {useShellLayout} from './use-shell-layout';
@@ -85,27 +86,19 @@ export function useShellController(props: SolidShellProps, options: ShellControl
     inlineActive: display.inlineActive,
   });
 
-  const chrome = useShellChromeActions({
+  const surface = useShellSurfaceControls({
     core,
     props,
-    renderer,
-    permissions,
-    flags,
+    shellDiff,
     textSelection,
     setTextSelection,
     visibleUpdateBanner: updateBanner.visibleUpdateBanner,
-    shellDiff,
-    getComposer: () => session.composer,
-    isCommandBusy: () => session.commandBusy(),
-    hasShellCall: () => Boolean(session.inlineShell.shellCall()),
-    runCommand: raw => session.shellCommands.command(raw),
-    cancelSubmission: () => session.submission.cancel(),
-    syncTranscript: () => transcript.sync(),
   });
 
+  const [publishTick, setPublishTick] = createSignal(0);
   const transcript = useTranscript(
     () => Math.max(1, shellDiff.layout().mainWidth - 2),
-    () => telemetry.syncUsageOnPublish(),
+    () => setPublishTick(tick => tick + 1),
   );
 
   const telemetry = useShellTelemetry({
@@ -118,15 +111,16 @@ export function useShellController(props: SolidShellProps, options: ShellControl
     fullscreen,
     inlineActive: display.inlineActive,
     onDisplayModePreferenceChange: mode => {
-      void chrome.applyDisplayMode(mode, false);
+      void surface.applyDisplayMode(mode, false);
     },
     ready,
     detailed: () => detail.detailed,
     transcriptEmpty: () => transcript.items.length === 0,
-    extraChromeRows: chrome.extraChromeRows,
+    publishTick,
+    requestTranscriptPublish: transcript.requestPublish,
+    extraChromeRows: surface.extraChromeRows,
     setTerminalTitle: props.setTerminalTitle,
   });
-  telemetry.bindTranscriptUsage(transcript.requestPublish);
 
   const goalChip = createMemo(() => {
     state.revision();
@@ -144,7 +138,7 @@ export function useShellController(props: SolidShellProps, options: ShellControl
     transcript,
     shellDiff,
     updateBanner,
-    chrome,
+    surface,
     hostReady,
     setReady,
     showHero: telemetry.showHero,
@@ -154,6 +148,17 @@ export function useShellController(props: SolidShellProps, options: ShellControl
     getInputWidth: () => layout.composerInputWidth(),
     requestExit: () => lifecycle.requestExit(),
     onResetReplay: () => layout.inlineScrollback.resetForReplay(),
+  });
+
+  const chrome = useShellChromeActions({
+    core,
+    renderer,
+    permissions,
+    flags,
+    shellDiff,
+    surface,
+    session,
+    transcript,
   });
 
   const lifecycle = useShellLifecycle({

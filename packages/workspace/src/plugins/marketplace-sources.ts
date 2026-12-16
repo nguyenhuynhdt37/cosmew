@@ -142,52 +142,158 @@ export function inferMarketplaceProvides(
   return provides.size > 0 ? [...provides] : undefined;
 }
 
-export function parseMarketplacePluginSource(
-  rawSource: unknown,
+type ParsedMarketplaceSource = {source: MarketplacePluginSourceSpec; sourceSummary: string};
+
+function parseStringMarketplaceSource(
+  rawSource: string,
   entryName: string,
   pluginRootPrefix: string | undefined,
   diagnostics: string[],
-): {source: MarketplacePluginSourceSpec; sourceSummary: string} | undefined {
-  if (typeof rawSource === 'string') {
-    const trimmed = rawSource.trim();
-    if (trimmed.startsWith('https://')) {
-      const safeUrl = normalizeMarketplaceGitUrl(trimmed);
-      if (!safeUrl) {
-        diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid git URL.`);
-        return undefined;
-      }
-      return {source: {kind: 'git-url', url: safeUrl}, sourceSummary: safeUrl};
+): ParsedMarketplaceSource | undefined {
+  const trimmed = rawSource.trim();
+  if (trimmed.startsWith('https://')) {
+    const safeUrl = normalizeMarketplaceGitUrl(trimmed);
+    if (!safeUrl) {
+      diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid git URL.`);
+      return undefined;
     }
-    if (trimmed.startsWith('npm:')) {
-      const npmSpec = parseNpmSpecString(trimmed.slice(4));
-      if (!npmSpec) {
-        diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid npm package spec.`);
-        return undefined;
-      }
-      return {
-        source: {
-          kind: 'npm',
-          packageName: npmSpec.packageName,
-          ...(npmSpec.version ? {version: npmSpec.version} : {}),
-        },
-        sourceSummary: npmSpec.version ? `npm:${npmSpec.packageName}@${npmSpec.version}` : `npm:${npmSpec.packageName}`,
-      };
-    }
-    const subpath = normalizeMarketplaceSubpath(trimmed, pluginRootPrefix);
-    if (!subpath) {
-      diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe relative path "${trimmed}".`);
+    return {source: {kind: 'git-url', url: safeUrl}, sourceSummary: safeUrl};
+  }
+  if (trimmed.startsWith('npm:')) {
+    const npmSpec = parseNpmSpecString(trimmed.slice(4));
+    if (!npmSpec) {
+      diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid npm package spec.`);
       return undefined;
     }
     return {
-      source: {kind: 'local-subdir', subpath},
-      sourceSummary: `./${subpath === '.' ? '' : subpath}`,
+      source: {
+        kind: 'npm',
+        packageName: npmSpec.packageName,
+        ...(npmSpec.version ? {version: npmSpec.version} : {}),
+      },
+      sourceSummary: npmSpec.version ? `npm:${npmSpec.packageName}@${npmSpec.version}` : `npm:${npmSpec.packageName}`,
     };
   }
-  if (!isPlainObject(rawSource)) {
-    diagnostics.push(`Ignored marketplace entry "${entryName}" without a valid source.`);
+  const subpath = normalizeMarketplaceSubpath(trimmed, pluginRootPrefix);
+  if (!subpath) {
+    diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe relative path "${trimmed}".`);
     return undefined;
   }
+  return {
+    source: {kind: 'local-subdir', subpath},
+    sourceSummary: `./${subpath === '.' ? '' : subpath}`,
+  };
+}
 
+function parseLocalObjectSource(
+  rawSource: Record<string, unknown>,
+  entryName: string,
+  pluginRootPrefix: string | undefined,
+  diagnostics: string[],
+): ParsedMarketplaceSource | undefined {
+  const pathStr = typeof rawSource.path === 'string' ? rawSource.path : '';
+  const subpath = normalizeMarketplaceSubpath(pathStr, pluginRootPrefix);
+  if (!subpath) {
+    diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe local path.`);
+    return undefined;
+  }
+  return {
+    source: {kind: 'local-subdir', subpath},
+    sourceSummary: `./${subpath === '.' ? '' : subpath}`,
+  };
+}
+
+function parseGitSubdirObjectSource(
+  rawSource: Record<string, unknown>,
+  entryName: string,
+  refFields: {ref?: string; sha?: string},
+  diagnostics: string[],
+): ParsedMarketplaceSource | undefined {
+  const pathStr = typeof rawSource.path === 'string' ? rawSource.path : '';
+  const subpath = normalizeMarketplaceSubpath(pathStr);
+  if (!subpath) {
+    diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe git-subdir path.`);
+    return undefined;
+  }
+  let url: string | undefined;
+  if (typeof rawSource.url === 'string' && rawSource.url.trim()) {
+    url = normalizeMarketplaceGitUrl(rawSource.url);
+    if (!url) {
+      diagnostics.push(`Ignored marketplace entry "${entryName}" with unsupported git-subdir url.`);
+      return undefined;
+    }
+  }
+  return {
+    source: {kind: 'git-subdir', ...(url ? {url} : {}), subpath, ...refFields},
+    sourceSummary: url ? `${url}#${subpath}` : `./${subpath}`,
+  };
+}
+
+function parseGitUrlObjectSource(
+  rawSource: Record<string, unknown>,
+  isGithub: boolean,
+  entryName: string,
+  refFields: {ref?: string; sha?: string},
+  diagnostics: string[],
+): ParsedMarketplaceSource | undefined {
+  const url = isGithub
+    ? typeof rawSource.repo === 'string'
+      ? normalizeGithubRepoSpec(rawSource.repo)
+      : undefined
+    : typeof rawSource.url === 'string'
+      ? normalizeMarketplaceGitUrl(rawSource.url)
+      : undefined;
+  if (!url) {
+    diagnostics.push(
+      `Ignored marketplace entry "${entryName}" with ${isGithub ? 'invalid github repo' : 'invalid git URL'}.`,
+    );
+    return undefined;
+  }
+  const subpath = typeof rawSource.path === 'string' ? normalizeMarketplaceSubpath(rawSource.path) : undefined;
+  if (typeof rawSource.path === 'string' && !subpath) {
+    diagnostics.push(
+      `Ignored marketplace entry "${entryName}" with ${isGithub ? 'unsafe github subpath' : 'unsafe subpath'}.`,
+    );
+    return undefined;
+  }
+  return {
+    source: {kind: 'git-url', url, ...(subpath ? {subpath} : {}), ...refFields},
+    sourceSummary: isGithub
+      ? `${rawSource.repo}${subpath ? `/${subpath}` : ''}`
+      : `${url}${subpath ? `#${subpath}` : ''}`,
+  };
+}
+
+function parseNpmObjectSource(
+  rawSource: Record<string, unknown>,
+  entryName: string,
+  diagnostics: string[],
+): ParsedMarketplaceSource | undefined {
+  const packageName = normalizeNpmPackageName(rawSource.package ?? rawSource.packageName);
+  if (!packageName) {
+    diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid npm package name.`);
+    return undefined;
+  }
+  let version: string | undefined;
+  if (rawSource.version !== undefined && rawSource.version !== '') {
+    version = normalizeNpmVersion(rawSource.version);
+    if (!version) {
+      diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid npm version.`);
+      return undefined;
+    }
+  }
+  return {
+    source: {kind: 'npm', packageName, ...(version ? {version} : {})},
+    sourceSummary: version ? `npm:${packageName}@${version}` : `npm:${packageName}`,
+  };
+}
+
+function parseObjectMarketplaceSource(
+  rawSource: Record<string, unknown>,
+  entryName: string,
+  pluginRootPrefix: string | undefined,
+  diagnostics: string[],
+): ParsedMarketplaceSource | undefined {
   const kind =
     typeof rawSource.source === 'string'
       ? rawSource.source.trim().toLowerCase()
@@ -199,110 +305,44 @@ export function parseMarketplacePluginSource(
     typeof rawSource.sha === 'string' && /^[0-9a-f]{40}$/i.test(rawSource.sha.trim())
       ? rawSource.sha.trim().toLowerCase()
       : undefined;
-  if (
-    kind === 'local' ||
-    (!kind &&
-      typeof rawSource.path === 'string' &&
-      !rawSource.url &&
-      !rawSource.repo &&
-      !rawSource.package &&
-      !rawSource.packageName)
-  ) {
-    const pathStr = typeof rawSource.path === 'string' ? rawSource.path : '';
-    const subpath = normalizeMarketplaceSubpath(pathStr, pluginRootPrefix);
-    if (!subpath) {
-      diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe local path.`);
-      return undefined;
-    }
-    return {
-      source: {kind: 'local-subdir', subpath},
-      sourceSummary: `./${subpath === '.' ? '' : subpath}`,
-    };
+  const refFields = {...(rawRef ? {ref: rawRef} : {}), ...(rawSha ? {sha: rawSha} : {})};
+  const isImplicitLocal =
+    !kind &&
+    typeof rawSource.path === 'string' &&
+    !rawSource.url &&
+    !rawSource.repo &&
+    !rawSource.package &&
+    !rawSource.packageName;
+  if (kind === 'local' || isImplicitLocal) {
+    return parseLocalObjectSource(rawSource, entryName, pluginRootPrefix, diagnostics);
   }
-  if (kind === 'git-subdir') {
-    const pathStr = typeof rawSource.path === 'string' ? rawSource.path : '';
-    const subpath = normalizeMarketplaceSubpath(pathStr);
-    if (!subpath) {
-      diagnostics.push(`Ignored marketplace entry "${entryName}" with unsafe git-subdir path.`);
+  switch (kind) {
+    case 'git-subdir':
+      return parseGitSubdirObjectSource(rawSource, entryName, refFields, diagnostics);
+    case 'github':
+    case 'url':
+    case 'git':
+      return parseGitUrlObjectSource(rawSource, kind === 'github', entryName, refFields, diagnostics);
+    case 'npm':
+      return parseNpmObjectSource(rawSource, entryName, diagnostics);
+    default:
+      diagnostics.push(`Ignored marketplace entry "${entryName}" with unsupported source kind "${kind}".`);
       return undefined;
-    }
-    let url: string | undefined;
-    if (typeof rawSource.url === 'string' && rawSource.url.trim()) {
-      url = normalizeMarketplaceGitUrl(rawSource.url);
-      if (!url) {
-        diagnostics.push(`Ignored marketplace entry "${entryName}" with unsupported git-subdir url.`);
-        return undefined;
-      }
-    }
-    return {
-      source: {
-        kind: 'git-subdir',
-        ...(url ? {url} : {}),
-        subpath,
-        ...(rawRef ? {ref: rawRef} : {}),
-        ...(rawSha ? {sha: rawSha} : {}),
-      },
-      sourceSummary: url ? `${url}#${subpath}` : `./${subpath}`,
-    };
   }
-  if (kind === 'github' || kind === 'url' || kind === 'git') {
-    const isGithub = kind === 'github';
-    const url = isGithub
-      ? typeof rawSource.repo === 'string'
-        ? normalizeGithubRepoSpec(rawSource.repo)
-        : undefined
-      : typeof rawSource.url === 'string'
-        ? normalizeMarketplaceGitUrl(rawSource.url)
-        : undefined;
-    if (!url) {
-      diagnostics.push(
-        `Ignored marketplace entry "${entryName}" with ${isGithub ? 'invalid github repo' : 'invalid git URL'}.`,
-      );
-      return undefined;
-    }
-    const subpath = typeof rawSource.path === 'string' ? normalizeMarketplaceSubpath(rawSource.path) : undefined;
-    if (typeof rawSource.path === 'string' && !subpath) {
-      diagnostics.push(
-        `Ignored marketplace entry "${entryName}" with ${isGithub ? 'unsafe github subpath' : 'unsafe subpath'}.`,
-      );
-      return undefined;
-    }
-    return {
-      source: {
-        kind: 'git-url',
-        url,
-        ...(subpath ? {subpath} : {}),
-        ...(rawRef ? {ref: rawRef} : {}),
-        ...(rawSha ? {sha: rawSha} : {}),
-      },
-      sourceSummary: isGithub
-        ? `${rawSource.repo}${subpath ? `/${subpath}` : ''}`
-        : `${url}${subpath ? `#${subpath}` : ''}`,
-    };
+}
+
+export function parseMarketplacePluginSource(
+  rawSource: unknown,
+  entryName: string,
+  pluginRootPrefix: string | undefined,
+  diagnostics: string[],
+): ParsedMarketplaceSource | undefined {
+  if (typeof rawSource === 'string') {
+    return parseStringMarketplaceSource(rawSource, entryName, pluginRootPrefix, diagnostics);
   }
-  if (kind === 'npm') {
-    const packageName = normalizeNpmPackageName(rawSource.package ?? rawSource.packageName);
-    if (!packageName) {
-      diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid npm package name.`);
-      return undefined;
-    }
-    let version: string | undefined;
-    if (rawSource.version !== undefined && rawSource.version !== '') {
-      version = normalizeNpmVersion(rawSource.version);
-      if (!version) {
-        diagnostics.push(`Ignored marketplace entry "${entryName}" with invalid npm version.`);
-        return undefined;
-      }
-    }
-    return {
-      source: {
-        kind: 'npm',
-        packageName,
-        ...(version ? {version} : {}),
-      },
-      sourceSummary: version ? `npm:${packageName}@${version}` : `npm:${packageName}`,
-    };
+  if (!isPlainObject(rawSource)) {
+    diagnostics.push(`Ignored marketplace entry "${entryName}" without a valid source.`);
+    return undefined;
   }
-  diagnostics.push(`Ignored marketplace entry "${entryName}" with unsupported source kind "${kind}".`);
-  return undefined;
+  return parseObjectMarketplaceSource(rawSource, entryName, pluginRootPrefix, diagnostics);
 }

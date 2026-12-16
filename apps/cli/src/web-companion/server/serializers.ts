@@ -220,7 +220,7 @@ function collectSessionMessages(sourceMessages: readonly StoredSourceMessage[]):
   return combined;
 }
 
-/** Enforce the 512 KiB response bound, keeping the newest messages. */
+/** Áp đặt giới hạn phản hồi 512 KiB, ưu tiên giữ lại các tin nhắn mới nhất. */
 function boundSessionMessages(combined: readonly SerializedSessionMessage[]): {
   messages: SerializedSessionMessage[];
   truncated: boolean;

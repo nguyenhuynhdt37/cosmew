@@ -1,6 +1,6 @@
 /**
- * Terminal brand mark matching the web SVG logo (`apps/web/public/logo.svg` & `CosmewLogo.tsx`):
- * a 9×4 cat silhouette with a `❯_` prompt cutout inside the face and subtle cursor-blink frames.
+ * Biểu trưng terminal khớp logo SVG web (`apps/web/public/logo.svg` & `CosmewLogo.tsx`):
+ * hình bóng mèo 9×4 khoét prompt `❯_` trong khuôn mặt cùng các khung nháy con trỏ tinh tế.
  */
 export const COSMEW_MASCOT_FRAMES = [
   ['██▄   ▄██', '█████████', '██❯  ▂▂██', ' ▀█████▀ '],

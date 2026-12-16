@@ -20,7 +20,7 @@ const MAX_NON_PAUSE_END_TURN_CONTINUATIONS = 5;
 const COMMENTARY_CONTINUATION_NOTICE =
   'Continuation reminder: your previous response was an interim commentary update without tool calls or a final answer. Continue executing the remaining work with tools now, or provide the complete final answer if all tasks and verification are finished.';
 
-/** Three bounded correction lines plus the message frame. */
+/** Ba dòng hiệu chỉnh giới hạn kèm khung thông điệp. */
 const LESSON_CORRECTION_RESERVE_TOKENS = 320;
 
 const artifactNotice = (task: NonNullable<TurnSharedContext['host']['state']['task']>) => {
@@ -67,23 +67,23 @@ export interface TurnCompletionContext extends TurnSharedContext {
 }
 
 /**
- * Evaluates all five turn-completion gates after a sampled model response:
- * 1) tool-call follow-up and stagnation bounds,
- * 2) pause-turn / protocol / pending-steering continuations,
- * 3) requested artifact evidence check,
- * 4) `Stop` / `SubagentStop` lifecycle hook, and
- * 5) lesson completion gate.
+ * Đánh giá đủ năm cổng hoàn tất turn sau mỗi phản hồi model:
+ * 1) gọi tiếp tool call và giới hạn đình trệ,
+ * 2) tiếp tục do pause-turn / giao thức / steering đang chờ,
+ * 3) kiểm tra bằng chứng tạo tác đã yêu cầu,
+ * 4) hook vòng đời `Stop` / `SubagentStop`, và
+ * 5) cổng hoàn tất bài học.
  */
 export class TurnCompletion {
   readonly lessons?: LessonTurn;
 
-  /** Artifact-verification continuations used (at most one). */
+  /** Số lần tiếp tục để xác minh tạo tác đã dùng (tối đa một). */
   private corrections = 0;
-  /** Stop-hook continuations used (at most two to prevent infinite loops). */
+  /** Số lần tiếp tục từ Stop-hook đã dùng (tối đa hai để tránh lặp vô hạn). */
   private stopHookContinuations = 0;
-  /** Bounded continuations when the model emits only commentary without tool calls or a final answer. */
+  /** Giới hạn số lần tiếp tục khi model chỉ bình luận mà không có tool call hay câu trả lời cuối. */
   private commentaryContinuations = 0;
-  /** Bounded continuations for non-pause `endTurn === false` responses. */
+  /** Giới hạn số lần tiếp tục cho phản hồi `endTurn === false` không phải pause. */
   private nonPauseEndTurnContinuations = 0;
   private lessonCorrection?: string;
 
@@ -115,27 +115,27 @@ export class TurnCompletion {
     this.nonPauseEndTurnContinuations = 0;
   }
 
-  /** Run all completion gates for a non-length, non-preempted response. */
+  /** Chạy mọi cổng hoàn tất cho phản hồi không bị cắt độ dài hay ngắt ngang. */
   async *resolve(
     sample: SampleResult,
     prepared: PreparedRequest,
     round: number,
   ): AsyncGenerator<ModelEvent, CompletionResolution> {
-    // Gates 1-3: tool calls / stagnation, pause / protocol / steering, and requested artifacts.
+    // Cổng 1-3: tool call / đình trệ, pause / giao thức / steering và tạo tác đã yêu cầu.
     const next = this.nextStep(sample);
     if (next.kind === 'follow-up') return {kind: 'follow-up'};
 
-    // Gate 4: Stop / SubagentStop lifecycle hook.
+    // Cổng 4: hook vòng đời Stop / SubagentStop.
     if (yield* this.runStopHook(sample)) return {kind: 'follow-up'};
 
-    // Gate 5: Lesson completion gate.
+    // Cổng 5: Cổng hoàn tất bài học.
     const lessonGate = yield* this.runLessonGate(sample, prepared, round);
     if (lessonGate.followUp) return {kind: 'follow-up'};
 
     return {kind: 'complete', next, suffix: lessonGate.suffix};
   }
 
-  /** Decide whether the turn needs another model request (Codex `needs_follow_up`) or is complete. */
+  /** Quyết định turn cần gọi thêm model (Codex `needs_follow_up`) hay đã hoàn tất. */
   private nextStep(sample: SampleResult): NextStep {
     const {ctx} = this;
     const {host, turn} = ctx;
@@ -144,7 +144,7 @@ export class TurnCompletion {
     const terminal = sample.terminal!;
     const {task} = host.state;
 
-    // Gate 1: Tool follow-up & stagnation control.
+    // Cổng 1: Gọi tiếp tool và kiểm soát đình trệ.
     if (sample.calls.length) {
       this.commentaryContinuations = 0;
       this.nonPauseEndTurnContinuations = 0;
@@ -157,9 +157,9 @@ export class TurnCompletion {
       return {kind: 'follow-up'};
     }
 
-    // Gate 2: Pause turn (`end_turn === false`), protocol emptiness, pending steering, and commentary continuations.
-    // Codex Completed { end_turn: Some(false) }. Only providers that expose such a signal set it
-    // (Anthropic pause_turn); absence is never treated as "continue".
+    // Cổng 2: Pause turn (`end_turn === false`), phản hồi rỗng giao thức, steering chờ và tiếp tục bình luận.
+    // Codex Completed { end_turn: Some(false) }. Chỉ provider hỗ trợ tín hiệu này mới đặt nó
+    // (Anthropic pause_turn); thiếu tín hiệu không bao giờ bị hiểu là "tiếp tục".
     if (terminal.endTurn === false && !stop) {
       if (terminal.finishReason === 'pause_turn') {
         if (sample.text || sample.providerReplay) ctx.pushSteps(sampleAssistantMessage(sample));
@@ -175,8 +175,8 @@ export class TurnCompletion {
       throw new FutrynError('PROTOCOL');
     }
 
-    // Codex: needs_follow_up = model_needs_follow_up || has_pending_input. Accepted steering that
-    // arrived during this response continues the same turn instead of starting an unrelated one.
+    // Codex: needs_follow_up = model_needs_follow_up || has_pending_input. Steering đã duyệt đến
+    // trong lúc phản hồi sẽ nối tiếp cùng turn thay vì mở một turn rời rạc.
     if (turn.pending.length && !stop) {
       if (this.lessons && turn.pending.some(item => !isSyntheticSystemNotification(item.message.content))) {
         const recovery = host.store.recover?.(host.id);
@@ -197,9 +197,9 @@ export class TurnCompletion {
       return {kind: 'follow-up'};
     }
 
-    // Gate 3: Evidence-based artifact check.
-    // Like a Codex Stop hook that blocks once: an unverified requested artifact gets one
-    // continuation with an explicit prompt. Never turns an answer into a failure.
+    // Cổng 3: Kiểm tra tạo tác dựa trên bằng chứng.
+    // Giống Codex Stop hook chặn một lần: tạo tác yêu cầu chưa kiểm chứng được tiếp tục một lần
+    // với prompt rõ ràng. Không bao giờ biến câu trả lời thành thất bại.
     const needsArtifact = !!task && !host.options.analysisOnly?.() && artifactWork(task);
     const missingTargets = task ? task.artifactTargets.filter(path => !artifactEvidence(task, path)) : [];
     const verified = !!task && missingTargets.length === 0;
@@ -216,7 +216,7 @@ export class TurnCompletion {
     return {kind: 'complete', needsArtifact, verified};
   }
 
-  /** Gate 4: `Stop` or `SubagentStop` lifecycle hook, capped at 2 continuations per turn. */
+  /** Cổng 4: hook vòng đời `Stop` hoặc `SubagentStop`, giới hạn tối đa 2 lần tiếp tục mỗi turn. */
   private async *runStopHook(sample: SampleResult): AsyncGenerator<ModelEvent, boolean> {
     const {ctx} = this;
     const {host, signal} = ctx;
@@ -242,7 +242,7 @@ export class TurnCompletion {
     return true;
   }
 
-  /** Gate 5: Lesson completion enforcement. */
+  /** Cổng 5: Thực thi hoàn tất bài học. */
   private *runLessonGate(
     sample: SampleResult,
     prepared: PreparedRequest,
@@ -279,8 +279,8 @@ export class TurnCompletion {
 
   finalTaskState(next: {needsArtifact: boolean; verified: boolean}): 'verified' | 'unfinished' {
     const task = this.ctx.host.state.task!;
-    // Historical read/cancellation failures stay visible during recovery, but a later confirmed
-    // artifact change and inspection can finish that work. Failed checks remain unresolved.
+    // Lỗi đọc/huỷ trong lịch sử vẫn hiển thị khi khôi phục, nhưng thay đổi và kiểm tra tạo tác xác nhận
+    // về sau vẫn hoàn tất được công việc. Các bước kiểm tra thất bại vẫn giữ trạng thái chưa giải quyết.
     const failed = !next.needsArtifact && task.failures.some(f => !/^(?:exec_command|write_stdin)\b/.test(f));
     const openWork = failed || task.pending.some(isPendingCheck);
     return openWork || (next.needsArtifact && !next.verified) ? 'unfinished' : 'verified';

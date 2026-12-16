@@ -4,9 +4,9 @@ import {safeText, stringCells, wrapText} from '../../ui/primitives/text-layout';
 
 type DeltaAction = Extract<TranscriptAction, {type: 'event'}>;
 const STREAM_PAINT_INTERVAL_MS = 100;
-const LINE_PUBLISH_DEADLINE_MS = STREAM_PAINT_INTERVAL_MS - 17; // Leave a 60 Hz frame for presentation.
+const LINE_PUBLISH_DEADLINE_MS = STREAM_PAINT_INTERVAL_MS - 17; // Chừa một khung hình 60 Hz cho phần hiển thị.
 
-/** Pace delta paints while semantic transitions and user input can flush immediately. */
+/** Điều tiết nhịp vẽ delta trong khi các bước chuyển ngữ nghĩa và thao tác người dùng có thể xả ngay lập tức. */
 export function createTranscriptBatcher(
   initial: TranscriptState,
   commit: (state: TranscriptState) => void,
@@ -60,8 +60,8 @@ export function createTranscriptBatcher(
     pendingUsage = undefined;
     publishRequested = false;
     if (action) state = reduceTranscript(state, action);
-    // Only an existing part can bypass the store. New parts mount their own
-    // view and semantic transitions settle previous parts in the same batch.
+    // Chỉ phần đã tồn tại mới có thể bỏ qua store. Các phần mới tự gắn
+    // view riêng và các chuyển trạng thái ngữ nghĩa chốt các phần trước trong cùng đợt.
     const item = state.items.findLast(candidate => candidate.id === state.activeId);
     const part = item && transcriptParts(item).length - 1;
     const painted =
@@ -125,8 +125,8 @@ export function createTranscriptBatcher(
         return;
       }
       if (action.type !== 'event' || (action.event.type !== 'textDelta' && action.event.type !== 'reasoningDelta')) {
-        // Observer events can arrive in the middle of a row.
-        // Only boundaries that change the active transcript part reset it.
+        // Sự kiện quan sát có thể đến giữa chừng một hàng.
+        // Chỉ những ranh giới làm đổi phần bản ghi đang hoạt động mới đặt lại nó.
         if (
           action.type !== 'event' ||
           ['started', 'steered', 'responseDiscarded', 'toolCallComplete', 'hook.ran', 'completed'].includes(
@@ -152,15 +152,15 @@ export function createTranscriptBatcher(
       const newline = fragment.lastIndexOf('\n');
       const nextLine = newline < 0 ? line + fragment : fragment.slice(newline + 1);
       const width = Math.max(1, columns());
-      // Previously wrapped rows are settled for pacing. Measure at most the
-      // unfinished visual row and the newly received suffix.
+      // Các hàng đã xuống dòng trước đó coi như ổn định cho nhịp điều tiết. Chỉ đo tối đa
+      // hàng hiển thị đang dở và phần hậu tố mới nhận.
       const rows = stringCells(nextLine) > width ? wrapText(nextLine, width) : undefined;
       line = rows?.at(-1) ?? nextLine;
       const now = Date.now();
       if (!pending.length) firstPendingAt = now;
       if (newline >= 0 || (rows?.length ?? 0) > 1) firstLineBreakAt ??= now;
       const last = pending.at(-1);
-      // Merge adjacent fragments without crossing reasoning/text boundaries or changing arrival timestamps.
+      // Gộp các mảnh kề nhau mà không vượt ranh giới reasoning/text hay làm đổi dấu thời gian đến.
       if (
         last &&
         last.event.type === action.event.type &&

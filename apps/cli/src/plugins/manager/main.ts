@@ -14,9 +14,9 @@ import {rollbackPlugin} from './storage/rollback-store';
 import {loadPluginState} from './storage/state-loader';
 
 /**
- * User-scoped plugin host manager (ADR 0125, ADR 0167).
- * Stores installed packages under `<stateDirectory>/plugins/<id>`, marketplaces under `<stateDirectory>/marketplaces/`,
- * and provenance/trust registry in `<stateDirectory>/plugins.json` (SHA-256 gated for hooks/MCP/LSP).
+ * Trình quản lý plugin phía host ở phạm vi người dùng (ADR 0125, ADR 0167).
+ * Lưu gói đã cài tại `<stateDirectory>/plugins/<id>`, marketplace tại `<stateDirectory>/marketplaces/`,
+ * và sổ đăng ký nguồn gốc/tin cậy tại `<stateDirectory>/plugins.json` (khóa SHA-256 cho hooks/MCP/LSP).
  */
 export class PluginManager {
   readonly pluginsDir: string;
@@ -52,7 +52,7 @@ export class PluginManager {
     };
   }
 
-  /** Rescan `<stateDirectory>/plugins/` and re-verify every plugin's SHA-256 content hash. */
+  /** Quét lại `<stateDirectory>/plugins/` và xác minh lại mã băm nội dung SHA-256 của từng plugin. */
   reload(): PluginSnapshot {
     const loaded = loadPluginState(this.pluginsDir, this.registryPath, this.redact);
     this.entries = loaded.entries;

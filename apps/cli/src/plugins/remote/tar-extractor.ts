@@ -263,10 +263,10 @@ function materializeTarEntriesPass(
 }
 
 /**
- * Decompresses and extracts a `.tgz` archive entirely in TypeScript without spawning external `tar`:
- * enforces a strict 64 MiB uncompressed ceiling (anti-zip-bomb), validates every 512-byte ustar/PAX/GNU header
- * before writing a single byte to disk, allows ONLY regular files and directories (rejecting symlinks,
- * hardlinks, device nodes, FIFOs, and GNU long links), and writes files with `O_NOFOLLOW`.
+ * Giải nén kho lưu trữ `.tgz` hoàn toàn bằng TypeScript mà không gọi lệnh `tar` bên ngoài:
+ * áp trần dung lượng sau giải nén 64 MiB nghiêm ngặt (chống zip-bomb), xác thực mọi header 512-byte ustar/PAX/GNU
+ * trước khi ghi bất kỳ byte nào xuống đĩa, CHỈ cho phép tệp thường và thư mục (từ chối symlink,
+ * hardlink, device node, FIFO và GNU long link), đồng thời ghi tệp với cờ `O_NOFOLLOW`.
  */
 export function extractTarGzHardened(tgzBuf: Buffer, extractDir: string, signal?: AbortSignal): void {
   if (signal?.aborted) failPluginError('CANCELLED', 'npm tarball extraction aborted.');

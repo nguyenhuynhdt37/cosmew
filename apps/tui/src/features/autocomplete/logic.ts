@@ -12,7 +12,7 @@ export interface Completion {
   description: string;
   replacement: string;
   kind: 'command' | 'skill' | 'mcp-prompt' | 'file' | 'emoji';
-  /** Fuzzy matches remain selectable but need an explicit Tab or arrow key. */
+  /** Kết quả khớp mờ vẫn chọn được nhưng cần nhấn tường minh phím Tab hoặc mũi tên. */
   autoSelect?: boolean;
 }
 export interface CompletionContext {
@@ -34,7 +34,7 @@ export function completionContext(value: string, cursor: number): CompletionCont
     const prefix = mention[1] as '@' | '$';
     const query = mention[2]!;
     const start = before.length - query.length - 1;
-    // The composer uses query for both local and remote file lookups before generating completions.
+    // Composer dùng query cho cả tra cứu tệp cục bộ lẫn từ xa trước khi tạo danh sách gợi ý.
     const range = prefix === '@' ? FILE_LINE_SUFFIX.exec(query) : null;
     return range ? {start, query: range[1]!, prefix, fileLineSuffix: range[2]!} : {start, query, prefix};
   }
@@ -197,7 +197,7 @@ function slashRank(name: string, query: string): number {
   return query.length >= 3 && nearTypo(normalized, query) ? 4 : Infinity;
 }
 
-/** One insertion, deletion, replacement or adjacent transposition. */
+/** Một phép chèn, xóa, thay thế hoặc hoán đổi hai ký tự kề nhau. */
 function nearTypo(name: string, query: string): boolean {
   if (Math.abs(name.length - query.length) > 1) return false;
   let index = 0;
@@ -208,18 +208,18 @@ function nearTypo(name: string, query: string): boolean {
   return a.slice(1) === b.slice(1) || (a[0] === b[1] && a[1] === b[0] && a.slice(2) === b.slice(2));
 }
 
-/** Keep the selected match within a budget of one row per result. */
+/** Giữ kết quả khớp đang chọn nằm gọn trong ngân sách một dòng cho mỗi mục. */
 export function menuWindow(count: number, selected: number, rowBudget: number): {start: number; end: number} {
   const start = Math.max(0, Math.min(selected, count - 1) - rowBudget + 1);
   return {start, end: Math.min(count, start + rowBudget)};
 }
 
-/** Collapse control bytes and runs of whitespace to a single-line display string. */
+/** Thu gọn các byte điều khiển và chuỗi khoảng trắng thành một chuỗi hiển thị một dòng. */
 export function singleLineText(value: string): string {
   return safeText(value).replace(/\s+/g, ' ').trim();
 }
 
-/** Split text into non-matching and matching spans for query highlight, preferring filename basename on paths. */
+/** Tách văn bản thành các đoạn không khớp và khớp để tô sáng query, ưu tiên tên tệp gốc với đường dẫn. */
 export function splitMatchSpans(text: string, query: string, preferBasename: boolean): MatchSpan[] {
   const source = text.normalize('NFC');
   const needle = safeText(query).normalize('NFC');

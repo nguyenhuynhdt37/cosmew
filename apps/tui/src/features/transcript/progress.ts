@@ -82,7 +82,7 @@ export function formatSingleToolProgress(call: ToolCall, language: UiLanguage = 
   }
 }
 
-/** Derive concrete, truthful activity labels directly from active tool calls and provider phase. */
+/** Suy ra nhãn hoạt động cụ thể, trung thực trực tiếp từ các tool call đang chạy và pha của provider. */
 export function describeActiveProgress(
   item: TranscriptItem | undefined,
   phase: string | undefined,
@@ -110,7 +110,7 @@ export function describeActiveProgress(
   return {verb: vi ? 'Đang làm việc' : 'Working', activeTools: 0};
 }
 
-/** Aggregate real file modifications committed during a completed assistant turn. */
+/** Tổng hợp các thay đổi tệp thực tế đã ghi nhận trong một turn trợ lý đã hoàn tất. */
 export function summarizeTurnFileChanges(item: TranscriptItem): TurnFileChangeSummary | undefined {
   if (item.role !== 'assistant' || item.streaming || !item.toolResults?.length) return undefined;
   const files: string[] = [];
@@ -136,7 +136,7 @@ export function summarizeTurnFileChanges(item: TranscriptItem): TurnFileChangeSu
   return {files, additions, deletions};
 }
 
-/** Format a compact, scannable file-change summary strip with discoverable next actions. */
+/** Định dạng dải tóm tắt thay đổi tệp gọn gàng, dễ quét kèm các hành động tiếp theo dễ khám phá. */
 export function formatTurnFileChanges(
   summary: TurnFileChangeSummary,
   width: number,

@@ -1,6 +1,7 @@
 import type {SkillDiagnostic, SkillMetadata} from '@cosmew/contracts';
+import {maskMarkdownCode} from '../fs/markdown-mask';
 
-/** Metadata only, JSON-escaped for display as lower-trust project context, never host instructions. */
+/** Chỉ gồm siêu dữ liệu, thoát chuỗi JSON để hiển thị như ngữ cảnh dự án tin cậy thấp, không phải chỉ dẫn host. */
 export function renderSkillCatalog(skills: readonly SkillMetadata[]): {
   instructions: string;
   warnings: SkillDiagnostic[];
@@ -11,7 +12,7 @@ export function renderSkillCatalog(skills: readonly SkillMetadata[]): {
   const visible = skills.filter(
     s => !s.disableModelInvocation && s.visibility !== 'off' && s.visibility !== 'user-invocable-only',
   );
-  // The bundled creator remains explicitly callable without advertising skills in every turn.
+  // Công cụ tạo skill tích hợp sẵn vẫn gọi tường minh được mà không cần quảng bá skill ở mọi turn.
   if (!visible.some(s => s.source !== 'system')) return {instructions: '', warnings};
   const line = (s: SkillMetadata, limit: number) =>
     s.visibility === 'name-only'
@@ -52,13 +53,13 @@ export function skillInvocations(
     args = args.slice(match[0].length).trimStart();
   }
   for (const name of commands) found.set(name, args);
-  for (const match of proseWithoutCode(prompt).matchAll(/(?<![\\\w$])\$([a-zA-Z0-9_:-]+)(?![\w:-])/g))
+  for (const match of maskMarkdownCode(prompt, ' ').matchAll(/(?<![\\\w$])\$([a-zA-Z0-9_:-]+)(?![\w:-])/g))
     if (!COMMON_ENV_VARS.has(match[1]!.toUpperCase()) && names.has(match[1]!) && !found.has(match[1]!))
       found.set(match[1]!, '');
   return [...found].map(([name, args]) => ({name, args}));
 }
 
-// Codex codex-rs/skills/src/mentions.rs: case-insensitive is_common_env_var exclusion.
+// Theo Codex codex-rs/skills/src/mentions.rs: loại trừ is_common_env_var không phân biệt hoa/thường.
 const COMMON_ENV_VARS = new Set([
   'PATH',
   'HOME',
@@ -72,52 +73,3 @@ const COMMON_ENV_VARS = new Set([
   'TERM',
   'XDG_CONFIG_HOME',
 ]);
-
-/** Mask Markdown code while preserving boundaries so surrounding text cannot form a mention. */
-function proseWithoutCode(prompt: string): string {
-  let fence: {marker: string; length: number} | undefined;
-  const mask = (text: string) => text.replace(/[^\n]/g, ' ');
-  const prose = prompt.replace(/[^\n]*(?:\n|$)/g, line => {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)$/.exec(line);
-    if (fence) {
-      if (
-        delimiter &&
-        delimiter[1]![0] === fence.marker &&
-        delimiter[1]!.length >= fence.length &&
-        !delimiter[2]!.trim()
-      )
-        fence = undefined;
-      return mask(line);
-    }
-    if (delimiter && (delimiter[1]![0] !== '`' || !delimiter[2]!.includes('`'))) {
-      fence = {marker: delimiter[1]![0]!, length: delimiter[1]!.length};
-      return mask(line);
-    }
-    return line;
-  });
-  // Inline code closes only on a backtick run of exactly the opening length.
-  // Index matching runs once to keep unmatched delimiters linear in prompt size.
-  const runs = [...prose.matchAll(/`+/g)];
-  const next = new Map<number, number>();
-  const last = new Map<number, number>();
-  for (let i = runs.length - 1; i >= 0; i--) {
-    const length = runs[i]![0].length;
-    const closing = last.get(length);
-    if (closing !== undefined) next.set(i, closing);
-    last.set(length, i);
-  }
-  const parts: string[] = [];
-  let cursor = 0;
-  for (let i = 0; i < runs.length; i++) {
-    const run = runs[i]!;
-    let escapes = 0;
-    for (let j = run.index! - 1; j >= 0 && prose[j] === '\\'; j--) escapes++;
-    const closing = next.get(i);
-    if (escapes % 2 || closing === undefined) continue;
-    const end = runs[closing]!.index! + runs[closing]![0].length;
-    parts.push(prose.slice(cursor, run.index), mask(prose.slice(run.index, end)));
-    cursor = end;
-    i = closing;
-  }
-  return parts.join('') + prose.slice(cursor);
-}

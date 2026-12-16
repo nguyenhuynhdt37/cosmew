@@ -46,7 +46,7 @@ export function LiveDialog(props: {rows?: number; fullScreen?: boolean; children
   );
 }
 
-/** Only the body gives up rows on resize. Pinned regions measure their actual terminal rows. */
+/** Chỉ phần thân nhường hàng khi đổi kích thước. Các vùng ghim đo đúng số hàng terminal thực tế. */
 export function DialogFrame(
   props: DialogFrameSpec<JSX.Element> & {
     width: number;

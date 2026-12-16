@@ -31,7 +31,7 @@ export const renderInstructions = (root: string, cwd: string, sources: LoadedSou
       JSON.stringify({root, workingDirectory: cwd, instructions: sources})
     : '';
 
-/** Workspace owns discovery and assembly; all file contents come from an authorized reader. */
+/** Workspace phụ trách phát hiện và lắp ghép; toàn bộ nội dung file đều lấy qua trình đọc đã cấp quyền. */
 const isCanonicalRegularPath = (target: string, kind: 'file' | 'directory'): string | null => {
   try {
     const stat = lstatSync(target);
@@ -44,7 +44,7 @@ const isCanonicalRegularPath = (target: string, kind: 'file' | 'directory'): str
   }
 };
 
-/** Discover regular `.md` files under `.cosmew/rules` and `.claude/rules` without following symlinks outside workspace. */
+/** Tìm các file `.md` thường dưới `.cosmew/rules` và `.claude/rules`, không đi theo symlink ra ngoài workspace. */
 export function discoverRuleFiles(workspace: WorkspaceRoot): string[] {
   const found: string[] = [];
   const seenRel = new Set<string>();
@@ -87,8 +87,8 @@ export function discoverRuleFiles(workspace: WorkspaceRoot): string[] {
 }
 
 /**
- * Path-scoped rules under `.cosmew/rules` / `.claude/rules` whose `paths:` frontmatter globs match
- * `fileRelative` and are not already in `knownRulePaths` (ADR 0124).
+ * Các rule phạm vi đường dẫn dưới `.cosmew/rules` / `.claude/rules` có glob frontmatter `paths:` khớp
+ * `fileRelative` và chưa xuất hiện trong `knownRulePaths` (ADR 0124).
  */
 export async function findMatchingRules(
   workspace: WorkspaceRoot,

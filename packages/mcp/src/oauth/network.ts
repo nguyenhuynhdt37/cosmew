@@ -24,7 +24,7 @@ const CONNECTION_ERRORS = new Set([
 const FALLBACK_CONNECT_SLICE_MS = 2_500;
 const MAX_OAUTH_RESPONSE_BYTES = 256 * 1024;
 
-/** Preflight every OAuth HTTP target before the SDK can fetch discovered URLs. */
+/** Kiểm tra trước mọi đích HTTP OAuth trước khi SDK tải các URL vừa khám phá. */
 export async function validateMcpOAuthFetchTarget(
   root: URL,
   target: URL,
@@ -120,7 +120,7 @@ function createPinnedRequestOptions(params: PinnedOAuthRequestParams) {
     method,
     headers,
     signal,
-    // Disabling pooling forces every socket through this operation's validated address.
+    // Tắt pooling để buộc mọi socket đi qua đúng địa chỉ đã xác thực của thao tác này.
     agent: false as const,
     ...(sniServername ? {servername: sniServername} : {}),
     lookup: (
@@ -140,7 +140,7 @@ function armConnectDeadlineTimer(
   shouldAbort: () => boolean,
 ): ReturnType<typeof setTimeout> | undefined {
   if (connectTimeoutMs === undefined) return undefined;
-  // A black-holed first family (e.g. broken IPv6) cannot exhaust the total deadline before validated IPv4.
+  // Một họ địa chỉ bị hố đen (vd IPv6 lỗi) không được phép ngốn hết tổng thời hạn trước khi thử IPv4 đã xác thực.
   const timer = setTimeout(
     () => {
       if (shouldAbort()) {
@@ -203,7 +203,7 @@ function attemptPinnedOAuthRequest(params: PinnedOAuthRequestParams): Promise<Re
   });
 }
 
-/** OAuth requests pin the validated DNS answer set while retaining hostname, Host and TLS verification. */
+/** Yêu cầu OAuth ghim tập kết quả DNS đã xác thực trong khi vẫn giữ nguyên hostname, Host và xác minh TLS. */
 export async function pinnedMcpOAuthFetch(
   root: URL,
   target: URL,
@@ -229,7 +229,7 @@ export async function pinnedMcpOAuthFetch(
   const sniServername = target.protocol === 'https:' && isIP(host) === 0 ? target.hostname : undefined;
   const method = init.method ?? 'GET';
 
-  // Try only addresses from the single validated DNS answer set; no second DNS lookup is ever performed.
+  // Chỉ thử các địa chỉ thuộc cùng tập kết quả DNS đã xác thực; tuyệt đối không tra cứu DNS lần hai.
   for (let index = 0; index < targets.length; index++) {
     if (signal.aborted) throw new Error('MCP_OAUTH_NETWORK_DENIED');
     const allowFallback = index < targets.length - 1;

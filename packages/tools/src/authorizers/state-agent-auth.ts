@@ -66,8 +66,8 @@ export const stateWritePolicyHandler: PolicyHandler<PreparedStateWrite> = {
     }
     const generation = runtime.options.grants.generationFor('agent.state.write');
     stateWriteSnapshots.set(state, {generation, policy});
-    // Always consult current policy, even after a session approval: project deny rules must win.
-    // The adapter resolves normal edit policy without a prompt; untrusted asks.
+    // Luôn kiểm tra policy hiện hành kể cả sau khi đã duyệt theo phiên: rule deny của dự án phải thắng.
+    // Adapter giải quyết policy sửa thường không cần hỏi; trường hợp không tin cậy sẽ hỏi.
     state.audit({target: prepared.target, phase: 'decided', decision: 'ask', reason: 'agent-state-edit'});
     const {answer, blockedReason} = await runtime.gateway.requestUserApproval(
       {tool: state.call.name, capability: 'agent.state.write', target: prepared.target, reason: 'agent-state-edit'},
@@ -143,16 +143,16 @@ export const settingsReadPolicyHandler: PolicyHandler<PreparedSettingsRead> = {
       effect: runtime.options.toolPolicy?.(tool) ?? 'allow',
       reason: 'settings-view',
     };
-    const authorization = await runtime.gateway.permission(
+    const authorization = await runtime.gateway.permission({
       decision,
-      {tool, capability: 'settings.read', target: section, reason: decision.reason},
-      section,
-      section,
-      state.audit,
-      'Settings view denied by the tool policy.',
-      'Settings view denied by the user.',
-      state.signal,
-    );
+      request: {tool, capability: 'settings.read', target: section, reason: decision.reason},
+      grant: section,
+      target: section,
+      audit: state.audit,
+      deniedByPolicy: 'Settings view denied by the tool policy.',
+      deniedByUser: 'Settings view denied by the user.',
+      signal: state.signal,
+    });
     return {...authorization, readDecision: decision};
   },
   prepareExecution(runtime, state, prepared, authorization) {
@@ -199,22 +199,22 @@ export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
       const grantKey = `${state.call.name}:${prepared.target}`;
       agentAuthSnapshots.set(state, {generation, sessionId, agentPolicy, toolPolicy, grantKey});
       if (agentPolicy === 'ask' || toolPolicy === 'ask') {
-        return runtime.gateway.permission(
-          {effect: 'ask', reason: 'subagent'},
-          {
+        return runtime.gateway.permission({
+          decision: {effect: 'ask', reason: 'subagent'},
+          request: {
             tool: state.call.name,
             capability: 'agent.spawn',
             target: prepared.target,
             reason: 'subagent',
             scopeKey: grantKey,
           },
-          grantKey,
-          prepared.target,
-          state.audit,
-          `${state.call.name} is denied by policy.`,
-          `${state.call.name} permission declined.`,
-          state.signal,
-        );
+          grant: grantKey,
+          target: prepared.target,
+          audit: state.audit,
+          deniedByPolicy: `${state.call.name} is denied by policy.`,
+          deniedByUser: `${state.call.name} permission declined.`,
+          signal: state.signal,
+        });
       }
       state.audit({target: prepared.target, phase: 'decided', decision: 'allow', reason: 'subagent'});
       return {gate: null, viaSession: false};

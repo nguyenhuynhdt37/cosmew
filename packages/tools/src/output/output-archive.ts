@@ -8,7 +8,7 @@ import type {ToolHandler} from '../handlers/types';
 import {boundFoldedOutput, foldCommandOutput} from './output-folding';
 
 const ARCHIVE_ITEM_BYTES = 1024 * 1024;
-/** Both revocations and effective policy changes permanently invalidate earlier evidence. */
+/** Cả việc thu hồi quyền lẫn thay đổi policy hiệu lực đều vô hiệu hoá vĩnh viễn bằng chứng trước đó. */
 export function outputPermissionContext(options: ToolDispatcherOptions): string {
   return createHash('sha256')
     .update(
@@ -40,8 +40,8 @@ interface Presentation {
 }
 
 /**
- * The dispatcher decorates the orchestrator's authorized archive write and replaces the preview
- * after invocation. Hooks, audit and the evidence digest see the producer result.
+ * Dispatcher bọc bước ghi archive đã cấp quyền của orchestrator và thay thế bản xem trước
+ * sau khi thực thi. Hook, audit và digest bằng chứng đều nhìn thấy kết quả từ producer.
  */
 export class OutputPresentation {
   private readonly invocation = new AsyncLocalStorage<Presentation>();
@@ -99,7 +99,7 @@ export class OutputPresentation {
       if (!current.artifact || !current.output || result.evidenceOutputId !== current.artifact.outputId) return result;
       return this.preview(result, current, current.output, current.artifact);
     } finally {
-      // Background work spawned during this invocation may still carry its async context.
+      // Tác vụ nền sinh ra trong lần gọi này vẫn có thể giữ nguyên async context của nó.
       current.command = undefined;
       current.output = undefined;
       current.artifact = undefined;
@@ -128,7 +128,7 @@ export class OutputPresentation {
     const sanitize = (stream: keyof Tails) => {
       const tail = previous?.streams[stream];
       let chunk = capture[stream];
-      // Restart at a known boundary after a gap or missing tail. A fragment could complete a secret.
+      // Khởi động lại tại ranh giới xác định sau khoảng trống hoặc mất đuôi. Mảnh sót có thể ghép thành bí mật.
       let skipLine = tail?.skipLine === true || (polledSession !== undefined && (!tail || (gap && !!tail.text)));
       if (skipLine) {
         const newline = chunk.indexOf('\n');
@@ -136,7 +136,7 @@ export class OutputPresentation {
         chunk = newline < 0 ? '' : chunk.slice(newline + 1);
         skipLine = newline < 0;
       }
-      // Keep bare CR through redaction; the projection decides which redraws are visible.
+      // Giữ nguyên ký tự CR trần qua bước redact; lớp chiếu sẽ quyết định lần vẽ lại nào được hiển thị.
       const plain = plainTerminalText((gap ? '' : (tail?.text ?? '')) + chunk, true).replaceAll(
         '://***@',
         '://[REDACTED]@',
@@ -150,8 +150,8 @@ export class OutputPresentation {
       const suffix = plain.slice(end);
       const overflow = suffix.length > TAIL_LIMIT;
       sourceTruncated ||= overflow;
-      // Interactive prompts often have no newline. Show the safe prefix while retaining the
-      // line for cross-window redaction. A partial URL can turn into userinfo in the next window.
+      // Prompt tương tác thường không có ký tự xuống dòng. Hiện tiền tố an toàn trong khi vẫn giữ
+      // dòng đó để redact xuyên cửa sổ. Một URL dở dang có thể lộ userinfo ở cửa sổ tiếp theo.
       const pending =
         open && !gap && !overflow && !suffix.includes('\n') && !/\b[a-z][a-z0-9+.-]*:\/\/[^\s/@'"<>]*$/i.test(suffix)
           ? this.redact(suffix, true)
@@ -191,7 +191,7 @@ export class OutputPresentation {
   }
 
   private preview(result: ToolResult, current: Presentation, output: ToolOutput, artifact: ArchivedToolOutput) {
-    // Keep hooks, cancellation/status details and the command header exactly as the dispatcher produced them.
+    // Giữ nguyên hook, chi tiết huỷ/trạng thái và phần đầu lệnh đúng như dispatcher đã tạo ra.
     const original = this.redact(output.content);
     const pointer = `\n\n[tool_output output_id=${artifact.outputId}${ARCHIVE_POINTER}`;
     const displayed = result.content.endsWith(pointer) ? result.content.slice(0, -pointer.length) : result.content;
@@ -207,8 +207,8 @@ export class OutputPresentation {
       runtimeOmitted && current.previewBudget <= defaultPreviewBytes
         ? Math.min(current.previewBudget, 1800)
         : current.previewBudget;
-    // A producer ceiling can leave the archive with only a prefix. Fold the producer's retained
-    // head/tail text directly so repeated/routine noise collapses while final evidence stays intact.
+    // Trần giới hạn của producer có thể khiến archive chỉ giữ phần tiền tố. Gấp trực tiếp phần
+    // đầu/đuôi mà producer giữ lại để gọn nhiễu lặp/thường nhật mà vẫn bảo toàn bằng chứng cuối.
     const failed = result.status !== 'ok' || (result.exitCode !== undefined && result.exitCode !== 0);
     const {body, summary} = omission
       ? foldCommandOutput(original.slice(header.length), current.command ?? '', foldBudget, failed)

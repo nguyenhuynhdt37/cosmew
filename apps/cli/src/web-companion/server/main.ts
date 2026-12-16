@@ -21,14 +21,14 @@ export {
 };
 
 /**
- * Start the loopback-only HTTP + SSE Local Web Companion server attached directly to
- * Cosmew's `Application` / `FutrynClient` (ADR 0190).
+ * Khởi chạy máy chủ Local Web Companion HTTP + SSE chỉ lắng nghe loopback, gắn trực tiếp vào
+ * `Application` / `FutrynClient` của Cosmew (ADR 0190).
  */
 export function startWebCompanionServer(app: Application, options: WebCompanionOptions): WebCompanionHandle {
-  // Phase 1: Validate options, CSP nonces, security headers, and HTML shell.
+  // Giai đoạn 1: Kiểm tra tùy chọn, nonce CSP, header bảo mật và khung HTML.
   const config = prepareServerConfig(app, options);
 
-  // Phase 2: Wire FutrynClient, SSE hub, and shared route context.
+  // Giai đoạn 2: Đấu nối FutrynClient, hub SSE và ngữ cảnh route dùng chung.
   let sseHub!: SseHub;
   const session = wireCompanionSession(app, options, config, req => sseHub.schedulePermissionExpiry(req));
   sseHub = createSseHub({
@@ -42,7 +42,7 @@ export function startWebCompanionServer(app: Application, options: WebCompanionO
   });
   const ctx = session.createContext(sseHub);
 
-  // Phase 3: Bind HTTP listener and register graceful shutdown lifecycle.
+  // Giai đoạn 3: Bind trình lắng nghe HTTP và đăng ký vòng đời tắt máy chủ êm ái.
   let actualPort = config.requestedPort;
   const fetch = createFetchHandler({
     ctx,

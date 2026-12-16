@@ -166,7 +166,7 @@ function observeConfigChanges(
     try {
       onConfigChange({source: check.source, filePath: check.path});
     } catch {
-      /* config-change observers must never disrupt settings loading */
+      /* các observer theo dõi đổi cấu hình không được làm gián đoạn việc tải settings */
     }
   }
 }

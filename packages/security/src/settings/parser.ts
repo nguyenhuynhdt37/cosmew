@@ -9,10 +9,10 @@ import {
 import {parseHooksRecord} from './hook-parser';
 import {emptySettingsFile, isRecord, type SettingsFile} from './types';
 
-/** Content hash that identifies the exact text of a settings file. */
+/** Mã băm nội dung định danh chính xác văn bản của tệp settings. */
 export const settingsHash = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-/** Lenient read: invalid fields are dropped with a diagnostic; invalid JSON gives an empty file. */
+/** Đọc nới lỏng: trường sai bị loại kèm chẩn đoán; JSON hỏng trả về tệp cấu hình rỗng. */
 export function parseSettings(text: string): {
   settings: SettingsFile;
   diagnostics: string[];
@@ -96,7 +96,7 @@ export function parseSettings(text: string): {
   return {settings, diagnostics, raw};
 }
 
-/** What a file would grant beyond tightening, in words for the trust prompt. Empty = nothing to approve. */
+/** Mô tả các quyền tệp này cấp thêm ngoài việc siết chặt cho hộp thoại tin cậy. Rỗng = không cần duyệt. */
 export function describeLoosening(file: SettingsFile): string[] {
   const lines: string[] = [];
   for (const rule of file.permissions.allow) lines.push(`allow rule: ${rule}`);

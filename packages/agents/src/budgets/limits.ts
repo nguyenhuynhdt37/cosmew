@@ -18,21 +18,21 @@ export function accumulateSubagentUsage(current: Usage | null, child: Usage | nu
 const tokensOf = (usage: Usage | null | undefined): number =>
   usage ? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) : 0;
 
-/** Budget already promised to still-running children (their granted limits, not just what they reported). */
+/** Ngân sách đã cam kết cho các con đang chạy (theo hạn mức đã cấp, không chỉ phần đã báo cáo). */
 export interface ChildReservation {
   tokens: number;
   outputTokens: number;
-  /** Reserved against `budget.maxCostUSD`. */
+  /** Phần đặt trước trừ vào `budget.maxCostUSD`. */
   budgetCostUSD: number;
-  /** Reserved against `maxEstimatedCostUSD`. */
+  /** Phần đặt trước trừ vào `maxEstimatedCostUSD`. */
   capCostUSD: number;
 }
 
 export const NO_RESERVATION: ChildReservation = {tokens: 0, outputTokens: 0, budgetCostUSD: 0, capCostUSD: 0};
 
 /**
- * Sums the reservations of running children: for each dimension the larger of the limit the child was granted
- * and what it has reported so far (a child may overshoot a per-request cap slightly).
+ * Cộng dồn mức đặt trước của các con đang chạy: với mỗi chiều lấy giá trị lớn hơn giữa hạn mức đã cấp
+ * và mức con đã báo cáo tới nay (con có thể vượt nhẹ trần mỗi yêu cầu).
  */
 export function reserveForChildren(
   running: Array<{limits?: SubagentChildLimits; usage: Usage | null}>,
@@ -49,7 +49,7 @@ export function reserveForChildren(
   return total;
 }
 
-/** Whether the parent's own caps are already exceeded (used to stop siblings once an aggregate overruns). */
+/** Kiểm tra giới hạn riêng của cha đã vượt chưa (dùng để dừng các con anh em khi tổng vượt trần). */
 export function parentCapsExceeded(parent: SubagentParentLimits | undefined): boolean {
   if (!parent) return false;
   const spent = parent.usage;
@@ -119,8 +119,8 @@ function applyBudgetDeductions(
 }
 
 /**
- * Deduct usage and elapsed wall time from a child's granted limits before running an inbox follow-up
- * turn in the background loop. Returns failure once any active dimension is exhausted.
+ * Khấu trừ mức dùng và thời gian thực đã trôi qua khỏi hạn mức đã cấp của con trước khi chạy turn
+ * tiếp theo từ hộp thư trong vòng lặp nền. Trả về lỗi ngay khi bất kỳ chiều đang áp dụng nào cạn kiệt.
  */
 export function deductChildLimits(
   limits: SubagentChildLimits,
@@ -142,11 +142,11 @@ export function deductChildLimits(
 }
 
 /**
- * What a child may spend (S5c security fix). It inherits the parent turn's caps minus what the parent and
- * the budget reserved for children still running (their granted limits; released when they finish) used: `maxOutputTokens` and
- * `maxEstimatedCostUSD` become the child's per-request caps, the user's work budget (tokens, cost, time)
- * shrinks to the remainder, and the optional `[agents] max_child_*` ceilings apply on top. A parent whose cap
- * is already spent gets a refusal instead of a child.
+ * Hạn mức mà agent con được chi tiêu (bản vá bảo mật S5c). Nó kế thừa giới hạn turn của cha trừ phần cha và
+ * ngân sách đặt trước cho các con đang chạy (hạn mức đã cấp; giải phóng khi chúng xong) đã dùng: `maxOutputTokens` và
+ * `maxEstimatedCostUSD` thành trần mỗi yêu cầu của con, ngân sách công việc (token, chi phí, thời gian)
+ * thu hẹp còn phần dư, và các trần tuỳ chọn `[agents] max_child_*` chồng thêm lên trên. Cha đã hết trần
+ * sẽ bị từ chối thay vì tạo thêm con.
  */
 export function inheritChildLimits(
   parent: SubagentParentLimits | undefined,
@@ -192,12 +192,12 @@ export function inheritChildLimits(
 }
 
 /**
- * Computes the per-child reservation held against the parent's caps while this child runs.
- * When the user configured an explicit `[agents] max_child_*` ceiling tighter than the parent's
- * remaining budget, that ceiling bounds the reservation directly. Otherwise, to prevent the first
- * child from locking 100% of the parent's remaining caps and starving parallel siblings with
- * `AGENT_BUDGET_EXHAUSTED`, reserve a fair-share slice across `remainingSlots` while the child's
- * own limits and live aggregate parent cap enforcement still guard against overruns.
+ * Tính mức đặt trước cho mỗi con được giữ trên trần của cha trong lúc con này chạy.
+ * Khi người dùng cấu hình trần `[agents] max_child_*` tường minh chặt hơn ngân sách còn lại
+ * của cha, trần đó chặn trực tiếp mức đặt trước. Ngược lại, để tránh con đầu tiên khoá 100%
+ * trần còn lại của cha và làm các con song song gặp `AGENT_BUDGET_EXHAUSTED`, đặt trước phần
+ * chia đều theo `remainingSlots` trong khi hạn mức riêng của con và kiểm tra tổng trần cha
+ * trực tiếp vẫn ngăn chặn việc vượt ngưỡng.
  */
 export function computeChildReservation(
   parent: SubagentParentLimits | undefined,

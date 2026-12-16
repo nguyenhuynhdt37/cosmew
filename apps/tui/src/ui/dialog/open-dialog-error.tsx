@@ -62,7 +62,7 @@ function matchChord(
   return input.toLowerCase() === main;
 }
 
-/** Full-viewport scrollable details / log / doctor / test output viewer matching OpenCode's DialogErrorDetails. */
+/** Trình xem chi tiết / log / doctor / kết quả test cuộn được toàn viewport giống DialogErrorDetails của OpenCode. */
 export function OpenDialogErrorDetails(props: OpenDialogErrorDetailsProps) {
   const tr = useTranslateText();
   const theme = useTheme();

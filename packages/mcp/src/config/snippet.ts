@@ -12,7 +12,7 @@ type ImportFormat = 'mcpServers' | 'servers' | 'vscode-settings' | 'mcp' | 'toml
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
-/** Strip comments and trailing commas outside JSON strings. */
+/** Loại bỏ comment và dấu phẩy thừa ngoài các chuỗi JSON. */
 function stripJsonComments(text: string): string {
   const pattern = /"(?:[^"\\]|\\[\s\S])*"|\/\*|\/\/[^\r\n]*/g;
   const parts: string[] = [];
@@ -135,7 +135,7 @@ function parseDocument(text: string, format?: ImportFormat): ParseResult {
   }
 }
 
-/** Pure parser for user-provided snippets. Its raw candidates are for host-side processing. */
+/** Bộ phân tích thuần cho đoạn cấu hình người dùng cung cấp. Các ứng viên thô sẽ do phía host xử lý. */
 export function parseMcpSnippet(text: string): ParseResult {
   if (Buffer.byteLength(text) > MAX_MCP_SNIPPET_BYTES) return problem('MCP snippet is larger than 64 KiB.');
   const input = text.trim();
@@ -151,7 +151,7 @@ export function parseMcpSnippet(text: string): ParseResult {
   }
 }
 
-/** Uses the same entry validation as paste, with explicit user-file schemas and their own read budget. */
+/** Dùng chung kiểm tra mục nhập như khi dán, với schema tệp người dùng tường minh và giới hạn đọc riêng. */
 export function parseMcpImportFile(text: string, format: ImportFormat): ParseResult {
   if (Buffer.byteLength(text) > MAX_MCP_IMPORT_FILE_BYTES) return problem('MCP import file is larger than 1 MiB.');
   return parseDocument(text, format);

@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {buildBackendSpawnArgs} from '../../apps/cli/src/backend-host';
+import {buildBackendSpawnArgs} from '../../apps/cli/src/backend/main';
 import {
   assertTargetsBuildable,
   BINARY_TARGETS,
@@ -41,7 +41,7 @@ describe('compiled binary backend spawn arguments', () => {
   test('omits cliEntryPath and bun flags when running inside a compiled /$bunfs/ binary', () => {
     const args = buildBackendSpawnArgs({
       execPath: '/usr/local/bin/cosmew',
-      modulePath: '/$bunfs/root/apps/cli/src/backend-host.ts',
+      modulePath: '/$bunfs/root/apps/cli/src/backend/main.ts',
       workspace: '/tmp/project',
       connectMcp: true,
       permissionArgs: ['--permission-mode', 'acceptEdits'],
@@ -59,8 +59,8 @@ describe('compiled binary backend spawn arguments', () => {
 
   test('omits cliEntryPath and bun flags when running inside a Windows B:\\~BUN compiled binary', () => {
     for (const modulePath of [
-      'B:\\~BUN\\root\\apps\\cli\\src\\backend-host.ts',
-      'B:/~BUN/root/apps/cli/src/backend-host.ts',
+      'B:\\~BUN\\root\\apps\\cli\\src\\backend\\main.ts',
+      'B:/~BUN/root/apps/cli/src/backend/main.ts',
     ]) {
       const execPath =
         'C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\cosmew-windows-x64\\bin\\cosmew-windows-x64.exe';
@@ -87,7 +87,7 @@ describe('compiled binary backend spawn arguments', () => {
     const args = buildBackendSpawnArgs({
       execPath: '/opt/bun/bin/bun',
       cliEntryPath: '/repo/apps/cli/src/index.ts',
-      modulePath: '/repo/apps/cli/src/backend-host.ts',
+      modulePath: '/repo/apps/cli/src/backend/main.ts',
       workspace: '/tmp/project',
     });
     expect(args).toEqual([

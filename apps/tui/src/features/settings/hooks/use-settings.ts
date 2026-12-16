@@ -115,14 +115,14 @@ export function useSettings(props: SettingsDialogProps, subdialogs: SettingsSubd
     } else if (!key.ctrl && !key.meta && input.toLowerCase() === 'r' && tab() === 'Usage') mutations.refreshQuota();
   });
 
-  // In Settings, only Tab / Shift+Tab switch pages; ←/→ only change the selected setting value.
+  // Trong Settings, chỉ Tab / Shift+Tab mới chuyển trang; ←/→ chỉ thay đổi giá trị mục đang chọn.
   useKeybindings({
     Tabs: {
       'tabs:next': stroke => (stroke.key === 'right' ? false : switchTab(1)),
       'tabs:previous': stroke => (stroke.key === 'left' ? false : switchTab(-1)),
     },
   });
-  // Consume ←/→ on non-Config tabs so arrows never switch pages anywhere in Settings.
+  // Chặn tiêu thụ ←/→ trên các tab không phải Config để phím mũi tên không bao giờ chuyển trang trong Settings.
   useKeybindings(
     {
       Settings: {

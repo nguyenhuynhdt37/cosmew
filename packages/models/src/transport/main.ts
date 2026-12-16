@@ -46,7 +46,7 @@ export class ProviderTransport {
   ) {
     this.defaultGoogleAdc = resolveDefaultGoogleAdc(provider, account, fetchImpl, cloudOptions);
   }
-  /** True when this transport uses a short-lived credential source that supports invalidation and re-fetch on HTTP 401. */
+  /** True khi transport này dùng nguồn thông tin xác thực ngắn hạn hỗ trợ vô hiệu hóa và lấy lại khi gặp HTTP 401. */
   canInvalidateCredential(): boolean {
     if (this.provider.auth === 'google-adc') return true;
     if (this.provider.auth === 'command' || this.provider.auth === 'oauth') {
@@ -54,7 +54,7 @@ export class ProviderTransport {
     }
     return false;
   }
-  /** Invalidate cached short-lived credentials so the next `credential()` fetches a fresh token. */
+  /** Vô hiệu hóa thông tin xác thực ngắn hạn trong cache để lần gọi `credential()` tiếp theo lấy token mới. */
   invalidateCredential(): void {
     if (this.provider.auth === 'google-adc') {
       this.defaultGoogleAdc.invalidate();
@@ -90,7 +90,7 @@ export class ProviderTransport {
       });
     }
     if (this.provider.auth === 'aws-sigv4') {
-      // Validate AWS credentials eagerly so missing credentials surface as AUTH before invoking the SDK.
+      // Kiểm tra sớm thông tin xác thực AWS để lỗi thiếu thông tin hiện ra dưới dạng AUTH trước khi gọi SDK.
       resolveAwsCredentials({
         profile: this.provider.aws?.profile,
         env: this.cloudOptions?.env,
@@ -104,7 +104,7 @@ export class ProviderTransport {
     if (key) this.cloudOptions?.onSecret?.(key);
     return key;
   }
-  /** `onActivity` runs when headers arrive and on every body chunk (idle-timeout bookkeeping). */
+  /** `onActivity` chạy khi header tới và trên mỗi chunk body (theo dõi idle-timeout). */
   async request(
     url: string | URL | Request,
     init: RequestInit = {},
@@ -233,8 +233,8 @@ export class ProviderTransport {
             : new FutrynError('TRANSPORT', true),
       );
     };
-    // Reuse both handlers for every read. Preserve the original byte view,
-    // letting the provider's one streaming decoder own UTF-8 and SSE framing.
+    // Tái sử dụng cả hai handler cho mỗi lần đọc. Giữ nguyên byte view gốc,
+    // để bộ giải mã streaming duy nhất của provider tự quản lý UTF-8 và khung SSE.
     const forward = (chunk: Awaited<ReturnType<typeof reader.read>>) => {
       if (cancelled) return;
       try {

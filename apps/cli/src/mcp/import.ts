@@ -1,8 +1,9 @@
-import {constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync} from 'node:fs';
+import {realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {type McpImportSource, type McpImportSourceId, type McpServerConfiguration} from '@cosmew/contracts';
 import {MAX_MCP_IMPORT_FILE_BYTES, parseMcpImportFile, type McpServerSpec} from '@cosmew/mcp';
+import {readBoundedFile} from '../shared/read-bounded-file';
 
 type SourceFile = [McpImportSourceId, string, string, Parameters<typeof parseMcpImportFile>[1]];
 
@@ -19,29 +20,9 @@ function canonical(path: string): string {
   }
 }
 
-/** Read a bounded regular file and refuse symlinks at the final component. */
+/** Đọc tệp thường có giới hạn dung lượng và từ chối symlink ở thành phần cuối. */
 export function readBoundedMcpFile(path: string, limit: number): string {
-  const before = lstatSync(path);
-  if (!before.isFile()) throw new Error('Expected a regular file, without a symbolic link.');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || before.dev !== stat.dev || before.ino !== stat.ino) {
-      throw new Error('The file changed during discovery.');
-    }
-    if (stat.size > limit) throw new Error(`File exceeds ${limit / 1024} KiB.`);
-    const buffer = Buffer.alloc(limit + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const read = readSync(fd, buffer, length, buffer.length - length, null);
-      if (!read) break;
-      length += read;
-    }
-    if (length > limit) throw new Error(`File exceeds ${limit / 1024} KiB.`);
-    return buffer.subarray(0, length).toString('utf8');
-  } finally {
-    closeSync(fd);
-  }
+  return readBoundedFile(path, limit);
 }
 
 function buildImportSourceFiles(
@@ -101,7 +82,7 @@ function scanImportSource(params: {
     return source;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    // An absent file is the normal case (the tool is not installed); it is not a problem to show.
+    // Tệp không tồn tại là trường hợp bình thường (công cụ chưa được cài); không phải lỗi cần hiển thị.
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     source.problems.push(
       code

@@ -38,23 +38,23 @@ import type {ReadInvocation, ReadVisibility} from '../context/read-visibility';
 export type {CompactionModelTarget};
 
 /**
- * Internal safety limits (ADR 0030). They are not work budgets: a normal turn never reaches them, and
- * each one ends the turn with a named stop reason or error instead of a silent stop. There is no
- * default per-turn round or tool-call ceiling; the loop runs until the model stops asking for tools,
- * a user-configured budget runs out, or the context window is full.
+ * Giới hạn an toàn nội bộ (ADR 0030). Không phải ngân sách làm việc: turn bình thường sẽ không chạm tới,
+ * và mỗi giới hạn kết thúc turn kèm lý do dừng hoặc lỗi rõ ràng thay vì dừng im lặng. Không có trần
+ * vòng hay tool call mặc định mỗi turn; vòng lặp chạy tới khi model ngừng gọi tool,
+ * ngân sách người dùng cấu hình cạn hoặc cửa sổ ngữ cảnh đầy.
  */
 export const SAFETY_LIMITS = {
-  /** Retries of a model request whose stream failed (Codex DEFAULT_STREAM_MAX_RETRIES). */
+  /** Số lần thử lại request model khi stream lỗi (Codex DEFAULT_STREAM_MAX_RETRIES). */
   roundRetries: GENERATION_LIMITS.streamMaxRetries,
-  /** Context window assumed when the model does not report one (conservative). */
+  /** Cửa sổ ngữ cảnh giả định an toàn khi model không khai báo. */
   unknownContextTokens: 128000,
-  /** Fraction of the usable window after which tools are withdrawn for a final answer. */
+  /** Tỷ lệ cửa sổ khả dụng vượt quá sẽ rút tool để model trả lời cuối. */
   contextReserve: AUTO_COMPACT_FRACTION,
-  /** Parallel-declared calls holding the shared execution slot at once (ADR 0033). Others run exclusively. */
+  /** Số lời gọi khai báo song song giữ cùng slot thực thi chia sẻ (ADR 0033); các lệnh khác chạy độc quyền. */
   parallelTools: 4,
 } as const;
 
-/** Conservative token estimate when exact tokenization is unavailable (about 3 characters per token). */
+/** Ước lượng token an toàn khi không có bộ tách token chính xác (khoảng 3 ký tự mỗi token). */
 export const estimateTokens = estimateContextTokens;
 
 export interface ConversationOptions {
@@ -63,68 +63,68 @@ export interface ConversationOptions {
   forkedPromptPrefix?: () => ForkedPromptPrefix | undefined;
   workspaceRoot?: string;
   skills?: SkillsPort;
-  /** Main sessions only; S5 subagents must omit this injected context port. */
+  /** Chỉ dùng cho session chính; subagent S5 phải bỏ qua context port tiêm vào này. */
   memories?: {context(): string};
   lessons?: () => LessonsPort | undefined;
   /**
-   * Extra lower-trust context messages (custom agent catalog, a child's custom agent definition). They share the
-   * repository-context trust boundary: user-role data, never `ModelRequest.instructions`.
+   * Các message ngữ cảnh độ tin cậy thấp bổ sung (danh mục custom agent, định nghĩa custom agent của con).
+   * Chúng dùng chung ranh giới tin cậy ngữ cảnh repo: dữ liệu vai trò user, không đưa vào `ModelRequest.instructions`.
    */
   contextNotes?: () => string[];
-  /** Extra host instructions appended to model requests and included in turn context estimates. */
+  /** Hướng dẫn host bổ sung gắn vào request model và tính trong ước lượng ngữ cảnh turn. */
   additionalInstructions?: () => string | undefined;
-  /** Optional user work budget, read at the start of every turn. */
+  /** Ngân sách làm việc tuỳ chọn của người dùng, đọc ở đầu mỗi turn. */
   budget?: () => TurnBudget | undefined;
-  /** Optional override for concurrent shared-slot tool executions. */
+  /** Ghi đè tuỳ chọn cho số lượng thực thi tool đồng thời trên slot chia sẻ. */
   parallelSlots?: () => number | undefined;
-  /** Model context window in tokens, when known. */
+  /** Cửa sổ ngữ cảnh của model tính theo token, khi đã biết. */
   contextLimit?: () => number | null | undefined;
   outputLimit?: () => number | null | undefined;
-  /** The provider's `stream_max_retries` (host config); absent means the Codex default. */
+  /** Tham số `stream_max_retries` của provider (cấu hình host); bỏ trống sẽ dùng mặc định Codex. */
   streamMaxRetries?: () => number | undefined;
   compactor?: ContextCompactor;
-  /** User preference for automatic checkpoints. Manual compaction is independent. */
+  /** Tuỳ chọn người dùng cho checkpoint tự động; compaction thủ công hoạt động độc lập. */
   autoCompact?: () => boolean;
-  /** Model-written compaction (ADR 0054). Default on; `false` keeps only the extractive checkpoint. */
+  /** Compaction do model viết (ADR 0054). Mặc định bật; `false` chỉ giữ checkpoint trích xuất. */
   modelCompaction?: boolean;
   /**
-   * Optional routed model for compaction summaries (`[model_routing]` compact / small_model; ADR 0188).
-   * Absent or returning `undefined` preserves primary-model compaction and KV-cache prefix replay.
+   * Model định tuyến tuỳ chọn cho tóm tắt compaction (`[model_routing]` compact / small_model; ADR 0188).
+   * Bỏ trống hoặc trả về `undefined` sẽ giữ compaction bằng model chính và replay tiền tố KV-cache.
    */
   resolveCompactionModel?: () => CompactionModelTarget | undefined;
-  /** Explicit analysis modes cannot be converted into mutating artifact recovery. */
+  /** Các chế độ phân tích tường minh không thể chuyển thành khôi phục có chỉnh sửa tạo tác. */
   analysisOnly?: () => boolean;
-  /** Trusted lifecycle hooks (ADR 0120, ADR 0164). */
+  /** Các hook vòng đời đáng tin cậy (ADR 0120, ADR 0164). */
   hooks?: HookPort;
-  /** Initial session-start source when claiming `SessionStart` hooks for this conversation. */
+  /** Nguồn khởi tạo session ban đầu khi kích hoạt các hook `SessionStart` cho hội thoại này. */
   sessionStartSource?: HookSessionStartSource;
-  /** Present when this conversation belongs to a spawned subagent. */
+  /** Có mặt khi hội thoại này thuộc về một subagent được khởi chạy. */
   subagent?: {agentId: string; agentType: string};
-  /** Injected wait used for retry backoff (tests). */
+  /** Hàm chờ tiêm vào phục vụ retry backoff (dùng trong test). */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-/** Accepted user input that has not reached the model yet. */
+/** Input người dùng đã tiếp nhận nhưng chưa gửi tới model. */
 export interface PendingInput {
   steerId: string;
   message: Message;
 }
 
-/** The single owner of a running turn. Steering is accepted only while `accepting` is true. */
+/** Chủ sở hữu duy nhất của turn đang chạy. Steering chỉ được nhận khi `accepting` bằng true. */
 export interface ActiveTurn {
   id: string;
   accepting: boolean;
   pending: PendingInput[];
-  /** Set while a model response streams; arriving steering calls it to preempt the response. */
+  /** Đặt khi phản hồi model đang stream; steering mới đến sẽ gọi nó để ngắt ngang phản hồi. */
   wake?: () => void;
   requestContext?: RequestContext;
   tokenOptimization?: TokenOptimizationAudit;
   promptPrefix?: () => ForkedPromptPrefix;
-  /** Fold subagent token/cost usage into this running turn's receipt (Wave 2 S5). */
+  /** Gộp mức dùng token/chi phí của subagent vào biên nhận của turn đang chạy (Wave 2 S5). */
   addUsage?: (usage: Usage) => void;
-  /** Snapshot of committed + in-turn messages up to the current round for `fork_context` (Wave 2 S5). */
+  /** Snapshot các message đã commit + trong turn đến vòng hiện tại cho `fork_context` (Wave 2 S5). */
   inTurnMessages?: () => Message[];
-  /** Caps of this turn and what it (and its subagents) used so far, for subagent budget inheritance (S5c). */
+  /** Hạn mức của turn này và phần nó (cùng subagent) đã dùng, phục vụ kế thừa ngân sách subagent (S5c). */
   limits?: () => TurnLimitsSnapshot;
 }
 
@@ -132,24 +132,24 @@ export interface TurnLimitsSnapshot {
   maxOutputTokens?: number;
   maxEstimatedCostUSD?: number;
   budget: TurnBudget;
-  /** Parent model usage plus subagent usage already folded into the receipt. */
+  /** Mức dùng model cha cộng mức dùng subagent đã gộp vào biên nhận. */
   usage: Usage | null;
   elapsedMs: number;
 }
 
-/** Conversation state shared with the running turn, which updates it as the journal advances. */
+/** Trạng thái hội thoại chia sẻ với turn đang chạy, được cập nhật khi journal tiến triển. */
 export interface ConversationState {
   messages: Message[];
   /**
-   * Session-owned input queue (Codex keeps pending input when a task finishes): steering a finished
-   * turn accepted but never delivered. It is durable in the journal and opens the next turn.
+   * Hàng đợi input thuộc session (Codex giữ lại input chờ khi tác vụ xong): steering mà turn đã kết thúc
+   * từng nhận nhưng chưa gửi. Nó được lưu bền vững trong journal và mở đầu turn kế.
    */
   pendingInput: PendingInput[];
   task?: ActiveTaskCheckpoint;
   snapshot?: ContextSnapshot;
 }
 
-/** What a turn needs from its conversation. */
+/** Những gì một turn cần từ hội thoại của nó. */
 export interface TurnHost {
   id: string;
   selection: Selection;
@@ -159,34 +159,34 @@ export interface TurnHost {
   requestToolDescriptors(): ToolDescriptor[];
   projectContext?: ProjectContextPort;
   options: ConversationOptions;
-  /** Called when the provider rejects the tool definitions themselves (ADR 0017). */
+  /** Được gọi khi provider từ chối chính phần định nghĩa tool (ADR 0017). */
   onToolsRejected?: () => void;
   state: ConversationState;
   cacheTracker: CacheTelemetry;
   readVisibility: ReadVisibility;
-  /** The turn became durable and may receive steering. */
+  /** Turn đã lưu bền vững và có thể tiếp nhận steering. */
   activate(turn: ActiveTurn): void;
-  /** The turn is over; it no longer owns the conversation. */
+  /** Turn đã kết thúc và không còn giữ quyền sở hữu hội thoại. */
   release(turn: ActiveTurn): void;
-  /** Re-sync cached token optimization metadata after durable turn history refresh. */
+  /** Đồng bộ lại metadata tối ưu token đã cache sau khi nạp lại lịch sử turn bền vững. */
   refreshTokenAudit?(turn: ActiveTurn): void;
-  /** Returns the SessionStart source once per conversation so SessionStart hooks run only on the first turn. */
+  /** Trả về nguồn SessionStart một lần mỗi hội thoại để các hook SessionStart chỉ chạy ở turn đầu. */
   claimSessionStartHooks?(): HookSessionStartSource | undefined;
 }
 
-/** Per-request settings of one `send` call. */
+/** Cấu hình theo từng request của một lời gọi `send`. */
 export interface TurnRequest {
-  /** Durable finishing-turn inbox entry acknowledged with user acceptance. */
+  /** Mục hộp thư đến bền vững cuối turn đã được xác nhận tiếp nhận từ người dùng. */
   queuedInputId?: string;
   signal?: AbortSignal;
-  /** Absent: no output cap is sent (Codex); the model's own limit applies. */
+  /** Bỏ trống: không gửi trần output (Codex); áp dụng giới hạn mặc định của model. */
   maxOutputTokens?: number;
   maxEstimatedCostUSD?: number;
   reasoningEffort?: string;
   fastMode?: boolean;
 }
 
-/** Shared payload fields passed to every turn-scoped lifecycle hook. */
+/** Các trường payload chung truyền vào mọi hook vòng đời phạm vi turn. */
 export interface HookBasePayload {
   sessionId: string;
   turnId?: string;
@@ -197,14 +197,14 @@ export interface HookBasePayload {
   agentType?: string;
 }
 
-/** Everything one model request needs, built fresh before every request. */
+/** Mọi thứ một request model cần, được dựng mới trước mỗi lần gọi. */
 export interface PreparedRequest {
   presentedReads?: readonly string[];
   readInvocation?: (callId: string) => ReadInvocation;
   archiveOutputIds: readonly string[];
   cacheKey: string;
   history: Message[];
-  /** Tools offered in this request (none once a budget or the context window stopped tool use). */
+  /** Các tool cung cấp trong request này (rỗng khi ngân sách hoặc cửa sổ ngữ cảnh dừng dùng tool). */
   available: ToolDescriptor[];
   tools: ModelRequest['tools'];
   toolChoice?: ModelRequest['toolChoice'];
@@ -220,14 +220,14 @@ export interface PreparedRequest {
   usesReasoningEffort: boolean;
 }
 
-/** What one model response produced. */
+/** Kết quả đầu ra từ một phản hồi model. */
 export interface SampleResult {
   text: string;
   reasoned: boolean;
-  /** The streamed reasoning, kept so a provider that requires it can be sent it back (ADR 0048). */
+  /** Phần reasoning đã stream, giữ lại để gửi trả cho provider yêu cầu trường này (ADR 0048). */
   reasoningText: string;
   providerReplay?: ProviderReplay;
-  /** True when a stop-completed response contained only interim commentary without tool calls or a final answer. */
+  /** Bằng true khi phản hồi dừng bình thường chỉ chứa bình luận tạm, không có tool call hay câu trả lời cuối. */
   commentaryOnly?: boolean;
   usage?: Usage;
   terminal?: Extract<ModelEvent, {type: 'completed'}>;
@@ -235,10 +235,10 @@ export interface SampleResult {
   requestedAt?: number;
   previousSampleAt?: number;
   calls: ToolCall[];
-  /** Codex InstantInterrupt: accepted steering stopped this response; its unfinished items are void. */
+  /** Codex InstantInterrupt: steering đã duyệt ngắt phản hồi này; các mục chưa hoàn tất bị vô hiệu. */
   preempted: boolean;
   streamError?: unknown;
-  /** The caller stopped iterating while this response was being read. */
+  /** Caller ngừng lặp trong khi phản hồi này đang được đọc. */
   closedByConsumer?: boolean;
 }
 
@@ -252,7 +252,7 @@ export interface RuntimeNoticeEntry {
 
 export type StagnationAction = 'none' | 'notice' | 'stalled';
 
-/** Shared turn runtime collaborators passed to internal turn sub-modules. */
+/** Các thành phần cộng tác runtime dùng chung truyền cho các sub-module nội bộ của turn. */
 export interface TurnSharedContext {
   readonly host: TurnHost;
   readonly turnId: string;

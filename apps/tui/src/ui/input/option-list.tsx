@@ -27,7 +27,7 @@ export interface OptionListProps {
   start?: number;
   singleLine?: boolean;
 }
-/** Pointer input only highlights; keyboard confirmation remains explicit. */
+/** Thao tác con trỏ chỉ làm nổi bật; xác nhận bằng bàn phím vẫn phải tường minh. */
 export function OptionList(input: OptionListProps) {
   const props = mergeProps({indent: 0, start: 1, isActive: true}, input);
   const enabled = useInputEnabled(() => props.isActive);

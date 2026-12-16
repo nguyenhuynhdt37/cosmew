@@ -24,7 +24,7 @@ export function useUsage(options: UseUsageOptions): UsageState {
     if (currentKind === 'status' && client.toolsEnabled()) void client.refreshWorkspaceDiff().catch(() => {});
   });
 
-  // Settings owns Status/Usage keys; only /context scrolls here.
+  // Settings quản lý phím của Status/Usage; ở đây chỉ xử lý cuộn cho /context.
   const own = () => (options.isActive ?? true) && kind() === 'context';
   const safeReportClient = isRemoteClient(reportClient)
     ? reportClient
@@ -105,7 +105,7 @@ export function useUsage(options: UseUsageOptions): UsageState {
     get kind() {
       return kind();
     },
-    /** Plain report rows (headless callers, tests); computed on demand, the panels draw their own views. */
+    /** Các dòng báo cáo thuần (cho caller headless, test); tính theo nhu cầu vì các panel tự vẽ giao diện riêng. */
     get rows() {
       return currentRows();
     },

@@ -14,7 +14,7 @@ export interface ExecApprovalBridge {
   dispose: () => Promise<void>;
 }
 
-/** Bridges SDK interaction events into the headless stream and serializes optional TTY permission prompts. */
+/** Nối các sự kiện tương tác SDK vào luồng headless và tuần tự hóa các hộp thoại xin quyền TTY tùy chọn. */
 export function attachExecApprovalBridge(params: ExecApprovalBridgeParams): ExecApprovalBridge {
   const {client, interactive, runSignal, emit, redact} = params;
   let input: ChatInput | undefined;
@@ -32,13 +32,13 @@ export function attachExecApprovalBridge(params: ExecApprovalBridgeParams): Exec
           const answer = await input.ask(formatExecPermissionPrompt(request, redact));
           if (/^y(?:es)?$/i.test(answer) && !runSignal.aborted) decision = 'once';
         } catch {
-          // EOF/cancellation refuses the operation.
+          // EOF hoặc thao tác hủy sẽ từ chối yêu cầu.
         }
       }
       try {
         client.resolvePermission(request.approvalId, request.scopeHash, decision);
       } catch {
-        // Abort/expiry may already have settled it.
+        // Hủy hoặc hết hạn có thể đã xử lý xong yêu cầu trước đó.
       }
     });
   });

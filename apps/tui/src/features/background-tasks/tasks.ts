@@ -12,7 +12,7 @@ export function taskStatusLabel(task: VisibleTask): string {
   return task.status;
 }
 
-/** UI projection only. Foreground children stay foreground and retain their SDK stop path. */
+/** Chỉ là hình chiếu UI. Tác vụ con nền trước vẫn chạy nền trước và giữ nguyên đường dừng qua SDK. */
 export function sessionTasks(client: CosmewClient, {runningOnly = false} = {}): VisibleTask[] {
   if (!client.toolsEnabled()) return [];
   const background = client.backgroundTasks().filter(task => !runningOnly || task.status === 'running');
@@ -52,7 +52,7 @@ export function sessionTasks(client: CosmewClient, {runningOnly = false} = {}): 
   }));
 }
 
-/** `server`: a shell task that looks like a long-running dev server or watcher. */
+/** `server`: tác vụ shell trông giống máy chủ dev hoặc tiến trình theo dõi chạy dài. */
 export type TaskCategory = 'agent' | 'shell' | 'server';
 export type TaskSection = 'agents' | 'shell';
 
@@ -64,11 +64,11 @@ const LISTENING_PORT =
 
 export interface ServerEndpoint {
   port: number;
-  /** `http://localhost:PORT[/path]`; loopback aliases (0.0.0.0, [::]) are normalized. */
+  /** `http://localhost:PORT[/path]`; chuẩn hóa các bí danh loopback (0.0.0.0, [::]). */
   url: string;
 }
 
-/** Last local address or listening port printed in a task's output tail, if any. */
+/** Địa chỉ cục bộ hoặc cổng lắng nghe gần nhất in ở đuôi đầu ra tác vụ, nếu có. */
 export function detectServerEndpoint(outputTail: string): ServerEndpoint | undefined {
   if (!outputTail) return undefined;
   let best: {index: number; endpoint: ServerEndpoint} | undefined;
@@ -101,7 +101,7 @@ const LABELS: Record<TaskCategory, string> = {agent: 'Agent', shell: 'Shell', se
 export const taskIcon = (task: Parameters<typeof taskCategory>[0]): string => ICONS[taskCategory(task)];
 export const taskKindLabel = (task: Parameters<typeof taskCategory>[0]): string => LABELS[taskCategory(task)];
 
-/** Agents first, shell tasks after; recency inside each section is the input order. */
+/** Agent đứng trước, tác vụ shell đứng sau; độ mới trong mỗi nhóm giữ theo thứ tự đầu vào. */
 export function sortTasksBySection<T extends Pick<VisibleTask, 'kind'>>(tasks: readonly T[]): T[] {
   return [...tasks.filter(task => task.kind === 'agent'), ...tasks.filter(task => task.kind !== 'agent')];
 }
@@ -124,7 +124,7 @@ export function taskBreakdown(tasks: readonly Parameters<typeof taskCategory>[0]
   return result;
 }
 
-/** `2 agents · 1 shell · 1 dev server`; empty categories are omitted. */
+/** `2 agents · 1 shell · 1 dev server`; bỏ qua các danh mục rỗng. */
 export function formatTaskBreakdown(
   breakdown: Pick<TaskBreakdown, 'agents' | 'shells' | 'servers'>,
   language: UiLanguage = 'en',
@@ -139,8 +139,8 @@ export function formatTaskBreakdown(
 }
 
 /**
- * Label for a pinned shell row. Never includes the command: arguments stay out of the composer (they can hold
- * secrets); the task panel shows the redacted command. A detected dev server adds its port.
+ * Nhãn cho dòng shell được ghim. Không bao giờ kèm lệnh: tham số không vào composer (có thể chứa
+ * bí mật); bảng tác vụ hiển thị lệnh đã redact. Máy chủ dev phát hiện được sẽ kèm số cổng.
  */
 export function taskShellLabel(task: Parameters<typeof taskCategory>[0], ordinal: number): string {
   if (taskCategory(task) !== 'server') return `Shell task ${ordinal}`;

@@ -43,8 +43,8 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 export const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 
 /**
- * Validate a custom provider base URL using the same boundary as `@cosmew/security`'s
- * `validateEndpoint`: HTTPS only (loopback HTTP allowed), no credentials, query, or fragment.
+ * Kiểm tra base URL provider tùy chỉnh theo cùng ranh giới với `validateEndpoint` của `@cosmew/security`:
+ * chỉ HTTPS (cho phép HTTP loopback), không có thông tin xác thực, query hay fragment.
  */
 export function validateQuickBaseURL(raw: string): string {
   const trimmed = raw.trim();
@@ -58,7 +58,7 @@ export function validateQuickBaseURL(raw: string): string {
 }
 
 /**
- * Parse a one-line third-party provider string:
+ * Phân tích chuỗi khai báo provider bên thứ ba trên một dòng:
  * - `https://gateway.example/v1 | api-key | model-id`
  * - `https://gateway.example/v1 | api-key`
  * - `https://gateway.example/v1`
@@ -85,7 +85,7 @@ export function parseQuickProviderInput(raw: string): ParsedQuickProviderInput {
   };
 }
 
-/** Derive a unique, host-config-safe provider ID from a validated base URL. */
+/** Suy ra ID provider duy nhất, an toàn cho cấu hình host từ base URL đã xác thực. */
 export function deriveProviderId(
   baseURL: string,
   existingIds: ReadonlySet<string> = new Set(),
@@ -110,7 +110,7 @@ export function deriveProviderId(
   throw new FutrynError('INVALID_INPUT');
 }
 
-/** Compact human-readable token budget label (e.g. `1M`, `200k`, `64k`). */
+/** Nhãn hạn mức token gọn dễ đọc (vd `1M`, `200k`, `64k`). */
 export function formatTokenCount(tokens: number): string {
   if (tokens >= 1_000_000) {
     if (tokens === 1_048_576 || tokens === 1_000_000) return '1M';

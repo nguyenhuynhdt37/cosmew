@@ -22,8 +22,8 @@ export interface BatchRunnerDeps {
 }
 
 /**
- * Parallel fan-out runner built directly on top of `SubagentExecutionPort` (ADR 0125).
- * Enforces concurrency caps, read-only `plan` mode invariants, optional Git worktree isolation, and clean cancellation.
+ * Trình chạy phân tán song song xây trực tiếp trên `SubagentExecutionPort` (ADR 0125).
+ * Thực thi giới hạn đồng thời, bất biến chế độ `plan` chỉ đọc, cô lập Git worktree tuỳ chọn và huỷ sạch.
  */
 export class BatchRunner {
   constructor(private readonly deps: BatchRunnerDeps) {}
@@ -69,7 +69,7 @@ export class BatchRunner {
       try {
         options?.onProgress?.(views.map(v => ({...v})));
       } catch {
-        /* observer errors cannot break execution */
+        /* lỗi từ observer không thể làm gãy quá trình thực thi */
       }
     };
     notify();
@@ -151,7 +151,7 @@ export class BatchRunner {
 
     await Promise.all(Array.from({length: concurrency}, () => runWorker()));
 
-    // Mark any unstarted queued items as cancelled if aborted mid-run.
+    // Đánh dấu mọi mục đang xếp hàng chưa khởi chạy là đã huỷ nếu bị ngắt giữa chừng.
     for (const view of views) {
       if (view.status === 'queued' || view.status === 'running') {
         view.status = 'cancelled';

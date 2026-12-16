@@ -1,4 +1,4 @@
-import {FutrynError, modelIdSchema, type Account, type Provider} from '@cosmew/contracts';
+import {CosmewError, modelIdSchema, type Account, type Provider} from '@cosmew/contracts';
 import {terminalText} from '@cosmew/security';
 import type {Application} from '../../bootstrap/startup';
 import type {ChatInput} from '../../shared/input';
@@ -38,17 +38,20 @@ async function selectWizardProvider(
   return {kind: 'provider', provider: await promptAdvancedCustomProvider(app, input, print, first)};
 }
 
-async function connectAccountByMethod(
-  app: Application,
-  input: ChatInput,
-  print: WizardPrint,
-  provider: Provider,
-  alias: string,
-  method: string,
-  manualModel: string | undefined,
-  signal: AbortSignal,
-  existing: Account | undefined,
-): Promise<Account> {
+interface ConnectAccountByMethodOptions {
+  app: Application;
+  input: ChatInput;
+  print: WizardPrint;
+  provider: Provider;
+  alias: string;
+  method: string;
+  manualModel: string | undefined;
+  signal: AbortSignal;
+  existing: Account | undefined;
+}
+
+async function connectAccountByMethod(options: ConnectAccountByMethodOptions): Promise<Account> {
+  const {app, input, print, provider, alias, method, manualModel, signal, existing} = options;
   if (provider.auth === 'oauth') return loginOAuth(app, provider, alias, signal, existing);
   const client = app.createFutrynClient();
   if (method === 'openrouter-oauth') {
@@ -109,7 +112,7 @@ async function authenticateWizardProvider(
     const env = integration.modelsDev.env.map(name => `$${name}`).join(' or ');
     if (env) print(`or use ${env}`);
   }
-  // User-configured gateways are not integration catalog entries; fall back to ordinary API-key/none choices.
+  // Các gateway do người dùng tự cấu hình không thuộc danh mục tích hợp; fallback sang lựa chọn API-key/none thông thường.
   const methods: {id: string; name: string; providerId?: string}[] =
     integration?.methods ??
     (provider.auth === 'api-key'
@@ -136,7 +139,7 @@ async function authenticateWizardProvider(
     provider.catalog === 'manual' && provider.auth !== 'oauth'
       ? modelIdSchema.parse(await input.ask('Model ID', existing?.defaultModel))
       : undefined;
-  const account = await connectAccountByMethod(
+  const account = await connectAccountByMethod({
     app,
     input,
     print,
@@ -146,25 +149,28 @@ async function authenticateWizardProvider(
     manualModel,
     signal,
     existing,
-  );
+  });
   return {account, provider, manualModel};
 }
 
-async function finalizeWizardSelection(
-  app: Application,
-  input: ChatInput,
-  print: WizardPrint,
-  account: Account,
-  provider: Provider,
-  manualModel: string | undefined,
-  reuse: boolean,
-  validate: (account: Account) => Promise<unknown>,
-  signal: AbortSignal,
-  project?: string,
-): Promise<Account> {
+interface FinalizeWizardSelectionOptions {
+  app: Application;
+  input: ChatInput;
+  print: WizardPrint;
+  account: Account;
+  provider: Provider;
+  manualModel: string | undefined;
+  reuse: boolean;
+  validate: (account: Account) => Promise<unknown>;
+  signal: AbortSignal;
+  project?: string;
+}
+
+async function finalizeWizardSelection(options: FinalizeWizardSelectionOptions): Promise<Account> {
+  const {app, input, print, account, provider, manualModel, reuse, validate, signal, project} = options;
   if (manualModel) {
     app.catalog(account).manual(manualModel);
-    // Validation must use the selected manual model rather than an old account default.
+    // Bước kiểm tra phải dùng model thủ công vừa chọn thay vì mặc định cũ của tài khoản.
     app.router.select(
       account,
       app
@@ -181,7 +187,7 @@ async function finalizeWizardSelection(
   signal.throwIfAborted();
   const refreshed = app.accounts.get(account.id);
   const models = app.catalog(refreshed).cached();
-  if (!models.length) throw new FutrynError('NOT_FOUND');
+  if (!models.length) throw new CosmewError('NOT_FOUND');
   const defaultModel = models.find(m => m.id === refreshed.defaultModel)?.id ?? models[0]!.id;
   const selected =
     manualModel ??
@@ -220,20 +226,20 @@ export async function loginWizard(
     ? {account: existing, provider: picked.provider, manualModel: undefined}
     : await authenticateWizardProvider(app, input, print, picked.provider, signal, existing);
 
-  // Everything after connectAccount can still fail (empty catalog or selection write): clean up new accounts.
+  // Mọi bước sau connectAccount vẫn có thể lỗi (danh mục rỗng hoặc ghi lựa chọn thất bại): dọn sạch tài khoản mới tạo.
   try {
-    return await finalizeWizardSelection(
+    return await finalizeWizardSelection({
       app,
       input,
       print,
-      authResult.account,
-      authResult.provider,
-      authResult.manualModel,
+      account: authResult.account,
+      provider: authResult.provider,
+      manualModel: authResult.manualModel,
       reuse,
       validate,
       signal,
       project,
-    );
+    });
   } catch (error) {
     if (!reuse) await app.accounts.logout(authResult.account.id, !existing);
     throw error;

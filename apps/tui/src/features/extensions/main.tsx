@@ -9,7 +9,7 @@ import {ExtensionsTabPane} from './views/extensions-tab-pane';
 
 export {EXTENSION_TABS, type ExtensionTab, type ExtensionsDialogProps} from './types';
 
-/** Unified tabbed Extensions Hub integrating MCP, Plugins, Hooks, Skills, and Agents. */
+/** Trung tâm Extensions Hub dạng tab hợp nhất tích hợp MCP, Plugins, Hooks, Skills và Agents. */
 export function ExtensionsDialog(props: ExtensionsDialogProps) {
   const vm = useExtensions(props);
 

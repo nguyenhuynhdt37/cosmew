@@ -13,7 +13,7 @@ import {isRecord, type ParsedHookSnippetEntry, type ParsedHookSnippetResult, typ
 const MAX_HOOK_SNIPPET_BYTES = 256 * 1024;
 const MAX_SNIPPET_ENTRIES = 50;
 
-/** Parse a normalized `HooksConfig` object (supports aliases like `dsh` and shorthand matcher entries). */
+/** Phân tích đối tượng `HooksConfig` đã chuẩn hoá (hỗ trợ bí danh như `dsh` và mục matcher rút gọn). */
 export function parseHooksRecord(
   hooksRaw: Record<string, unknown>,
   diagnostics: string[],
@@ -88,7 +88,7 @@ export function parseHooksRecord(
 }
 
 /**
- * Parses a standalone `hooks.json` file (Claude `{hooks: {...}}` or Codex / DeepSeek `dsh` root `{PreToolUse: [...]}`).
+ * Phân tích tệp `hooks.json` độc lập (dạng `{hooks: {...}}` của Claude hoặc `{PreToolUse: [...]}` gốc của Codex / DeepSeek `dsh`).
  */
 export function parseStandaloneHooksFile(text: string): {
   hooks: HooksConfig;
@@ -163,10 +163,10 @@ function parseSingleEventHookObject(
 }
 
 /**
- * Parses a pasted JSON hook snippet in any common format:
+ * Phân tích đoạn JSON hook dán vào theo mọi định dạng phổ biến:
  * - `{ "hooks": { "PreToolUse": [...] } }`
  * - `{ "PreToolUse": [...] }`
- * - a single hook object (or array of objects) carrying an `"event"` field.
+ * - một đối tượng hook đơn (hoặc mảng đối tượng) mang trường `"event"`.
  */
 export function parseHooksSnippet(rawText: string): ParsedHookSnippetResult {
   if (typeof rawText !== 'string') {
@@ -226,7 +226,7 @@ export function parseHooksSnippet(rawText: string): ParsedHookSnippetResult {
   return {entries: flattenHooksConfigEntries(hooks), problems};
 }
 
-/** Total configured command hooks in a parsed settings file. */
+/** Tổng số command hook được cấu hình trong tệp settings đã phân tích. */
 export function countSettingsHooks(file: SettingsFile): number {
   let count = 0;
   for (const event of HOOK_EVENTS) {

@@ -1,7 +1,7 @@
 /**
- * Advisory catalog preview for built-in providers that are not yet connected (ADR 0135).
- * Used only to display selectable provider+model entries in `/model` before sign-in; never claims
- * model capabilities or limits (preserving ADR 0078).
+ * Bản xem trước danh mục gợi ý cho các provider tích hợp chưa kết nối (ADR 0135).
+ * Chỉ dùng để hiển thị các mục provider+model có thể chọn trong `/model` trước khi đăng nhập; không khẳng định
+ * năng lực hay giới hạn model (tuân thủ ADR 0078).
  */
 export const SUGGESTED_PROVIDER_MODELS: Readonly<Record<string, readonly {id: string; name: string}[]>> = {
   openai: [

@@ -39,7 +39,7 @@ export class ProjectContextLoader {
       throw new FutrynError('INVALID_INPUT');
   }
 
-  /** Scopes the working-directory chain already covers; nested discovery never repeats them. */
+  /** Các phạm vi đã thuộc chuỗi thư mục làm việc; quá trình tìm kiếm lồng nhau không lặp lại chúng. */
   baseScopes(): Set<string> {
     try {
       const directory = this.workspace.resolve(this.options.workingDirectory ?? '.');
@@ -50,15 +50,15 @@ export class ProjectContextLoader {
   }
 
   /**
-   * Nested AGENTS.md (ADR 0041, after OpenCode `read`): directories between `directory` and the
-   * working-directory chain that hold instructions. Returns only directories not in `known`.
+   * AGENTS.md lồng nhau (ADR 0041, theo `read` của OpenCode): các thư mục nằm giữa `directory` và
+   * chuỗi thư mục làm việc có chứa chỉ dẫn. Chỉ trả về các thư mục chưa có trong `known`.
    */
   async nestedScopes(directory: string, known: ReadonlySet<string>, signal?: AbortSignal): Promise<string[]> {
     const base = this.baseScopes();
     const found: string[] = [];
     for (const scope of scopesOf(directory)) {
       if (base.has(scope)) continue;
-      // Dependencies, build output and ignored files are third-party text, never instructions.
+      // Thư viện phụ thuộc, sản phẩm build và file bị ignore là văn bản bên thứ ba, không bao giờ là chỉ dẫn.
       if (ignoredDirectory(this.workspace, scope)) break;
       if (known.has(scope)) continue;
       for (const name of ['CLAUDE.md', 'AGENTS.override.md', 'AGENTS.md']) {
@@ -74,8 +74,8 @@ export class ProjectContextLoader {
   }
 
   /**
-   * Path-scoped rules under `.cosmew/rules` / `.claude/rules` whose `paths:` frontmatter globs match
-   * `fileRelative` and are not already in `knownRulePaths` (ADR 0124).
+   * Các rule phạm vi đường dẫn dưới `.cosmew/rules` / `.claude/rules` có glob frontmatter `paths:` khớp
+   * `fileRelative` và chưa xuất hiện trong `knownRulePaths` (ADR 0124).
    */
   async matchingRules(
     fileRelative: string,
@@ -92,7 +92,7 @@ export class ProjectContextLoader {
     );
   }
 
-  /** The working-directory chain, then `nested` scopes, then matching `.cosmew/.claude/rules` files. */
+  /** Chuỗi thư mục làm việc, tiếp theo là phạm vi `nested`, rồi các file `.cosmew/.claude/rules` khớp. */
   async load(
     signal?: AbortSignal,
     nested: readonly string[] = [],
@@ -151,7 +151,7 @@ export class ProjectContextLoader {
       done.add(scope);
       await this.loadScope(scope, state, signal);
     }
-    // Nested scopes: deterministic order, each ancestor once, bounded like the main chain.
+    // Phạm vi lồng nhau: thứ tự tất định, mỗi thư mục cha một lần, giới hạn tương tự chuỗi chính.
     const extra = [...new Set(nested)]
       .filter(scope => scope && scope !== '.' && !scope.startsWith('/') && !scope.split('/').includes('..'))
       .sort()
@@ -298,7 +298,7 @@ export class ProjectContextLoader {
         if (name === 'CLAUDE.md') continue;
         return;
       }
-      // Nested sources say what they are: repository content below the user and host rules.
+      // Nguồn lồng nhau nêu rõ bản chất: nội dung repository đứng dưới rule người dùng và host.
       const content = nested ? `${nestedLabel(path)}\n${result.content}` : result.content;
       const resolvedScope = nested ? `${scope} (nested)` : scope;
       const source: LoadedSource = {

@@ -32,9 +32,9 @@ import {
 import {buildPermissionSnapshot, type PermissionSnapshotState} from './snapshot-builder';
 
 /**
- * Claude Code style settings files (ADR 0061): `<state>/settings.json` (user),
- * `<project>/.cosmew/settings.json` and `<project>/.cosmew/settings.local.json`.
- * Precedence local > project > user; repository files can loosen only after exact SHA-256 trust.
+ * Các tệp settings theo chuẩn Claude Code (ADR 0061): `<state>/settings.json` (user),
+ * `<project>/.cosmew/settings.json` và `<project>/.cosmew/settings.local.json`.
+ * Thứ tự ưu tiên local > project > user; tệp repository chỉ được nới quyền sau khi xác thực đúng SHA-256.
  */
 export interface FilePermissionSettingsOptions {
   workspace: string;

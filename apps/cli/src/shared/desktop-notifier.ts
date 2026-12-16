@@ -46,7 +46,7 @@ export async function sendOsDesktopNotification(
 
     if (!options?.run) {
       const [name, ...args] = command;
-      // Repository paths and relative PATH entries must not select the notification executable.
+      // Đường dẫn trong repository và mục PATH tương đối không được chọn tệp thực thi thông báo.
       const executable = name === 'notify-send' ? Bun.which(name, {PATH: '/usr/local/bin:/usr/bin:/bin'}) : name;
       if (!executable) return false;
       const child = Bun.spawn([executable, ...args], {

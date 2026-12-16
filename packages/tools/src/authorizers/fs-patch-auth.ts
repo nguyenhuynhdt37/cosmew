@@ -65,8 +65,8 @@ async function authorizePatch(
         absolute: join(base, c.snapshot.path),
       };
     });
-  // Writes in the working directory follow the permission mode (acceptEdits approves them); a
-  // read-only subagent profile has no writable root.
+  // Ghi trong thư mục làm việc tuân theo chế độ quyền (acceptEdits duyệt sẵn); hồ sơ subagent
+  // chỉ đọc không có thư mục gốc nào được ghi.
   const decisions = targets.map(t => {
     const decision = evaluateWrite(t.relative, t.absolute, {
       stateDirectory: options.stateDirectory,
@@ -84,7 +84,7 @@ async function authorizePatch(
           : {effect: 'ask' as const, reason: 'project-write-rule'};
       }
     }
-    // An allow rule never waives the prompt for a secret-named file; deny and ask rules still apply.
+    // Rule allow không bao giờ bỏ qua hỏi duyệt cho tệp tên bí mật; rule deny và ask vẫn áp dụng.
     if (decision.reason === 'secret-file-write' && rule === 'allow') return decision;
     return rule ? {effect: rule, reason: 'project-write-rule'} : decision;
   });
@@ -102,9 +102,9 @@ async function authorizePatch(
     .map(t => t.key)
     .join(', ')
     .slice(0, 1024);
-  return gateway.permission(
+  return gateway.permission({
     decision,
-    {
+    request: {
       tool,
       capability: 'fs.write',
       target,
@@ -113,16 +113,16 @@ async function authorizePatch(
       ...(hasOutsideWrite ? {review: {outsideWorkspace: true}} : {}),
       diffPreview: options.redact(sanitizePreviewText(plan.diff)),
     },
-    plan.scopeKey,
+    grant: plan.scopeKey,
     target,
     audit,
-    'Patch writes are denied by policy. No changes were made.',
-    'The user denied this patch. No changes were made.',
+    deniedByPolicy: 'Patch writes are denied by policy. No changes were made.',
+    deniedByUser: 'The user denied this patch. No changes were made.',
     signal,
-  );
+  });
 }
 
-/** Escapes control and bidirectional override characters before rendering untrusted text in approval previews. */
+/** Thoát các ký tự điều khiển và ghi đè hướng chữ trước khi hiển thị văn bản không tin cậy ở xem trước duyệt. */
 export function sanitizePreviewText(text: string): string {
   return text.replace(
     /[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
@@ -149,8 +149,8 @@ function knownErrors(options: ToolDispatcherOptions, plan: PreparedPatch['plan']
 }
 
 /**
- * After an applied write, the language server's new errors (ERROR only, at most 20 per file) are
- * added to the receipt as `diagnostics` (OpenCode v1 `edit.ts`). No server: nothing is added.
+ * Sau khi ghi xong, các lỗi mới từ language server (chỉ mức ERROR, tối đa 20 mỗi tệp) được thêm
+ * vào biên nhận dưới trường `diagnostics` (OpenCode v1 `edit.ts`). Không có server thì bỏ qua.
  */
 async function withDiagnostics(
   options: ToolDispatcherOptions,
@@ -283,7 +283,7 @@ export const patchPolicyHandler: PolicyHandler<PreparedPatch> = {
       }
       runtime.patchFormatter.recordWrites(changes);
     };
-    // Errors the language server already knew before a write (ADR 0043): only new ones are reported.
+    // Các lỗi language server đã biết trước khi ghi (ADR 0043): chỉ báo cáo lỗi phát sinh mới.
     if (state.checkpointRestore !== 'one-step') {
       state.beforeDiagnostics = knownErrors(runtime.options, prepared.plan);
     }

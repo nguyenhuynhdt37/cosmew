@@ -2,8 +2,8 @@ import {readdirSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
 
 /**
- * Read-only workspace views for the TUI: the `@file` picker list and the `/diff` report. Neither is a
- * tool and neither reaches the model; untrusted file names and contents are sanitized for display.
+ * Các góc nhìn workspace chỉ đọc cho TUI: danh sách chọn `@file` và báo cáo `/diff`. Cả hai không phải
+ * tool và không gửi tới model; tên tệp và nội dung không tin cậy đều được làm sạch trước khi hiển thị.
  */
 
 const IGNORED_DIRS = new Set([
@@ -17,7 +17,7 @@ const IGNORED_DIRS = new Set([
   '.codegraph',
 ]);
 
-/** Workspace files for the `@file` picker: bounded depth and count, common build/VCS folders skipped. */
+/** Tệp workspace cho bộ chọn `@file`: giới hạn độ sâu và số lượng, bỏ qua các thư mục build/VCS phổ biến. */
 export function scanWorkspaceFiles(workspaceRoot: string, query?: string, limit = 250): string[] {
   const root = resolve(workspaceRoot);
   const results: string[] = [];

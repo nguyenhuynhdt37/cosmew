@@ -17,12 +17,12 @@ export type StaticSymbolKind =
 export interface StaticSymbol {
   name: string;
   kind: StaticSymbolKind;
-  /** 1-based line number. */
+  /** Số thứ tự dòng tính từ 1. */
   line: number;
-  /** 1-based Unicode code-point column of the symbol name or declaration. */
+  /** Cột tính theo Unicode code point (bắt đầu từ 1) của tên symbol hoặc khai báo. */
   column: number;
   exported: boolean;
-  /** Concise single-line declaration preview, bounded to <= 120 chars. */
+  /** Bản xem trước khai báo một dòng ngắn gọn, giới hạn <= 120 ký tự. */
   signature?: string;
   children?: StaticSymbol[];
 }
@@ -97,7 +97,7 @@ export function supportsStaticOutline(filePath: string): boolean {
   return detectOutlineLanguage(filePath) !== null;
 }
 
-/** Format symbols using the exact same `Kind Name :line` outline format as LSP `documentSymbol`. */
+/** Định dạng symbol theo đúng mẫu outline `Kind Name :line` như LSP `documentSymbol`. */
 export function formatDocumentOutline(symbols: readonly StaticSymbol[], maxLines = 500): string[] {
   const out: string[] = [];
   const visit = (items: readonly StaticSymbol[], depth: number) => {
@@ -111,7 +111,7 @@ export function formatDocumentOutline(symbols: readonly StaticSymbol[], maxLines
   return out;
 }
 
-/** Flatten nested symbols (e.g. `Class.method`) for workspace symbol search. */
+/** Làm phẳng các symbol lồng nhau (vd `Class.method`) phục vụ tìm kiếm symbol toàn workspace. */
 export function flattenSymbols(
   symbols: readonly StaticSymbol[],
   prefix = '',

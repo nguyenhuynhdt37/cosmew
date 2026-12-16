@@ -1,9 +1,9 @@
 /**
- * Port of Codex `is_likely_sandbox_denied` (sandboxing/src/denial.rs, pinned 75fc67e8).
+ * Bản chuyển từ `is_likely_sandbox_denied` của Codex (sandboxing/src/denial.rs, ghim tại 75fc67e8).
  *
- * There is no deterministic way to know a command failed because of the sandbox, so this is a
- * heuristic: a failing exit code plus a typical denial message. It only labels the result; it is
- * never a reason to retry the command.
+ * Không có cách tất định để biết lệnh lỗi do sandbox, nên đây là phép đoán heuristic:
+ * mã thoát lỗi kèm thông báo từ chối điển hình. Nó chỉ gắn nhãn kết quả,
+ * không bao giờ là lý do để chạy lại lệnh.
  */
 const QUICK_REJECT_EXIT_CODES = [2, 126, 127];
 
@@ -12,8 +12,8 @@ const DENIAL_KEYWORDS = [
   'permission denied',
   'read-only file system',
   'device or resource busy',
-  // Cosmew addition: bubblewrap mounts a private `/tmp` (ADR 0189), so a working directory outside
-  // the sandbox mounts does not exist inside it and bwrap fails before the command starts.
+  // Bổ sung của Cosmew: bubblewrap gắn `/tmp` riêng (ADR 0189), nên thư mục làm việc nằm ngoài
+  // các điểm gắn của sandbox sẽ không tồn tại bên trong và bwrap lỗi trước khi lệnh kịp chạy.
   "bwrap: can't chdir to",
 ];
 

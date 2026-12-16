@@ -51,7 +51,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
     const snapshot = options.getDraft();
     const expanded = override ?? expandPastes(snapshot);
     const content = expanded.trim();
-    // The quick-note prefix must be visible in the draft, and the note must fit on one logical line.
+    // Tiền tố ghi chú nhanh phải hiển thị trong bản nháp và ghi chú phải nằm gọn trên một dòng logic.
     const rawDraft = override ?? snapshot.value;
     const quickMemory = rawDraft.trimStart().startsWith('#') && !/[\r\n]/.test(expanded);
     const bashCommand =
@@ -163,7 +163,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
           onOutput: options.onShellOutput,
           callId: callId || undefined,
         });
-        // A denied/failed command remains visible and is never reported as successful.
+        // Lệnh bị từ chối hoặc thất bại vẫn giữ hiển thị và không bao giờ báo là thành công.
         if (options.isMounted()) options.onShellResult?.(result);
         if (result.status === 'ok') accepted(snapshot, content);
         options.setNotice(
@@ -212,7 +212,7 @@ export function useComposerSubmit(options: ComposerSubmitOptions) {
     await pendingInput;
   };
 
-  /** Ctrl+Enter / Ctrl+X Ctrl+S: send what is queued plus the draft now (the turn is interrupted by the host). */
+  /** Ctrl+Enter / Ctrl+X Ctrl+S: gửi ngay nội dung đang chờ cộng bản nháp (host sẽ ngắt turn hiện tại). */
   const sendNow = () => {
     const current = options.getDraft();
     const hasDraft = !!current.value.trim() || client.imageAttachments().length > 0;

@@ -36,7 +36,7 @@ export interface WebSearchOptions {
   timeoutMs?: number;
 }
 
-/** Fixed public search endpoints only. Credentials are held in memory and never appear in targets. */
+/** Chỉ dùng các endpoint tìm kiếm công khai cố định. Thông tin xác thực giữ trong bộ nhớ và không bao giờ xuất hiện trong đích gọi. */
 export class WebSearchClient {
   private lastStatus: 'connected' | 'failed' | 'disabled' = 'disabled';
   status(): {name: string; status: 'connected' | 'failed' | 'disabled'; toolCount: number; source: string}[] {
@@ -122,7 +122,7 @@ export class WebSearchClient {
     } catch (error) {
       if (error instanceof FutrynError && ['CANCELLED', 'TIMEOUT', 'INVALID_INPUT'].includes(error.code)) throw error;
       this.lastStatus = 'failed';
-      // No automatic provider fallback: that would disclose the query to an unselected service.
+      // Không tự động fallback sang provider khác vì sẽ làm lộ truy vấn cho dịch vụ người dùng không chọn.
       throw new FutrynError('TRANSPORT');
     }
   }

@@ -13,7 +13,7 @@ import {createFeatureDialogOpener, type FeatureDialogsOptions} from './dialog-ro
 
 export type {FeatureDialogsOptions} from './dialog-routes';
 
-/** Composition adapter only: every mutation remains on the SDK client. */
+/** Chỉ là adapter ghép nối: mọi thao tác thay đổi trạng thái vẫn nằm ở SDK client. */
 export function useFeatureDialogs(options: FeatureDialogsOptions) {
   const state = useClientState();
   const client = state.client;
@@ -52,8 +52,8 @@ export function useFeatureDialogs(options: FeatureDialogsOptions) {
   const modal = (id: string | undefined) => !!id && /^(permission|question|plan):/.test(id);
   let pinnedApprovalId: string | undefined;
   const nextWaitingPermission = (waiting: readonly PermissionPromptRequest[]) => {
-    // Pick the oldest pending prompt (FIFO): SDK sorts newest-first when timestamps differ,
-    // and keeps insertion order (`waiting[0]` oldest) when timestamps match within the same ms.
+    // Chọn prompt đang chờ cũ nhất (FIFO): SDK sắp xếp mới nhất trước khi timestamp khác nhau,
+    // và giữ thứ tự chèn (`waiting[0]` cũ nhất) khi timestamp trùng trong cùng mili-giây.
     let oldest = waiting[0];
     if (!oldest) return undefined;
     let oldestAt = Date.parse(oldest.createdAt);
@@ -128,8 +128,8 @@ export function useFeatureDialogs(options: FeatureDialogsOptions) {
       ));
     else if (modal(active?.id)) overlay.close();
   };
-  // SDK events fire synchronously. Reconcile after the current answer handler has
-  // closed its own view, so a second close cannot consume the restored panel.
+  // Sự kiện SDK phát đồng bộ. Đối soát lại sau khi handler trả lời hiện tại đã
+  // đóng view của nó, để lần đóng thứ hai không nuốt mất panel vừa khôi phục.
   let scheduled = false;
   let mounted = true;
   onCleanup(() => {

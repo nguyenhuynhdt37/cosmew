@@ -4,9 +4,9 @@ import {join} from 'node:path';
 import {FutrynError, type CredentialRef} from '@cosmew/contracts';
 
 /**
- * Subscription runtimes that were chat-only and are removed (ADR 0045): Copilot CLI, Gemini CLI,
- * Qwen Code and Grok Build. Their accounts are logged out and removed; only those accounts and
- * their own catalog/selection/preference rows are touched.
+ * Các runtime gói thuê bao chỉ dùng để chat và đã bị gỡ bỏ (ADR 0045): Copilot CLI, Gemini CLI,
+ * Qwen Code và Grok Build. Tài khoản của chúng bị đăng xuất và xoá; chỉ các tài khoản đó cùng
+ * các dòng catalog/lựa chọn/tuỳ chọn của riêng chúng mới bị tác động.
  */
 export const REMOVED_RUNTIMES: readonly string[] = ['copilot', 'gemini-cli', 'qwen-code', 'grok-build'];
 export const REMOVED_RUNTIME_PROVIDER_IDS: readonly string[] = [
@@ -24,8 +24,8 @@ export function ensureMigrationTables(db: Database): void {
 }
 
 /**
- * The Codex app-server runtime is removed too (ADR 0049): Cosmew only calls provider APIs and owns the
- * loop and every tool. Its `chatgpt` accounts (runtime credentials) are deleted; `chatgpt-api` stays.
+ * Runtime Codex app-server cũng đã bị gỡ (ADR 0049): Cosmew chỉ gọi API của provider và tự sở hữu
+ * vòng lặp lẫn mọi tool. Các tài khoản `chatgpt` (thông tin xác thực runtime) bị xoá; `chatgpt-api` được giữ lại.
  */
 export const REMOVED_CODEX_RUNTIMES: readonly string[] = ['codex'];
 export const REMOVED_CODEX_PROVIDER_IDS: readonly string[] = ['chatgpt'];
@@ -48,12 +48,12 @@ const CODEX_REMOVAL: RemovalSpec = {
     'Removed the Codex CLI runtime (ChatGPT subscription · Codex CLI); use "ChatGPT subscription · API" to sign in again',
 };
 
-/** v7 (ADR 0045). Runs inside the schema transaction, on raw settings JSON before any schema parsing. */
+/** v7 (ADR 0045). Chạy trong transaction schema, trên JSON settings thô trước khi phân tích schema. */
 export function migrateRemovedRuntimes(db: Database): void {
   removeRuntimes(db, CHAT_ONLY_REMOVAL);
 }
 
-/** v8 (ADR 0049): the Codex runtime, its accounts and its process leases. */
+/** v8 (ADR 0049): runtime Codex, các tài khoản và các lease tiến trình của nó. */
 export function migrateRemovedCodexRuntime(db: Database): void {
   db.exec('DROP TABLE IF EXISTS runtime_leases');
   removeRuntimes(db, CODEX_REMOVAL);
@@ -84,7 +84,7 @@ function removeRuntimes(db: Database, spec: RemovalSpec): void {
   const removedIds = new Set<string>(removed.map(a => a.id));
   const insert = db.query('INSERT INTO credential_cleanup(credential) VALUES(?)');
   for (const account of removed) {
-    // Only the vault entry key matters for deletion; the removed runtime names no longer parse as references.
+    // Chỉ khoá mục vault là cần thiết để xoá; tên runtime đã gỡ không còn phân tích được thành tham chiếu.
     const credential = account.credential;
     if (['keyring', 'runtime'].includes(credential?.kind) && typeof credential.key === 'string')
       insert.run(JSON.stringify({kind: credential.kind, key: credential.key}));
@@ -123,7 +123,7 @@ function removeRuntimes(db: Database, spec: RemovalSpec): void {
   );
 }
 
-/** Credentials and notices the migration left for the composition root, which owns the vault. */
+/** Thông tin xác thực và thông báo mà migration để lại cho composition root — nơi sở hữu vault. */
 export class MigrationOutbox {
   constructor(private readonly db: Database) {
     ensureMigrationTables(db);
@@ -137,11 +137,11 @@ export class MigrationOutbox {
       try {
         const {kind, key} = JSON.parse(row.credential);
         if (typeof key !== 'string' || !['keyring', 'runtime'].includes(kind)) throw new Error('not a reference');
-        // The vault addresses entries by key alone, so a removed runtime's entry deletes as a keyring key.
+        // Vault định địa chỉ mục chỉ bằng khoá, nên mục của runtime đã gỡ được xoá như một khoá keyring.
         const credential: CredentialRef = {kind: 'keyring', key};
         return [{id: row.id, credential}];
       } catch {
-        // A row that is not a vault reference has nothing to delete.
+        // Dòng không phải tham chiếu vault thì không có gì để xoá.
         this.done(row.id);
         return [];
       }
@@ -150,7 +150,7 @@ export class MigrationOutbox {
   done(id: number): void {
     this.db.query('DELETE FROM credential_cleanup WHERE id=?').run(id);
   }
-  /** One-time notices: returned once, then forgotten. */
+  /** Thông báo dùng một lần: trả về một lần duy nhất rồi xoá bỏ. */
   takeNotices(): string[] {
     try {
       return this.db
@@ -170,8 +170,8 @@ export class MigrationOutbox {
 }
 
 /**
- * Codex runtime profiles (ADR 0049) lived in `<state>/runtime-tmp/profile-*` and could hold a copy of
- * the runtime's auth.json after a crash. Removed at startup; a symlink is unlinked, never followed.
+ * Hồ sơ runtime Codex (ADR 0049) từng nằm tại `<state>/runtime-tmp/profile-*` và có thể giữ bản sao
+ * auth.json sau sự cố. Xoá lúc khởi động; gặp symlink thì gỡ liên kết, tuyệt đối không đi theo.
  */
 export function removeRuntimeProfiles(stateDirectory: string): void {
   const base = join(stateDirectory, 'runtime-tmp');

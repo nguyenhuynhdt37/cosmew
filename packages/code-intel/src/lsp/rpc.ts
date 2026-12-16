@@ -1,9 +1,9 @@
 import {FutrynError, type ServiceProcess} from '@cosmew/contracts';
 
 /**
- * JSON-RPC 2.0 over LSP base-protocol framing (`Content-Length` headers), ADR 0043. Bounded: a
- * header block over 8 KiB or a body over 64 MiB closes the connection; every request has a
- * deadline and honours an AbortSignal (sending `$/cancelRequest`).
+ * JSON-RPC 2.0 trên khung giao thức nền LSP (header `Content-Length`), ADR 0043. Có giới hạn:
+ * khối header quá 8 KiB hoặc phần thân quá 64 MiB sẽ đóng kết nối; mọi yêu cầu đều có
+ * hạn chót và tôn trọng AbortSignal (gửi `$/cancelRequest`).
  */
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
@@ -90,7 +90,7 @@ export class JsonRpcConnection {
     try {
       this.send({jsonrpc: '2.0', method, params});
     } catch {
-      /* broken pipe: exit/close handler will settle the connection */
+      /* đứt ống dẫn: handler exit/close sẽ đóng dứt điểm kết nối */
     }
   }
 
@@ -191,7 +191,7 @@ export class JsonRpcConnection {
     error?: unknown;
   }) {
     if (message.method && message.id !== undefined) {
-      // A server request: answer known ones, refuse the rest (never execute anything).
+      // Yêu cầu từ server: trả lời các phương thức đã biết, từ chối phần còn lại (không thực thi gì).
       const handler = this.requestHandlers.get(message.method);
       let result: unknown = null;
       let error: unknown;

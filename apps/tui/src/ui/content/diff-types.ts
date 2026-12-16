@@ -9,14 +9,14 @@ export interface DiffProps {
 }
 type DiffViewInput = {diff: string; lines?: never} | {diff?: never; lines: readonly DiffLine[]};
 export type DiffViewProps = DiffViewInput & {
-  /** Full row width including the gutter. */
+  /** Chiều rộng toàn bộ hàng bao gồm cả lề số dòng. */
   width: number;
   /**
-   * `update`: ` 1 -hello` / ` 1 +HELLO` / ` 2  world` with add/remove backgrounds.
-   * `new`: numbered lines of a created file, no sign column and no background.
+   * `update`: ` 1 -hello` / ` 1 +HELLO` / ` 2  world` kèm màu nền thêm/xoá.
+   * `new`: các dòng đánh số của file mới tạo, không có cột dấu và không tô nền.
    */
   variant?: 'update' | 'new';
-  /** Logical rows shown before `… +N lines`; every row when omitted. */
+  /** Số hàng logic hiển thị trước `… +N lines`; hiển thị mọi hàng nếu bỏ trống. */
   maxLines?: number;
   offset?: number;
   viewportRows?: number;

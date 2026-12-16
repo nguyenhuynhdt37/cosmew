@@ -13,12 +13,28 @@ export const repository = fileURLToPath(new URL('../../', import.meta.url));
 
 export type Prices = {input: number; cachedInput: number; output: number};
 export const cosmewAblations = {
+  /** Master switch: every COSMEW_OPT_* flag off (the "all optimizations off" arm). */
+  all: 'COSMEW_OPT_MODE',
+  'stable-prefix': 'COSMEW_OPT_STABLE_PREFIX',
+  'tool-schema': 'COSMEW_OPT_TOOL_SCHEMA',
+  'provider-cache': 'COSMEW_OPT_PROVIDER_CACHE',
   'read-elision': 'COSMEW_OPT_READ_ELISION',
   'output-folding': 'COSMEW_OPT_OUTPUT_FOLD',
   'cache-aware-pruning': 'COSMEW_OPT_CACHE_PRUNE',
   lsp: null,
 } as const;
 export type CosmewAblation = keyof typeof cosmewAblations;
+
+/**
+ * Cosmew-only route override. Defaults keep the published baseline (`chatgpt-1`, `gpt-6-sol`, fast tier).
+ * `COSMEW_BENCH_ACCOUNT` / `COSMEW_BENCH_MODEL` pick another account or model; a model override
+ * drops `--fast`, which is not defined for every model. Codex and OpenCode keep `model`.
+ */
+export function cosmewTarget(env: Record<string, string | undefined> = process.env) {
+  const account = env.COSMEW_BENCH_ACCOUNT?.trim() || 'chatgpt-1';
+  const overridden = env.COSMEW_BENCH_MODEL?.trim();
+  return {account, model: overridden || model, fast: !overridden};
+}
 /** Flat global priority rates for the small-context bracket of OpenCode's bundled models.dev catalog. */
 export const DEFAULT_PRICES: Prices = {input: 2, cachedInput: 0.2, output: 10};
 
@@ -127,6 +143,7 @@ export function buildLaunch(
     env.COSMEW_EXEC_TIMINGS = '1';
     env.COSMEW_MEMORY = '0';
     env.COSMEW_OPT_MODE = 'on';
+    const target = cosmewTarget();
     const featureFlag = cosmewDisable && cosmewAblations[cosmewDisable];
     if (featureFlag) env[featureFlag] = 'off';
     const inheritedOptimizations = Object.keys(process.env).filter(
@@ -169,7 +186,7 @@ export function buildLaunch(
       cwd,
       env,
       unsetEnv: inheritedOptimizations,
-      provider: 'chatgpt-1 (Cosmew account)',
+      provider: target.account + ' (Cosmew account)',
       argv: [
         process.execPath,
         '--no-env-file',
@@ -179,12 +196,12 @@ export function buildLaunch(
         cwd,
         '--json',
         '--account',
-        'chatgpt-1',
+        target.account,
         '--model',
-        model,
+        target.model,
         '--effort',
         effort,
-        '--fast',
+        ...(target.fast ? ['--fast'] : []),
         '--permission-mode',
         'acceptEdits',
         ...commands.flatMap(command => ['--allowedTools', 'Bash(' + command + ')']),

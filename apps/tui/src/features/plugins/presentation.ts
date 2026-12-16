@@ -30,7 +30,7 @@ function formatBulkUpdate(message: string): string {
   );
 }
 
-/** User-facing action results. Preserve diagnostics and data from the backend verbatim. */
+/** Kết quả thao tác hiển thị cho người dùng. Giữ nguyên văn chẩn đoán và dữ liệu từ backend. */
 export function formatPluginResult(
   action: PluginManagementAction,
   result: PluginManagementResult,

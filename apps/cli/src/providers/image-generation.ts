@@ -87,7 +87,7 @@ function applyImageSelection(
     throw invalidError('INVALID_INPUT', 'Image model selection requires a valid accountId (UUID) and modelId.');
   }
 
-  // Validate and persist inside one settings.update() transaction to prevent TOCTOU races.
+  // Kiểm tra và lưu trữ trong cùng một giao dịch settings.update() để tránh race condition TOCTOU.
   settings.update(next => {
     const account = next.accounts.find(item => item.id === parsed.data.accountId);
     if (!account) {
@@ -168,7 +168,7 @@ function buildScopedPort(
   };
 }
 
-/** Multi-account image generation service backed by live settings, host `[model_routing]`, and provider transports. */
+/** Dịch vụ tạo ảnh đa tài khoản vận hành trên settings trực tiếp, `[model_routing]` của host và transport của provider. */
 export function createImageGenerationService(deps: ImageGenerationServiceDeps): ImageGenerationService {
   const root = buildScopedPort(deps);
   return {

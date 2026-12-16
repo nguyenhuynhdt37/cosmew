@@ -98,8 +98,8 @@ async function fetchReleaseWithSafeRedirects(
 }
 
 /**
- * Replace an executable atomically with SHA-256 verification.
- * On Windows, renames the running executable to `.old` first to avoid `EPERM` lock failures.
+ * Thay thế tệp thực thi nguyên tử kèm xác minh SHA-256.
+ * Trên Windows, đổi tên tệp đang chạy sang `.old` trước để tránh lỗi khóa `EPERM`.
  */
 export async function replaceStandaloneBinary(options: {
   targetVersion: string;
@@ -170,7 +170,7 @@ export async function replaceStandaloneBinary(options: {
       try {
         if (existsSync(backupPath)) unlinkSync(backupPath);
       } catch {
-        /* Best-effort cleanup of stale .old executable. */
+        /* Dọn dẹp best-effort tệp thực thi .old cũ. */
       }
       renameSync(targetPath, backupPath);
       try {
@@ -179,7 +179,7 @@ export async function replaceStandaloneBinary(options: {
         try {
           renameSync(backupPath, targetPath);
         } catch {
-          /* Preserve swapError below. */
+          /* Giữ nguyên swapError ở bên dưới. */
         }
         throw swapError;
       }
@@ -190,7 +190,7 @@ export async function replaceStandaloneBinary(options: {
     try {
       if (existsSync(tempPath)) unlinkSync(tempPath);
     } catch {
-      /* Ignore cleanup failure. */
+      /* Bỏ qua lỗi dọn dẹp. */
     }
     throw error;
   }
@@ -199,8 +199,8 @@ export async function replaceStandaloneBinary(options: {
 }
 
 /**
- * Politely ask idle detached workspace backends (ADR 0151) to retire after an upgrade
- * so subsequent launches never hit `PROTOCOL_MISMATCH` against stale daemons.
+ * Yêu cầu lịch sự các backend workspace tách rời đang nhàn rỗi (ADR 0151) dừng sau khi nâng cấp
+ * để các lần khởi chạy tiếp theo không gặp `PROTOCOL_MISMATCH` với daemon cũ.
  */
 export async function retireIdleDetachedBackends(stateDirectory: string): Promise<number> {
   if (process.platform === 'win32') return 0;
@@ -248,7 +248,7 @@ export async function retireIdleDetachedBackends(stateDirectory: string): Promis
           transport.close();
         }
       } catch {
-        /* Stale or active socket — ignore safely without interrupting running work. */
+        /* Socket cũ hoặc đang hoạt động — bỏ qua an toàn mà không làm gián đoạn tác vụ đang chạy. */
       }
     }
   }

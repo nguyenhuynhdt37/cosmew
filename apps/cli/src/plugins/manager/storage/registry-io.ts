@@ -93,6 +93,6 @@ export function removeMarketplaceCacheFile(marketplacesDir: string, name: string
   try {
     rmSync(filePath, {force: true});
   } catch {
-    /* best effort cache cleanup */
+    /* dọn cache hết mức có thể */
   }
 }

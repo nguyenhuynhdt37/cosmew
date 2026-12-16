@@ -8,13 +8,13 @@ import {LSP_LIMITS, type ServerSpec} from './types';
 
 export interface LspWatcherOptions {
   workspace: WorkspaceRoot;
-  /** Re-evaluate read policy before background sync; absent disables background reads. */
+  /** Đánh giá lại policy đọc trước khi đồng bộ nền; nếu không truyền sẽ tắt việc đọc nền. */
   canRead?(file: ResolvedPath): boolean;
 }
 
 /**
- * Syncs open files from disk to their LSP client and keeps authorized open documents fresh
- * via a coalesced recursive watcher. Missing watcher support falls back to request-time sync.
+ * Đồng bộ các tệp đang mở từ đĩa sang LSP client và giữ tài liệu đã cấp quyền luôn mới
+ * qua watcher đệ quy có gộp sự kiện. Nếu thiếu hỗ trợ watcher sẽ fallback sang đồng bộ khi gửi yêu cầu.
  */
 export class LspDocumentWatcher {
   private closed = false;
@@ -36,7 +36,7 @@ export class LspDocumentWatcher {
     return ignored;
   }
 
-  /** Re-read the file from disk and sync it to the server. */
+  /** Đọc lại tệp từ đĩa và đồng bộ lên server. */
   syncFile(client: LspClient, spec: ServerSpec, file: ResolvedPath): {uri: string; text: string; changed: boolean} {
     const {bytes, size} = this.options.workspace.readBytes(file, LSP_LIMITS.maxSyncFileBytes);
     if (size > LSP_LIMITS.maxSyncFileBytes) {
@@ -103,7 +103,7 @@ export class LspDocumentWatcher {
       });
       this.watcher.unref();
     } catch {
-      /* unsupported watcher: requests still sync the current file */
+      /* watcher không được hỗ trợ: các yêu cầu vẫn đồng bộ tệp hiện tại */
     }
   }
 

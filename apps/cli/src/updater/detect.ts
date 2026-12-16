@@ -34,7 +34,7 @@ const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-
 const PACKAGE_VERSION_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-/** Require a canonical SemVer package version before scheduling a Windows installer. */
+/** Yêu cầu phiên bản gói đúng chuẩn SemVer trước khi lên lịch trình cài đặt Windows. */
 export function isCanonicalPackageVersion(version: string): boolean {
   return PACKAGE_VERSION_RE.test(version) && parseSemver(version)?.prerelease.every(id => !/^0\d+$/.test(id)) === true;
 }
@@ -50,7 +50,7 @@ export function parseSemver(raw: string): ParsedSemver | null {
   return {major, minor, patch, prerelease};
 }
 
-/** Standard SemVer 2.0 comparison (`-1` when `a < b`, `0` when equal, `1` when `a > b`). */
+/** So sánh theo chuẩn SemVer 2.0 (`-1` khi `a < b`, `0` khi bằng nhau, `1` khi `a > b`). */
 export function compareSemver(a: string, b: string): number {
   const pa = parseSemver(a);
   const pb = parseSemver(b);
@@ -160,7 +160,7 @@ function detectMethodFromCandidates(candidates: readonly (string | undefined)[])
   return undefined;
 }
 
-/** Detect how the current Cosmew binary/process was installed so self-update uses the matching channel. */
+/** Phát hiện cách tệp nhị phân/tiến trình Cosmew hiện tại được cài để tự cập nhật đúng kênh tương ứng. */
 export function detectInstallMethod(options: DetectInstallOptions = {}): DetectedInstall {
   const env = options.env ?? process.env;
   const resolver = options.realpath ?? realpathSync;
@@ -186,8 +186,8 @@ export function detectInstallMethod(options: DetectInstallOptions = {}): Detecte
 }
 
 /**
- * Return true when Cosmew is running as a shipped production build
- * (compiled binary or npm wrapper), excluding source checkouts and test/dev runs.
+ * Trả về true khi Cosmew chạy dưới dạng bản build production phát hành
+ * (tệp nhị phân biên dịch hoặc wrapper npm), loại trừ bản checkout mã nguồn và lượt chạy test/dev.
  */
 export function isProductionRuntime(options: ProductionRuntimeOptions = {}): boolean {
   const env = options.env ?? process.env;

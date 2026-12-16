@@ -330,15 +330,15 @@ export class FutrynClient {
     }
   }
 
-  // ---- Attachments & prompt staging ----
-  /** Stage validated MCP prompt media attachments for the immediately following sendMessage. */
+  // ---- Tệp đính kèm & chuẩn bị prompt ----
+  /** Đưa các tệp media của prompt MCP đã xác thực vào hàng chờ cho lệnh sendMessage kế tiếp. */
   stagePromptAttachments(attachments: readonly Attachment[] | undefined): void {
     this.workspaceResources.stagePromptAttachments(attachments);
   }
   clearPromptAttachments(): void {
     this.workspaceResources.clearPromptAttachments();
   }
-  /** Explicit user images are consumed by the next sendMessage, never inferred from prompt paths. */
+  /** Ảnh người dùng chọn tường minh chỉ dùng cho sendMessage tiếp theo, không suy từ đường dẫn prompt. */
   async attachImage(input: ImageAttachmentInput): Promise<ImageAttachmentView> {
     return this.workspaceResources.attachImage(input);
   }
@@ -349,8 +349,8 @@ export class FutrynClient {
     return this.workspaceResources.removeImageAttachment(id);
   }
 
-  // ---- Permissions, sandbox & workspace trust ----
-  /** The starting mode (ADR 0061): the launch flag, else `permissions.defaultMode`, else `default`. */
+  // ---- Quyền hạn, sandbox & tin cậy workspace ----
+  /** Chế độ khởi đầu (ADR 0061): lấy cờ khởi chạy, rồi `permissions.defaultMode`, cuối cùng là `default`. */
   initialPermissionMode(): PermissionMode {
     return this.permissionGate.initialPermissionMode();
   }
@@ -360,11 +360,11 @@ export class FutrynClient {
   setPermissionMode(mode: PermissionMode): PermissionMode {
     return this.permissionGate.setPermissionMode(mode);
   }
-  /** Shift+Tab: default -> acceptEdits -> plan -> default. */
+  /** Xoay vòng Shift+Tab: default -> acceptEdits -> plan -> default. */
   cyclePermissionMode(): PermissionMode {
     return this.permissionGate.cyclePermissionMode();
   }
-  /** The merged, trust-filtered settings every decision reads (ADR 0061). */
+  /** Settings đã gộp và lọc độ tin cậy mà mọi quyết định đều đọc từ đó (ADR 0061). */
   permissionSettings(): PermissionSettingsSnapshot {
     return this.permissionGate.permissionSettings();
   }
@@ -454,7 +454,7 @@ export class FutrynClient {
     return this.permissionGate.dismissPermissionDialog(approvalId);
   }
 
-  // ---- Turn budget, mode & instructions ----
+  // ---- Ngân sách turn, chế độ & chỉ dẫn ----
   currentTurnId(): string | undefined {
     return this.sessions.currentTurnId();
   }
@@ -489,7 +489,7 @@ export class FutrynClient {
     return this.sessions.isSending();
   }
 
-  // ---- Appearance, themes & preferences ----
+  // ---- Giao diện, chủ đề & tuỳ chọn ----
   appearanceSource(key: keyof AppearanceConfig): 'default' | 'user' | 'workspace' {
     return this.workspaceResources.appearanceSource(key);
   }
@@ -533,7 +533,7 @@ export class FutrynClient {
     return this.workspaceResources.subscribeEditorMode(listener);
   }
 
-  // ---- Memories, skills, project context & workspace ----
+  // ---- Memory, skill, ngữ cảnh dự án & workspace ----
   memories(): MemoryInfo[] {
     return this.workspaceResources.memories();
   }
@@ -598,7 +598,7 @@ export class FutrynClient {
     return this.workspaceResources.reviewEvidence(files);
   }
 
-  // ---- Plugins, hooks, scheduled jobs, batch & side question ----
+  // ---- Plugin, hook, tác vụ định kỳ, batch & câu hỏi phụ ----
   plugins(): PluginSnapshot {
     return this.workspaceResources.plugins();
   }
@@ -734,7 +734,7 @@ export class FutrynClient {
     this.notifyStateChange();
   }
 
-  // ---- Capabilities, reactive & interaction events ----
+  // ---- Khả năng hỗ trợ, sự kiện phản ứng & tương tác ----
   availableTools(): string[] {
     return this.workspaceResources.availableTools();
   }
@@ -754,7 +754,7 @@ export class FutrynClient {
     return this.notifications.onInteractionEvent(listener);
   }
 
-  // ---- Plans, user questions, subagents & background tasks ----
+  // ---- Kế hoạch, câu hỏi người dùng, subagent & tác vụ nền ----
   plan(): PlanState | null {
     return this.planAndQuestions.plan();
   }
@@ -843,7 +843,7 @@ export class FutrynClient {
     return this.workspaceResources.onBackgroundTaskEvent(listener);
   }
 
-  // ---- Providers, accounts & models ----
+  // ---- Provider, tài khoản & mô hình ----
   status(projectScoped = false) {
     const project = projectScoped ? this.ports.workspace : undefined;
     const state = this.ports.settings.read();
@@ -1020,7 +1020,7 @@ export class FutrynClient {
     return this.accountsAndModels.switchAccount(reference, continueHistory, modelId, signal);
   }
 
-  // ---- Sessions, turns, steering, queue, compaction & telemetry ----
+  // ---- Session, turn, steering, hàng đợi, compaction & đo lường ----
   listSessions(): SessionSummary[] {
     return this.sessions.listSessions();
   }
@@ -1131,7 +1131,7 @@ export class FutrynClient {
   }
 }
 
-/** Public client interface shared by in-process `FutrynClient` and out-of-process `RemoteCosmewClient`. */
+/** Giao diện client dùng chung cho `FutrynClient` trong tiến trình và `RemoteCosmewClient` từ xa. */
 export type CosmewClient = Pick<FutrynClient, keyof FutrynClient>;
 
 export {FutrynClient as HannesClient};

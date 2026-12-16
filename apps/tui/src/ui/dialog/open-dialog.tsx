@@ -31,7 +31,7 @@ export type {
 const OpenDialogBodyRowsContext = createContext<Accessor<number>>(() => 12);
 export const useOpenDialogBodyRows = () => useContext(OpenDialogBodyRowsContext);
 
-/** Full-viewport layout modeled after OpenCode's DialogLayout: clean header, flexible 1-column list body, fixed detail strip, full-bleed raised footer. */
+/** Bố cục toàn viewport theo mẫu DialogLayout của OpenCode: tiêu đề gọn, thân danh sách 1 cột linh hoạt, dải chi tiết cố định, footer nổi tràn lề. */
 export function OpenDialogLayout(props: OpenDialogLayoutProps) {
   const theme = useTheme();
   const terminal = useTerminalSize();

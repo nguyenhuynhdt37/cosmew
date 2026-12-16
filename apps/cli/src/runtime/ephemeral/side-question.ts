@@ -31,7 +31,7 @@ function formatExcerptLine(message: Message, redactor: Redactor): string {
 }
 
 function buildSideQuestionPrompt(messages: readonly Message[], question: string, redactor: Redactor): string {
-  // Build a single bounded reference transcript without empty consecutive assistant placeholders.
+  // Tạo một bản ghi tham chiếu duy nhất có giới hạn dung lượng, không để các placeholder assistant rỗng liên tiếp.
   const excerpts: string[] = [];
   let usedBytes = 0;
   const recent = messages.slice(-40);
@@ -86,7 +86,7 @@ async function runSideQuestionWithTarget(
   signal?: AbortSignal,
 ): Promise<{text: string; usage?: Usage}> {
   const sideModel = createUsageTrackedModel(deps, sessionId, target);
-  // Use the streaming wire path so SSE-only gateways work reliably without non-streaming PROTOCOL mismatches.
+  // Dùng luồng truyền streaming để các gateway chỉ hỗ trợ SSE hoạt động ổn định, tránh lỗi lệch PROTOCOL kiểu không streaming.
   const request: ModelRequest = {
     requestId: crypto.randomUUID(),
     modelId: target.selection.modelId,
@@ -126,7 +126,7 @@ export async function runAskSideQuestion(
       if (routedAnswer.text) return routedAnswer;
     } catch (error) {
       if (isCancellationError(error, signal)) throw error;
-      // Routed small_model failed or returned empty; fall back cleanly to the session's primary model.
+      // Model small_model được định tuyến gặp lỗi hoặc trả về rỗng; fallback gọn về model chính của session.
     }
   }
 

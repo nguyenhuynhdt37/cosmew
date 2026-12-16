@@ -12,7 +12,7 @@ import {
 } from '@cosmew/contracts';
 import type {WorkspaceResourcesHost} from './types';
 
-/** Owns subagent inspection/messaging and background task observation/controls. */
+/** Quản lý kiểm tra/nhắn tin subagent và giám sát/điều khiển tác vụ nền. */
 export class SubagentsAndTasksManager {
   private readonly backgroundTaskListeners = new Set<(event: BackgroundTaskEvent) => void>();
   private readonly subagentMessages = new Map<AbortController, string>();
@@ -77,7 +77,7 @@ export class SubagentsAndTasksManager {
   }
 
   handleSubagentEvent(parentSessionId: string, event: SubagentEvent): void {
-    // The immutable parent attribution comes from stored child metadata, never the current UI session.
+    // Thông tin quy thuộc agent cha bất biến lấy từ metadata đã lưu của tác vụ con, không phải session UI hiện tại.
     this.host.notify(event.type, `${event.agentType}: ${event.description}`);
     if (!event.background) return;
     const task = this.backgroundTasks(parentSessionId).find(task => task.id === event.agentId);
@@ -117,7 +117,7 @@ export class SubagentsAndTasksManager {
       try {
         listener(structuredClone(clean));
       } catch {
-        /* observers cannot break execution */
+        /* bên quan sát không thể làm gián đoạn thực thi */
       }
     }
   }
@@ -197,7 +197,7 @@ export class SubagentsAndTasksManager {
       try {
         listener(clean);
       } catch {
-        /* observers cannot break the agent */
+        /* bên quan sát không thể làm hỏng agent */
       }
     }
   }

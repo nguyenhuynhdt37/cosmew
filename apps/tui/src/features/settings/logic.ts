@@ -30,7 +30,7 @@ import {configurationRows} from './sections';
 
 const NOT_REPORTED = 'Not reported';
 
-/** Empty user config is "None", never a fake connected row. */
+/** Cấu hình người dùng rỗng hiển thị là "None", không bao giờ vẽ dòng kết nối giả. */
 function mcpServersField(client: SettingsClient): string {
   const report = client.mcpStatus();
   if (report.servers.length === 0) return 'None · /mcp';
@@ -38,7 +38,7 @@ function mcpServersField(client: SettingsClient): string {
   return `${connected} connected · /mcp`;
 }
 
-/** Render the settings sources the SDK actually loaded, rather than a fixed parity placeholder. */
+/** Hiển thị đúng các nguồn cài đặt mà SDK thực sự đã nạp, thay vì placeholder cố định. */
 function settingsSourcesField(client: SettingsClient): {sources: string; diagnostics: string[]} {
   try {
     const snapshot = client.permissionSettings();
@@ -58,12 +58,12 @@ function settingsSourcesField(client: SettingsClient): {sources: string; diagnos
       diagnostics: snapshot.diagnostics.slice(0, 3),
     };
   } catch {
-    // Embedded/test clients may not expose file-backed permission settings.
+    // Client nhúng hoặc client test có thể không cung cấp cài đặt quyền lưu trên tệp.
     return {sources: 'Defaults', diagnostics: []};
   }
 }
 
-/** `Status` tab: connection and session facts straight from the SDK (no request is sent). */
+/** Tab `Status`: thông tin kết nối và session lấy trực tiếp từ SDK (không gửi request nào). */
 export function statusFields(client: SettingsClient): SettingsFieldGroup[] {
   const status = client.status();
   const settings = settingsSourcesField(client);
@@ -105,12 +105,12 @@ export function statusFields(client: SettingsClient): SettingsFieldGroup[] {
   ];
 }
 
-/** `Stats` tab: session totals the SDK actually measured. */
+/** Tab `Stats`: các tổng số liệu của session mà SDK thực tế đã đo được. */
 export function statsFields(client: SettingsClient): SettingsFieldGroup[] {
   const usage = client.usage();
   let diff: ReturnType<typeof client.getWorkspaceDiff> | null = null;
   try {
-    // A backend without Git reports UNSUPPORTED; the panel must still render.
+    // Backend không có Git sẽ báo UNSUPPORTED; bảng điều khiển vẫn phải hiển thị bình thường.
     diff = client.toolsEnabled() ? client.getWorkspaceDiff() : null;
   } catch {
     diff = null;
@@ -167,7 +167,7 @@ function quotaStatus(account: AccountLimits): string | null {
   return account.items.length ? null : 'Quota not reported';
 }
 
-/** Put reported windows first and keep each provider's observations together by account. */
+/** Đưa các cửa sổ đã báo cáo lên trước và gom các quan sát của từng provider theo tài khoản. */
 export function quotaAccounts(client: Pick<CosmewClient, 'limits'>, now = new Date()): QuotaAccount[] {
   return client
     .limits()

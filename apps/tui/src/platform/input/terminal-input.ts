@@ -1,4 +1,4 @@
-/** Startup-only terminal string drain. Never install this stateful parser in the live key path. */
+/** Bộ xả chuỗi terminal chỉ dùng lúc khởi động. Không bao giờ cài bộ phân tích có trạng thái này vào luồng phím trực tiếp. */
 export class TerminalStringFilter {
   private string: string | undefined;
   private escape = false;
@@ -11,7 +11,7 @@ export class TerminalStringFilter {
     this.escape = false;
     return '\x1b';
   }
-  /** Restore the framing state when a terminal control string crosses an input-reader handoff. */
+  /** Khôi phục trạng thái đóng khung khi một chuỗi điều khiển terminal vắt ngang lượt bàn giao bộ đọc đầu vào. */
   pendingStringPrefix(): string {
     return this.string ? '\x1b' + this.string + (this.escape ? '\x1b' : '') : '';
   }
@@ -32,7 +32,7 @@ export class TerminalStringFilter {
           this.string = char;
           continue;
         }
-        if (char === '\\' && this.swallowed) continue; // Orphaned ST after a swallowed string.
+        if (char === '\\' && this.swallowed) continue; // ST mồ côi sau một chuỗi đã bị nuốt.
         output += '\x1b';
       }
       if (char === '\x1b') this.escape = true;

@@ -4,17 +4,17 @@ import type {WorkspaceRoot} from './paths';
 import {gitArgs, gitEnvironment, trustedGitExecutable} from '../git/trusted-git';
 
 export interface FileListing {
-  /** Workspace-relative paths with `/` separators, sorted. */
+  /** Đường dẫn tương đối theo workspace dùng dấu phân tách `/`, đã sắp xếp. */
   files: string[];
-  /** True when the walk stopped at `maxEntries` or the deadline. */
+  /** Trả về true khi quá trình duyệt dừng lại do chạm `maxEntries` hoặc quá hạn. */
   incomplete: boolean;
 }
 
 /**
- * Repository configuration is untrusted: `core.fsmonitor` names a program Git runs while listing
- * files, so an opened repository could execute code outside the sandbox. Listing therefore invokes
- * the trusted system Git binary with fsmonitor/hooks/global-system config/protocols disabled and
- * refuses implicit bare repositories (ADR 0037).
+ * Cấu hình repository là dữ liệu không tin cậy: `core.fsmonitor` chỉ định chương trình Git chạy khi liệt kê
+ * file, nên repository mở ra có thể chạy mã ngoài sandbox. Vì vậy bước liệt kê gọi
+ * binary Git hệ thống đáng tin với fsmonitor/hooks/config toàn cục-hệ thống/giao thức đều tắt và
+ * từ chối bare repository ngầm định (ADR 0037).
  */
 function runTrustedGit(
   workspace: WorkspaceRoot,
@@ -23,8 +23,8 @@ function runTrustedGit(
 ): {exitCode: number; stdout: string; stderr: string} | null {
   const executable = trustedGitExecutable(workspace.root);
   if (!executable) return null;
-  // `git check-ignore` rejects `--literal-pathspecs` (`pathspec magic not supported by this command`);
-  // keep every other hardened flag from `gitArgs`.
+  // `git check-ignore` từ chối `--literal-pathspecs` (`pathspec magic not supported by this command`);
+  // giữ lại mọi cờ tăng cường bảo mật khác từ `gitArgs`.
   const argv = options.literalPathspecs
     ? gitArgs({args})
     : gitArgs({args}).filter(arg => arg !== '--literal-pathspecs');
@@ -46,7 +46,7 @@ function runTrustedGit(
   }
 }
 
-/** Dependency, build and VCS directories never treated as project scopes (W1.5 security review). */
+/** Thư mục phụ thuộc, sản phẩm build và VCS không bao giờ được coi là phạm vi dự án (đánh giá bảo mật W1.5). */
 export const VENDORED_DIRECTORIES: readonly string[] = [
   'node_modules',
   'vendor',
@@ -58,10 +58,10 @@ export const VENDORED_DIRECTORIES: readonly string[] = [
 ];
 
 /**
- * Whether a workspace-relative directory is third-party or ignored content: any segment is a
- * vendored directory, or Git (run with the hardened options above) reports it ignored. Repository
- * text there must never become project instructions. Git failing (not a repository, no git) leaves
- * only the vendored list.
+ * Xác định thư mục tương đối theo workspace có phải nội dung bên thứ ba hay bị ignore không: bất kỳ phân đoạn nào
+ * thuộc thư mục vendored, hoặc Git (chạy với các cờ bảo mật trên) báo bị ignore. Văn bản repository
+ * ở đó không bao giờ trở thành chỉ dẫn dự án. Khi Git lỗi (không phải repo, thiếu git) chỉ còn
+ * danh sách vendored.
  */
 export function ignoredDirectory(workspace: WorkspaceRoot, relative: string): boolean {
   if (relative === '.' || !relative) return false;
@@ -75,8 +75,8 @@ export function ignoredDirectory(workspace: WorkspaceRoot, relative: string): bo
 }
 
 /**
- * Batch version of `ignoredDirectory`: checks many workspace-relative directories with at most one
- * hardened `git check-ignore --stdin -z` invocation instead of spawning Git per directory.
+ * Phiên bản chạy theo lô của `ignoredDirectory`: kiểm tra nhiều thư mục tương đối với tối đa một lần gọi
+ * `git check-ignore --stdin -z` tăng cường bảo mật thay vì spawn Git cho từng thư mục.
  */
 export function ignoredDirectories(workspace: WorkspaceRoot, relatives: readonly string[]): Set<string> {
   const ignored = new Set<string>();
@@ -102,16 +102,16 @@ export function ignoredDirectories(workspace: WorkspaceRoot, relatives: readonly
       ignored.add(raw.endsWith('/') ? raw.slice(0, -1) : raw);
     }
   } else if (git.exitCode !== 1 && !git.stderr.startsWith('fatal: not a git repository (')) {
-    // Git aborts the whole batch on one bad path (e.g. beyond a symlink); never let that
-    // un-ignore the others: check each candidate on its own, exactly like the per-path helper.
+    // Git huỷ cả lô nếu gặp một đường dẫn xấu (vd vượt qua symlink); không bao giờ để điều đó
+    // làm mất trạng thái ignore của các mục khác: kiểm tra riêng từng ứng viên giống helper đơn lẻ.
     for (const relative of candidates) if (ignoredDirectory(workspace, relative)) ignored.add(relative);
   }
   return ignored;
 }
 
 /**
- * Files a tool may search: tracked and untracked-but-not-ignored files from Git when the root is
- * a repository, otherwise a walk that skips `.git` and never follows symlinked directories.
+ * Các file mà tool được tìm kiếm: file đã track và untracked chưa bị ignore lấy từ Git khi gốc là
+ * repository, ngược lại duyệt cây bỏ qua `.git` và không bao giờ đi theo thư mục symlink.
  */
 export function listWorkspaceFiles(
   workspace: WorkspaceRoot,

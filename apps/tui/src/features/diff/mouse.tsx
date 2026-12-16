@@ -5,7 +5,7 @@ import {Box, type BoxProps} from '../../ui/primitives/primitives';
 import {useInputEnabled} from '../../contexts/input-scope';
 
 type DiffMouseEvent = {direction: number} | {kind: 'click'};
-/** Native hit testing confines wheels and clicks to the measured target. */
+/** Kiểm tra trúng đích gốc giới hạn thao tác cuộn và nhấp chuột đúng vào mục tiêu đã đo. */
 export function useMouseTarget(handler: (event: DiffMouseEvent) => void, active: Accessor<boolean>) {
   const enabled = useInputEnabled(active);
   return (node: Renderable) => {

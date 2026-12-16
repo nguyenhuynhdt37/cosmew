@@ -14,7 +14,7 @@ import type {SubagentRuntimeState} from './state';
 import type {ActiveSubagentTask} from './task-types';
 import {finishWorktree} from './worktree-lifecycle';
 
-/** `agent_wait` (Codex wait): return as soon as any listed child is final; timeout is clamped 10 s .. 1 h. */
+/** `agent_wait` (Codex wait): trả về ngay khi bất kỳ con nào trong danh sách kết thúc; timeout kẹp 10 s .. 1 h. */
 export async function executeWaitSubagents(
   state: SubagentRuntimeState,
   rawInput: unknown,
@@ -138,7 +138,7 @@ export async function executeWaitSubagents(
   return {status: 'ok', content: JSON.stringify({status: finals, timed_out: timedOut})};
 }
 
-/** `agent_close` (Codex close_agent): stop the child, release its slot and forget it; returns the previous status. */
+/** `agent_close` (Codex close_agent): dừng con, giải phóng slot và quên nó; trả về trạng thái trước đó. */
 export async function executeCloseSubagent(
   state: SubagentRuntimeState,
   rawInput: unknown,
@@ -162,7 +162,7 @@ export async function executeCloseSubagent(
       try {
         await inflightResume;
       } catch {
-        /* ignore resume failure during close */
+        /* bỏ qua lỗi tiếp tục trong lúc đóng */
       }
     }
     const task = state.scheduler.getTask(id);
@@ -173,7 +173,7 @@ export async function executeCloseSubagent(
       try {
         await task.done;
       } catch {
-        /* the loop already recorded the outcome */
+        /* vòng lặp đã ghi nhận kết quả rồi */
       }
       state.scheduler.removeTask(id);
     } else if (previous === 'interrupted' && owned.record.isolation === 'worktree') {
@@ -183,7 +183,7 @@ export async function executeCloseSubagent(
       try {
         state.deps.store.updateSubagentSession?.(id, {status: 'closed', finishedAt: new Date().toISOString()});
       } catch {
-        /* best effort; the in-memory task is gone */
+        /* nỗ lực tối đa; tác vụ trong bộ nhớ đã bị xoá */
       }
     }
     state.terminalSummaryCache.delete(id);
@@ -193,7 +193,7 @@ export async function executeCloseSubagent(
   }
 }
 
-/** User-initiated stop (`/agents`): abort a running child; it stays resumable and the parent is told. */
+/** Dừng do người dùng yêu cầu (`/agents`): ngắt con đang chạy; nó vẫn tiếp tục được và cha được báo tin. */
 export function stopSubagent(state: SubagentRuntimeState, agentId: string): boolean {
   const task = state.scheduler.getTask(agentId);
   if (!task || task.status !== 'running') return false;
@@ -202,7 +202,7 @@ export function stopSubagent(state: SubagentRuntimeState, agentId: string): bool
   return true;
 }
 
-/** Session close: abort every running child (including background ones) and wait for their loops. */
+/** Đóng phiên: ngắt mọi con đang chạy (kể cả con chạy nền) và chờ vòng lặp của chúng kết thúc. */
 export function shutdownSubagents(state: SubagentRuntimeState): Promise<void> {
   return state.scheduler.shutdown();
 }

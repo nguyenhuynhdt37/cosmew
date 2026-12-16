@@ -72,7 +72,7 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** True when `modulePath` resides inside a `Bun.build({compile})` virtual filesystem (`/$bunfs/` on Unix, `B:\~BUN\` on Windows). */
+/** Trả về true khi `modulePath` nằm trong hệ thống file ảo của `Bun.build({compile})` (`/$bunfs/` trên Unix, `B:\~BUN\` trên Windows). */
 export function isCompiledBunfsPath(modulePath: string = import.meta.path): boolean {
   return (
     modulePath.startsWith('/$bunfs/') ||

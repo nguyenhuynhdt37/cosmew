@@ -13,7 +13,7 @@ export interface HooksRootTabsViewProps {
   embedded?: boolean;
 }
 
-/** Top-level tab switcher for Configured, Templates, Import, and Events views. */
+/** Bộ chuyển tab cấp cao nhất cho các khung Configured, Templates, Import và Events. */
 export function HooksRootTabsView(props: HooksRootTabsViewProps) {
   return (
     <Switch>

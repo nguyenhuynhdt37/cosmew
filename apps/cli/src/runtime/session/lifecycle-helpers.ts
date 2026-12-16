@@ -41,7 +41,7 @@ function openWorkspaceConversation(
     ...(sessionStartSource ? {sessionStartSource} : {}),
   });
   if (!existing) {
-    // Chat-only sessions (no folder consent) are project-independent (ADR 0196).
+    // Các session chỉ trò chuyện (chưa cấp quyền thư mục) độc lập với dự án (ADR 0196).
     deps.conversations.bindWorkspace(conv.id, deps.canonicalWorkspace);
     if (!deps.toolsEnabled()) deps.conversations.demoteEmptyToGlobal(conv.id, deps.canonicalWorkspace);
     deps.captureSessionSnapshot(conv.id);
@@ -89,7 +89,7 @@ async function executeUserShellCommand(
         if (learnedLesson) return {...result, learnedLesson};
       }
     } catch {
-      // The shell result is independently committed and remains authoritative.
+      // Kết quả lệnh shell được commit độc lập và luôn là nguồn chuẩn xác.
     }
     return result;
   } finally {
@@ -104,7 +104,7 @@ function completeCheckpointBestEffort(
   try {
     checkpointStore.complete(checkpoint);
   } catch {
-    // The committed journal receipt independently proves completion after a storage failure.
+    // Biên nhận nhật ký đã commit chứng minh độc lập việc hoàn tất sau sự cố lưu trữ.
   }
 }
 

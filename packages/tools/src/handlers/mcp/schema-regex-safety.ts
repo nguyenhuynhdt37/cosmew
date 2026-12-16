@@ -146,7 +146,122 @@ function recordAtom(branch: BranchState, atom: RegexAtomClass, quant: RegexQuant
   return true;
 }
 
-/** Reject backreferences, lookarounds, nested/alternating quantifiers, and polynomial ReDoS patterns. */
+const ESCAPED_CONTROL_CHARS: Readonly<Record<string, string>> = {
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  f: '\f',
+  v: '\v',
+};
+
+function openRegexGroup(pattern: string, i: number, stack: GroupFrame[]): number | null {
+  if (pattern[i + 1] !== '?') {
+    stack.push({hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}});
+    return i + 1;
+  }
+  const p2 = pattern[i + 2];
+  if (p2 === '=' || p2 === '!') return null;
+  if (p2 === '<' && (pattern[i + 3] === '=' || pattern[i + 3] === '!')) return null;
+  if (p2 === ':') {
+    stack.push({hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}});
+    return i + 3;
+  }
+  if (p2 === '<') {
+    const close = pattern.indexOf('>', i + 3);
+    if (close === -1) return null;
+    stack.push({hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}});
+    return close + 1;
+  }
+  return null;
+}
+
+function closeRegexGroup(pattern: string, i: number, stack: GroupFrame[]): number | null {
+  if (stack.length <= 1) return null;
+  const frame = stack.pop()!;
+  const parent = stack[stack.length - 1]!;
+  const quant = parseRegexQuantifier(pattern, i + 1);
+  if (quant === 'invalid') return null;
+
+  const hasQuantifier = quant !== 'none';
+  const isRepeating = hasQuantifier && quant.max >= 2;
+  // Nhóm tùy chọn như `(https?:\/\/)?` có độ phức tạp tuyến tính trừ khi lồng trong nhóm lặp bên ngoài.
+  if (isRepeating && (frame.hasAnyQuantifier || frame.hasAlternation)) return null;
+  if (hasQuantifier || frame.hasAnyQuantifier) parent.hasAnyQuantifier = true;
+  if (frame.hasAlternation) parent.hasAlternation = true;
+
+  if (hasQuantifier) {
+    return recordAtom(parent.branch, {kind: 'group', source: ''}, quant) ? quant.end : null;
+  }
+  if (!frame.hasAlternation && frame.branch.repeats.length > 0) {
+    for (const repeat of frame.branch.repeats) {
+      if (!recordAtom(parent.branch, repeat.atom, {min: 0, max: Infinity, end: i + 1})) return null;
+      const pushed = parent.branch.repeats[parent.branch.repeats.length - 1];
+      if (pushed) pushed.separatedBy.push(...repeat.separatedBy);
+    }
+  } else if (!frame.hasAlternation) {
+    if (!recordAtom(parent.branch, {kind: 'group', source: ''}, 'none')) return null;
+  }
+  return i + 1;
+}
+
+function parseEscapeAtom(
+  pattern: string,
+  i: number,
+): {kind: 'boundary'; nextIdx: number} | {kind: 'atom'; atom: RegexAtomClass; nextIdx: number} | null {
+  const next = pattern[i + 1];
+  if (next === undefined) return null;
+  if (next >= '1' && next <= '9') return null;
+  if (next === 'k' && pattern[i + 2] === '<') return null;
+  if (next === 'b' || next === 'B') return {kind: 'boundary', nextIdx: i + 2};
+
+  if ((next === 'p' || next === 'P' || next === 'u') && pattern[i + 2] === '{') {
+    const close = pattern.indexOf('}', i + 3);
+    if (close === -1) return null;
+    const src = pattern.slice(i, close + 1);
+    const atom: RegexAtomClass =
+      next === 'u'
+        ? {kind: 'char', source: src, char: String.fromCodePoint(parseInt(pattern.slice(i + 3, close), 16))}
+        : {kind: 'class', source: src};
+    return {kind: 'atom', atom, nextIdx: close + 1};
+  }
+  if (next === 'x' && i + 3 < pattern.length) {
+    const src = pattern.slice(i, i + 4);
+    return {
+      kind: 'atom',
+      atom: {kind: 'char', source: src, char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 4), 16))},
+      nextIdx: i + 4,
+    };
+  }
+  if (next === 'u' && i + 5 < pattern.length) {
+    const src = pattern.slice(i, i + 6);
+    return {
+      kind: 'atom',
+      atom: {kind: 'char', source: src, char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 6), 16))},
+      nextIdx: i + 6,
+    };
+  }
+  if ('dDwWsS'.includes(next)) {
+    return {kind: 'atom', atom: {kind: 'class', source: `\\${next}`}, nextIdx: i + 2};
+  }
+  const literal = ESCAPED_CONTROL_CHARS[next] ?? next;
+  return {kind: 'atom', atom: {kind: 'char', source: `\\${next}`, char: literal}, nextIdx: i + 2};
+}
+
+function parseCharClassAtom(pattern: string, i: number): {atom: RegexAtomClass; nextIdx: number} | null {
+  let j = i + 1;
+  while (j < pattern.length) {
+    if (pattern[j] === '\\') {
+      j += 2;
+      continue;
+    }
+    if (pattern[j] === ']') break;
+    j++;
+  }
+  if (j >= pattern.length) return null;
+  return {atom: {kind: 'class', source: pattern.slice(i, j + 1)}, nextIdx: j + 1};
+}
+
+/** Từ chối backreference, lookaround, bộ lặp lồng nhau/luân phiên và các mẫu ReDoS đa thức. */
 export function isSafeRegexPattern(pattern: string): boolean {
   if (pattern.length === 0 || pattern.length > MAX_PATTERN_LENGTH) return false;
   try {
@@ -155,8 +270,7 @@ export function isSafeRegexPattern(pattern: string): boolean {
     return false;
   }
 
-  const root: GroupFrame = {hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}};
-  const groupStack: GroupFrame[] = [root];
+  const groupStack: GroupFrame[] = [{hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}}];
 
   for (let i = 0; i < pattern.length;) {
     const current = groupStack[groupStack.length - 1]!;
@@ -168,129 +282,38 @@ export function isSafeRegexPattern(pattern: string): boolean {
       i++;
       continue;
     }
-
     if (ch === '^' || ch === '$') {
       i++;
       continue;
     }
-
     if (ch === '(') {
-      if (pattern[i + 1] === '?') {
-        const p2 = pattern[i + 2];
-        if (p2 === '=' || p2 === '!') return false;
-        if (p2 === '<' && (pattern[i + 3] === '=' || pattern[i + 3] === '!')) return false;
-        if (p2 === ':') {
-          groupStack.push({hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}});
-          i += 3;
-          continue;
-        }
-        if (p2 === '<') {
-          const close = pattern.indexOf('>', i + 3);
-          if (close === -1) return false;
-          groupStack.push({hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}});
-          i = close + 1;
-          continue;
-        }
-        return false;
-      }
-      groupStack.push({hasAnyQuantifier: false, hasAlternation: false, branch: {repeats: []}});
-      i++;
+      const next = openRegexGroup(pattern, i, groupStack);
+      if (next === null) return false;
+      i = next;
       continue;
     }
-
     if (ch === ')') {
-      if (groupStack.length <= 1) return false;
-      const frame = groupStack.pop()!;
-      const parent = groupStack[groupStack.length - 1]!;
-      const quant = parseRegexQuantifier(pattern, i + 1);
-      if (quant === 'invalid') return false;
-      const hasQuantifier = quant !== 'none';
-      const isRepeating = hasQuantifier && quant.max >= 2;
-      // Optional groups like `(https?:\/\/)?` are linear unless nested inside an outer repeating group.
-      if (isRepeating && (frame.hasAnyQuantifier || frame.hasAlternation)) return false;
-      if (hasQuantifier || frame.hasAnyQuantifier) parent.hasAnyQuantifier = true;
-      if (frame.hasAlternation) parent.hasAlternation = true;
-      if (hasQuantifier) {
-        if (!recordAtom(parent.branch, {kind: 'group', source: ''}, quant)) return false;
-        i = quant.end;
-      } else {
-        if (!frame.hasAlternation && frame.branch.repeats.length > 0) {
-          for (const repeat of frame.branch.repeats) {
-            if (!recordAtom(parent.branch, repeat.atom, {min: 0, max: Infinity, end: i + 1})) return false;
-            const pushed = parent.branch.repeats[parent.branch.repeats.length - 1];
-            if (pushed) pushed.separatedBy.push(...repeat.separatedBy);
-          }
-        } else if (!frame.hasAlternation) {
-          if (!recordAtom(parent.branch, {kind: 'group', source: ''}, 'none')) return false;
-        }
-        i++;
-      }
+      const next = closeRegexGroup(pattern, i, groupStack);
+      if (next === null) return false;
+      i = next;
       continue;
     }
-
     if (ch === '*' || ch === '+' || ch === '?' || ch === '{') return false;
 
     let atom: RegexAtomClass;
     let nextIdx: number;
-
     if (ch === '\\') {
-      const next = pattern[i + 1];
-      if (next === undefined) return false;
-      if (next >= '1' && next <= '9') return false;
-      if (next === 'k' && pattern[i + 2] === '<') return false;
-      if (next === 'b' || next === 'B') {
-        i += 2;
+      const escaped = parseEscapeAtom(pattern, i);
+      if (!escaped) return false;
+      if (escaped.kind === 'boundary') {
+        i = escaped.nextIdx;
         continue;
       }
-      if ((next === 'p' || next === 'P' || next === 'u') && pattern[i + 2] === '{') {
-        const close = pattern.indexOf('}', i + 3);
-        if (close === -1) return false;
-        const src = pattern.slice(i, close + 1);
-        atom =
-          next === 'u'
-            ? {kind: 'char', source: src, char: String.fromCodePoint(parseInt(pattern.slice(i + 3, close), 16))}
-            : {kind: 'class', source: src};
-        nextIdx = close + 1;
-      } else if (next === 'x' && i + 3 < pattern.length) {
-        const src = pattern.slice(i, i + 4);
-        atom = {kind: 'char', source: src, char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 4), 16))};
-        nextIdx = i + 4;
-      } else if (next === 'u' && i + 5 < pattern.length) {
-        const src = pattern.slice(i, i + 6);
-        atom = {kind: 'char', source: src, char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 6), 16))};
-        nextIdx = i + 6;
-      } else if ('dDwWsS'.includes(next)) {
-        atom = {kind: 'class', source: `\\${next}`};
-        nextIdx = i + 2;
-      } else {
-        const literal =
-          next === 'n'
-            ? '\n'
-            : next === 'r'
-              ? '\r'
-              : next === 't'
-                ? '\t'
-                : next === 'f'
-                  ? '\f'
-                  : next === 'v'
-                    ? '\v'
-                    : next;
-        atom = {kind: 'char', source: `\\${next}`, char: literal};
-        nextIdx = i + 2;
-      }
+      ({atom, nextIdx} = escaped);
     } else if (ch === '[') {
-      let j = i + 1;
-      while (j < pattern.length) {
-        if (pattern[j] === '\\') {
-          j += 2;
-          continue;
-        }
-        if (pattern[j] === ']') break;
-        j++;
-      }
-      if (j >= pattern.length) return false;
-      atom = {kind: 'class', source: pattern.slice(i, j + 1)};
-      nextIdx = j + 1;
+      const cls = parseCharClassAtom(pattern, i);
+      if (!cls) return false;
+      ({atom, nextIdx} = cls);
     } else if (ch === '.') {
       atom = {kind: 'any', source: '.'};
       nextIdx = i + 1;

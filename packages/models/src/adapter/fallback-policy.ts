@@ -18,14 +18,14 @@ import {applyRefreshedAuthHeaders, isTextVerbosityRejectionError} from '../wire/
 import {isAnthropicWire, isResponsesWire, stripProviderReplay, type AnthropicCacheTtl} from '../wire/prompt-cache';
 
 export interface AdapterCompatibilityState {
-  /** Set on an Anthropic/Bedrock endpoint that rejects prompt-caching markers before any output. */
+  /** Bật trên endpoint Anthropic/Bedrock từ chối dấu đánh dấu prompt-caching trước khi phát output. */
   promptCacheUnsupported: boolean;
   extendedAnthropicCacheUnsupported: boolean;
-  /** Set on an OpenAI/ChatGPT Responses endpoint that rejects `prompt_cache_retention` before any output. */
+  /** Bật trên endpoint OpenAI/ChatGPT Responses từ chối `prompt_cache_retention` trước khi phát output. */
   promptCacheRetentionUnsupported: boolean;
-  /** Set on an OpenAI/ChatGPT Responses endpoint that rejects `text.verbosity` before any output. */
+  /** Bật trên endpoint OpenAI/ChatGPT Responses từ chối `text.verbosity` trước khi phát output. */
   textVerbosityUnsupported: boolean;
-  /** Set on an Anthropic endpoint/model that rejects Fast Mode `speed: 'fast'` before any output. */
+  /** Bật trên endpoint/model Anthropic từ chối Fast Mode `speed: 'fast'` trước khi phát output. */
   anthropicFastModeUnsupported: boolean;
 }
 
@@ -91,10 +91,10 @@ function withRefreshedAuth(provider: Provider, init: RequestInit, key: string | 
 }
 
 /**
- * Codex request retries (`request_max_retries`, retry_5xx + retry_transport, not 429): a request
- * that fails before its response streams is resent with backoff; a failed stream is the agent
- * loop's to re-sample. Short-lived credential sources (ADC, token command, OAuth) also get a
- * single invalidate-and-refresh retry on HTTP 401.
+ * Cơ chế thử lại yêu cầu kiểu Codex (`request_max_retries`, retry_5xx + retry_transport, không retry 429): yêu cầu
+ * thất bại trước khi response bắt đầu streaming sẽ được gửi lại có backoff; stream lỗi sẽ do
+ * vòng lặp agent tự lấy mẫu lại. Nguồn thông tin xác thực ngắn hạn (ADC, lệnh lấy token, OAuth) cũng được
+ * thử làm mới một lần duy nhất khi gặp HTTP 401.
  */
 export async function requestWithRetries(
   transport: ProviderTransport,
@@ -186,8 +186,8 @@ export async function* withCompatibilityFallback<T>(
       if (retriedWithoutAnthropicFastMode) state.anthropicFastModeUnsupported = true;
       return;
     } catch (e) {
-      // A streamed tool may already have executed in core. Retrying here after
-      // observable output would duplicate work without the loop's discard protocol.
+      // Tool đang streaming có thể đã chạy trong core. Thử lại tại đây sau khi có
+      // output quan sát được sẽ lặp việc mà thiếu giao thức hủy bỏ của vòng lặp.
       if (allowFallback && !observedOutput && !signal?.aborted) {
         if (!strippedReplay && current.messages.some(m => m.providerReplay) && isEncryptedHistoryError(e)) {
           strippedReplay = true;

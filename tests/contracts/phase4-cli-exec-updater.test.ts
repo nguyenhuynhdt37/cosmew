@@ -17,27 +17,25 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {providerSchema, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
 import {REMOTE_IPC_PROTOCOL_VERSION} from '@cosmew/sdk';
-import {connectOrSpawnDetachedBackend, daemonPaths} from '../../apps/cli/src/backend-daemon';
+import {connectOrSpawnDetachedBackend, daemonPaths} from '../../apps/cli/src/backend/daemon';
 import {
   CHILD_SHUTDOWN_TIMEOUT_MS,
   DEFAULT_CLOSE_TIMEOUT_MS,
   spawnBackendProcess,
-} from '../../apps/cli/src/backend-host';
+} from '../../apps/cli/src/backend/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {execCli} from '../../apps/cli/src/exec/cli';
 import {runExec} from '../../apps/cli/src/exec/main';
 import {extractSubcommand} from '../../apps/cli/src/commands/launch-options';
+import {DEFAULT_NPM_REGISTRY} from '../../apps/cli/src/updater/check';
+import {compareSemver, detectInstallMethod, hostReleaseAssetName} from '../../apps/cli/src/updater/detect';
 import {
   buildCommandSpawnInvocation,
-  compareSemver,
-  DEFAULT_NPM_REGISTRY,
   defaultRunCommand,
-  detectInstallMethod,
-  hostReleaseAssetName,
   packageManagerUpgradeCommand,
   replaceStandaloneBinary,
   runSelfUpdate,
-} from '../../apps/cli/src/updater';
+} from '../../apps/cli/src/updater/install';
 import {memoryVault, scriptedView} from '../fixtures';
 
 const cleanups: Array<() => void | Promise<void>> = [];

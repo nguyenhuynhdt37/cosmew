@@ -36,8 +36,8 @@ function sliceDisplayBytes(text: string, start: number, end: number, showRewrite
 }
 
 /**
- * Include leading context on the matched line when the page budget comfortably holds both the
- * prefix and the match itself, without backing up past the caller's search start `from`.
+ * Gồm thêm ngữ cảnh đầu dòng khớp khi hạn mức trang đủ chỗ cho cả phần tiền tố lẫn đoạn khớp,
+ * nhưng không lùi quá vị trí bắt đầu tìm kiếm `from` của bên gọi.
  */
 function queryPageStart(
   text: string,
@@ -155,10 +155,10 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
               'Output access was invalidated by changed permissions, revoked grants or session/workspace identity.',
           };
           if (!valid()) return denied;
-          // Approval may outlive a stored record or allow another capture to evict it.
+          // Phê duyệt có thể tồn tại lâu hơn bản ghi đã lưu hoặc bản ghi khác có thể đẩy nó ra.
           const current = lookup();
           if ('status' in current) return current;
-          // New secrets may have been registered since capture. Offsets refer to the current redacted view.
+          // Bí mật mới có thể đã được đăng ký sau lúc chụp. Các offset tham chiếu tới bản đã redact hiện tại.
           const text = options.redact(artifact.content);
           const data = parsed.data;
           const regex = 'regex' in data && data.regex === true;
@@ -231,7 +231,7 @@ export function toolOutputHandler(options: ToolDispatcherOptions): ToolHandler {
           }
 
           const total = countCodePoints(text);
-          // Command artifacts written while the flag was on can outlive the setting.
+          // Artifact lệnh được ghi khi cờ bật vẫn có thể tồn tại sau khi cài đặt đổi.
           const showRewrites = enabled || source.kind === 'command';
           const budget = enabled ? 56000 : 12288;
           const effectiveLimit = Math.min(data.limit, Math.max(1, budget - 512));

@@ -132,7 +132,7 @@ export const vietnameseCommandTitles: Readonly<Record<string, string>> = {
   '/exit': 'Thoát Cosmew',
 };
 
-/** Built-in descriptions keyed by the stable SDK command name. Skill content remains authored by its owner. */
+/** Mô tả tích hợp ánh xạ theo tên lệnh SDK ổn định. Nội dung skill giữ nguyên do tác giả biên soạn. */
 export const vietnameseCommandDescriptions: Readonly<Record<string, string>> = {
   '/sandbox': 'Cấu hình chế độ, phụ thuộc và ngoại lệ sandbox. Dùng /sandbox exclude "<pattern>" để thêm ngoại lệ.',
   '/usage': 'Xem mức sử dụng theo lượt và theo phiên, kèm nguồn giá và phạm vi số liệu',

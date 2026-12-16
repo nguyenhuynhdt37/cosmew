@@ -5,10 +5,10 @@ import {LIMITS} from '../limits';
 import type {FileHits, GrepMode} from './ripgrep';
 
 /**
- * Built-in grep used when no trusted ripgrep is available. Runs in a Worker so a pathological
- * JavaScript regular expression can be stopped by terminating the thread. Every file is
- * re-resolved through the workspace (symlink escapes are skipped) and secret/protected files are
- * never opened. Context lines are a ripgrep feature and are not produced here.
+ * Trình grep tích hợp dùng khi không có ripgrep tin cậy. Chạy trong Worker để có thể dừng biểu thức
+ * chính quy JavaScript bệnh lý bằng cách chấm dứt luồng. Mọi tệp đều được phân giải lại qua workspace
+ * (bỏ qua symlink thoát ra ngoài) và không bao giờ mở tệp bí mật/được bảo vệ. Dòng ngữ cảnh là tính
+ * năng của ripgrep nên không sinh ở đây.
  */
 declare const self: Worker;
 
@@ -20,16 +20,16 @@ export interface GrepWorkerRequest {
   multiline?: boolean;
   mode: GrepMode;
   stateDirectory?: string;
-  /** Granted directories a candidate path may resolve into. The project root is always included. */
+  /** Các thư mục đã cấp quyền mà đường dẫn ứng viên được phân giải vào. Luôn gồm gốc dự án. */
   roots?: string[];
-  /** Stop collecting line text after this many matching lines (counts stay exact). */
+  /** Dừng thu nội dung dòng sau khi đủ số dòng khớp này (số đếm vẫn chính xác). */
   maxLines: number;
 }
 
 function matchingLine(line: number, text: string, start: number, end: number): FileHits['lines'][number] {
   if (text.length <= 64 * 1024) return {line, text, match: true, submatch: {start, end}};
 
-  // Limit large worker messages while keeping more than a display window on either side of the match start.
+  // Giới hạn thông điệp worker quá lớn nhưng vẫn giữ đủ ngữ cảnh hai bên vị trí bắt đầu khớp.
   const context = 2 * LIMITS.lineChars;
   let from = Math.max(0, start - context);
   let to = Math.min(text.length, start + context);

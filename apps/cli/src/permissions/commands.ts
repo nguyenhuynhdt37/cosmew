@@ -16,8 +16,8 @@ export {
 } from '../bootstrap/permission-flags';
 
 /**
- * The command runtime for this host (ADR 0035, 0062): the OS sandbox, or nothing when disabled.
- * `COSMEW_COMMAND_BACKEND` selects the backend. Legacy environment names are not read.
+ * Runtime thực thi lệnh cho host này (ADR 0035, 0062): sandbox của hệ điều hành, hoặc rỗng khi tắt.
+ * `COSMEW_COMMAND_BACKEND` chọn backend. Các tên biến môi trường cũ không còn được đọc.
  */
 export function createCommandRuntime(
   workspaceRoot: string,
@@ -39,7 +39,7 @@ export function createCommandRuntime(
   });
 }
 
-/** Owned command runtimes; shutdown closes admission once and settles each runtime exactly once. */
+/** Các runtime lệnh thuộc quyền sở hữu; khi tắt sẽ đóng tiếp nhận một lần và dọn từng runtime đúng một lần. */
 export class CommandRuntimes {
   private readonly owned = new Set<CommandRuntime>();
   private shutdownPromise?: Promise<void>;

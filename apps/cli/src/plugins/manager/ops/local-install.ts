@@ -96,9 +96,9 @@ function resolveInstallPluginId(resolvedSource: string, options?: LocalInstallOp
   }
 }
 
-// On import (`forceUntrusted`), never carry forward trust for executable plugins.
-// On fresh install, never carry forward old trust unless SHA-256 is byte-identical.
-// On update, keep `previous.trustedHash` so differing hashes transition to `'trust-changed'` and pause execution!
+// Khi nhập (`forceUntrusted`), không bao giờ kế thừa trạng thái tin cậy cho plugin có mã thực thi.
+// Khi cài mới, không kế thừa tin cậy cũ trừ khi SHA-256 trùng khớp từng byte.
+// Khi cập nhật, giữ `previous.trustedHash` để mã băm khác nhau chuyển sang `'trust-changed'` và tạm dừng thực thi!
 function computeNextTrustHash(
   previous: StoredPluginRecord | undefined,
   contentHash: string,
@@ -163,7 +163,7 @@ export function installFromLocalDirectory(
     failPluginError('INVALID_INPUT', error instanceof Error ? error.message : 'Failed to copy plugin package.');
   }
 
-  // Drop redundant no-op snapshot when update yielded identical content hash.
+  // Bỏ qua snapshot thừa không thay đổi khi bản cập nhật cho ra cùng mã băm nội dung.
   if (rollbackSnap && rollbackSnap.contentHash === installed.contentHash) {
     discardRollbackSnapshot(rollbackSnap.dir);
   }
@@ -255,7 +255,7 @@ export function importLocalPlugin(
   if (workspace && isPathInsideWorkspace(workspace, canonicalPath)) {
     failPluginError('POLICY', 'Refused to import a plugin resolving inside the project workspace.');
   }
-  // Always enforce `forceUntrusted: true` so imported plugins with hooks/MCP/LSP start with trustedHash: null.
+  // Luôn ép `forceUntrusted: true` để plugin được nhập có hooks/MCP/LSP khởi đầu với trustedHash: null.
   return installFromLocalDirectory(
     ctx,
     canonicalPath,

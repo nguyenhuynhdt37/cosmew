@@ -24,12 +24,15 @@ import {
   MAX_PATCH_FILE_BYTES,
   WriteBoundaryError,
   contentHash,
+  decodeSecureText,
+  encodeSecureText,
   fail,
   writePath,
+  type FileEncoding,
   type FileSnapshot,
   type SecureFilesBackend,
 } from './secure-files-shared';
-import {WindowsSecureFiles, decodeSecureText, encodeSecureText, type FileEncoding} from './secure-files-win32';
+import {WindowsSecureFiles} from './secure-files-win32';
 
 export {
   MAX_PATCH_FILE_BYTES,
@@ -40,7 +43,7 @@ export {
 } from './secure-files-shared';
 export type {FileEncoding};
 
-/** Descriptor-relative traversal. Every ancestor and final component is opened without symlinks. */
+/** Duyệt tương đối theo descriptor. Mọi thư mục cha và thành phần cuối đều mở không qua symlink. */
 class PosixSecureFiles implements SecureFilesBackend {
   static available(): boolean {
     return native !== null;
@@ -93,7 +96,7 @@ class PosixSecureFiles implements SecureFilesBackend {
       throw error;
     }
   }
-  /** Binary, descriptor-relative read for a sealed command snapshot. No symlinks or hardlinks. */
+  /** Đọc nhị phân tương đối theo descriptor cho snapshot lệnh đã niêm phong. Không symlink hay hardlink. */
   executionBytes(path: string, maxBytes: number): {bytes: Buffer; mode: number} {
     const parent = this.parent(path);
     try {
@@ -231,7 +234,7 @@ class PosixSecureFiles implements SecureFilesBackend {
       fail('STALE_CONTENT');
   }
 
-  /** Darwin can rename the same directory entry to a different case without clobbering a separate file. */
+  /** Darwin có thể đổi tên cùng mục thư mục sang kiểu chữ hoa/thường khác mà không ghi đè file riêng biệt. */
   recase(source: FileSnapshot, destination: FileSnapshot): FileSnapshot {
     const symbols = native?.symbols;
     if (!symbols || !('renameatx_np' in symbols)) throw new WriteBoundaryError('WRITE_UNAVAILABLE');
@@ -302,7 +305,7 @@ class PosixSecureFiles implements SecureFilesBackend {
         closeSync(fd);
       }
       try {
-        // Atomic replacement never follows the final destination; exclusive linking protects adds.
+        // Thay thế nguyên tử không đi theo đích cuối; liên kết độc quyền bảo vệ thao tác thêm mới.
         this.revalidate(snapshot);
         if (snapshot.content === null) {
           if (native!.symbols.linkat(parent.fd, temp, parent.fd, parent.name, 0) !== 0) fail('STALE_CONTENT');

@@ -1,4 +1,4 @@
-/** Strip terminal commands and control bytes before rendering. Preserve text newlines. */
+/** Loại bỏ lệnh terminal và byte điều khiển trước khi render. Giữ nguyên dấu xuống dòng văn bản. */
 export function safeText(text: string): string {
   return text
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, '')
@@ -7,22 +7,22 @@ export function safeText(text: string): string {
     .replace(/\t/g, '    ');
 }
 export const graphemes = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
-/** Width of a terminal string, including joined emoji and combining sequences. */
+/** Độ rộng của chuỗi terminal, bao gồm cả emoji ghép và chuỗi dấu kết hợp. */
 export function stringCells(text: string): number {
   return Bun.stringWidth(text);
 }
 export interface WrapRun<Style = 'code' | 'command'> {
   text: string;
-  /** Presentation carried through wrapping in user messages. */
+  /** Cách trình bày được bảo toàn xuyên suốt quá trình ngắt dòng trong tin nhắn người dùng. */
   style?: Style;
 }
-/** Name of a slash command at the beginning of a draft, excluding its arguments. */
+/** Tên lệnh slash ở đầu bản nháp, không bao gồm các tham số của nó. */
 export function leadingSlashCommand(text: string): RegExpExecArray | null {
   return /^(\s*)(\/[^\s/]*)/.exec(text);
 }
 /**
- * Greedy word wrap of styled runs to `width` cells; `\n` always breaks. Words longer than a line are cut.
- * The output keeps every character (trailing spaces at a soft break are dropped).
+ * Ngắt từ tham lam các đoạn có kiểu theo `width` ô; `\n` luôn ngắt dòng. Từ dài hơn một dòng sẽ bị cắt.
+ * Đầu ra giữ mọi ký tự (khoảng trắng cuối dòng tại điểm ngắt mềm bị loại bỏ).
  */
 export function wrapRuns<Style>(runs: readonly WrapRun<Style>[], width: number): WrapRun<Style>[][] {
   const limit = Math.max(1, Math.floor(width));
@@ -45,7 +45,7 @@ export function wrapRuns<Style>(runs: readonly WrapRun<Style>[], width: number):
   const flushWord = () => {
     if (!word.length) return;
     if (used + wordWidth > limit && used > 0) {
-      // Only soft-break spaces disappear. Keep styling attached to the remaining text.
+      // Chỉ các khoảng trắng tại điểm ngắt mềm biến mất. Giữ nguyên kiểu gắn với phần văn bản còn lại.
       while (line.length) {
         const last = line.at(-1)!;
         last.text = last.text.replace(/ +$/, '');
@@ -60,8 +60,8 @@ export function wrapRuns<Style>(runs: readonly WrapRun<Style>[], width: number):
         append(part.text, part.style);
         used += part.width;
       } else if (!/[^\x20-\x7e]/.test(part.text)) {
-        // ASCII spans have one cell per code unit. Slice only at row boundaries;
-        // do not build a million grapheme/cell objects for a large pasted prompt.
+        // Đoạn ASCII có đúng một ô mỗi đơn vị mã. Chỉ cắt ở ranh giới hàng;
+        // không tạo hàng triệu đối tượng grapheme/ô cho một prompt dán lớn.
         for (let at = 0; at < part.text.length;) {
           if (used >= limit) flush();
           const end = Math.min(part.text.length, at + limit - used);
@@ -70,8 +70,8 @@ export function wrapRuns<Style>(runs: readonly WrapRun<Style>[], width: number):
           at = end;
         }
       } else {
-        // Unicode words that fit took the fast path above. Segment only oversized
-        // words, keeping joined emoji, combining marks and zero-width graphemes intact.
+        // Từ Unicode vừa khung đã đi đường nhanh ở trên. Chỉ tách phân đoạn cho từ
+        // quá khổ, giữ nguyên emoji ghép, dấu kết hợp và grapheme độ rộng bằng 0.
         for (const {segment} of graphemes.segment(part.text)) {
           const size = stringCells(segment);
           if (used + size > limit && used > 0) flush();
@@ -84,8 +84,8 @@ export function wrapRuns<Style>(runs: readonly WrapRun<Style>[], width: number):
     wordWidth = 0;
   };
   for (const {text, style} of runs) {
-    // Words may cross style/run boundaries, so keep their total width until a
-    // space/newline arrives instead of treating each styled span as a new word.
+    // Từ có thể vắt ngang ranh giới kiểu/đoạn, nên cộng dồn tổng độ rộng tới khi
+    // gặp khoảng trắng/xuống dòng thay vì coi mỗi span có kiểu là một từ mới.
     for (const match of text.matchAll(/[^ \r\n]+|\r\n|\r| +|\n/g)) {
       const part = match[0];
       if (part === '\n') {
@@ -107,14 +107,14 @@ export function wrapRuns<Style>(runs: readonly WrapRun<Style>[], width: number):
   if (line.length || !lines.length) flush();
   return lines;
 }
-/** Plain-text wrap used for gutters and result lines. */
+/** Ngắt dòng văn bản thuần dùng cho lề số dòng và dòng kết quả. */
 export function wrapText(text: string, width: number): string[] {
   return wrapRuns([{text}], width).map(line => line.map(run => run.text).join(''));
 }
-/** The `⎿` connector of a tool result: two spaces, the glyph, two spaces (5 cells). */
+/** Ký hiệu nối `⎿` của kết quả tool: hai dấu cách, ký tự, hai dấu cách (5 ô). */
 export const RESULT_PREFIX = '  ⎿  ';
 export const RESULT_INDENT = 5;
-/** Splits digits out of a summary so the numbers can be bold, as in the reference. */
+/** Tách chữ số ra khỏi tóm tắt để có thể in đậm các con số, giống bản tham chiếu. */
 export function emphasizeDigits(text: string): {text: string; bold: boolean}[] {
   return text
     .split(/(\d+)/)
@@ -122,7 +122,7 @@ export function emphasizeDigits(text: string): {text: string; bold: boolean}[] {
     .map(part => ({text: part, bold: /^\d+$/.test(part)}));
 }
 
-/** Plain, hard word wrapping retaining spaces at row boundaries (no trailing trim). */
+/** Ngắt từ cứng trên văn bản thuần, giữ khoảng trắng tại ranh giới hàng (không cắt khoảng trắng cuối). */
 export function wrapTextPreservingSpaces(source: string, width: number): string {
   const limit = Math.max(1, Math.floor(width));
   return source
@@ -160,7 +160,7 @@ export function wrapTextPreservingSpaces(source: string, width: number): string 
     .join('\n');
 }
 
-/** Cell-based clipping shared by native text adapters. Styles follow their retained graphemes. */
+/** Cắt theo ô dùng chung bởi các adapter văn bản gốc. Kiểu đi theo các grapheme được giữ lại. */
 export function truncateRuns<Style>(
   runs: readonly WrapRun<Style>[],
   width: number,
@@ -205,7 +205,7 @@ export function truncateText(source: string, width: number, position: 'start' | 
     .join('\n');
 }
 
-/** Keep the full last component when it fits, with an ellipsis replacing parent directories. */
+/** Giữ đầy đủ thành phần cuối khi vừa khung, thay các thư mục cha bằng dấu ba chấm. */
 export function truncatePath(path: string, width: number): string {
   if (stringCells(path) <= width) return path;
   const lastSlash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));

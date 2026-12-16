@@ -4,11 +4,11 @@ import {plainTerminalText} from './output';
 import type {CommandOutcome} from '@cosmew/contracts';
 
 /**
- * Bounds for one exec_command call. Yield bounds default to synchronous-first waits (60 s default,
- * 120 s max, matching OpenCode's `bash` default timeout) with an 8 000-token default output budget
- * (up to 20 000 tokens via `max_output_tokens`; overflow is archived in `tool_output`). `timeout_ms`
- * is Cosmew's hard lease: Codex keeps terminals until exit or eviction, Cosmew's PID1 deadline
- * bounds an orphan after an owner crash. Output tokens are approximated as 4 bytes each.
+ * Giới hạn cho một lần gọi exec_command. Ngưỡng yield mặc định chờ đồng bộ trước (mặc định 60 giây,
+ * tối đa 120 giây, khớp timeout mặc định `bash` của OpenCode) với hạn mức output mặc định 8 000 token
+ * (tối đa 20 000 token qua `max_output_tokens`; phần tràn được lưu vào `tool_output`). `timeout_ms`
+ * là thời hạn cứng của Cosmew: Codex giữ terminal đến khi thoát hoặc bị đẩy ra, còn hạn PID1 của Cosmew
+ * giới hạn tiến trình mồ côi khi tiến trình chủ bị sập. Mỗi token output được ước lượng bằng 4 byte.
  */
 export const EXEC_LIMITS = {
   defaultYieldMs: 60_000,
@@ -16,7 +16,7 @@ export const EXEC_LIMITS = {
   maxYieldMs: 120_000,
   stdinDefaultYieldMs: 250,
   pollDefaultYieldMs: 15_000,
-  /** Lease for commands that may become sessions; one-shot runtimes keep the old 10 s default. */
+  /** Thời hạn cho lệnh có thể trở thành session; runtime chạy một lần giữ mặc định cũ 10 giây. */
   defaultLeaseMs: 300_000,
   defaultTimeoutMs: 10_000,
   minTimeoutMs: 1_000,
@@ -39,7 +39,7 @@ const SHELLS: Record<string, 'bash' | 'sh'> = {
   '/usr/bin/sh': 'sh',
 };
 
-/** Strict: unknown arguments never silently change the execution mode. */
+/** Nghiêm ngặt: đối số lạ không bao giờ âm thầm đổi chế độ thực thi. */
 export const execInput = z.strictObject({
   cmd: z.string().min(1).max(MAX_COMMAND_CHARS),
   workdir: z.string().min(1).max(1024).optional(),
@@ -96,7 +96,7 @@ export const execDescriptor = {
   capability: 'process.execute' as const,
 };
 
-/** Model-facing text: a small header with the facts, then the cleaned output. */
+/** Văn bản gửi model: tiêu đề ngắn chứa thông tin tóm tắt, tiếp theo là output đã làm sạch. */
 export function formatOutcome(
   outcome: CommandOutcome,
   timeoutMs: number,

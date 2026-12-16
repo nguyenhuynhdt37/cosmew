@@ -47,9 +47,9 @@ export interface ReadCursorReceipt {
 }
 
 /**
- * The answer to an approval prompt (ADR 0055, 0061): `session` lasts for the session; `always` is a
- * saved Allow rule, which the approval adapter has already stored - for the dispatcher it authorizes
- * exactly this call, like `once`.
+ * Phản hồi cho prompt duyệt quyền (ADR 0055, 0061): `session` có hiệu lực cả phiên; `always` là
+ * rule Allow đã được approval adapter lưu lại — với dispatcher, nó cấp quyền đúng lệnh gọi hiện tại
+ * tương tự `once`.
  */
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
 export const SETTINGS_VIEW_SECTIONS = ['mcp', 'model', 'appearance', 'permissions'] as const;
@@ -67,33 +67,33 @@ export interface ApprovalRequest {
     | 'network.search'
     | 'mcp.call'
     | 'settings.read';
-  /** Workspace-relative target, or the exact command for `process.execute`. */
+  /** Đích tương đối theo workspace, hoặc lệnh chính xác cho `process.execute`. */
   target: string;
   reason: string;
-  /** For commands: the canonical working directory (workspace-relative) and the sandbox. */
+  /** Với lệnh shell: thư mục làm việc chuẩn hoá (tương đối theo workspace) và sandbox. */
   workdir?: string;
   sandbox?: string;
-  /** Why a shell launch has its effective sandbox. Absent for terminal input. */
+  /** Lý do lệnh khởi chạy shell mang sandbox hiệu lực này. Vắng mặt với dữ liệu nhập terminal. */
   commandSandbox?: PermissionPromptRequest['commandSandbox'];
-  /** Display-only details, separate from permission targets, rules and grants. */
+  /** Chi tiết chỉ để hiển thị, tách biệt khỏi đích phân quyền, rule và grant. */
   review?: PermissionPromptRequest['review'];
   scopeKey?: string;
   diffPreview?: string;
-  /** The command asks to run once WITHOUT the sandbox (`dangerouslyDisableSandbox`, ADR 0061). */
+  /** Lệnh yêu cầu chạy một lần KHÔNG có sandbox (`dangerouslyDisableSandbox`, ADR 0061). */
   unsandboxed?: boolean;
-  /** The command runs outside the sandbox because it matches a configured exclusion. */
+  /** Lệnh chạy ngoài sandbox vì khớp danh sách loại trừ đã cấu hình. */
   excluded?: boolean;
-  /** True when the command matched the dangerous-command heuristic (`forced-rm`), for display. */
+  /** Đúng khi lệnh khớp bộ nhận diện lệnh nguy hiểm (`forced-rm`), phục vụ hiển thị. */
   dangerous?: boolean;
-  /** Commands: parsed sub-commands for project rules, null when the script is unparsed (ADR 0040). */
+  /** Lệnh shell: các lệnh con đã phân tích cho rule dự án, null khi script không phân tích được (ADR 0040). */
   commands?: string[] | null;
-  /** Direct-argv formatter request. Rules match the command, while target is a display label. */
+  /** Yêu cầu formatter truyền argv trực tiếp. Rule khớp theo lệnh, còn target là nhãn hiển thị. */
   formatter?: {command: string; namedAsk?: 'exec_command' | 'formatter'};
-  /** Model-supplied, user-facing reason for additional permissions. */
+  /** Lý do model cung cấp hiển thị cho người dùng khi xin thêm quyền. */
   justification?: string;
 }
 
-/** One line of the tool audit trail. `requested` is written before any prompt or execution. */
+/** Một bản ghi trong dấu vết audit tool. `requested` được ghi trước mọi prompt hay thực thi. */
 export interface ToolAuditRecord {
   at: string;
   callId: string;
@@ -108,11 +108,11 @@ export interface ToolAuditRecord {
 }
 
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
-  /** Core may replace the full read page with a notice if the archive write succeeds. */
+  /** Core có thể thay trang đọc đầy đủ bằng thông báo nếu ghi kho lưu trữ thành công. */
   archiveReadProjection?: true;
-  /** Native Read only. Cursor validation and publication happen at the final result boundary. */
+  /** Chỉ dùng cho Read gốc. Kiểm tra và xuất bản con trỏ diễn ra ở ranh giới kết quả cuối. */
   readCursor?: ReadCursorReceipt;
-  /** Internal paths from a prepared handler that stopped before producing a plan. */
+  /** Đường dẫn nội bộ từ handler đã chuẩn bị nhưng dừng trước khi tạo kế hoạch. */
   lessonPaths?: string[];
   commandObservation?: {
     output: string;
@@ -134,13 +134,13 @@ export interface CheckpointRestore {
 }
 
 export interface ToolDispatcherOptions {
-  /** Produces redacted host receipts for the optional lesson learner. */
+  /** Tạo biên nhận host đã redact cho bộ học bài học tuỳ chọn. */
   lessonsEnabled?: () => boolean;
-  /** Only safe, bounded host projections. Never supplies a raw settings document. */
+  /** Chỉ cung cấp bản chiếu host an toàn, có giới hạn. Không bao giờ đưa tài liệu settings thô. */
   settingsView?: (section: SettingsViewSection) => object;
-  /** Owning conversation captured at command launch, including subagents. */
+  /** Hội thoại chủ quản được ghi nhận lúc khởi chạy lệnh, bao gồm cả subagent. */
   sessionId?: () => string | undefined;
-  /** Optional host attestation for callers outside the core TurnTools invocation path. */
+  /** Chứng thực host tuỳ chọn cho caller nằm ngoài luồng gọi TurnTools cốt lõi. */
   readVisibility?: ReadVisibilityPort;
   checkpoints?: {
     capture(changes: CheckpointFile[]): void;
@@ -152,74 +152,73 @@ export interface ToolDispatcherOptions {
     store: ToolOutputArchive;
     scope(): OutputArchiveScope;
     /**
-     * MUST fingerprint all effective source/tool policy configuration, including mutable policy
-     * captured by any custom readPolicy closure. Search captures do not enumerate every source
-     * file, so every changing rule must change this fingerprint. The dispatcher additionally
-     * hashes grant scope/revocations, sandbox and mode; direct source-read revalidation supplements
-     * this fingerprint and does not replace it.
+     * PHẢI tạo dấu vân tay cho toàn bộ cấu hình policy nguồn/tool hiệu lực, gồm cả policy biến đổi
+     * được giữ trong closure readPolicy tuỳ chỉnh. Kết quả tìm kiếm không liệt kê từng tệp nguồn,
+     * nên mọi rule thay đổi phải làm đổi dấu vân tay này. Dispatcher đồng thời băm phạm vi grant/thu
+     * hồi, sandbox và chế độ; tái xác thực đọc nguồn trực tiếp chỉ bổ sung chứ không thay thế nó.
      */
     permissionContext(): string;
     policy?(): 'allow' | 'ask' | 'deny' | undefined;
   };
-  /** Discovered exact skill files; no arbitrary outside-workspace reads. */
+  /** Các tệp kỹ năng chính xác đã phát hiện; không đọc tuỳ tiện ngoài workspace. */
   skills?: SkillCatalog;
   memories?: MemoriesPort;
-  /** Plan/Review workflow restriction, checked again after awaiting approval. */
+  /** Ràng buộc luồng Plan/Review, được kiểm tra lại sau khi chờ người dùng duyệt. */
   analysisOnly?: () => boolean;
   grants: SessionGrants;
-  /** Resolve to 'deny' for a dismissed or cancelled prompt. Notify when no UI could be asked. */
+  /** Trả về 'deny' khi prompt bị bỏ qua hoặc huỷ. Thông báo khi không có UI để hỏi. */
   approve(request: ApprovalRequest, signal?: AbortSignal, onPromptUnavailable?: () => void): Promise<ApprovalDecision>;
-  /** Redact all outputs; incomplete prefixes must withhold any partial registered secret suffix. */
+  /** Redact mọi đầu ra; tiền tố chưa đủ phải giữ lại mọi hậu tố nghi khớp một phần bí mật đã đăng ký. */
   redact(text: string, incomplete?: boolean): string;
-  /** Stateful redaction for Read cursors that preserves source line breaks. Registrations invalidate it. */
+  /** Bộ redact có trạng thái cho con trỏ Read, giữ nguyên ngắt dòng gốc. Đăng ký bí mật mới làm vô hiệu nó. */
   redactStream?(): {push(chunk: string): string; finish(): string; isCurrent(): boolean};
   audit?(record: ToolAuditRecord): void;
   stateDirectory?: string;
-  /** Pure current project read-rule decision; hard builtin deny/secret gates always remain. */
+  /** Quyết định thuần theo read-rule hiện hành của dự án; các cổng chặn deny/bí mật tích hợp luôn giữ nguyên. */
   readPolicy?(relative: string, absolute: string): 'allow' | 'ask' | 'deny' | undefined;
-  /** Current Edit rule, including canonical external targets; hard path restrictions remain. */
+  /** Rule Edit hiện hành, gồm cả đích chuẩn hoá bên ngoài; các giới hạn đường dẫn cứng vẫn giữ nguyên. */
   writePolicy?(relative: string, absolute: string): 'allow' | 'ask' | 'deny' | undefined;
-  /** Current named-tool rule, rechecked after agent_message approval. */
+  /** Rule hiện hành theo tên tool, được kiểm tra lại sau khi duyệt agent_message. */
   toolPolicy?(tool: string): 'allow' | 'ask' | 'deny' | undefined;
-  /** Effective merged permission rules for unconditional discovery filtering. */
+  /** Các rule quyền đã gộp hiệu lực dùng cho bộ lọc khám phá vô điều kiện. */
   permissionRules?(): PermissionRuleSet | undefined;
-  /** Live Bash rule decision for dispatcher-managed command authorization. */
+  /** Quyết định rule Bash trực tiếp cho cơ chế cấp quyền lệnh do dispatcher quản lý. */
   commandPolicy?(request: PermissionRuleRequest): 'allow' | 'ask' | 'deny' | undefined;
-  /** Search deadline; defaults to 30 s. */
+  /** Hạn thời gian tìm kiếm; mặc định 30 giây. */
   searchDeadlineMs?: number;
   /**
-   * ripgrep executable for grep (ADR 0038). Omitted: the trusted `rg` on PATH, if any; `null`:
-   * always use the built-in search. A path inside the workspace is never used.
+   * Tệp thực thi ripgrep cho grep (ADR 0038). Bỏ trống: dùng `rg` tin cậy trên PATH nếu có; `null`:
+   * luôn dùng bộ tìm tích hợp. Không bao giờ dùng đường dẫn nằm trong workspace.
    */
   ripgrep?: string | null;
-  /** Command runtime (ADR 0022). Without one exec_command is not offered; sandbox health gates sandboxed launches. */
+  /** Runtime chạy lệnh (ADR 0022). Nếu thiếu sẽ không cung cấp exec_command; trạng thái sandbox chặn lệnh trong sandbox. */
   commands?: CommandRuntime;
   formatter?: FormatterConfig;
   /**
-   * Configured command sandbox (ADR 0034). Read at prepare, authorization and revalidation, so a
-   * change before launch invalidates the pending request. Defaults to read-only, on-request.
+   * Sandbox lệnh đã cấu hình (ADR 0034). Được đọc ở bước chuẩn bị, cấp quyền và tái xác thực, nên
+   * thay đổi trước lúc chạy sẽ làm vô hiệu yêu cầu chờ. Mặc định chỉ đọc, hỏi theo yêu cầu.
    */
   sandbox?: () => SandboxConfig;
-  /** The sandbox network gate (ADR 0061, ADR 0123); without it sandboxed commands have loopback only. */
+  /** Cổng mạng sandbox (ADR 0061, ADR 0123); nếu thiếu, lệnh trong sandbox chỉ truy cập được loopback. */
   proxy?: {ensure(): Promise<string>; ensureUnix?(): Promise<string>};
-  /** Identity of the running turn, when the composition root tracks it. */
+  /** Định danh của turn đang chạy, khi composition root theo dõi. */
   turnId?: () => string | undefined;
-  /** Language servers (ADR 0043); `lsp`/`lsp_rename` are offered only while they are available. */
+  /** Các language server (ADR 0043); chỉ cung cấp `lsp`/`lsp_rename` khi chúng khả dụng. */
   codeIntel?: LspManager;
-  /** Optional advisory check for the descriptor list. Tool calls still use the real LSP availability gate. */
+  /** Kiểm tra khuyến nghị tuỳ chọn cho danh sách mô tả tool. Lệnh gọi vẫn qua cổng khả dụng LSP thực. */
   codeIntelDiscoverable?: () => boolean;
-  /** Public web operations, wired only by the composition root. */
+  /** Các thao tác web công khai, chỉ được nối dây bởi composition root. */
   web?: {
     search?(query: string, numResults: number, signal?: AbortSignal): Promise<string>;
     searchEndpoint?: string;
     imageGeneration?: ImageGenerationPort;
   };
   /**
-   * User-configured MCP tools (ADR 0068) and resources (ADR 0119), wired only by the composition
-   * root. Names are `mcp__server__tool`. The dispatcher authorizes each call before `call`.
+   * Các tool MCP (ADR 0068) và tài nguyên (ADR 0119) do người dùng cấu hình, chỉ nối bởi composition
+   * root. Tên theo dạng `mcp__server__tool`. Dispatcher kiểm quyền từng lượt trước khi gọi `call`.
    */
   mcp?: {
-    /** Optional cheap version token that changes whenever the live MCP tool catalog changes. */
+    /** Token phiên bản gọn nhẹ tuỳ chọn, thay đổi mỗi khi danh mục tool MCP trực tiếp biến đổi. */
     toolsVersion?(): string;
     tools(): readonly {
       name: string;
@@ -274,8 +273,8 @@ export interface ToolDispatcherOptions {
     ): Promise<string | {text: string; attachments?: Attachment[]}>;
   };
   /**
-   * The agent's own session state (ADR 0042), owned by the composition root. Tools that need it
-   * are offered only when it is wired.
+   * Trạng thái session riêng của agent (ADR 0042), thuộc quyền composition root. Các tool cần nó
+   * chỉ được cung cấp khi đã được nối dây.
    */
   agentState?: {
     updatePlan?(plan: PlanState): void;
@@ -286,22 +285,22 @@ export interface ToolDispatcherOptions {
     getPlanDraft?(): {plan: string; title?: string; path?: string; revision?: number} | null;
     canProposePlan?(): boolean;
     proposePlan?(plan: string, signal?: AbortSignal, title?: string): Promise<PlanApprovalOutcome>;
-    /** Ask the user (ADR 0042); resolves `unavailable` without a UI, and on abort the call is cancelled. */
+    /** Hỏi người dùng (ADR 0042); trả `unavailable` nếu không có UI, và khi abort thì lệnh gọi bị huỷ. */
     askUser?(questions: UserQuestion[], signal?: AbortSignal): Promise<UserInputOutcome>;
-    /** Whether a user can answer now; the tool is offered only then (never in non-interactive runs). */
+    /** Người dùng có thể trả lời lúc này không; chỉ cung cấp tool khi có (không bao giờ ở chế độ không tương tác). */
     canAskUser?(): boolean;
   };
-  /** Nested subagent execution port (Wave 2 S5a), wired by the composition root. */
+  /** Cổng thực thi subagent lồng nhau (Wave 2 S5a), do composition root nối dây. */
   subagents?: SubagentExecutionPort;
-  /** Trusted lifecycle hooks (`PreToolUse`, `PostToolUse`, ADR 0120). Never grants permissions. */
+  /** Các lifecycle hook đã tin cậy (`PreToolUse`, `PostToolUse`, ADR 0120). Không bao giờ cấp quyền. */
   hooks?: HookPort;
 }
 
 /**
- * The session's sandbox settings, read per call (ADR 0061): `sandbox.enabled`,
- * `autoAllowBashIfSandboxed`, `excludedCommands`, `allowUnsandboxedCommands`, the writable
- * `additionalDirectories`, the permission mode and the path globs of `Read`/`Edit` deny rules.
- * `readOnly` narrows a subagent profile to an OS sandbox that cannot write the workspace.
+ * Cấu hình sandbox của session, đọc lại theo mỗi lệnh gọi (ADR 0061): `sandbox.enabled`,
+ * `autoAllowBashIfSandboxed`, `excludedCommands`, `allowUnsandboxedCommands`, các
+ * `additionalDirectories` được ghi, chế độ quyền và glob đường dẫn của rule deny `Read`/`Edit`.
+ * `readOnly` thu hẹp hồ sơ subagent xuống OS sandbox không thể ghi workspace.
  */
 export interface SandboxConfig {
   enabled: boolean;
@@ -310,16 +309,16 @@ export interface SandboxConfig {
   excludedCommands: string[];
   allowUnsandboxed: boolean;
   additionalDirectories: string[];
-  /** Commands may use the network through the domain-filtering proxy. */
+  /** Lệnh có thể dùng mạng thông qua proxy lọc tên miền. */
   network: boolean;
   permissionMode: PermissionMode;
   denyRead?: string[];
   denyWrite?: string[];
-  /** The effective read policy has at least one Read deny or ask rule, even with the sandbox off. */
+  /** Policy đọc hiệu lực có ít nhất một rule Read deny hoặc ask, ngay cả khi sandbox đang tắt. */
   hasReadRestrictions?: boolean;
 }
 
-/** Without a configured sandbox a dispatcher is read-only: nothing can write and nothing escapes. */
+/** Khi chưa cấu hình sandbox, dispatcher hoạt động chỉ đọc: không gì có thể ghi hay thoát ra ngoài. */
 export const DEFAULT_SANDBOX_CONFIG: SandboxConfig = {
   enabled: true,
   readOnly: true,

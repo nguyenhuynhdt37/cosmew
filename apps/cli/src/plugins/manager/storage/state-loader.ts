@@ -210,7 +210,7 @@ function loadSinglePluginEntry(
   }
 }
 
-/** Rescans `<stateDirectory>/plugins/` and re-verifies every plugin's SHA-256 content hash. */
+/** Quét lại `<stateDirectory>/plugins/` và xác minh lại mã băm nội dung SHA-256 của từng plugin. */
 export function loadPluginState(
   pluginsDir: string,
   registryPath: string,

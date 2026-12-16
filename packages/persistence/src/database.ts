@@ -28,31 +28,31 @@ export function openPrivateDatabase(directory: string): Database {
     const db = (opened = new Database(path, {strict: true}));
     db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;');
     const version = (db.query('PRAGMA user_version').get() as {user_version: number}).user_version;
-    // Schemas 14 (team_tasks) and 15 (three indexes) are additive and their objects are preserved.
+    // Schema 14 (team_tasks) và 15 (ba chỉ mục) mang tính bổ sung và các đối tượng của chúng được giữ nguyên.
     if (version > CURRENT_SCHEMA_VERSION) {
       const error = new FutrynError('STORAGE');
       error.message = `Database user_version ${version} exceeds the supported maximum of ${CURRENT_SCHEMA_VERSION}.`;
       throw error;
     }
-    // WAL needs no other connection in rollback-journal mode. An older Cosmew still running on this
-    // state keeps one open: stay in the current mode (without waiting for its lock) instead of failing.
+    // WAL đòi hỏi không có kết nối nào khác ở chế độ rollback-journal. Một bản Cosmew cũ vẫn đang chạy trên
+    // trạng thái này sẽ giữ một kết nối mở: ở lại chế độ hiện tại (không chờ khóa) thay vì thất bại.
     db.exec('PRAGMA busy_timeout=0;');
     let journalMode = '';
     try {
       const modeRow = db.query('PRAGMA journal_mode=WAL').get() as {journal_mode?: string} | null;
       journalMode = (modeRow?.journal_mode ?? '').toLowerCase();
     } catch {
-      // Locked by another connection; the current journal mode remains valid.
+      // Đang bị kết nối khác khóa; chế độ journal hiện tại vẫn hợp lệ.
       try {
         const current = db.query('PRAGMA journal_mode').get() as {journal_mode?: string} | null;
         journalMode = (current?.journal_mode ?? '').toLowerCase();
       } catch {
-        // Keep synchronous=FULL when journal mode cannot be inspected.
+        // Giữ synchronous=FULL khi không thể kiểm tra chế độ journal.
       }
     }
     db.exec('PRAGMA busy_timeout=3000;');
-    // WAL with synchronous=NORMAL preserves ACID crash durability without fsyncing every stream flush.
-    // On rollback journals, synchronous=NORMAL risks database corruption on power loss; keep FULL.
+    // WAL kết hợp synchronous=NORMAL bảo đảm bền vững ACID khi gặp sự cố mà không cần fsync mỗi lần đẩy stream.
+    // Với rollback journal, synchronous=NORMAL có nguy cơ hỏng cơ sở dữ liệu khi mất điện; giữ FULL.
     const synchronous = journalMode === 'wal' ? 'NORMAL' : 'FULL';
     db.exec(
       `PRAGMA synchronous=${synchronous}; PRAGMA cache_size=-32768; PRAGMA mmap_size=134217728; PRAGMA temp_store=MEMORY;`,
@@ -85,7 +85,7 @@ export function openPrivateDatabase(directory: string): Database {
         CREATE TRIGGER IF NOT EXISTS settings_revision_delete AFTER DELETE ON settings BEGIN
           UPDATE settings_revision SET revision=revision+1 WHERE id=1;
         END;`);
-        // v3 (ADR 0017): tool calls and tool results are stored as JSON next to the message text.
+        // v3 (ADR 0017): lưu tool call và kết quả tool dạng JSON cạnh văn bản tin nhắn.
         const columns = db.query('PRAGMA table_info(messages)').all() as {name: string}[];
         if (!columns.some(column => column.name === 'parts')) db.exec('ALTER TABLE messages ADD COLUMN parts TEXT');
         db.exec(`CREATE TABLE IF NOT EXISTS tool_audit (at TEXT NOT NULL, call_id TEXT NOT NULL, tool TEXT NOT NULL, target TEXT,
@@ -107,8 +107,8 @@ export function openPrivateDatabase(directory: string): Database {
         position INTEGER PRIMARY KEY AUTOINCREMENT,
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL UNIQUE, content TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS next_turn_input_session ON next_turn_input(conversation,position);`);
-        // v6 (wave 1, ADR 0041/0042): tool media apart from messages and the journal (bounded per
-        // conversation by the store), nested AGENTS.md directories discovered by reads, the plan.
+        // v6 (wave 1, ADR 0041/0042): media của tool tách riêng khỏi tin nhắn và nhật ký (do store giới hạn
+        // theo từng hội thoại), các thư mục AGENTS.md lồng nhau phát hiện khi đọc, và kế hoạch.
         db.exec(`CREATE TABLE IF NOT EXISTS tool_attachments (
         position INTEGER PRIMARY KEY AUTOINCREMENT,
         conversation TEXT NOT NULL REFERENCES conversations(id), call_id TEXT NOT NULL,
@@ -136,15 +136,15 @@ export function openPrivateDatabase(directory: string): Database {
         finished_at TEXT,
         error_code TEXT);
         CREATE INDEX IF NOT EXISTS subagent_sessions_parent ON subagent_sessions(parent_conversation, created_at);`);
-        // S5c: additive column for worktree-isolated children (no schema version bump).
+        // S5c: cột bổ sung cho tiến trình con cô lập bằng worktree (không tăng phiên bản schema).
         const subagentColumns = db.query('PRAGMA table_info(subagent_sessions)').all() as {name: string}[];
         if (!subagentColumns.some(column => column.name === 'isolation'))
           db.exec('ALTER TABLE subagent_sessions ADD COLUMN isolation TEXT');
-        // v7 (ADR 0045): chat-only subscription runtimes are removed; their accounts are logged out.
+        // v7 (ADR 0045): gỡ các runtime gói chỉ-chat; đăng xuất các tài khoản tương ứng.
         if (currentVersion < 7) migrateRemovedRuntimes(db);
-        // v8 (ADR 0049): the Codex app-server runtime is removed; its accounts and leases are deleted.
+        // v8 (ADR 0049): gỡ runtime Codex app-server; xóa các tài khoản và lease của nó.
         if (currentVersion < 8) migrateRemovedCodexRuntime(db);
-        // v9 (ADR 0069): append-only input retraction receipts; never rewrite execution evidence.
+        // v9 (ADR 0069): biên nhận thu hồi đầu vào chỉ ghi nối thêm; không bao giờ viết lại bằng chứng thực thi.
         db.exec(`CREATE TABLE IF NOT EXISTS input_retractions (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         at TEXT NOT NULL, PRIMARY KEY(conversation,id));`);
@@ -154,7 +154,7 @@ export function openPrivateDatabase(directory: string): Database {
         db.exec(
           `CREATE TABLE IF NOT EXISTS rewind_events (position INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL, session_id TEXT NOT NULL, target_session_id TEXT NOT NULL, scope TEXT NOT NULL, at TEXT NOT NULL);`,
         );
-        // ADR 0141: additive history for mediated one-step undo and redo.
+        // ADR 0141: lịch sử bổ sung cho hoàn tác và làm lại một bước có trung gian.
         db.exec(`CREATE TABLE IF NOT EXISTS redo_snapshots (
         id TEXT PRIMARY KEY, workspace TEXT NOT NULL, target_session_id TEXT REFERENCES conversations(id),
         state TEXT NOT NULL CHECK(state IN ('undoing','ready','redoing','invalidated')), data TEXT NOT NULL);
@@ -164,7 +164,7 @@ export function openPrivateDatabase(directory: string): Database {
         conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
         data TEXT NOT NULL,
         updated_at TEXT NOT NULL);`);
-        // v10 (ADR 0074): explicit workspace identity and prompt time; unknown legacy data stays NULL.
+        // v10 (ADR 0074): định danh workspace tường minh và thời điểm prompt; dữ liệu cũ không rõ giữ NULL.
         const conversationColumns = db.query('PRAGMA table_info(conversations)').all() as {name: string}[];
         if (!conversationColumns.some(c => c.name === 'workspace'))
           db.exec('ALTER TABLE conversations ADD COLUMN workspace TEXT');
@@ -194,17 +194,17 @@ export function openPrivateDatabase(directory: string): Database {
         db.exec(
           'DELETE FROM prompt_history WHERE rowid IN (SELECT rowid FROM prompt_history ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 5000)',
         );
-        // v11 (ADR 0089): inspectable shell snapshots; execution is never reconstructed.
+        // v11 (ADR 0089): snapshot shell có thể kiểm tra; không bao giờ tái tạo phần thực thi.
         db.exec(`CREATE TABLE IF NOT EXISTS background_task_history (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         updated_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(conversation,id));
         CREATE INDEX IF NOT EXISTS background_task_history_recent ON background_task_history(updated_at DESC);`);
-        // v12: billing without an agent receipt must not invent a conversation turn.
+        // v12: ghi nhận chi phí không kèm biên nhận agent không được phép tự tạo turn hội thoại.
         db.exec(`CREATE TABLE IF NOT EXISTS session_usage (
         conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, data TEXT NOT NULL);`);
         if (!conversationColumns.some(column => column.name === 'title'))
           db.exec('ALTER TABLE conversations ADD COLUMN title TEXT');
-        // v16 (ADR 0163): durable account and model verification receipts.
+        // v16 (ADR 0163): biên nhận xác minh bền vững cho tài khoản và model.
         if (currentVersion < 16) {
           db.exec(`CREATE TABLE IF NOT EXISTS account_verifications (
           account_id TEXT NOT NULL, auth_generation INTEGER NOT NULL,
@@ -225,7 +225,7 @@ export function openPrivateDatabase(directory: string): Database {
             DELETE FROM account_verifications;
           END;`);
         }
-        // v17: secondary indexes for journal recovery, archive pruning, task history, and tool audit.
+        // v17: các chỉ mục phụ cho khôi phục nhật ký, cắt gọn lưu trữ, lịch sử tác vụ và audit tool.
         if (currentVersion < 17) {
           db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_turns_conv_rev ON execution_turns(conversation, user_revision);
           CREATE INDEX IF NOT EXISTS idx_execution_turns_conv_state ON execution_turns(conversation, state);

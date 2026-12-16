@@ -14,12 +14,12 @@ export const toolCallSchema = z.strictObject({id: z.string().min(1).max(200), na
 export type ToolCall = z.infer<typeof toolCallSchema>;
 
 /**
- * Media a tool hands to the model (ADR 0041): images and PDFs read from the workspace. `data` is
- * base64. Attachments travel next to the text `content`, never inside it; the journal and the
- * transcript keep only the text, and persistence stores the bytes separately with a bound.
+ * Media mà tool truyền cho model (ADR 0041): ảnh và PDF đọc từ workspace. `data` mã hóa
+ * base64. Tệp đính kèm đi song hành cạnh văn bản `content`, không bao giờ nằm bên trong; journal và
+ * bản ghi chỉ lưu văn bản, còn lớp lưu trữ tách riêng phần byte kèm giới hạn dung lượng.
  */
 export const ATTACHMENT_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'] as const;
-/** Largest single attachment (OpenCode `MAX_MEDIA_INGEST_BYTES`, 20 MiB). */
+/** Kích thước tệp đính kèm đơn lẻ tối đa (OpenCode `MAX_MEDIA_INGEST_BYTES`, 20 MiB). */
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 export const attachmentSchema = z.strictObject({
   mime: z.enum(ATTACHMENT_MIMES),
@@ -31,7 +31,7 @@ export const attachmentSchema = z.strictObject({
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
 
-/** Built-in role id or the name of a custom agent definition (S5b, `.cosmew/agents/*.md`). */
+/** ID vai trò tích hợp sẵn hoặc tên định nghĩa agent tùy chỉnh (S5b, `.cosmew/agents/*.md`). */
 export const subagentTypeSchema = z.string().min(1).max(64);
 export type SubagentType = string;
 

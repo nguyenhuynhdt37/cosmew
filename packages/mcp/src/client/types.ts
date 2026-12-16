@@ -17,8 +17,8 @@ export const MAX_MCP_OUTPUT_BYTES = 64 * 1024;
 export const MAX_MCP_RESOURCES = 128;
 export const MAX_MCP_PROMPTS = 64;
 
-// The SDK types callTool with its built-in result schema. Defaulting the optional wire name
-// to an empty string preserves that parsed result type while accepting URI-only links.
+// SDK định kiểu callTool bằng schema kết quả tích hợp. Đặt mặc định tên truyền tải tùy chọn
+// thành chuỗi rỗng giúp giữ kiểu kết quả đã phân tích mà vẫn chấp nhận liên kết chỉ có URI.
 export const toolResultSchema = CallToolResultSchema.extend({
   content: ContentBlockSchema.or(ResourceLinkSchema.extend({name: ResourceLinkSchema.shape.name.default('')}))
     .array()
@@ -75,7 +75,7 @@ export interface McpHandlerRegistrationOptions {
   onResourcesListChanged?(): void;
 }
 
-/** Bounded result (text + validated vision/PDF attachments). Remote tool results are data, never instructions. */
+/** Kết quả có giới hạn kích thước (văn bản + tệp ảnh/PDF đã kiểm chứng). Kết quả tool từ xa là dữ liệu, tuyệt đối không phải chỉ thị. */
 export interface McpTextResult {
   text: string;
   isError?: boolean;
@@ -128,7 +128,7 @@ export interface RemoteResourceTemplate {
   mimeType?: string;
 }
 
-/** Allowlisted transport facts for the manager. The error message remains generic. */
+/** Thông tin transport nằm trong allowlist cho trình quản lý. Thông báo lỗi vẫn giữ ở mức chung. */
 export class McpHttpFailure extends FutrynError {
   constructor(readonly diagnostic: 'HTTP 401' | 'HTTP 403' | 'HTTP 404' | 'TLS certificate error') {
     super(diagnostic === 'HTTP 401' ? 'AUTH' : 'TRANSPORT');

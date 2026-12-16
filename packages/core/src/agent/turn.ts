@@ -34,9 +34,9 @@ const OUTPUT_CONTINUATION_NOTICE =
   'The previous response reached its output limit. Continue from the point where it stopped. Keep any completed tool results and avoid repeating work already done.';
 
 /**
- * One turn of a conversation (Codex `run_turn`). Coordinates turn lifecycle, steering delivery,
- * streaming/tool rounds via `TurnSampler`, prefix-stable request building via `TurnProjector`,
- * completion gates via `TurnCompletion`, and settlement/budget accounting via `TurnSettlement`.
+ * Một turn của hội thoại (Codex `run_turn`). Điều phối vòng đời turn, chuyển phát steering,
+ * các vòng stream/tool qua `TurnSampler`, dựng request ổn định tiền tố qua `TurnProjector`,
+ * cổng hoàn tất qua `TurnCompletion` và chốt turn/hạch toán ngân sách qua `TurnSettlement`.
  */
 export class TurnRun {
   readonly receipt: TurnReceipt;
@@ -49,19 +49,19 @@ export class TurnRun {
   private readonly tools: TurnTools;
   private readonly flags = readOptimizationFlags();
 
-  /** Accepted-but-undelivered input of earlier turns that opens this one. */
+  /** Input đã nhận nhưng chưa gửi từ các turn trước dùng để mở đầu turn này. */
   private carried: Message[] = [];
-  /** Tool rounds of this turn: assistant tool-call messages, their tool results and delivered steering. */
+  /** Các vòng tool của turn: message tool call của assistant, kết quả tool và steering đã gửi. */
   private readonly steps: Message[] = [];
   private readonly deliveredSteering = new Set<string>();
   /**
-   * In-turn runtime notices anchored to a `this.steps` position. Keeping them out of
-   * `instructions` preserves the KV-cache prefix across rounds without polluting durable SQLite history.
+   * Thông báo runtime trong turn neo vào một vị trí của `this.steps`. Đặt ngoài `instructions`
+   * giúp giữ tiền tố KV-cache qua các vòng mà không làm bẩn lịch sử SQLite bền vững.
    */
   private readonly runtimeNotices: RuntimeNoticeEntry[] = [];
-  /** Non-undefined when a lifecycle hook blocked this turn before model sampling. */
+  /** Khác undefined khi một hook vòng đời chặn turn này trước bước lấy mẫu model. */
   private promptHookBlocked?: string;
-  /** Compaction and startup hook events queued for emission before the next model request. */
+  /** Các event compaction và startup hook xếp hàng chờ phát trước request model kế tiếp. */
   private notices: ModelEvent[] = [];
 
   private readonly textBuffer: JournalTextBuffer;
@@ -208,7 +208,7 @@ export class TurnRun {
   }
 
   // -------------------------------------------------------------------------------------------
-  // The loop
+  // Vòng lặp chính
 
   private async *loop(): AsyncGenerator<ModelEvent> {
     await this.begin();
@@ -219,8 +219,8 @@ export class TurnRun {
       throw err;
     }
 
-    // One iteration = one model request. `round` counts completed responses (user step budget);
-    // `attempt` counts stream retries of the current one.
+    // Mỗi lượt lặp = một request model. `round` đếm phản hồi hoàn tất (ngân sách bước người dùng);
+    // `attempt` đếm số lần thử lại stream của lượt hiện tại.
     let outputContinuations = 0;
     let emptyPauseTurns = 0;
     let recoveredOverflow = false;
@@ -229,9 +229,9 @@ export class TurnRun {
 
     for (let round = 0, attempt = 0, requests = 0; ; requests++) {
       this.settlement.stop ??= this.settlement.budgetStop(round, this.tools.executed);
-      // Codex run_turn + journal-reconstruction invariant: pending steering is drained into history
-      // only before non-first model requests (`requests > 0`), matching `reconstructTurn()` and
-      // `retractQueuedInput()` so steering queued before request 0 is never lost or replayed.
+      // Bất biến Codex run_turn + tái dựng journal: steering đang chờ chỉ được đẩy vào lịch sử
+      // trước các request không phải đầu tiên (`requests > 0`), khớp `reconstructTurn()` và
+      // `retractQueuedInput()` để steering xếp trước request 0 không bị mất hay phát lại.
       const shouldDeliverPending = () => requests > 0 && this.turn.pending.length > 0;
       if (shouldDeliverPending()) {
         if (this.turn.pending.some(item => !isSyntheticSystemNotification(item.message.content))) {
@@ -243,8 +243,8 @@ export class TurnRun {
       const prepared = await this.projector.prepareRequest(round, forceCompaction);
       forceCompaction = false;
       yield* this.flushNotices();
-      // Input accepted while this request was being prepared is delivered with it, keeping the
-      // journal (steering before a non-first request) and the model-visible order identical.
+      // Input nhận được trong lúc chuẩn bị request này được gửi kèm luôn, giữ thứ tự trong
+      // journal (steering trước request không phải đầu) khớp hoàn toàn với thứ tự model thấy.
       if (shouldDeliverPending()) {
         requests--;
         continue;
@@ -278,7 +278,7 @@ export class TurnRun {
         continue;
       }
       if (sample.preempted) {
-        // Codex try_run_sampling_request on preempt: needs_follow_up, pending input drained next.
+        // Codex try_run_sampling_request khi bị ngắt: cần gọi tiếp, input chờ được đẩy ở lượt sau.
         if (sample.text || sample.reasoned) yield {type: 'responseDiscarded', reason: 'preempted'};
         attempt = 0;
         round++;
@@ -292,7 +292,7 @@ export class TurnRun {
         throw new FutrynError('PROTOCOL');
 
       if (sample.terminal?.finishReason === 'length') {
-        // Retain text-only output segments for the next request and the streamed answer.
+        // Giữ các đoạn output chỉ chứa văn bản cho request tiếp theo và câu trả lời đang stream.
         if (!sample.calls.length && (sample.text || sample.providerReplay)) {
           this.steps.push(sampleAssistantMessage(sample));
         }
@@ -317,9 +317,9 @@ export class TurnRun {
   }
 
   // -------------------------------------------------------------------------------------------
-  // Lifecycle: begin and steering
+  // Vòng đời: khởi đầu và steering
 
-  /** Recover durable state, journal the user message, become the active turn, load project context. */
+  /** Khôi phục trạng thái bền vững, ghi journal tin nhắn user, kích hoạt turn và nạp ngữ cảnh dự án. */
   private async begin(): Promise<void> {
     const {recoveryNeeded, userIsSynthetic} = this.settlement.beginDurableTurn(this.request.queuedInputId);
     const {promptHookBlocked} = await this.projector.initializeContext(recoveryNeeded, userIsSynthetic);

@@ -40,11 +40,9 @@ exports[`denied shell output: compact Ink/Solid frames at 40 columns 1`] = `
 exports[`failed shell preview and metadata: compact Ink/Solid frames at 40 columns 1`] = `
 "⏺ Bash(bun run test)
   ⎿  Error: Exit code 2
-     Exit code: 2
-     Wall time: 0.01 s
-     Output:
      assertion failed
-     … +2 lines (ctrl+o to expand)"
+     expected 1
+     received 2"
 `;
 
 exports[`hooks and memory citations: compact Ink/Solid frames at 40 columns 1`] = `
@@ -217,11 +215,9 @@ exports[`denied shell output: compact Ink/Solid frames at 80 columns 1`] = `
 exports[`failed shell preview and metadata: compact Ink/Solid frames at 80 columns 1`] = `
 "⏺ Bash(bun run test)
   ⎿  Error: Exit code 2
-     Exit code: 2
-     Wall time: 0.01 s
-     Output:
      assertion failed
-     … +2 lines (ctrl+o to expand)"
+     expected 1
+     received 2"
 `;
 
 exports[`hooks and memory citations: compact Ink/Solid frames at 80 columns 1`] = `
@@ -381,11 +377,9 @@ exports[`denied shell output: compact Ink/Solid frames at 120 columns 1`] = `
 exports[`failed shell preview and metadata: compact Ink/Solid frames at 120 columns 1`] = `
 "⏺ Bash(bun run test)
   ⎿  Error: Exit code 2
-     Exit code: 2
-     Wall time: 0.01 s
-     Output:
      assertion failed
-     … +2 lines (ctrl+o to expand)"
+     expected 1
+     received 2"
 `;
 
 exports[`hooks and memory citations: compact Ink/Solid frames at 120 columns 1`] = `

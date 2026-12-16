@@ -1,12 +1,12 @@
 /**
- * Built-in read policy for TOOLS1 (ADR 0017). Evaluation order is deny → ask → allow: the first
- * category with a match decides, so no allow can override a deny. There are no user-editable
- * rules in this slice; outside-workspace paths never reach here (the workspace layer denies them).
+ * Policy đọc mặc định cho TOOLS1 (ADR 0017). Thứ tự xét là deny → ask → allow: nhóm đầu tiên
+ * khớp sẽ quyết định, nên không allow nào ghi đè được deny. Lát này không có rule người dùng tự sửa;
+ * đường dẫn ngoài workspace không bao giờ đi tới đây (tầng workspace chặn trước).
  */
 
 /**
- * File names whose contents are usually secrets. One table feeds both the read tool (ask) and the
- * command sandbox (always masked, ADR 0022), so the two cannot drift apart. Matching ignores case.
+ * Các tên tệp thường chứa bí mật. Một bảng dùng chung cho cả tool đọc (ask) và sandbox lệnh
+ * (luôn che giấu, ADR 0022) để hai nơi không bị lệch nhau. So khớp không phân biệt hoa/thường.
  */
 export const SECRET_FILE_RULES: readonly {match: 'exact' | 'prefix' | 'suffix'; value: string}[] = [
   {match: 'exact', value: '.env'},
@@ -23,13 +23,13 @@ export const SECRET_FILE_RULES: readonly {match: 'exact' | 'prefix' | 'suffix'; 
   {match: 'exact', value: '.pgpass'},
 ];
 
-/** Templates that are meant to be shared. */
+/** Các tệp mẫu được thiết kế để chia sẻ. */
 export const SECRET_FILE_EXCEPTIONS: readonly string[] = ['.env.example', '.env.sample', '.env.template'];
 
 /**
- * Directories under the user's home that commands can never read or write (ADR 0061): credentials,
- * key material, keychains, browser profiles and the state of other agents. Reads everywhere else
- * are allowed; this is the default sensitive list, `Read(...)` deny rules add to it.
+ * Các thư mục dưới home của người dùng mà lệnh không bao giờ được đọc hoặc ghi (ADR 0061): thông tin
+ * xác thực, khoá, keychain, hồ sơ trình duyệt và trạng thái agent khác. Mọi nơi khác được đọc;
+ * đây là danh sách nhạy cảm mặc định, các rule từ chối `Read(...)` sẽ bổ sung thêm vào.
  */
 export const SENSITIVE_HOME_PATHS: readonly string[] = [
   '.ssh',
@@ -83,7 +83,7 @@ const SECRET_NAMES = SECRET_FILE_RULES.map(
 );
 const SECRET_EXCEPTIONS = SECRET_FILE_EXCEPTIONS.map(name => new RegExp(`^${escape(name)}$`, 'i'));
 
-/** Match secret-file policy against a normalized or native path. */
+/** Đối chiếu policy tệp bí mật với đường dẫn đã chuẩn hoá hoặc đường dẫn gốc hệ điều hành. */
 export function isSecretFile(path: string): boolean {
   const name = path.split(/[\\/]/).at(-1) ?? '';
   return SECRET_NAMES.some(pattern => pattern.test(name)) && !SECRET_EXCEPTIONS.some(pattern => pattern.test(name));

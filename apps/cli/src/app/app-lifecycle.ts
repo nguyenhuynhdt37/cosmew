@@ -24,7 +24,7 @@ export async function closeApplication(
       try {
         app.db.close();
       } catch {
-        /* Ignore double-close on forced shutdown. */
+        /* Bỏ qua lỗi đóng hai lần khi tắt cưỡng bức. */
       }
     } else {
       app.db.close();

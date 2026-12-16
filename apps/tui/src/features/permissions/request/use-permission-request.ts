@@ -1,7 +1,7 @@
 import {createMemo, createSignal, onCleanup} from 'solid-js';
 import type {PermissionResolutionScope} from '@cosmew/contracts';
 import {callClient} from '../../../platform/client-call';
-import {useClient as useFutrynClient, useClientState} from '../../../contexts/client';
+import {useClient, useClientState} from '../../../contexts/client';
 import {createKeybindings as useKeybindings} from '../../../contexts/keymap';
 import {useOverlay} from '../../../contexts/overlay';
 import {useTerminalSize} from '../../../contexts/terminal-size';
@@ -17,7 +17,7 @@ import {computeRequestPresentation} from './presentation';
 const AMEND_MAX_LENGTH = 2048;
 
 export function usePermissionRequest(props: PermissionRequestDialogProps) {
-  const client = useFutrynClient();
+  const client = useClient();
   const {language} = useUiLanguage();
   const tr = useTranslateText();
   const clientState = useClientState();
@@ -96,7 +96,7 @@ export function usePermissionRequest(props: PermissionRequestDialogProps) {
         try {
           void Promise.resolve(onDenied(reason, req)).catch(() => {});
         } catch {
-          /* Best-effort feedback callback after denial. */
+          /* Callback phản hồi nỗ lực tốt nhất sau khi từ chối. */
         }
       }
       if (!client.listPendingPermissions().length) close();
@@ -131,8 +131,8 @@ export function usePermissionRequest(props: PermissionRequestDialogProps) {
     return client.listToolGrants().length;
   });
 
-  // Confirmation keys: Enter confirms the selection, ↑/↓ choose, Tab opens/closes the comment field, Shift+Tab takes the
-  // "accept edits for the session" choice (or closes the comment field). Esc exits amending first while preserving draft.
+  // Phím xác nhận: Enter xác nhận lựa chọn, ↑/↓ di chuyển, Tab mở/đóng ô ghi chú, Shift+Tab chọn
+  // "tự duyệt chỉnh sửa cho phiên" (hoặc đóng ô ghi chú). Esc thoát chế độ sửa trước nhưng giữ bản nháp.
   useKeybindings({
     Confirmation: {
       'confirm:no': () => {

@@ -20,7 +20,7 @@ export function canonical(path: string): string {
   }
 }
 
-/** True if `target` (either as resolved or canonical realpath) lies inside `workspace`. */
+/** Trả về true nếu `target` (dạng đã phân giải hoặc realpath chuẩn hóa) nằm trong `workspace`. */
 export function isPathInsideWorkspace(workspace: string, target: string): boolean {
   const wsResolved = resolve(workspace);
   const wsCanonical = canonical(workspace);
@@ -36,7 +36,7 @@ export function displayHomePath(home: string, absolutePath: string): string {
   return inside(home, absolutePath) ? '~/' + relative(home, absolutePath).split(sep).join('/') : absolutePath;
 }
 
-/** Read a bounded regular file while refusing symlinks at the final path component (TOCTOU-hardened). */
+/** Đọc tệp thường có giới hạn dung lượng đồng thời từ chối symlink ở thành phần đường dẫn cuối (chống TOCTOU). */
 export function readBoundedPluginImportFile(path: string, limit = MAX_PLUGIN_IMPORT_FILE_BYTES): string {
   const before = lstatSync(path);
   if (!before.isFile()) {
@@ -159,7 +159,7 @@ export function listRealSubdirs(dir: string): {name: string; abs: string}[] {
       out.push({name: entry.name, abs});
       if (out.length >= MAX_SCAN_ENTRIES_PER_LEVEL) break;
     } catch {
-      /* ignore */
+      /* bỏ qua */
     }
   }
   return out;

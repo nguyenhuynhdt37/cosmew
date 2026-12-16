@@ -64,9 +64,9 @@ export type PreHookStepResult =
     };
 
 /**
- * Per-invocation lifecycle hook controller for `PreToolUse`, `PostToolUse`, and
- * `PostToolUseFailure` (ADR 0120). Hooks can block or rewrite input before policy/approval,
- * and append context afterward, but never bypass handler validation, policy, or approval.
+ * Bộ điều khiển lifecycle hook theo từng lệnh gọi cho `PreToolUse`, `PostToolUse` và
+ * `PostToolUseFailure` (ADR 0120). Hook có thể chặn hoặc viết lại đầu vào trước policy/duyệt,
+ * và nối thêm ngữ cảnh sau đó, nhưng không bao giờ vượt qua bước kiểm tra, policy hay duyệt.
  */
 export class ToolLifecycleHooks {
   readonly active: boolean;
@@ -155,7 +155,7 @@ export class ToolLifecycleHooks {
     }
 
     this.signal?.throwIfAborted();
-    // Hooks must never bypass handler validation, policy, or approval.
+    // Hook tuyệt đối không được vượt qua bước kiểm tra handler, policy hoặc duyệt quyền.
     const nextInput = repairToolInput(this.call.name, preOutcome.updatedInput, handler.descriptor.inputSchema);
     this.hookInput = nextInput;
     const nextPrepared = handler.prepare(nextInput, userSkill);

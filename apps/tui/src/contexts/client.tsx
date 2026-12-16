@@ -4,7 +4,7 @@ import {createStore, reconcile} from 'solid-js/store';
 import type {JSX} from '@opentui/solid';
 import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 
-/** Public SDK surface, without the in-process client's private implementation fields. */
+/** Giao diện SDK công khai, lược bỏ các trường triển khai riêng tư của client nội tiến trình. */
 export type CosmewClient = Pick<FutrynClient, keyof FutrynClient>;
 export type ClientStatus = ReturnType<CosmewClient['status']>;
 export interface ClientState {
@@ -14,7 +14,7 @@ export interface ClientState {
   projectStatus: Accessor<ClientStatus>;
 }
 
-/** Subscribe synchronously so a command issued during mount cannot lose its first event. */
+/** Đăng ký đồng bộ để lệnh phát ra lúc mount không bị mất sự kiện đầu tiên. */
 export function createClientState(client: CosmewClient): ClientState {
   const [revision, setRevision] = createSignal(client.currentReactiveEvent(), {equals: false});
   const remote = client as CosmewClient & Partial<Pick<RemoteCosmewClient, 'onSnapshotChanged' | 'snapshotRevision'>>;
@@ -28,8 +28,8 @@ export function createClientState(client: CosmewClient): ClientState {
         if (next <= lastSnapshot) return;
         lastSnapshot = next;
         batch(() => {
-          // A phase notification can update the SDK's projection before the
-          // snapshot arrives. Reconcile the phase even if it matched on the wire.
+          // Thông báo pha có thể cập nhật hình chiếu của SDK trước khi
+          // snapshot đến nơi. Đối chiếu lại pha ngay cả khi dữ liệu truyền khớp.
           const event = client.currentReactiveEvent();
           if (fields.has('statusDefault')) setStatus(reconcile(client.status(false)));
           else setStatus('phase', event.kind);
@@ -103,7 +103,7 @@ export interface ClientEventHandlers {
   background?: Parameters<CosmewClient['onBackgroundTaskEvent']>[0];
   plan?: Parameters<CosmewClient['onPlanProposed']>[0];
 }
-/** Observer subscriptions never resolve an interaction or grant a permission. */
+/** Các đăng ký observer không bao giờ hoàn tất tương tác hay cấp quyền. */
 export function useClientEvents(handlers: ClientEventHandlers): void {
   const client = useClient();
   const remote = client as CosmewClient & Partial<Pick<RemoteCosmewClient, 'onSnapshotChanged'>>;

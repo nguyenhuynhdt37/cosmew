@@ -9,9 +9,9 @@ interface DocumentState {
 }
 
 /**
- * One language-server session (ADR 0043): initialize, full-text document sync, pushed diagnostics,
- * requests and an orderly shutdown. Server requests are answered minimally and never execute
- * anything (`workspace/applyEdit` is refused: edits only ever go through Cosmew's patch pipeline).
+ * Một session language server (ADR 0043): khởi tạo, đồng bộ toàn văn bản, chẩn đoán đẩy,
+ * gửi yêu cầu và tắt tuần tự. Yêu cầu từ server chỉ được trả lời tối thiểu và không bao giờ
+ * thực thi gì (từ chối `workspace/applyEdit`: sửa đổi chỉ đi qua pipeline patch của Cosmew).
  */
 export class LspClient {
   readonly connection: JsonRpcConnection;
@@ -105,7 +105,7 @@ export class LspClient {
     this.connection.notify('initialized', {});
   }
 
-  /** Open the document, or send its full new text when it changed. Returns whether anything was sent. */
+  /** Mở tài liệu hoặc gửi toàn bộ nội dung mới khi thay đổi. Trả về có gửi dữ liệu hay không. */
   sync(uri: string, languageId: string, text: string): boolean {
     const known = this.documents.get(uri);
     if (!known) {
@@ -170,8 +170,8 @@ export class LspClient {
   }
 
   /**
-   * Diagnostics published after `since` (a publish sequence), waiting for the first push and then
-   * a quiet `DIAGNOSTIC_DEBOUNCE_MS`, at most `DIAGNOSTIC_WAIT_MS`. Undefined when none arrived.
+   * Chẩn đoán phát hành sau `since` (số thứ tự phát), chờ lần đẩy đầu rồi đợi khoảng lặng
+   * `DIAGNOSTIC_DEBOUNCE_MS`, tối đa `DIAGNOSTIC_WAIT_MS`. Trả về undefined nếu không có.
    */
   async waitForDiagnostics(uri: string, since: number, signal?: AbortSignal): Promise<LspDiagnostic[] | undefined> {
     const version = this.documents.get(uri)?.version;
@@ -196,7 +196,7 @@ export class LspClient {
       : undefined;
   }
 
-  /** Pull-capable peers (including TS7) do not necessarily publish push diagnostics. */
+  /** Server hỗ trợ chế độ pull (kể cả TS7) không nhất thiết phải đẩy chẩn đoán tự động. */
   private pullDiagnostics(uri: string, version: number, signal?: AbortSignal): Promise<LspDiagnostic[] | undefined> {
     if (signal?.aborted) return Promise.reject(new FutrynError('CANCELLED'));
     const existing = this.pulls.get(uri);
@@ -222,7 +222,7 @@ export class LspClient {
           controller.signal,
         );
         controller.signal.throwIfAborted();
-        // A result belongs to the exact synced version requested, not whatever document is current.
+        // Kết quả thuộc đúng phiên bản đồng bộ đã yêu cầu, không phải bản tài liệu hiện tại.
         if (this.connection.closed || this.documents.get(uri)?.version !== version) return undefined;
         if (!report || typeof report !== 'object' || Array.isArray(report))
           throw new Error('Invalid diagnostic report');
@@ -246,7 +246,7 @@ export class LspClient {
       })().finally(() => {
         if (this.pulls.get(uri) === created) this.pulls.delete(uri);
       });
-      // Prevent unhandled rejections if every caller aborts and cancels the shared pull.
+      // Tránh lỗi unhandled rejection khi mọi bên gọi đều hủy và ngắt lượt pull dùng chung.
       created.promise.catch(() => {});
       this.pulls.set(uri, created);
       entry = created;
@@ -297,7 +297,7 @@ export class LspClient {
     return this.publishSeq;
   }
 
-  /** Per-request deadline (plan W4: 10 s); tests may shorten it. */
+  /** Hạn chót cho mỗi yêu cầu (kế hoạch W4: 10 giây); test có thể rút ngắn. */
   timeoutMs = LSP_REQUEST_TIMEOUT_MS;
 
   request<T>(method: string, params: unknown, signal?: AbortSignal): Promise<T> {
@@ -310,7 +310,7 @@ export class LspClient {
       if (!this.connection.closed) await this.connection.request('shutdown', undefined, {timeoutMs: 1000});
       this.connection.notify('exit', undefined);
     } catch {
-      /* the process is stopped below */
+      /* tiến trình được dừng ở dưới */
     }
     this.terminate();
   }

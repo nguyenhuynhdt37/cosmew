@@ -81,8 +81,8 @@ function extractMarketplaceOverlay(rawEntry: Record<string, unknown>): Marketpla
 }
 
 /**
- * Pure parser for a decoded marketplace manifest JSON value (`marketplace.json`).
- * Usable both by `parseMarketplaceDirectory()` and direct HTTP catalog fetchers without cloning a repo.
+ * Bộ phân tích thuần cho giá trị JSON manifest marketplace đã giải mã (`marketplace.json`).
+ * Dùng được cho cả `parseMarketplaceDirectory()` lẫn bộ tải danh mục HTTP trực tiếp mà không cần clone repo.
  */
 export function parseMarketplaceManifestJson(
   parsed: unknown,
@@ -173,8 +173,8 @@ export function parseMarketplaceManifestJson(
 }
 
 /**
- * Parses a plugin marketplace repository directory supporting Cosmew (`.cosmew-plugin/marketplace.json`),
- * Claude Code (`.claude-plugin/marketplace.json`), and OpenAI Codex (`.agents/plugins/marketplace.json`).
+ * Phân tích thư mục repository marketplace plugin, hỗ trợ Cosmew (`.cosmew-plugin/marketplace.json`),
+ * Claude Code (`.claude-plugin/marketplace.json`) và OpenAI Codex (`.agents/plugins/marketplace.json`).
  */
 export function parseMarketplaceDirectory(repoDir: string): ParsedMarketplaceCatalog {
   const rootStat = lstatSync(repoDir);

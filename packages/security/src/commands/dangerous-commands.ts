@@ -21,13 +21,13 @@ const SCRIPT_INTERPRETERS = new Set([
   'ts-node',
 ]);
 
-// Both Bun launch forms can resolve the operand as a package script.
+// Cả hai dạng chạy Bun đều có thể phân giải toán hạng như một script trong package.
 function bunHasUnambiguousFile(script: string, cwd: string, workspaceRoot: string): boolean {
   let directory = cwd;
   while (true) {
     const path = join(directory, 'package.json');
     if (lstatSync(path, {throwIfNoEntry: false})) {
-      // Inspect a regular file without blocking on a repository-controlled FIFO.
+      // Kiểm tra tệp thông thường mà không bị treo trên FIFO do repository kiểm soát.
       const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
       try {
         if (!fstatSync(fd).isFile()) return false;
@@ -44,7 +44,49 @@ function bunHasUnambiguousFile(script: string, cwd: string, workspaceRoot: strin
   }
 }
 
-/** True when a single plain launch identifies a program that can receive approved terminal input. */
+const INTERACTIVE_OR_INSPECT_FLAG_RE = /^--(?:interactive|inspect[\w-]*)(?:=|$)|^-[^-]*i/;
+const PYTHON_VERSIONED_RE = /^python3\.\d+$/;
+const SCHEME_PREFIX_RE = /^[\w.+-]+:/;
+const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const NICE_ADJUSTMENT_RE = /^[+-]?\d+$/;
+const TIMEOUT_DURATION_RE = /^\d+(?:\.\d+)?[smhd]?$/;
+const TIMEOUT_FLAG_OPTIONS = new Set(['--foreground', '--preserve-status']);
+const TIMEOUT_VALUE_OPTIONS = new Set(['-k', '-s', '--kill-after', '--signal']);
+
+function resolveScriptOperand(word: string, args: readonly string[]): string | null {
+  if (!SCRIPT_INTERPRETERS.has(word) && !PYTHON_VERSIONED_RE.test(word)) return null;
+  const run = (word === 'bun' || word === 'deno') && args[0] === 'run';
+  if (word === 'deno' && !run) return null;
+  const fileFlag = word === 'php' && (args[0] === '-f' || args[0] === '--file');
+  const script = args[run || fileFlag || args[0] === '--' ? 1 : 0];
+  if (!script || script.startsWith('-') || (!isAbsolute(script) && SCHEME_PREFIX_RE.test(script))) return null;
+  if (word === 'node' && ['inspect', 'debug', 'repl'].includes(script)) return null;
+  if (word === 'tsx' && script === 'watch') return null;
+  if (word === 'bun' && !run && !/[./]/.test(script)) return null;
+  return script;
+}
+
+function isStrictlyInside(root: string, target: string): boolean {
+  const path = relative(root, target);
+  return path !== '' && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+}
+
+function isInsideAllowedRoots(
+  target: string,
+  workspaceRoot: string,
+  additionalDirectories: readonly string[],
+): boolean {
+  if (isStrictlyInside(workspaceRoot, target)) return true;
+  return additionalDirectories.some(directory => {
+    try {
+      return isStrictlyInside(realpathSync.native(directory), target);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Đúng khi một lệnh chạy đơn giản xác định chương trình có thể nhận dữ liệu terminal đã duyệt. */
 export function isProgramLaunch(
   commands: readonly string[][] | null,
   cwd: string,
@@ -53,35 +95,13 @@ export function isProgramLaunch(
 ): boolean {
   if (commands?.length !== 1) return false;
   const [word, ...args] = commands[0]!;
-  if (!word || args.some(arg => /^--(?:interactive|inspect[\w-]*)(?:=|$)|^-[^-]*i/.test(arg))) return false;
+  if (!word || args.some(arg => INTERACTIVE_OR_INSPECT_FLAG_RE.test(arg))) return false;
   try {
-    if (!SCRIPT_INTERPRETERS.has(word) && !/^python3\.\d+$/.test(word)) return false;
-    const run = (word === 'bun' || word === 'deno') && args[0] === 'run';
-    if (word === 'deno' && !run) return false;
-    const fileFlag = word === 'php' && (args[0] === '-f' || args[0] === '--file');
-    const script = args[run || fileFlag || args[0] === '--' ? 1 : 0];
-    if (!script || script.startsWith('-') || (!isAbsolute(script) && /^[\w.+-]+:/.test(script))) return false;
-    if (word === 'node' && ['inspect', 'debug', 'repl'].includes(script)) return false;
-    if (word === 'tsx' && script === 'watch') return false;
-    if (word === 'bun' && !run && !/[./]/.test(script)) return false;
-    // Preserve symlink traversal before resolving any `..` components in the operand.
+    const script = resolveScriptOperand(word, args);
+    if (!script) return false;
+    // Giữ nguyên đường duyệt symlink trước khi phân giải các thành phần `..` trong toán hạng.
     const target = realpathSync.native(isAbsolute(script) ? script : `${cwd}${sep}${script}`);
-    const inside = (root: string) => {
-      const path = relative(root, target);
-      return path !== '' && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
-    };
-    if (
-      !inside(workspaceRoot) &&
-      !additionalDirectories.some(directory => {
-        try {
-          return inside(realpathSync.native(directory));
-        } catch {
-          return false;
-        }
-      })
-    ) {
-      return false;
-    }
+    if (!isInsideAllowedRoots(target, workspaceRoot, additionalDirectories)) return false;
     const file = statSync(target);
     if (!file.isFile() || file.nlink !== 1) return false;
     return word !== 'bun' || bunHasUnambiguousFile(script, cwd, workspaceRoot);
@@ -90,7 +110,7 @@ export function isProgramLaunch(
   }
 }
 
-/** Codex `extract_bash_command`: exactly `[bash|zsh|sh, -c|-lc, script]`. */
+/** Theo `extract_bash_command` của Codex: đúng dạng `[bash|zsh|sh, -c|-lc, script]`. */
 export function extractShellScript(argv: string[]): string | null {
   if (argv.length !== 3) return null;
   const [shell, flag, script] = argv as [string, string, string];
@@ -98,85 +118,111 @@ export function extractShellScript(argv: string[]): string | null {
   return ['bash', 'zsh', 'sh'].includes(commandBasename(shell)) ? script : null;
 }
 
-/** A single allowlisted wrapper grammar shared by inspection and ambiguity checks. */
+type WrapperUnwrapper = (argv: string[], name: string) => string[] | null;
+
+function sliceAfter(argv: string[], offset: number): string[] | null {
+  return offset < argv.length ? argv.slice(offset) : null;
+}
+
+function unwrapSudo(argv: string[]): string[] | null {
+  let offset = 1;
+  while (offset < argv.length) {
+    const word = argv[offset]!;
+    if (word === '--') return sliceAfter(argv, offset + 1);
+    if (word === '-u' || word === '-g') {
+      if (!argv[offset + 1]) return null;
+      offset += 2;
+      continue;
+    }
+    if (word.startsWith('-')) return null;
+    break;
+  }
+  return sliceAfter(argv, offset);
+}
+
+function unwrapSimple(argv: string[], name: string): string[] | null {
+  if (name === 'command' && (argv[1] === '-v' || argv[1] === '-V')) return [];
+  const offset = argv[1] === '--' ? 2 : 1;
+  if (argv[offset]?.startsWith('-')) return null;
+  return sliceAfter(argv, offset);
+}
+
+function isEnvInlineOption(word: string): boolean {
+  return (
+    word === '-i' || word === '--ignore-environment' || word.startsWith('--unset=') || ENV_ASSIGNMENT_RE.test(word)
+  );
+}
+
+function unwrapEnv(argv: string[]): string[] | null {
+  let offset = 1;
+  while (offset < argv.length) {
+    const word = argv[offset]!;
+    if (word === '--') return sliceAfter(argv, offset + 1);
+    if (word === '-u') {
+      if (!argv[offset + 1]) return null;
+      offset += 2;
+      continue;
+    }
+    if (isEnvInlineOption(word)) {
+      offset++;
+      continue;
+    }
+    if (word.startsWith('-')) return null;
+    break;
+  }
+  return sliceAfter(argv, offset);
+}
+
+function unwrapNice(argv: string[]): string[] | null {
+  let offset = 1;
+  if (argv[offset] === '-n') {
+    if (!NICE_ADJUSTMENT_RE.test(argv[offset + 1] ?? '')) return null;
+    offset += 2;
+  } else if (argv[offset]?.startsWith('-')) {
+    return null;
+  }
+  return sliceAfter(argv, offset);
+}
+
+function unwrapTimeout(argv: string[]): string[] | null {
+  let offset = 1;
+  while (offset < argv.length) {
+    const word = argv[offset]!;
+    if (word === '--') {
+      offset++;
+      break;
+    }
+    if (TIMEOUT_FLAG_OPTIONS.has(word)) {
+      offset++;
+      continue;
+    }
+    if (TIMEOUT_VALUE_OPTIONS.has(word)) {
+      if (!argv[offset + 1]) return null;
+      offset += 2;
+      continue;
+    }
+    if (word.startsWith('-')) return null;
+    break;
+  }
+  if (!TIMEOUT_DURATION_RE.test(argv[offset] ?? '')) return null;
+  return sliceAfter(argv, offset + 1);
+}
+
+const WRAPPER_UNWRAPPERS: Readonly<Record<string, WrapperUnwrapper>> = {
+  sudo: unwrapSudo,
+  nohup: unwrapSimple,
+  exec: unwrapSimple,
+  command: unwrapSimple,
+  env: unwrapEnv,
+  nice: unwrapNice,
+  timeout: unwrapTimeout,
+};
+
+/** Một ngữ pháp wrapper trong allowlist dùng chung cho cả bước kiểm tra và rà soát mơ hồ. */
 export function unwrapPlainWrapper(argv: string[]): string[] | null | undefined {
   const name = commandBasename(argv[0] ?? '');
-  let offset: number | undefined;
-  if (name === 'sudo') {
-    offset = 1;
-    while (offset < argv.length) {
-      const word = argv[offset]!;
-      if (word === '--') {
-        offset++;
-        break;
-      }
-      if (word === '-u' || word === '-g') {
-        if (!argv[offset + 1]) return null;
-        offset += 2;
-        continue;
-      }
-      if (word.startsWith('-')) return null;
-      break;
-    }
-  } else if (name === 'nohup' || name === 'exec' || name === 'command') {
-    if (name === 'command' && (argv[1] === '-v' || argv[1] === '-V')) return [];
-    offset = argv[1] === '--' ? 2 : 1;
-    if (argv[offset]?.startsWith('-')) return null;
-  } else if (name === 'env') {
-    offset = 1;
-    while (offset < argv.length) {
-      const word = argv[offset]!;
-      if (word === '--') {
-        offset++;
-        break;
-      }
-      if (word === '-u') {
-        if (!argv[offset + 1]) return null;
-        offset += 2;
-        continue;
-      }
-      if (
-        word === '-i' ||
-        word === '--ignore-environment' ||
-        word.startsWith('--unset=') ||
-        /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)
-      ) {
-        offset++;
-        continue;
-      }
-      if (word.startsWith('-')) return null;
-      break;
-    }
-  } else if (name === 'nice') {
-    offset = 1;
-    if (argv[offset] === '-n') {
-      if (!/^[+-]?\d+$/.test(argv[offset + 1] ?? '')) return null;
-      offset += 2;
-    } else if (argv[offset]?.startsWith('-')) return null;
-  } else if (name === 'timeout') {
-    offset = 1;
-    while (offset < argv.length) {
-      const word = argv[offset]!;
-      if (word === '--') {
-        offset++;
-        break;
-      }
-      if (word === '--foreground' || word === '--preserve-status') {
-        offset++;
-        continue;
-      }
-      if (word === '-k' || word === '-s' || word === '--kill-after' || word === '--signal') {
-        if (!argv[offset + 1]) return null;
-        offset += 2;
-        continue;
-      }
-      if (word.startsWith('-')) return null;
-      break;
-    }
-    if (!/^\d+(?:\.\d+)?[smhd]?$/.test(argv[offset] ?? '')) return null;
-    offset++;
-  }
-  return offset === undefined ? undefined : offset < argv.length ? argv.slice(offset) : null;
+  if (!Object.hasOwn(WRAPPER_UNWRAPPERS, name)) return undefined;
+  return WRAPPER_UNWRAPPERS[name]!(argv, name);
 }
 
 /** Codex `rm_args_include_force_option`. */
@@ -202,7 +248,7 @@ export function dangerousCommandMatch(argv: string[], parsers: ShellParsers, dep
     if (action === undefined || action.startsWith('-')) return null;
     return dangerousCommandMatch(['sh', '-c', action], parsers, depth + 1);
   }
-  // Any literal command inside a `bash -lc` script, including control flow and substitutions.
+  // Mọi lệnh literal bên trong script `bash -lc`, gồm cả luồng điều khiển và phép thay thế.
   const script = extractShellScript(argv);
   if (script !== null) {
     for (const command of parsers.literal(script) ?? []) {
@@ -213,15 +259,15 @@ export function dangerousCommandMatch(argv: string[], parsers: ShellParsers, dep
   return null;
 }
 
-/** System directories a shell named by absolute path must resolve into to be unwrapped. */
+/** Các thư mục hệ thống mà shell gọi bằng đường dẫn tuyệt đối phải phân giải vào để được bóc tách. */
 export const TRUSTED_SHELL_DIRECTORIES = ['/bin', '/usr/bin', '/usr/local/bin', '/opt/homebrew/bin'] as const;
 
 /**
- * Cosmew deviation from Codex (`shell_detect.rs:39` matches the file stem, so `./bash` counts): a
- * `-c` script is unwrapped for project rules only when the shell is the bare name `bash|zsh|sh`
- * or an absolute path whose real path is a `bash|zsh|sh` in a system directory outside the
- * workspace. A repository-planted `./bash` stays one opaque sub-command, so `Bash(npm test:*)`
- * never covers `./bash -lc "npm test"`.
+ * Điểm khác của Cosmew so với Codex (`shell_detect.rs:39` khớp tên gốc file nên `./bash` vẫn tính):
+ * script `-c` chỉ được bóc tách cho rule dự án khi shell là tên trần `bash|zsh|sh` hoặc đường dẫn
+ * tuyệt đối có đường dẫn thực là `bash|zsh|sh` trong thư mục hệ thống ngoài workspace. File `./bash`
+ * cài trong repository giữ nguyên là một lệnh con mờ đục, nên `Bash(npm test:*)` không bao giờ khớp
+ * `./bash -lc "npm test"`.
  */
 export function trustedShell(word: string, workspaceRoot?: string): boolean {
   if (['bash', 'zsh', 'sh'].includes(word)) return true;
@@ -235,7 +281,7 @@ export function trustedShell(word: string, workspaceRoot?: string): boolean {
   if (workspaceRoot && (real === workspaceRoot || real.startsWith(workspaceRoot.replace(/\/+$/, '') + '/')))
     return false;
   const directory = real.slice(0, real.lastIndexOf('/'));
-  // Symlinks such as /bin/sh → dash resolve to another shell: accept any system shell binary.
+  // Symlink như /bin/sh → dash phân giải sang shell khác: chấp nhận mọi binary shell hệ thống.
   return (
     (TRUSTED_SHELL_DIRECTORIES as readonly string[]).includes(directory) &&
     ['bash', 'zsh', 'sh', 'dash'].includes(commandBasename(real))

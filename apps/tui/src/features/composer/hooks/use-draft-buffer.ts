@@ -39,10 +39,10 @@ export function useDraftBuffer(options: DraftBufferOptions) {
 
   let vim: VimState = createVimState();
   let insertUndo = false;
-  /** Text removed by Ctrl+K/U/W/Alt+D, Ctrl+C and Esc Esc, newest first; Ctrl+Y pastes the newest, Alt+Y cycles. */
+  /** Văn bản bị xóa bởi Ctrl+K/U/W/Alt+D, Ctrl+C và Esc Esc, mới nhất trước; Ctrl+Y dán mục mới nhất, Alt+Y xoay vòng. */
   let killRing: string[] = [];
   let yank: {start: number; length: number; index: number} | null = null;
-  /** True while the previous command was a kill: the next kill joins the same ring entry (Emacs/readline). */
+  /** True khi lệnh trước là lệnh cắt (kill): lệnh cắt tiếp theo sẽ nối vào cùng mục kill ring (Emacs/readline). */
   let lastKill = false;
   const [deletedHint, setDeletedHint] = createSignal(false);
   let undo: PasteState[] = [];
@@ -116,7 +116,7 @@ export function useDraftBuffer(options: DraftBufferOptions) {
     pushKill(spanText(current, span[0], span[1]), action !== 'killEnd' && action !== 'killWordForward');
     change(replaceRange(current, span[0], span[1], ''), false, false, true);
     lastKill = true;
-    // Killing a line part (Ctrl+U / Ctrl+K) offers Ctrl+Y in the slot, like clearing the input does.
+    // Cắt một phần dòng (Ctrl+U / Ctrl+K) cũng hiển thị gợi ý Ctrl+Y trên thanh, tương tự khi xóa ô nhập.
     if (action === 'killStart' || action === 'killEnd') setDeletedHint(true);
   };
 

@@ -3,7 +3,7 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-/** Split a `$VISUAL` / `$EDITOR` command line while respecting single/double quotes and POSIX escapes. */
+/** Tách dòng lệnh `$VISUAL` / `$EDITOR` nhưng vẫn tôn trọng dấu nháy đơn/kép và ký tự thoát POSIX. */
 export function splitEditorCommand(raw: string, platform: NodeJS.Platform = process.platform): string[] {
   const tokens: string[] = [];
   let current = '';
@@ -58,7 +58,7 @@ export function splitEditorCommand(raw: string, platform: NodeJS.Platform = proc
   return tokens;
 }
 
-/** Edit a private copy while the host releases terminal ownership. Plan bytes stay intact. */
+/** Chỉnh sửa trên bản sao riêng trong lúc host nhả quyền sở hữu terminal. Byte kế hoạch gốc giữ nguyên vẹn. */
 export function createExternalEditor(options: {suspend?: (work: () => void | Promise<void>) => Promise<void>} = {}) {
   let editing = false;
   return async (text: string, preserveTrailingNewline = false): Promise<string | undefined> => {

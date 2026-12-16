@@ -73,7 +73,7 @@ async function summarizeAndForkCheckpoint(params: {
     plan: deps.conversations.loadPlan(sessionId),
     signal,
   });
-  // Billing has already been recorded. Cancellation must still prevent publishing the fork.
+  // Chi phí đã được ghi nhận. Việc hủy vẫn phải ngăn không cho công bố nhánh fork.
   signal?.throwIfAborted();
   return deps.db
     .transaction(() => {

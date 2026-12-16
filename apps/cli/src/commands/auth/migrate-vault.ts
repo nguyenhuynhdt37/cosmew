@@ -25,7 +25,7 @@ function collectMcpAuthMetadataKeys(directory: string): string[] {
       const parsed = JSON.parse(readFileSync(join(authDir, name), 'utf8')) as {key?: unknown};
       if (typeof parsed.key === 'string' && UUID_PATTERN.test(parsed.key)) keys.push(parsed.key);
     } catch {
-      /* Skip unreadable metadata files; normal MCP reads report corruption. */
+      /* Bỏ qua tệp metadata không đọc được; thao tác đọc MCP thông thường sẽ báo lỗi hỏng dữ liệu. */
     }
   }
   return keys;
@@ -55,7 +55,7 @@ function collectMcpConfigSecretKeys(directory: string): string[] {
       }
     }
   } catch {
-    /* Invalid mcp.json is reported by MCP status; migration stays safe. */
+    /* Tệp mcp.json không hợp lệ sẽ được báo ở trạng thái MCP; quá trình di chuyển vẫn an toàn. */
   }
   return keys;
 }
@@ -128,7 +128,7 @@ export async function runMigrateVault(
   const keyPath = join(app.stateDirectory, VAULT_KEY_FILENAME);
   const keys = collectReferencedVaultKeys(app);
 
-  // Never touch Apple Keychain during --dry-run when vault.key has not yet been upgraded from ADR 0198.
+  // Tuyệt đối không đụng vào Apple Keychain trong lúc --dry-run khi vault.key chưa nâng cấp từ ADR 0198.
   if (dryRun && mode === 'file' && existsSync(vaultPath) && !existsSync(keyPath)) {
     return needsKeychainUpgradeSummary(mode, deleteLegacy, keys.length);
   }

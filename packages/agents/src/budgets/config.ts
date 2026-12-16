@@ -70,11 +70,11 @@ function pickLightestReasoningEffort(supportedEfforts: readonly string[]): strin
 }
 
 /**
- * Precedence for child model and reasoning effort (Codex `child_config.rs` + OpenCode `subagent.ts`):
- * 1. Explicit tool call argument (`requestedModel` / `requestedEffort`)
- * 2. Role-specific host config (`[agents.<role>] model` / `reasoning_effort`) or built-in role default
- * 3. Global subagent host config (`[agents] default_model` / `default_reasoning_effort`)
- * 4. Parent session's current model and reasoning effort.
+ * Thứ tự ưu tiên model và mức suy luận của agent con (Codex `child_config.rs` + OpenCode `subagent.ts`):
+ * 1. Tham số tool call tường minh (`requestedModel` / `requestedEffort`)
+ * 2. Cấu hình host theo vai trò (`[agents.<role>] model` / `reasoning_effort`) hoặc mặc định vai trò tích hợp
+ * 3. Cấu hình subagent host toàn cục (`[agents] default_model` / `default_reasoning_effort`)
+ * 4. Model và mức suy luận hiện tại của phiên cha.
  */
 export function resolveSubagentModelAndEffort(options: {
   parentSelection: Selection;

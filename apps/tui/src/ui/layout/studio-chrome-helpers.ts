@@ -27,7 +27,7 @@ export interface StudioTabItem<T extends string = string> {
   count?: number;
   attention?: boolean;
   tone?: StudioTabTone;
-  /** An action tab (e.g. "+ New"): clicking runs it, but Tab / Shift+Tab cycling steps over it. */
+  /** Tab hành động (vd "+ New"): bấm vào sẽ chạy, nhưng xoay vòng Tab / Shift+Tab bỏ qua nó. */
   skipCycle?: boolean;
 }
 
@@ -41,8 +41,8 @@ export interface StudioTabsProps<T extends string = string> {
   showHint?: boolean;
   hint?: string;
   /**
-   * Bind Tab / Shift+Tab (`tabs:next` / `tabs:previous`) to cycle through the tabs while true. Left/Right are
-   * left alone so they keep moving focus between list and detail. Omit for studios that own their tab keys.
+   * Gắn Tab / Shift+Tab (`tabs:next` / `tabs:previous`) để xoay qua các tab khi true. Phím Trái/Phải
+   * giữ nguyên để chuyển focus giữa danh sách và chi tiết. Bỏ trống cho studio tự quản lý phím tab.
    */
   cycleKeys?: boolean;
 }

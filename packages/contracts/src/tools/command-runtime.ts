@@ -6,64 +6,63 @@ export interface CommandOutputChunk {
 }
 
 /**
- * Effective sandbox for one command (ADR 0034, 0061). `read-only` and `workspace-write` are
- * enforced by the OS sandbox, never by parsing the command. `unsandboxed` runs that one command
- * with no OS sandbox; it exists only when the sandbox is disabled, the command is excluded from it
- * or the user approved exactly that command, and a runtime that cannot do it refuses.
+ * Sandbox hiệu dụng cho một lệnh (ADR 0034, 0061). `read-only` và `workspace-write` được cưỡng chế
+ * bởi OS sandbox, không bao giờ bằng cách parse lệnh. `unsandboxed` chạy riêng lệnh đó không có OS
+ * sandbox; chỉ tồn tại khi sandbox bị tắt, lệnh thuộc danh sách ngoại lệ hoặc người dùng duyệt chính
+ * xác lệnh đó, và runtime không hỗ trợ sẽ từ chối.
  */
 export interface CommandSandbox {
   /**
-   * `workspace-write` and `read-only` are OS sandboxes. `danger-full-access` marks a command that
-   * runs with `unsandboxed: true` (ADR 0061: sandbox disabled in settings, a command excluded from
-   * the sandbox, or an approved `dangerouslyDisableSandbox`); only a runtime that lists it in
-   * `capabilities().modes` can run it. A runtime that does not list it refuses.
+   * `workspace-write` và `read-only` là OS sandbox. `danger-full-access` đánh dấu lệnh chạy với
+   * `unsandboxed: true` (ADR 0061: tắt sandbox trong settings, lệnh thuộc danh sách ngoại lệ, hoặc
+   * đã duyệt `dangerouslyDisableSandbox`); chỉ runtime liệt kê nó trong `capabilities().modes` mới
+   * chạy được. Runtime không liệt kê chế độ này sẽ từ chối.
    */
   mode: 'read-only' | 'workspace-write' | 'danger-full-access';
-  /** Unrestricted network. Only an unsandboxed command has it; sandboxed commands use `proxyUrl`. */
+  /** Mạng không hạn chế. Chỉ lệnh chạy không sandbox mới có; lệnh trong sandbox dùng `proxyUrl`. */
   network: boolean;
   unsandboxed?: boolean;
-  /** Loopback URL of the domain-filtering proxy a sandboxed command reaches the network through. Absent: no network. */
+  /** URL loopback của proxy lọc domain mà lệnh trong sandbox dùng để ra mạng. Vắng mặt: không có mạng. */
   proxyUrl?: string;
-  /** Host Unix domain socket path for the domain-filtering proxy bridged into Linux bubblewrap `--unshare-net` (ADR 0123). */
+  /** Đường dẫn Unix domain socket trên host của proxy lọc domain nối cầu vào Linux bubblewrap `--unshare-net` (ADR 0123). */
   proxySocketPath?: string;
-  /** Absolute directories besides the workspace whose files may be written (`permissions.additionalDirectories`). */
+  /** Các thư mục tuyệt đối ngoài workspace được phép ghi file (`permissions.additionalDirectories`). */
   writableRoots?: string[];
-  /** Absolute globs the command can neither read nor write (`Read(...)` deny rules). */
+  /** Các mẫu glob tuyệt đối mà lệnh không được đọc cũng không được ghi (`Read(...)` deny rule). */
   denyRead?: string[];
-  /** Absolute globs the command cannot write (`Edit(...)` deny rules). */
+  /** Các mẫu glob tuyệt đối mà lệnh không được ghi (`Edit(...)` deny rule). */
   denyWrite?: string[];
 }
 
 /**
- * One authorized command. `cwd` is canonical; `cwdRoots` may include the exact external
- * cwd approved for this invocation, independently of OS-sandbox writable roots.
+ * Một lệnh đã cấp quyền. `cwd` đã chuẩn hóa; `cwdRoots` có thể gồm đúng thư mục cwd bên ngoài
+ * được duyệt cho lời gọi này, tách biệt với các gốc được phép ghi của OS sandbox.
  */
 export interface CommandRequest {
   command: string;
-  /** Trusted composition metadata; never accepted from model tool arguments. */
+  /** Metadata cấu thành đáng tin cậy; không bao giờ nhận từ tham số tool của model. */
   taskSessionId?: string;
   cwd: string;
   /**
-   * Trusted additional directories plus an external cwd authorized for this invocation.
-   * Set even when `sandbox.writableRoots` is
-   * omitted (sandbox off, read-only, or an excluded command). The runtime allows `cwd` in
-   * the project or these directories. The OS sandbox does not read this field.
+   * Các thư mục bổ sung đã tin cậy cộng thêm cwd bên ngoài được cấp quyền cho lời gọi này.
+   * Vẫn được đặt ngay cả khi bỏ qua `sandbox.writableRoots` (tắt sandbox, read-only hoặc lệnh
+   * ngoại lệ). Runtime cho phép `cwd` nằm trong dự án hoặc các thư mục này. OS sandbox không đọc trường này.
    */
   cwdRoots?: string[];
-  /** Hard lease: the runtime terminates the whole process tree at this deadline. */
+  /** Thời hạn cứng: runtime chấm dứt toàn bộ cây tiến trình khi đến hạn này. */
   timeoutMs: number;
   maxOutputBytes: number;
-  /** Host requests a separate bounded capture for authorized evidence archival. */
+  /** Host yêu cầu một bản ghi giới hạn riêng để lưu trữ bằng chứng đã cấp quyền. */
   captureOutput?: boolean;
-  /** Wait before returning a running session (Codex yield_time_ms). Omitted: wait for exit or lease. */
+  /** Thời gian chờ trước khi trả về session đang chạy (Codex yield_time_ms). Bỏ qua: chờ thoát hoặc hết hạn. */
   yieldTimeMs?: number;
-  /** Defaults to `{mode:'read-only',network:false}` for runtimes that predate ADR 0034. */
+  /** Mặc định `{mode:'read-only',network:false}` cho các runtime có trước ADR 0034. */
   sandbox?: CommandSandbox;
-  /** Allocate a real pseudo-terminal inside the sandbox (Codex `tty`). */
+  /** Cấp phát pseudo-terminal thật bên trong sandbox (Codex `tty`). */
   tty?: boolean;
-  /** Shell from the runtime's approved list (Codex `shell`); default bash. */
+  /** Shell nằm trong danh sách được duyệt của runtime (Codex `shell`); mặc định bash. */
   shell?: 'bash' | 'sh';
-  /** Login-shell startup from the image's trusted profile only (Codex `login`). */
+  /** Khởi động login-shell chỉ từ hồ sơ tin cậy của image (Codex `login`). */
   login?: boolean;
   onOutput?: (chunk: CommandOutputChunk) => void;
 }
@@ -72,7 +71,7 @@ export interface CommandLifecycle {
   leader: 'not-started' | 'exited' | 'unconfirmed';
   stopRequested: boolean;
   output: 'closed' | 'cut-off';
-  /** terminated requires confirmed exit of a verified PID namespace. */
+  /** Trạng thái terminated đòi hỏi xác nhận thoát từ một PID namespace đã kiểm chứng. */
   descendants: 'not-started' | 'unconfirmed' | 'terminated';
 }
 
@@ -82,65 +81,65 @@ export interface CommandOutcome {
   exitCode: number | null;
   signal: string | null;
   output: string;
-  /** Internal bounded per-stream evidence. PTY output is merged into stdout. */
+  /** Bằng chứng nội bộ giới hạn theo từng luồng. Đầu ra PTY được gộp vào stdout. */
   stdout?: string;
   stderr?: string;
   orphanWarning?: string;
   omittedBytes: number;
-  /** Internal capture for the dispatcher to sanitize and archive. Never emitted as live or tool result output. */
+  /** Bản ghi nội bộ để dispatcher lọc sạch và lưu trữ. Không bao giờ phát ra luồng trực tiếp hay kết quả tool. */
   capturedOutput?: {stdout: string; stderr: string; omittedBytes: number};
   durationMs: number;
   lifecycle?: CommandLifecycle;
-  /** The sandbox wrapper itself failed (bad profile, missing binary); the command never ran. */
+  /** Bản thân trình bọc sandbox gặp lỗi (profile sai, thiếu binary); lệnh chưa bao giờ chạy. */
   sandboxFailed?: boolean;
-  /** The command ran and failed in a way that looks like a sandbox denial (Codex is_likely_sandbox_denied). */
+  /** Lệnh đã chạy và thất bại theo dấu hiệu giống bị sandbox chặn (Codex is_likely_sandbox_denied). */
   sandboxDenied?: boolean;
 }
 
 export type RuntimeAvailability = {ok: true} | {ok: false; reason: string};
 
-/** What an available runtime can enforce. Requests outside it are refused, never downgraded. */
+/** Những gì một runtime khả dụng có thể cưỡng chế. Yêu cầu vượt phạm vi này bị từ chối, không hạ cấp. */
 export interface CommandRuntimeCapabilities {
   modes: CommandSandbox['mode'][];
   network: boolean;
   tty: boolean;
-  /** The runtime can run an explicitly approved command without its sandbox (ADR 0053). */
+  /** Runtime có thể chạy một lệnh đã duyệt tường minh mà không dùng sandbox (ADR 0053). */
   unsandboxed?: boolean;
   shells: NonNullable<CommandRequest['shell']>[];
-  /** Tools available inside the sandbox image, for the model-facing description. */
+  /** Các công cụ có sẵn bên trong image sandbox, dùng cho mô tả hiển thị với model. */
   tools: string[];
 }
 
-/** The launch facts of an owned session. Stdin authority is reviewed against these (Codex stdin_approval). */
+/** Thông tin khởi chạy của session thuộc sở hữu. Quyền ghi stdin được xét dựa trên đây (Codex stdin_approval). */
 export interface CommandSessionInfo {
   cwd: string;
   command: string;
-  /** Omitted by pre-ADR-0034 runtimes: treated as a pipe session launched read-only. */
+  /** Bị bỏ qua bởi các runtime trước ADR-0034: xử lý như session pipe khởi chạy chế độ read-only. */
   tty?: boolean;
   sandbox?: CommandSandbox;
-  /** True once the underlying process has exited and awaits final output collection. */
+  /** True ngay khi tiến trình bên dưới đã thoát và đang chờ thu thập đầu ra cuối. */
   ended?: boolean;
 }
 
 /**
- * The injected execution port (ADR 0022/0034). The dispatcher decides and audits; a runtime only
- * launches an already-approved command under its OS sandbox. `id` changes whenever the runtime's
- * fixed policy changes, so approvals bound to it cannot carry over to a different sandbox.
+ * Port thực thi được tiêm vào (ADR 0022/0034). Dispatcher quyết định và ghi audit; runtime chỉ
+ * khởi chạy lệnh đã duyệt trong OS sandbox của mình. `id` thay đổi mỗi khi policy cố định của
+ * runtime đổi, nên phê duyệt gắn với nó không thể dùng lại cho sandbox khác.
  */
 /**
- * A long-lived helper process (a language server, ADR 0043) started by the command runtime inside
- * its OS sandbox: read-only workspace, no network, private HOME/TMPDIR. Raw stdio, no PTY.
+ * Tiến trình trợ giúp sống lâu (như language server, ADR 0043) do command runtime khởi chạy bên
+ * trong OS sandbox: workspace chỉ đọc, không mạng, HOME/TMPDIR riêng. Dùng stdio thô, không PTY.
  */
 export interface ServiceProcess {
   readonly pid: number | undefined;
   write(data: Uint8Array): void;
   onData(listener: (chunk: Uint8Array) => void): void;
   onExit(listener: (code: number | null) => void): void;
-  /** Stop the process group (SIGTERM, then SIGKILL). */
+  /** Dừng nhóm tiến trình (SIGTERM, rồi SIGKILL). */
   kill(): void;
 }
 
-/** Host-prepared stdin/stdout filter. The dispatcher must authorize the exact argv before launch. */
+/** Bộ lọc stdin/stdout do host chuẩn bị. Dispatcher phải cấp quyền đúng argv trước khi chạy. */
 export interface CommandFilterRequest {
   argv: [string, ...string[]];
   cwd: string;
@@ -155,12 +154,12 @@ export type CommandFilterOutcome =
 
 export interface CommandRuntime {
   readonly id: string;
-  /** Human description shown in the approval prompt. */
+  /** Mô tả dễ đọc hiển thị trong hộp thoại xin duyệt. */
   readonly label: string;
   availability(): RuntimeAvailability;
   capabilities?(): CommandRuntimeCapabilities;
   run(request: CommandRequest, signal?: AbortSignal): Promise<CommandOutcome>;
-  /** Bounded, direct argv with no shell, PTY, live output or network in the OS sandbox. */
+  /** Chạy trực tiếp argv có giới hạn trong OS sandbox, không qua shell, PTY, luồng trực tiếp hay mạng. */
   runFilter?(request: CommandFilterRequest, signal?: AbortSignal): Promise<CommandFilterOutcome>;
   session?(id: string): CommandSessionInfo | undefined;
   writeStdin?(
@@ -171,25 +170,25 @@ export interface CommandRuntime {
     interrupt?: 'SIGINT' | 'SIGTERM',
     onOutput?: (chunk: CommandOutputChunk) => void,
   ): Promise<CommandOutcome>;
-  /** Non-consuming live background task snapshots. Never starts a process. */
+  /** Lấy snapshot không tiêu thụ của các tác vụ nền đang chạy. Không bao giờ khởi tạo tiến trình. */
   backgroundTasks?(): BackgroundTask[];
   observeBackgroundTasks?(listener: (event: BackgroundTaskEvent) => void): () => void;
-  /** Yield the currently waiting foreground session without changing its process or lease. */
+  /** Nhả session tiền cảnh đang chờ mà không làm thay đổi tiến trình hay thời hạn của nó. */
   backgroundCurrentTask?(sessionId?: string): BackgroundTask | undefined;
-  /** Stop an owned existing session; false for finished/unknown tasks. */
+  /** Dừng một session hiện có thuộc sở hữu; trả false với tác vụ đã xong hoặc không rõ. */
   stopBackgroundTask?(id: string): Promise<boolean>;
-  /** Resize an owned PTY session; refused for pipe sessions. */
+  /** Đổi kích thước một session PTY thuộc sở hữu; từ chối với session pipe. */
   resize?(id: string, cols: number, rows: number): void;
   /**
-   * Start a sandboxed helper process (ADR 0043): always read-only and without network; `cwd` must
-   * be a workspace directory. Undefined on runtimes without a native sandbox.
+   * Khởi chạy tiến trình trợ giúp trong sandbox (ADR 0043): luôn chỉ đọc và không mạng; `cwd` phải
+   * là thư mục thuộc workspace. Undefined trên các runtime không có sandbox gốc.
    */
   spawnService?(argv: string[], cwd: string): ServiceProcess;
-  /** Close admission and settle owned runs; this does not certify descendant containment. */
+  /** Đóng nhận lệnh mới và dọn các phiên chạy sở hữu; không đảm bảo cô lập tiến trình con. */
   shutdown?(): Promise<void>;
 }
 
-/** Dependency presence only, not proof of OS sandbox containment. */
+/** Chỉ kiểm tra sự hiện diện của phụ thuộc, không phải bằng chứng cô lập OS sandbox. */
 export interface SandboxDependenciesReport {
   platform: string;
   items: {name: 'seatbelt' | 'ripgrep' | 'bwrap' | 'socat'; ok: boolean; detail?: string}[];

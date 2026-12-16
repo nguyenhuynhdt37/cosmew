@@ -14,7 +14,7 @@ import {
 
 const COMMAND_RENDER_LIMIT = 200;
 
-/** Match occurrences, preferring aligned `recovery.messageSources` seq mapping and falling back from the tail. */
+/** Khớp lần xuất hiện, ưu tiên ánh xạ seq đã căn chỉnh của `recovery.messageSources` và fallback từ cuối. */
 export function matchRequirementsInMessages(messages: readonly Message[], ledger: Ledger): (Requirement | undefined)[] {
   const matched = new Array<Requirement | undefined>(messages.length);
   const resolved = new Array<boolean>(messages.length).fill(false);
@@ -55,8 +55,8 @@ export function matchRequirementsInMessages(messages: readonly Message[], ledger
   const deliveredSeqs = ledger.deliveredSeqs;
   for (const entry of ledger.requirements) {
     if (entry.status === 'needs-confirmation' || usedIds.has(entry.id)) continue;
-    // When journal messageSources exist, ignore requirements missing from recovery.messages
-    // unless matched via aligned index above, so an early-cancelled Turn 1 never shadows Turn 2.
+    // Khi có journal messageSources, bỏ qua các yêu cầu thiếu trong recovery.messages trừ khi khớp
+    // qua chỉ số căn chỉnh ở trên, để Turn 1 bị huỷ sớm không bao giờ che khuất Turn 2.
     if (deliveredSeqs && entry.source !== 'history' && !deliveredSeqs.has(entry.seq)) continue;
     const queue = byText.get(entry.text) ?? [];
     queue.push(entry);
@@ -92,9 +92,9 @@ function sliceSafeUtf16(text: string, limit: number): string {
 }
 
 /**
- * Render-time bound for a recorded command: first line, at most 200 UTF-16 code units without
- * splitting a surrogate pair. `check.command` itself stays whole because exact matching and
- * learned commands depend on it.
+ * Giới hạn lúc hiển thị cho lệnh đã ghi: dòng đầu tiên, tối đa 200 đơn vị mã UTF-16 mà không
+ * cắt đôi surrogate pair. Bản thân `check.command` được giữ nguyên vì so khớp chính xác và
+ * các lệnh đã học phụ thuộc vào nó.
  */
 function boundedCommand(command: string): string {
   const newline = command.indexOf('\n');
@@ -157,7 +157,7 @@ function ledgerMessage(items: LedgerItem[]): Message {
   };
 }
 
-/** Quoting scopes every summary line as a model claim, including multiline claims. */
+/** Trích dẫn đánh dấu mọi dòng tóm tắt là nhận định của model, kể cả nhận định nhiều dòng. */
 export function quoteHandoff(content: string): string {
   const [header, ...body] = content.split('\n');
   return [header, ...body.map(line => `> ${line}`)].join('\n');

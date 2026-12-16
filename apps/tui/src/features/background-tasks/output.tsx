@@ -18,7 +18,7 @@ function isPrimaryClick(event: MouseEvent): boolean {
   return event.button === 0 && !event.modifiers?.shift && !event.modifiers?.alt && !event.modifiers?.ctrl;
 }
 
-/** A bounded live tail. Manual scrolling pauses follow; reaching the end resumes it. */
+/** Đuôi đầu ra trực tiếp có giới hạn. Cuộn thủ công sẽ tạm dừng theo dõi; chạm đáy sẽ bật lại. */
 export function TaskOutput(props: {
   text: string;
   width: number;

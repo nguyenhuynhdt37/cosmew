@@ -12,7 +12,7 @@ function clipChars(value: string, maxChars: number): string {
   if (value.length <= maxChars) return value;
   if (maxChars <= 1) return value.slice(0, maxChars);
   let slice = value.slice(0, maxChars - 1);
-  // Avoid leaving an unmatched high surrogate before the ellipsis.
+  // Tránh để sót mã high surrogate lẻ trước dấu ba chấm.
   if (slice.length > 0) {
     const last = slice.charCodeAt(slice.length - 1);
     if (last >= 0xd800 && last <= 0xdbff) slice = slice.slice(0, -1);
@@ -116,8 +116,8 @@ function formatConstraints(prop: McpElicitationFormProperty, isRequired: boolean
 }
 
 /**
- * Maps an MCP form elicitation schema into paged groups of at most 3 `UserQuestion` prompts
- * compatible with `askUser` / `userQuestionSchema`.
+ * Ánh xạ schema elicitation dạng biểu mẫu của MCP thành các nhóm phân trang tối đa 3 prompt
+ * `UserQuestion` tương thích với `askUser` / `userQuestionSchema`.
  */
 export function buildElicitationQuestionPages(
   message: string,
@@ -201,7 +201,7 @@ export function buildElicitationQuestionPages(
         options.push({label: SKIP_OPTION_LABEL, description: 'Leave this optional field unset'});
       }
     } else if (prop.type === 'string') {
-      // Plain string field
+      // Trường chuỗi thuần
       if (prop.default !== undefined) {
         const displayDefault = stripControlChars(prop.default, false);
         const canUseDirectLabel =

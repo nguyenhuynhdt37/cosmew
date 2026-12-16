@@ -1,4 +1,4 @@
-/** Presentation aliases shared by picker data and native theme views. */
+/** Các bí danh trình bày dùng chung giữa dữ liệu bộ chọn và view theme gốc. */
 export type UiThemeToken =
   | 'accent'
   | 'bashMode'

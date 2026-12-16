@@ -16,7 +16,7 @@ import type {BackendCapabilitiesReport, McpStatusReport, TerminalRuntimeReport} 
 import {McpManagementError} from '../types/helpers';
 import type {WorkspaceResourcesHost} from './types';
 
-/** Owns MCP servers, plugins, lifecycle hooks, available tools, capabilities, and terminal runtime reports. */
+/** Quản lý máy chủ MCP, plugin, hook vòng đời, tool khả dụng, năng lực và báo cáo runtime terminal. */
 export class ExtensionsManager {
   constructor(private readonly host: WorkspaceResourcesHost) {}
 

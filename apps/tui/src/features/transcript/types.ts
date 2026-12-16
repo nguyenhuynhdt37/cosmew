@@ -7,29 +7,29 @@ export interface TranscriptProps {
   width?: number;
   isActive?: boolean;
   liveItems?: number;
-  /** Change on session/reset; Static is append-only. */
+  /** Thay đổi khi đổi session/đặt lại; Static chỉ cho phép nối thêm. */
   historyKey?: string;
   focusedId?: string;
   onFocusChange?: (id: string) => void;
   expandedByItem?: ReadonlyMap<string, ReadonlySet<string>>;
   animate?: boolean;
-  /** Explicit bounded history inspection: 0 = newest page, disables Static. */
+  /** Kiểm tra lịch sử có giới hạn tường minh: 0 = trang mới nhất, tắt Static. */
   historyOffset?: number;
   /**
-   * Render every passed item in the live tree. IntegratedShell owns the single Static
-   * transcript and passes only its live items here, so this path must not archive them.
+   * Render mọi mục truyền vào trong cây trực tiếp. IntegratedShell sở hữu bản ghi Static duy nhất
+   * và chỉ truyền các mục trực tiếp vào đây, nên nhánh này không được lưu trữ chúng.
    */
   bounded?: boolean;
   liveRows?: number;
   showSpinner?: boolean;
   tailStream?: TranscriptTailSource;
-  /** Ctrl+O detailed transcript (see `useDetailedTranscript`). */
+  /** Bản ghi chi tiết Ctrl+O (xem `useDetailedTranscript`). */
   detailed?: boolean;
-  /** User `verbose` preference: expands tool output in normal view while keeping the composer visible. */
+  /** Tùy chọn `verbose` của người dùng: mở rộng đầu ra tool ở chế độ thường nhưng vẫn giữ khung soạn thảo hiển thị. */
   verbose?: boolean;
   showTurnDuration?: boolean;
   showAll?: boolean;
-  /** Virtual history owns its window and disables the legacy show-all window (B4/B7). */
+  /** Lịch sử ảo sở hữu cửa sổ riêng và tắt cửa sổ show-all kiểu cũ (B4/B7). */
   virtualScroll?: boolean;
   searchMatch?: {id: string; start: number; end: number; text: string};
   searchQuery?: string;
@@ -43,19 +43,19 @@ export interface TranscriptItemProps {
   focusedId?: string;
   expandedIds?: ReadonlySet<string>;
   animate?: boolean;
-  /** Overrides the streaming tail with the host's live-row budget. */
+  /** Ghi đè phần đuôi streaming bằng ngân sách dòng trực tiếp của host. */
   liveRows?: number;
   showSpinner?: boolean;
   tailStream?: TranscriptTailSource;
-  /** Ctrl+O: every tool as `⏺ Bash(cmd)` with its full result, reasoning open and a `<time> <model>` header per answer. */
+  /** Ctrl+O: mọi tool dạng `⏺ Bash(cmd)` kèm đủ kết quả, mở sẵn reasoning và tiêu đề `<time> <model>` cho từng câu trả lời. */
   detailed?: boolean;
   verbose?: boolean;
   showTurnDuration?: boolean;
-  /** Model name for the detailed header when the item does not carry one. */
+  /** Tên model cho tiêu đề chi tiết khi bản thân mục không mang tên model. */
   searchMatch?: {id: string; start: number; end: number; text: string};
   searchQuery?: string;
   model?: string;
-  /** Clock formatter for `done 11:00 PM` and the detailed header; injectable for tests. */
+  /** Hàm định dạng đồng hồ cho `done 11:00 PM` và tiêu đề chi tiết; có thể tiêm vào khi test. */
   formatTime?: (ms: number) => string;
 }
 

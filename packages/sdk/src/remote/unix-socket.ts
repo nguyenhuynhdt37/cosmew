@@ -31,7 +31,7 @@ function checkPrivateRunDirectory(directory: string): void {
 }
 
 function socketAddress(path: string): string {
-  // sun_path includes a terminating NUL. Bun may otherwise truncate an overlong path.
+  // sun_path có kèm ký tự NUL kết thúc; nếu không Bun có thể cắt cụt đường dẫn quá dài.
   const maxBytes = process.platform === 'darwin' || process.platform.endsWith('bsd') ? 103 : 107;
   const paths = [path, relative(process.cwd(), path)];
   if (process.platform === 'darwin' && /^\/private\/(tmp|var)\//.test(path)) paths.push(path.slice('/private'.length));
@@ -84,7 +84,7 @@ export function frameSocket<Incoming, Outgoing>(socket: Socket, maxFrameBytes = 
         try {
           listener(raw as Incoming);
         } catch {
-          /* Isolate observer errors from the socket lifecycle. */
+          /* Cô lập lỗi observer khỏi vòng đời socket. */
         }
       }
       start = end + 1;
@@ -116,7 +116,7 @@ export function frameSocket<Incoming, Outgoing>(socket: Socket, maxFrameBytes = 
   };
 }
 
-/** The launcher probes and reclaims a stale endpoint before starting a replacement. */
+/** Bộ khởi chạy dò và thu hồi endpoint cũ trước khi khởi động tiến trình thay thế. */
 export async function createUnixSocketServer(
   socketPath: string,
   options: {onConnection(transport: RemoteHostTransport): void; maxFrameBytes?: number},

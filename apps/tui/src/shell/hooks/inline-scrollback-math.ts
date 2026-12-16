@@ -23,7 +23,7 @@ export interface InlineFooterHeightInput {
   noticeRows: number;
 }
 
-/** Deterministic, anti-thrash footer height budget for OpenTUI split-footer Inline mode. */
+/** Ngân sách chiều cao footer tất định, chống giật cho chế độ Inline split-footer của OpenTUI. */
 export function computeInlineFooterHeight(input: InlineFooterHeightInput): number {
   const maxRows = Math.max(4, input.terminalRows - 1);
   if (!input.ready) {
@@ -49,7 +49,7 @@ export function computeInlineFooterHeight(input: InlineFooterHeightInput): numbe
   const spinnerRows = input.working ? 2 : 0;
   const planRows = input.hasPlan && input.working ? Math.min(6, Math.max(2, input.planSteps + 1)) : 0;
   const liveRows = input.liveItemCount > 0 ? Math.max(4, Math.min(12, Math.floor(input.terminalRows * 0.35))) : 0;
-  // Rule top + editor rows + rule bottom + hint + status footer + banners/notices
+  // Đường kẻ trên + các hàng trình soạn thảo + đường kẻ dưới + gợi ý + footer trạng thái + banner/thông báo
   const chromeRows = 4 + editorRows + input.bannerRows + Math.min(3, input.noticeRows);
   const total = chromeRows + autocompleteRows + queuedRows + spinnerRows + planRows + liveRows;
   return Math.max(5, Math.min(maxRows, total));

@@ -10,7 +10,7 @@ import {buildKeymap, defaultKeymap, keyLabels} from '../../keymap/keymap';
 import {IMPLEMENTED_ACTIONS} from '../../keymap/help';
 import {ListPicker} from '../../ui/input/list-picker';
 import {dialogFixture, selection} from '../dialog-fixture';
-import {EffortDialog} from '../../features/models/views/effort-dialog';
+import {EffortDialog} from '../../features/models/main';
 import {RewindDialog} from '../../features/rewind/main';
 import {PermissionsDialog} from '../../features/permissions/main';
 import {Diff} from '../../features/diff/views/diff-view';

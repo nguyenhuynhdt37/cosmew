@@ -1,16 +1,15 @@
 import type {ModelRequest, SampledPromptEvent, Selection, SAMPLED_PROMPT, Usage} from '@cosmew/contracts';
 import type {PruneTrigger} from '../context/cache-pruning';
+import {
+  buildPrefixSnapshot,
+  diffPrefixSnapshots,
+  prefixTotalChars,
+  type CacheInvalidationReason,
+  type CacheProjection,
+  type PrefixSnapshot,
+} from './cache-prefix';
 
-export type CacheInvalidationReason =
-  | 'initial'
-  | 'stable_append'
-  | 'tools_changed'
-  | 'system_changed'
-  | 'project_prefix_changed'
-  | 'compacted'
-  | 'pruned_history'
-  | 'runtime_notice_drift'
-  | 'history_mutated';
+export type {CacheInvalidationReason, CacheProjection};
 
 type SampleMetadata = NonNullable<SampledPromptEvent[typeof SAMPLED_PROMPT]>;
 type CacheReasonCounts = Readonly<
@@ -21,7 +20,7 @@ export interface CacheRequestPrefix {
   readonly requestIndex: number;
   readonly round: number;
   readonly lcpChars: number;
-  /** Size of the previous comparable prefix, or the current size for the initial request. */
+  /** Kích thước tiền tố đối sánh trước đó, hoặc kích thước hiện tại cho request đầu tiên. */
   readonly totalChars: number;
   readonly lcpRatio: number;
   readonly prefixChanged: boolean;
@@ -39,132 +38,13 @@ export interface CacheRequestTelemetry extends CacheRequestPrefix {
   readonly pruning?: {trigger: PruneTrigger; savedTokens: number};
   readonly providerCache?: {ttlMs?: number; keyRouting?: true; expired?: true; keyChanged?: true};
   readonly replayTokens?: number;
-  /** Counts over the current bounded window, attached to its latest enhanced entry. */
+  /** Các bộ đếm trên cửa sổ giới hạn hiện tại, gắn kèm mục mở rộng mới nhất của nó. */
   readonly invalidationReasonCounts?: CacheReasonCounts;
-}
-
-export interface CacheProjection {
-  runtimeNotices?: ReadonlySet<number>;
-  prunedHistory?: ReadonlySet<number>;
-  pruning?: CacheRequestTelemetry['pruning'];
-  replayTokens?: number;
-}
-
-interface PlainMessageSnapshot {
-  role: string;
-  content: string;
-  toolCallId: string | undefined;
-  toolName: string | undefined;
-  reasoning: string | undefined;
-  json: string;
-}
-
-interface PrefixSnapshot extends CacheProjection {
-  toolsSerialized: string;
-  instructions: string;
-  projectPrefix: string;
-  messagesSerialized: string;
-  messageEnds: number[];
-  plainCache?: (PlainMessageSnapshot | undefined)[];
-  compactionRevision: number;
 }
 
 const MAX_ENTRIES = 256;
 
-function isSortedKeys(keys: string[]): boolean {
-  for (let i = 1; i < keys.length; i++) {
-    if (keys[i - 1]! > keys[i]!) return false;
-  }
-  return true;
-}
-
-function canonicalReplacer(_key: string, item: unknown): unknown {
-  if (item === null || typeof item !== 'object' || Array.isArray(item)) return item;
-  const obj = item as Record<string, unknown>;
-  const keys = Object.keys(obj);
-  if (keys.length <= 1 || isSortedKeys(keys)) return item;
-  keys.sort();
-  const sorted: Record<string, unknown> = {};
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i]!;
-    sorted[k] = obj[k];
-  }
-  return sorted;
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, canonicalReplacer);
-}
-
-function isPlainStringMessage(message: unknown): message is {
-  role: string;
-  content: string;
-  toolCallId?: string;
-  toolName?: string;
-  reasoning?: string;
-} {
-  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
-  if ('toJSON' in (message as Record<string, unknown>)) return false;
-  const record = message as Record<string, unknown>;
-  for (const key in record) {
-    if (!Object.hasOwn(record, key)) continue;
-    const val = record[key];
-    if (val === undefined) continue;
-    if (typeof val !== 'string') return false;
-    if (key !== 'role' && key !== 'content' && key !== 'toolCallId' && key !== 'toolName' && key !== 'reasoning') {
-      return false;
-    }
-  }
-  return typeof record.role === 'string' && typeof record.content === 'string';
-}
-
-function commonChars(left: string, right: string, limit = Math.min(left.length, right.length)): number {
-  let index = 0;
-  while (index < limit && left.charCodeAt(index) === right.charCodeAt(index)) index++;
-  return index;
-}
-
-const header = (prefix: PrefixSnapshot) => prefix.toolsSerialized + '\n' + JSON.stringify(prefix.instructions) + '\n';
-
-// An array's closing bracket is syntax, so it doesn't invalidate a complete message prefix on append.
-const messageChars = (prefix: PrefixSnapshot) => prefix.messagesSerialized.length - 1;
-
-function diff(previous: PrefixSnapshot, current: PrefixSnapshot) {
-  const before = header(previous);
-  const after = header(current);
-  const sharedHeader = commonChars(before, after);
-  const sharedMessages =
-    before === after
-      ? commonChars(
-          previous.messagesSerialized,
-          current.messagesSerialized,
-          Math.min(messageChars(previous), messageChars(current)),
-        )
-      : 0;
-  const lcpChars = sharedHeader + sharedMessages;
-  const totalChars = before.length + messageChars(previous);
-  const changedMessage = previous.messageEnds.findIndex(end => end > sharedMessages);
-  let invalidationReason: CacheInvalidationReason;
-  if (previous.toolsSerialized !== current.toolsSerialized) invalidationReason = 'tools_changed';
-  else if (previous.instructions !== current.instructions) invalidationReason = 'system_changed';
-  else if (previous.projectPrefix !== current.projectPrefix) invalidationReason = 'project_prefix_changed';
-  else if (lcpChars === totalChars) invalidationReason = 'stable_append';
-  else if (previous.compactionRevision !== current.compactionRevision) invalidationReason = 'compacted';
-  else if (previous.prunedHistory?.has(changedMessage) || current.prunedHistory?.has(changedMessage))
-    invalidationReason = 'pruned_history';
-  else if (previous.runtimeNotices?.has(changedMessage) || current.runtimeNotices?.has(changedMessage))
-    invalidationReason = 'runtime_notice_drift';
-  else invalidationReason = 'history_mutated';
-  return {
-    lcpChars,
-    totalChars,
-    lcpRatio: lcpChars / totalChars,
-    prefixChanged: invalidationReason !== 'stable_append',
-    invalidationReason,
-  };
-}
-
-/** Live diagnostics. Only the last canonical request is retained for comparison. */
+/** Chẩn đoán trực tiếp. Chỉ giữ lại request chuẩn hóa gần nhất để so sánh. */
 export class CacheTelemetry {
   private previous?: PrefixSnapshot;
   private requestIndex = 0;
@@ -186,7 +66,7 @@ export class CacheTelemetry {
     const sample = this.lastSample(selection, cacheKey);
     if (!sample) return;
     const previous = sample.sampledAt;
-    // An interrupted attempt can still have warmed the cache at the provider.
+    // Một lần thử bị ngắt vẫn có thể đã làm ấm cache ở phía provider.
     sample.sampledAt = requestedAt;
     return previous;
   }
@@ -204,73 +84,20 @@ export class CacheTelemetry {
     const requestIndex = this.requestIndex++;
     try {
       const previous = this.previous;
-      const prevPlain = previous?.plainCache;
-      const messages = new Array<string>(request.messages.length);
-      const plainCache = new Array<PlainMessageSnapshot | undefined>(request.messages.length);
-      let end = 0;
-      const messageEnds = new Array<number>(request.messages.length);
-      for (let i = 0; i < request.messages.length; i++) {
-        const m = request.messages[i]!;
-        let serialized: string;
-        if (isPlainStringMessage(m)) {
-          const cached = prevPlain?.[i];
-          if (
-            cached &&
-            cached.role === m.role &&
-            cached.content === m.content &&
-            cached.toolCallId === m.toolCallId &&
-            cached.toolName === m.toolName &&
-            cached.reasoning === m.reasoning
-          ) {
-            serialized = cached.json;
-            plainCache[i] = cached;
-          } else {
-            serialized = canonicalJson(m);
-            plainCache[i] = {
-              role: m.role,
-              content: m.content,
-              toolCallId: m.toolCallId,
-              toolName: m.toolName,
-              reasoning: m.reasoning,
-              json: serialized,
-            };
-          }
-        } else {
-          serialized = canonicalJson(m);
-        }
-        messages[i] = serialized;
-        messageEnds[i] = end += serialized.length + 1;
-      }
-      const clampedProjectCount = Math.min(projectCount, messages.length);
-      let projectPrefix = '[';
-      for (let i = 0; i < clampedProjectCount; i++) {
-        if (i > 0) projectPrefix += ',';
-        projectPrefix += messages[i]!;
-      }
-      projectPrefix += ']';
-      const current: PrefixSnapshot = {
-        toolsSerialized: canonicalJson(request.tools),
-        instructions: request.instructions ?? '',
-        projectPrefix,
-        messagesSerialized: '[' + messages.join(',') + ']',
-        messageEnds,
-        plainCache,
-        compactionRevision: this.compactionRevision,
-        ...projection,
-      };
+      const current = buildPrefixSnapshot(request, projectCount, this.compactionRevision, projection, previous);
       this.previous = current;
-      if (previous) return {requestIndex, round, ...diff(previous, current)};
+      if (previous) return {requestIndex, round, ...diffPrefixSnapshots(previous, current)};
       return {
         requestIndex,
         round,
         lcpChars: 0,
-        totalChars: header(current).length + messageChars(current),
+        totalChars: prefixTotalChars(current),
         lcpRatio: 0,
         prefixChanged: false,
         invalidationReason: 'initial',
       };
     } catch {
-      // Diagnostics can be unavailable for an unserializable request. The model still handles it.
+      // Chẩn đoán có thể không khả dụng với request không tuần tự hóa được. Model vẫn xử lý nó bình thường.
       this.previous = undefined;
       return undefined;
     }

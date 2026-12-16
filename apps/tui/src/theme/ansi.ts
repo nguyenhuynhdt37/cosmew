@@ -72,7 +72,7 @@ export function hexToAnsi16Bg(hex: string): number {
   return hexToAnsi16Fg(hex) + 10;
 }
 
-/** Escape sequences are pure functions of (kind, capability, hex); themes reuse a small set of colours. */
+/** Chuỗi escape là hàm thuần của (kind, capability, hex); các theme tái sử dụng một tập màu nhỏ. */
 const ansiCache = new Map<string, string>();
 function cachedAnsi(key: string, build: () => string): string {
   const hit = ansiCache.get(key);
@@ -83,7 +83,7 @@ function cachedAnsi(key: string, build: () => string): string {
   return value;
 }
 
-/** Test hook: number of cached escape sequences. */
+/** Hook kiểm thử: số lượng chuỗi escape đã cache. */
 export function ansiCacheSize(): number {
   return ansiCache.size;
 }

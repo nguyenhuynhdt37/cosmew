@@ -20,18 +20,18 @@ import {
 import {spawnWindowsConPty, type WindowsConPtyProcess} from './windows-conpty';
 
 /**
- * Codex `shell_environment_policy` default excludes, extended with database/service credentials
- * and runtime loader/code-injection variables.
+ * Danh sách loại trừ mặc định của Codex `shell_environment_policy`, mở rộng thêm thông tin xác thực
+ * cơ sở dữ liệu/dịch vụ và các biến nạp runtime/chèn mã.
  */
 const HOST_ENV_EXCLUDED =
   /KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|DSN|^(?:PGPASSWORD|MYSQL_PWD|DATABASE_URL|REDIS_PASSWORD|REDIS_URL|MONGO_URI|MONGODB_URI|GITHUB_PAT|NPM_CONFIG__AUTH|NPM_CONFIG__AUTHTOKEN|NODE_OPTIONS|BUN_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH|DYLD_FRAMEWORK_PATH)$/i;
 
 /**
- * Environment of a command the user approved to run WITHOUT the sandbox (an escalation or Full
- * Access, F12): the user's real environment and HOME, as Codex's `shell_environment_policy`
- * (inherit all, default excludes `*KEY*`, `*SECRET*`, `*TOKEN*`) followed by Codex's unified-exec
- * overlay. Cosmew's own state and configuration variables never pass, and neither does the
- * sandbox scratch directory (no scratch HOME, XDG_* or cache redirects).
+ * Môi trường của lệnh được người dùng duyệt chạy KHÔNG qua sandbox (nâng quyền hoặc Full
+ * Access, F12): môi trường thật và HOME của người dùng, theo `shell_environment_policy` của Codex
+ * (kế thừa tất cả, mặc định loại `*KEY*`, `*SECRET*`, `*TOKEN*`) kèm lớp phủ unified-exec của Codex.
+ * Các biến trạng thái và cấu hình nội bộ của Cosmew không bao giờ truyền qua, cũng như không truyền
+ * thư mục tạm của sandbox (không chuyển hướng HOME tạm, XDG_* hay cache).
  */
 export function buildHostEnv(
   sandboxEnv: NativeSandboxEnvironment,
@@ -84,7 +84,7 @@ export function buildSessionEnv(
   return env;
 }
 
-/** PTY session: Bun allocates the terminal on POSIX; Windows falls back to native ConPTY (ADR 0153). */
+/** Session PTY: Bun cấp phát terminal trên POSIX; Windows dùng fallback ConPTY gốc (ADR 0153). */
 export function startPtyProcess(
   sandboxEnv: NativeSandboxEnvironment,
   session: NativeSession,
@@ -136,7 +136,7 @@ export function startPtyProcess(
   });
 }
 
-/** Pipe session: a detached process group on POSIX (hidden console on Windows) so the whole tree can be stopped. */
+/** Session pipe: nhóm tiến trình tách rời trên POSIX (console ẩn trên Windows) để dừng được cả cây tiến trình. */
 export function startPipeProcess(
   session: NativeSession,
   argv: string[],
@@ -170,7 +170,7 @@ export function startPipeProcess(
   });
 }
 
-/** Stop the whole process group (pipes: detached group; PTY: its session), escalating to SIGKILL. */
+/** Dừng toàn bộ nhóm tiến trình (pipe: nhóm tách rời; PTY: session của nó), nâng cấp lên SIGKILL nếu cần. */
 export async function stopNativeSession(
   session: NativeSession,
   reason: 'cancelled' | 'timeout' | 'signalled',
@@ -208,7 +208,7 @@ export function buildSessionOutcome(sandboxEnv: NativeSandboxEnvironment, sessio
   const output = stdout.text() + (stderr.totalBytes ? '\n[stderr]\n' + stderr.text() : '');
   const omittedBytes = stdout.omittedBytes + stderr.omittedBytes;
   const exitCode = kind === 'exited' ? session.exitCode : null;
-  // Seatbelt cannot prove that a setsid descendant died; bubblewrap's PID namespace can.
+  // Seatbelt không thể chứng minh tiến trình con gọi setsid đã chết; PID namespace của bubblewrap thì làm được.
   const descendants = session.ended && sandboxEnv.sandbox?.containsDescendants ? 'terminated' : 'unconfirmed';
 
   return {
@@ -225,7 +225,7 @@ export function buildSessionOutcome(sandboxEnv: NativeSandboxEnvironment, sessio
     signal: kind === 'exited' ? session.signal : session.stop ? 'SIGTERM' : null,
     output,
     omittedBytes,
-    // Once a shell yields, even a short or empty window participates in archive redaction.
+    // Khi shell đã yield, ngay cả cửa sổ ngắn hoặc rỗng vẫn tham gia vào quá trình redact bản lưu trữ.
     ...(session.capture &&
     (omittedBytes ||
       !session.ended ||
@@ -243,7 +243,7 @@ export function buildSessionOutcome(sandboxEnv: NativeSandboxEnvironment, sessio
   };
 }
 
-/** Wait up to `yieldMs`, then report the session's state and the output since the previous call. */
+/** Chờ tối đa `yieldMs`, sau đó báo cáo trạng thái session và output phát sinh từ lần gọi trước. */
 export async function collectNativeSession(
   sandboxEnv: NativeSandboxEnvironment,
   sessions: Map<string, NativeSession>,
@@ -256,7 +256,7 @@ export async function collectNativeSession(
   const abort = () => {
     if (!session.background) void stopNativeSession(session, 'cancelled');
     else {
-      // An aborted write_stdin never returns the exit outcome, so background exit must notify.
+      // Lần gọi write_stdin bị hủy sẽ không trả kết quả thoát, nên khi thoát ở nền phải gửi thông báo.
       session.consumingForeground = false;
       resolveBackgroundAbort?.();
     }

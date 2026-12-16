@@ -16,8 +16,6 @@ Phạm vi: đối chiếu source hiện tại của Cosmew với Codex CLI `main
 - LSP/rename, web search/fetch, memories CRUD/citations, user MCP stdio/HTTP.
 - Ink fullscreen TUI, transcript, slash commands, panels, permissions, questions, usage, diff, keymap hot reload.
 
-Bằng chứng local: [repo audit](../research_notes/Codex%20OpenCode%20Cosmew%20audit/repo.md).
-
 ## Thiếu hẳn
 
 ### Codex CLI parity

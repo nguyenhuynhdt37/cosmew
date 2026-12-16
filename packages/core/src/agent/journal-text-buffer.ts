@@ -1,14 +1,14 @@
 /**
- * Coalesce consecutive `assistant.text` stream deltas into one journal append per 250 ms
- * (flushed immediately before non-delta events, tool dispatch, completion/failure, cancellation
- * and process shutdown). An abrupt exit can lose the one uncommitted text batch.
+ * Gom các delta luồng `assistant.text` liên tiếp thành một lần ghi nối journal mỗi 250 ms
+ * (flush ngay trước sự kiện không phải delta, tool dispatch, hoàn tất/thất bại, hủy bỏ
+ * và tắt tiến trình). Thoát đột ngột có thể làm mất đúng một lô văn bản chưa commit.
  */
 const TEXT_DELTA_FLUSH_INTERVAL_MS = 250;
 const TEXT_DELTA_FLUSH_CHARS = 32 * 1024;
 
 /**
- * Coalescing buffer for streamed `assistant.text` deltas. Keeps SQLite journal appends bounded to
- * at most once every 250 ms or 32 Ki code units while flushing deterministically at lifecycle seams.
+ * Buffer gom nhóm cho các delta `assistant.text` đang streaming. Giữ tần suất ghi nối journal SQLite
+ * tối đa mỗi 250 ms hoặc 32 Ki code unit đồng thời flush tất định tại các điểm giao vòng đời.
  */
 export class JournalTextBuffer {
   private pendingText = '';
@@ -70,7 +70,7 @@ export class JournalTextBuffer {
     try {
       this.flush();
     } catch {
-      /* background timer, abort or process exit must not throw unhandled */
+      /* timer chạy nền, abort hoặc thoát tiến trình không được ném lỗi chưa bắt */
     }
   }
 

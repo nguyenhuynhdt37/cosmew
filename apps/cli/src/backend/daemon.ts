@@ -58,9 +58,9 @@ async function openDaemonTransport(
       reclaimStaleSocket(ctx.socketPath, ctx.metadataPath, before);
       return undefined;
     }
-    // If a prior daemon crashed between `listen()` (mode 0700 or default umask) and `chmodSync(0600)`,
-    // `connectUnixSocketClient` reports `EAGAIN` or an unexpected-mode error. Under the launch flock,
-    // verify socket ownership + dead PID/refused listener before reclaiming so we never deadlock.
+    // Nếu daemon trước bị sập giữa `listen()` (mode 0700 hoặc umask mặc định) và `chmodSync(0600)`,
+    // `connectUnixSocketClient` sẽ báo `EAGAIN` hoặc lỗi mode không mong đợi. Khi đang giữ launch flock,
+    // cần xác minh quyền sở hữu socket + PID đã chết/listener từ chối trước khi thu hồi để không bao giờ deadlock.
     const ownSocket = before.isSocket() && before.uid === process.getuid?.();
     const nonPrivateMode = ownSocket && (before.mode & 0o777) !== 0o600;
     if ((code !== 'EAGAIN' && !nonPrivateMode) || !ownSocket) throw error;
@@ -103,7 +103,7 @@ async function handshakeAndVerifyDaemon(
         'An older Cosmew backend may still be running work for this workspace. Wait for it to finish or launch with --standalone.',
       );
     }
-    // The server may be retiring on purpose, or closing between connect and hello.
+    // Server có thể đang chủ động ngừng hoạt động, hoặc đóng kết nối giữa lúc connect và hello.
     if (error instanceof RemoteBackendError && error.remoteCode === 'BACKEND_EXITED') return undefined;
     throw error;
   } finally {
@@ -165,7 +165,7 @@ function createDetachedHandle(
       try {
         await client.shutdown(timeoutMs);
       } catch {
-        // Fall back to detaching cleanly if shutdown times out or disconnects.
+        // Fallback sang tách kết nối gọn gàng nếu quá trình tắt bị timeout hoặc ngắt kết nối.
       } finally {
         detach();
       }
@@ -200,7 +200,7 @@ async function spawnAndWaitForDaemon(ctx: DaemonLaunchContext): Promise<Detached
       if (spawned.exited) {
         const startupError = parseDaemonStartupError(spawned.stderr);
         if (startupError) throw startupError;
-        // A simultaneous launcher may have bound the socket while this child was starting.
+        // Một tiến trình khởi chạy đồng thời có thể đã bind socket trong lúc tiến trình con này đang khởi động.
         retryAfter ||= Date.now() + 200;
         if (Date.now() >= retryAfter && !lstatSync(ctx.socketPath, {throwIfNoEntry: false})) break;
       }

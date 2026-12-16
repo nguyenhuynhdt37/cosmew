@@ -259,7 +259,7 @@ function errorFields(value: unknown) {
   };
 }
 
-/** Inspect small error bodies only. Cancel oversized bodies without buffering the rest. */
+/** Chỉ kiểm tra body lỗi kích thước nhỏ. Hủy các body quá cỡ mà không buffer phần còn lại. */
 export async function readErrorFields(response: Response, onActivity?: () => void) {
   const reader = response.body?.getReader();
   if (!reader) return {...errorFields(null), rawBody: ''};
@@ -290,7 +290,7 @@ export async function readErrorFields(response: Response, onActivity?: () => voi
 }
 
 export function billingHint(message: string, sanitize: (text: string) => string): string | undefined {
-  // Omit embedded diagnostic dumps. Only publish the single human-readable error line.
+  // Bỏ các bản dump chẩn đoán nhúng kèm. Chỉ công bố một dòng lỗi dễ đọc duy nhất.
   if (/[{}]|\b(?:headers?|authorization|api[ -]key|cookie|request body|payload)\s*:/i.test(message)) return;
   const safe = sanitize(message.split(/[\r\n]/, 1)[0] ?? '')
     .replace(/https?:\/\/[^\s<>"'`]+/gi, url => url.replace(/[?#].*$/, '').replace(/^(https?:\/\/)[^/]*@/i, '$1'))

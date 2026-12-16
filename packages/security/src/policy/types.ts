@@ -1,34 +1,34 @@
 export interface ReadPolicyContext {
-  /** Absolute path of Cosmew's own state directory (credentials metadata, sessions). */
+  /** Đường dẫn tuyệt đối tới thư mục trạng thái riêng của Cosmew (metadata xác thực, session). */
   stateDirectory?: string;
 }
 
 export interface ExecSandbox {
   mode: 'read-only' | 'workspace-write' | 'danger-full-access';
-  /** The command runs outside the OS sandbox (sandbox disabled, excluded command or approved escape). */
+  /** Lệnh chạy ngoài OS sandbox (sandbox bị tắt, lệnh loại trừ hoặc đã duyệt vượt sandbox). */
   unsandboxed?: boolean;
 }
 
 export interface ExecPolicyContext extends ReadPolicyContext {
-  /** Effective sandbox requested for this command. */
+  /** Cấu hình sandbox hiệu lực được yêu cầu cho lệnh này. */
   sandbox?: ExecSandbox;
-  /** The model asked for `dangerouslyDisableSandbox` while the sandbox is enabled. */
+  /** Model đã yêu cầu `dangerouslyDisableSandbox` khi sandbox đang bật. */
   escalation?: boolean;
-  /** `sandbox.allowUnsandboxedCommands` is not false. */
+  /** `sandbox.allowUnsandboxedCommands` khác false. */
   unsandboxedAllowed?: boolean;
-  /** `sandbox.autoAllowBashIfSandboxed`; default true. */
+  /** `sandbox.autoAllowBashIfSandboxed`; mặc định là true. */
   autoAllow?: boolean;
-  /** The command matched `sandbox.excludedCommands` (it runs outside the sandbox). */
+  /** Lệnh khớp `sandbox.excludedCommands` (sẽ chạy ngoài sandbox). */
   excluded?: boolean;
-  /** Codex-style classification (ADR 0040), used for display and rule segments. */
+  /** Phân loại kiểu Codex (ADR 0040), dùng để hiển thị và tách đoạn rule. */
   classification?: {dangerous: string | null; parserUnavailable?: boolean};
 }
 
 export interface WritePolicyContext extends ReadPolicyContext {
   /**
-   * The path lies in a writable root (the working directory or `additionalDirectories`). Writes
-   * there follow the permission mode; the read-only analysis profile of a subagent has none.
-   * Defaults to true.
+   * Đường dẫn nằm trong thư mục gốc được ghi (thư mục làm việc hoặc `additionalDirectories`). Thao tác
+   * ghi tuân theo chế độ quyền; hồ sơ phân tích chỉ đọc của subagent không có thư mục nào.
+   * Mặc định là true.
    */
   writable?: boolean;
 }

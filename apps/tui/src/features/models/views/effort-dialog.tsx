@@ -41,7 +41,7 @@ export function EffortDialog(props: ModelsDialogProps) {
       router.close();
     });
 
-  // Enter saves the preference; s applies only to this session.
+  // Enter lưu tùy chọn mặc định; phím s chỉ áp dụng cho session này.
   useKeybindings(
     {
       EffortSlider: {
@@ -91,17 +91,7 @@ export function EffortDialog(props: ModelsDialogProps) {
           current: status().reasoningEffort === id,
         })),
       ]}
-      onSelect={item =>
-        void task.run(async () => {
-          if (props.isStreaming) {
-            task.setMessage(t('Cancel the active response first.', 'Hãy dừng lượt đang chạy trước.'));
-            return;
-          }
-          await callClient(client, 'setReasoningEffort', item.id);
-          props.onChanged?.();
-          router.close();
-        })
-      }
+      onSelect={item => apply(item.id)}
     >
       <BudgetHint t={t} model={status().activeModel} provider={status().activeProvider} />
     </PickerDialog>

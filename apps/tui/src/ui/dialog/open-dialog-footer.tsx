@@ -63,7 +63,7 @@ function actionCells(action: OpenDialogFooterAction, padded: boolean): number {
   return titleW + keyW + (padded ? 2 : 0);
 }
 
-/** Full-bleed OpenCode raised footer band: secondary (dialog-level) on the left, primary (item-level) on the right. */
+/** Dải footer nổi tràn lề kiểu OpenCode: hành động phụ (cấp hộp thoại) bên trái, hành động chính (cấp mục) bên phải. */
 export function OpenDialogFooter(props: OpenDialogFooterProps) {
   const theme = useTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
@@ -78,7 +78,7 @@ export function OpenDialogFooter(props: OpenDialogFooterProps) {
     const widthOf = (list: readonly OpenDialogFooterAction[]) =>
       list.reduce((sum, item, idx) => sum + actionCells(item, padded) + (idx > 0 ? gap : 0), 0);
 
-    // Always prioritize primary actions; trim secondary from the right on narrow terminals.
+    // Luôn ưu tiên hành động chính; cắt bớt hành động phụ từ bên phải trên terminal hẹp.
     const visiblePrimary: OpenDialogFooterAction[] = [];
     let primaryUsed = 0;
     for (const item of primary) {

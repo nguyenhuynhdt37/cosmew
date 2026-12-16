@@ -153,7 +153,7 @@ export const SAMPLE_INPUT_BUILDERS: Readonly<Record<HookEventName, () => HookInp
   }),
 };
 
-/** Builds a realistic sample `HookInput` payload for any of the 20 lifecycle events in `HOOK_EVENTS`. */
+/** Tạo payload `HookInput` mẫu sát thực tế cho bất kỳ sự kiện nào trong 20 sự kiện vòng đời thuộc `HOOK_EVENTS`. */
 export function buildSampleHookInput(event: HookEventName, overrides?: Partial<HookInput>): HookInput {
   const base = SAMPLE_INPUT_BUILDERS[event]();
   if (!overrides) return base;

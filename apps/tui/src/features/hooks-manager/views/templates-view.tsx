@@ -36,7 +36,7 @@ export interface TemplatesBrowserViewProps<TTab extends string = string> {
   onClose: () => void;
 }
 
-/** 1-column full-viewport Templates catalog grouped into Safety, Formatting, Testing, Notifications & Context. */
+/** Danh mục Templates 1 cột toàn viewport chia nhóm theo Safety, Formatting, Testing, Notifications & Context. */
 export function TemplatesBrowserView<TTab extends string = string>(props: TemplatesBrowserViewProps<TTab>) {
   const t = useTranslateText();
   const sortedTemplates = createMemo(() => {
@@ -167,7 +167,7 @@ export interface TemplateInstallPickerProps {
   onBack: () => void;
 }
 
-/** Concise scope picker opened on Enter in Templates: 1-step User/Local install or Customize before saving. */
+/** Trình chọn phạm vi gọn mở khi nhấn Enter trong Templates: cài 1 bước User/Local hoặc tùy chỉnh trước khi lưu. */
 export function TemplateInstallPicker(props: TemplateInstallPickerProps) {
   const t = useTranslateText();
   const options = createMemo<OpenDialogSelectOption<TemplateInstallChoice>[]>(() => [

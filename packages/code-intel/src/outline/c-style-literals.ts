@@ -1,8 +1,8 @@
 import {isDigit, isHex} from './text-utils';
 
 /**
- * Matches a Rust character literal starting at `start` (where `line[start] === "'"`).
- * Returns the index of the closing `'` if valid, or `-1` for Rust lifetimes (`'a`, `'static`, `'_`).
+ * Khớp ký tự hằng của Rust bắt đầu tại `start` (khi `line[start] === "'"`).
+ * Trả về chỉ số dấu `'` đóng nếu hợp lệ, hoặc `-1` với lifetime của Rust (`'a`, `'static`, `'_`).
  */
 export function matchRustCharLiteral(line: string, start: number): number {
   const next = line[start + 1];
@@ -30,7 +30,7 @@ export function matchRustCharLiteral(line: string, start: number): number {
   return line[start + 1 + step] === "'" ? start + 1 + step : -1;
 }
 
-/** True when `'` at `i` is a C++14 digit separator (`1'000'000`, `0xDE'AD`, `0b1010'0101`). */
+/** Bằng true khi dấu `'` tại `i` là ký tự phân tách chữ số C++14 (`1'000'000`, `0xDE'AD`, `0b1010'0101`). */
 export function isCppDigitSeparator(line: string, i: number): boolean {
   if (i === 0 || i + 1 >= line.length) return false;
   const prev = line[i - 1]!;
@@ -43,8 +43,8 @@ export function isCppDigitSeparator(line: string, i: number): boolean {
 }
 
 /**
- * Try to match a single-line JS/TS regex literal starting at `line[start] === '/'`.
- * Returns the end index (inclusive of trailing flags) or `-1` if no closing `/` exists on the line.
+ * Thử khớp biểu thức regex một dòng của JS/TS bắt đầu tại `line[start] === '/'`.
+ * Trả về chỉ số kết thúc (gồm cả các cờ theo sau) hoặc `-1` nếu không có dấu `/` đóng trên dòng.
  */
 export function matchJsRegexLiteral(line: string, start: number): number {
   let inClass = false;
@@ -71,7 +71,7 @@ export function matchJsRegexLiteral(line: string, start: number): number {
   return -1;
 }
 
-/** Check if `line` at `i` starts a Rust raw string (`r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`). */
+/** Kiểm tra xem `line` tại `i` có mở đầu chuỗi thô Rust không (`r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`). */
 export function matchRustRawStringOpen(line: string, i: number): {openEnd: number; hashes: number} | null {
   if (i > 0 && /[A-Za-z0-9_]/.test(line[i - 1]!)) return null;
   let j = i;
@@ -87,7 +87,7 @@ export function matchRustRawStringOpen(line: string, i: number): {openEnd: numbe
   return {openEnd: j, hashes};
 }
 
-/** Check if `line` at `i` starts a C++ raw string (`R"delim(...)delim"`). */
+/** Kiểm tra xem `line` tại `i` có mở đầu chuỗi thô C++ không (`R"delim(...)delim"`). */
 export function matchCppRawStringOpen(line: string, i: number): {openEnd: number; delim: string} | null {
   if (line[i] !== 'R' || line[i + 1] !== '"') return null;
   if (i > 0 && /[A-Za-z0-9_]/.test(line[i - 1]!)) return null;

@@ -3,9 +3,64 @@ import {advancePendingContainer, registerContainer, type PendingContainer} from 
 import {CONTROL_KEYWORDS, columnOfGroup, compactSignature, isIdentChar} from '../text-utils';
 import type {StaticSymbol} from '../types';
 
+type TypeScanResult = {kind: 'stop'; index: number} | {kind: 'abort'} | {kind: 'eof'; index: number};
+
+function skipBalancedType(
+  text: string,
+  start: number,
+  stopCheck: (ch: string, next: string | undefined) => 'stop' | 'abort' | null,
+): TypeScanResult {
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  let angle = 0;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!;
+    if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) {
+      const verdict = stopCheck(ch, text[i + 1]);
+      if (verdict === 'stop') return {kind: 'stop', index: i};
+      if (verdict === 'abort') return {kind: 'abort'};
+    }
+    if (ch === '(') paren++;
+    else if (ch === ')' && paren > 0) paren--;
+    else if (ch === '[') bracket++;
+    else if (ch === ']' && bracket > 0) bracket--;
+    else if (ch === '{') brace++;
+    else if (ch === '}' && brace > 0) brace--;
+    else if (ch === '<') angle++;
+    else if (ch === '>' && text[i - 1] !== '=' && angle > 0) angle--;
+  }
+  return {kind: 'eof', index: text.length};
+}
+
+function skipTsGenericParams(text: string, start: number): number | 'abort' | null {
+  let angle = 1;
+  let j = start + 1;
+  while (j < text.length && angle > 0) {
+    const ch = text[j]!;
+    if (ch === '<') angle++;
+    else if (ch === '>' && text[j - 1] !== '=') angle--;
+    else if (ch === ';') return 'abort';
+    j++;
+  }
+  return angle === 0 ? j : null;
+}
+
+function skipBalancedParens(text: string, start: number): number {
+  let paren = 1;
+  let i = start + 1;
+  while (i < text.length && paren > 0) {
+    const ch = text[i]!;
+    if (ch === '(') paren++;
+    else if (ch === ')') paren--;
+    i++;
+  }
+  return paren === 0 ? i : -1;
+}
+
 /**
- * Linear-time O(n) check whether the remainder after `const|let|var <name>` initializes a
- * function or arrow function (handles type annotations, nested default calls, generics, return types).
+ * Kiểm tra thời gian tuyến tính O(n) xem phần sau `const|let|var <name>` có khởi tạo
+ * hàm hay arrow function không (hỗ trợ chú thích kiểu, lời gọi mặc định lồng nhau, generic, kiểu trả về).
  */
 function isTsFunctionInitializer(rest: string): boolean {
   let i = 0;
@@ -15,30 +70,13 @@ function isTsFunctionInitializer(rest: string): boolean {
   };
 
   skipWs();
-  // Optional `: TypeAnnotation` before `=`
+  // Chú thích kiểu `: TypeAnnotation` tùy chọn trước dấu `=`
   if (rest[i] === ':') {
-    i++;
-    let paren = 0;
-    let bracket = 0;
-    let brace = 0;
-    let angle = 0;
-    while (i < len) {
-      const ch = rest[i]!;
-      const next = rest[i + 1];
-      if (ch === '(') paren++;
-      else if (ch === ')' && paren > 0) paren--;
-      else if (ch === '[') bracket++;
-      else if (ch === ']' && bracket > 0) bracket--;
-      else if (ch === '{') brace++;
-      else if (ch === '}' && brace > 0) brace--;
-      else if (ch === '<') angle++;
-      else if (ch === '>' && rest[i - 1] !== '=' && angle > 0) angle--;
-      else if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) {
-        if (ch === '=' && next !== '>' && next !== '=') break;
-        if (ch === ';') return false;
-      }
-      i++;
-    }
+    const scan = skipBalancedType(rest, i + 1, (ch, next) =>
+      ch === '=' && next !== '>' && next !== '=' ? 'stop' : ch === ';' ? 'abort' : null,
+    );
+    if (scan.kind === 'abort') return false;
+    i = scan.index;
   }
 
   skipWs();
@@ -53,64 +91,32 @@ function isTsFunctionInitializer(rest: string): boolean {
 
   if (rest.startsWith('function', i) && !isIdentChar(rest[i + 8])) return true;
 
-  // Optional generic parameters `<T, U = ...>` before `(`
+  // Tham số generic tùy chọn `<T, U = ...>` trước dấu `(`
   if (rest[i] === '<') {
-    let angle = 1;
-    let j = i + 1;
-    while (j < len && angle > 0) {
-      const ch = rest[j]!;
-      if (ch === '<') angle++;
-      else if (ch === '>' && rest[j - 1] !== '=') angle--;
-      else if (ch === ';') return false;
-      j++;
-    }
-    if (angle === 0) {
-      i = j;
+    const after = skipTsGenericParams(rest, i);
+    if (after === 'abort') return false;
+    if (after !== null) {
+      i = after;
       skipWs();
     }
   }
 
-  // Parameter list `(...)` followed by optional `: ReturnType` and `=>`
+  // Danh sách tham số `(...)` theo sau bởi `: ReturnType` tùy chọn và `=>`
   if (rest[i] === '(') {
-    let paren = 1;
-    i++;
-    while (i < len && paren > 0) {
-      const ch = rest[i]!;
-      if (ch === '(') paren++;
-      else if (ch === ')') paren--;
-      i++;
-    }
-    if (paren !== 0) return false;
+    const afterParens = skipBalancedParens(rest, i);
+    if (afterParens < 0) return false;
+    i = afterParens;
     skipWs();
     if (rest[i] === ':') {
-      i++;
-      let p = 0;
-      let b = 0;
-      let br = 0;
-      let a = 0;
-      while (i < len) {
-        const ch = rest[i]!;
-        const next = rest[i + 1];
-        if (p === 0 && b === 0 && br === 0 && a === 0) {
-          if (ch === '=' && next === '>') return true;
-          if (ch === ';') return false;
-        }
-        if (ch === '(') p++;
-        else if (ch === ')' && p > 0) p--;
-        else if (ch === '[') b++;
-        else if (ch === ']' && b > 0) b--;
-        else if (ch === '{') br++;
-        else if (ch === '}' && br > 0) br--;
-        else if (ch === '<') a++;
-        else if (ch === '>' && rest[i - 1] !== '=' && a > 0) a--;
-        i++;
-      }
-      return false;
+      const scan = skipBalancedType(rest, i + 1, (ch, next) =>
+        ch === '=' && next === '>' ? 'stop' : ch === ';' ? 'abort' : null,
+      );
+      return scan.kind === 'stop';
     }
     return rest[i] === '=' && rest[i + 1] === '>';
   }
 
-  // Single unparenthesized parameter `x => ...`
+  // Một tham số đơn không có ngoặc tròn `x => ...`
   if (i < len && /[A-Za-z_$]/.test(rest[i]!)) {
     while (i < len && /[A-Za-z0-9_$]/.test(rest[i]!)) i++;
     skipWs();
@@ -261,7 +267,7 @@ function matchTsTopLevel(code: string, raw: string, rawOffsets: readonly number[
     };
   }
 
-  // Variable / arrow-function declarations: capture exported symbols and top-level arrow functions.
+  // Khai báo biến / arrow function: ghi nhận các symbol được export và arrow function ở mức cao nhất.
   const varMatch = /^(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$/d.exec(body);
   if (varMatch) {
     const keyword = varMatch[1]!;

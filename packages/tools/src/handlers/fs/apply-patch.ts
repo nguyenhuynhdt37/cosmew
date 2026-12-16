@@ -104,7 +104,7 @@ export class ApplyPatchHandler implements ToolHandler {
   ) {
     this.runtime = new ApplyPatchRuntime(options);
   }
-  /** Content the model just wrote counts as seen; anything else must be read again. */
+  /** Nội dung model vừa ghi được tính là đã đọc; mọi thứ khác đều phải đọc lại. */
   private remember(plan: PatchPlan, result: ToolOutput): ToolOutput {
     for (const change of plan.changes) {
       const path = change.snapshot.identity ?? change.snapshot.path;

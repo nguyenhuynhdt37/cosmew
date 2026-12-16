@@ -7,7 +7,7 @@ import type {HeroPermissionBadge, HeroSessionSummary} from '../types';
 
 export type {HeroSessionSummary} from '../types';
 
-// Each letter occupies a fixed number of cells on every scanline.
+// Mỗi chữ cái chiếm một số ô cố định trên mọi dòng quét.
 const letters = [
   [' ▄████▄', '██▀  ▀▀', '██▄  ▄▄', ' ▀████▀'], // C · 7
   [' ▄████▄ ', '██▀  ▀██', '██▄  ▄██', ' ▀████▀ '], // O · 8
@@ -58,8 +58,8 @@ export function selectRecentSessions<T extends HeroSessionSummary>(
   workspace: string,
   limit = 3,
 ): T[] {
-  // The SDK already returns workspace-local sessions newest first. Preserve its
-  // order when there are no timestamps, and omit all empty conversations.
+  // SDK đã trả về các session thuộc workspace theo thứ tự mới nhất trước. Giữ nguyên
+  // thứ tự đó khi không có mốc thời gian, và bỏ qua mọi hội thoại rỗng.
   return sessions
     .filter(session => session.messageCount > 0)
     .map(session => {

@@ -7,12 +7,12 @@ import type {ToolDispatcherOptions, ToolOutput} from '../../context/types';
 import {outsideWorkingDirectories, readTargetDecision, resolveWorkspacePath} from '../../working-roots';
 
 /**
- * Code intelligence tools (ADR 0043). `lsp` answers the nine read operations of OpenCode v1.19.5
- * `tool/lsp.ts` (read 2026-11-17); `lsp_rename` turns the server's WorkspaceEdit into one patch
- * plan that goes through the normal write approval. Positions are 1-based lines and 1-based
- * code-point columns. Locations are filtered by the read policy: code is quoted only for files the
- * read policy allows; other workspace files show path and line; Git and Cosmew state are omitted;
- * files outside the workspace show their path and line only.
+ * Các tool phân tích mã nguồn (ADR 0043). `lsp` phục vụ chín thao tác đọc của `tool/lsp.ts` trên
+ * OpenCode v1.19.5 (đọc ngày 2026-11-17); `lsp_rename` chuyển WorkspaceEdit của server thành một
+ * kế hoạch patch đi qua luồng phê duyệt ghi thông thường. Vị trí tính theo dòng và cột code-point
+ * bắt đầu từ 1. Vị trí được lọc theo policy đọc: chỉ trích dẫn mã với tệp được phép đọc; tệp khác
+ * trong workspace chỉ hiện đường dẫn và dòng; bỏ qua state Git và Cosmew; tệp ngoài workspace chỉ
+ * hiện đường dẫn và số dòng.
  */
 export const LSP_OPERATIONS = [
   'goToDefinition',
@@ -102,7 +102,7 @@ export function position(text: string, line: number, character: number) {
   return {line: zeroLine, character: toUtf16Character(rawLine, character)};
 }
 
-/** A location rendered under the read policy (see the module comment). */
+/** Vị trí được hiển thị theo policy đọc (xem chú thích đầu module). */
 export function locationLine(
   options: ToolDispatcherOptions,
   uri: string | undefined,
@@ -139,7 +139,7 @@ export function locationLine(
         code = source.trim().slice(0, 200);
       }
     } catch {
-      /* path and line only */
+      /* chỉ đường dẫn và số dòng */
     }
   }
   return `${file.relative}:${line}:${column}${label ? `  ${label}` : ''}${code ? `  ${code}` : ''}${outsideWorkingDirectories(options, file.absolute) && decision.effect !== 'allow' ? ' (outside the workspace; read approval required)' : ''}`;

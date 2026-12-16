@@ -19,7 +19,7 @@ const knownSummaries: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-// A remote host can still supply older or custom copy. Preserve any unfamiliar diagnostic.
+// Host từ xa vẫn có thể trả về thông báo cũ hoặc tùy chỉnh. Giữ nguyên mọi chẩn đoán lạ.
 const summaryPatterns: ReadonlyArray<readonly [RegExp, string]> = [
   [/^Manifest valid with (\d+) diagnostics?\.$/, 'Tệp manifest hợp lệ, có $1 mục chẩn đoán.'],
   [/^Manifest valid \((.*)\)\.$/, 'Tệp manifest hợp lệ ($1).'],

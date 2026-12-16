@@ -49,7 +49,7 @@ export function reviewKnownSafePaths(
     try {
       absolute = realpathSync.native(raw);
     } catch {
-      // A missing leaf can still be under a symlink or outside the current working roots.
+      // Mục lá chưa tồn tại vẫn có thể nằm dưới symlink hoặc ngoài các thư mục làm việc hiện tại.
       try {
         absolute = join(realpathSync.native(dirname(raw)), path.split(sep).at(-1)!);
       } catch {
@@ -79,8 +79,8 @@ export function reviewKnownSafePaths(
 
   for (const command of commands) {
     const [name, ...args] = command;
-    // Always ask for recursive content-reading commands outside SAFE_GIT even under default
-    // settings (ADR 0081), so they cannot silently traverse `.git/config`, `.env`, or key files.
+    // Luôn hỏi với lệnh đọc nội dung đệ quy ngoài SAFE_GIT ngay cả ở cấu hình mặc định
+    // (ADR 0081), để chúng không thể âm thầm quét qua `.git/config`, `.env` hay tệp khóa.
     if (name === 'grep' && isRecursiveGrep(args)) ask ??= traversalAsk;
     const rgFilesOnly = name === 'rg' && isRipgrepFilesOnly(args);
     const rgUnsafe = name === 'rg' && hasUnsafeRipgrepFlags(args);
@@ -113,15 +113,15 @@ export function reviewKnownSafePaths(
         }
       }
     }
-    // A conditional or piped cd may or may not affect the next command.
+    // Lệnh cd có điều kiện hoặc nối pipe có thể có hoặc không ảnh hưởng tới lệnh kế tiếp.
     for (const target of cdTargets) directories.add(target);
     if (directories.size > 16) return {decision: {effect: 'ask', reason: 'outside-command-path'}, targets};
   }
   return {decision: ask ?? {effect: 'allow', reason: 'known-safe-command'}, targets};
 }
 
-// Host-generated Git wrapper. Use the live repository's read-only metadata and an isolated
-// common dir so concurrent changes to the repository config cannot install an executable filter.
+// Wrapper Git do host tạo. Dùng metadata chỉ đọc của repository thực và common dir cô lập
+// để các thay đổi đồng thời trong config repository không thể cài bộ lọc thực thi.
 const SAFE_GIT_REV_PARSE_FLAGS = '-c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit';
 const SAFE_GIT = `git() (
   export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
@@ -163,7 +163,7 @@ const SAFE_GIT = `git() (
 
 const guardedRequests = new WeakSet<CommandRequest>();
 
-/** The guard is process-local metadata and cannot come from a model or a runtime fixture. */
+/** Guard là metadata nội bộ của tiến trình và không thể đến từ model hay fixture runtime. */
 export function guardKnownSafeRequest(request: CommandRequest): CommandRequest {
   guardedRequests.add(request);
   return request;

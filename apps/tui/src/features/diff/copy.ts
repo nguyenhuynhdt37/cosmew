@@ -2,7 +2,7 @@ import {copyToClipboard} from '../../platform/clipboard/main';
 
 export type DiffCopyHandler = (text: string) => boolean | void | Promise<boolean | void>;
 
-/** Copy diff content via an injected handler or the host terminal/OS clipboard. */
+/** Sao chép nội dung diff qua handler được truyền vào hoặc clipboard của terminal/OS host. */
 export async function copyDiffText(
   text: string,
   handler: DiffCopyHandler | undefined,

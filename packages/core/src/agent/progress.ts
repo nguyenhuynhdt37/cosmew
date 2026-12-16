@@ -7,8 +7,8 @@ import {
 } from '@cosmew/contracts';
 import {contextHash} from '../context/builder';
 const MAX_ARTIFACT_TARGETS = 32;
-// Path segments and file stems may contain dots (`tests/cart.test.ts`, `vite.config.ts`, `.github/x.md`);
-// a stem-only match such as `test.ts` would demand evidence for a file nobody asked for.
+// Các đoạn đường dẫn và tên gốc file có thể chứa dấu chấm (`tests/cart.test.ts`, `vite.config.ts`, `.github/x.md`);
+// khớp chỉ theo tên gốc như `test.ts` sẽ đòi bằng chứng cho một file không ai yêu cầu.
 const TARGET =
   /(?<![\w./-])(?:\.{1,2}\/)?(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:html?|tsx?|jsx?|css|json|md|py|rs|go)(?![\w-])/gi;
 const targets = (text: string) =>
@@ -23,7 +23,7 @@ const cancelRequest =
 const noEdits = /^(?:please\s+)?(?:analysis only|read[- ]only|no (?:file )?(?:edits?|changes?))(?=\s*[,.;!?]|$)/iu;
 const negatedEdit =
   /^(?:please\s+)?(?:(?:do not|don't|never)\s+(?:create|build|implement|write|edit|modify|change|update|touch|make (?:any )?changes)\b|không (?:sửa|tạo|chỉnh sửa))/iu;
-/** Metadata only: the current request still wins, and the model interprets all follow-ups. */
+/** Chỉ mang tính metadata: request hiện tại vẫn thắng và model diễn giải mọi yêu cầu tiếp nối. */
 export function taskForRequest(request: string, previous?: ActiveTaskCheckpoint): ActiveTaskCheckpoint {
   const requestedTargets = targets(request);
   const follows =
@@ -41,11 +41,11 @@ export function taskForRequest(request: string, previous?: ActiveTaskCheckpoint)
     state: 'unfinished',
   };
 }
-/** Managed execution obligations survive model plan updates; plans cannot attest process completion. */
+/** Nghĩa vụ thực thi được quản lý tồn tại qua các cập nhật kế hoạch; kế hoạch không thể chứng thực tiến trình đã xong. */
 export const isPendingCheck = (pending: string): boolean =>
   pending.startsWith('Collect command session ') || pending.startsWith('Resolve command check ');
 
-/** Reconcile artifact metadata when steering changes the request. Returns whether obligations changed. */
+/** Đối soát metadata artifact khi điều hướng làm thay đổi request. Trả về nghĩa vụ có đổi hay không. */
 export function steerTask(task: ActiveTaskCheckpoint, request: string): boolean {
   task.latestRequest = request;
   const directive = request.trim().replace(/^(?:actually|instead),\s*/iu, '');
@@ -78,7 +78,7 @@ export function steerTask(task: ActiveTaskCheckpoint, request: string): boolean 
     !/\b(?:instead|rather than)\b/iu.test(request) &&
     /\b(?:also|additionally|as well|too|in addition)\b|\bthêm\b/iu.test(request);
   if (additive && artifactWork(task)) {
-    // Existing action and verification requirements still apply. latestRequest carries the refinement.
+    // Các yêu cầu hành động và xác minh hiện có vẫn áp dụng. latestRequest mang phần tinh chỉnh.
     task.artifactTargets = [...new Set([...task.artifactTargets, ...requestedTargets])].slice(0, MAX_ARTIFACT_TARGETS);
   } else {
     task.objective = request;
@@ -92,29 +92,28 @@ export function steerTask(task: ActiveTaskCheckpoint, request: string): boolean 
 function boundPendingChecks(task: ActiveTaskCheckpoint): void {
   const checks = task.pending.filter(isPendingCheck);
   if (checks.length <= 64) return;
-  // Retaining an overflow obligation is conservative: dropping an unresolved check must not
-  // turn bounded history into evidence of success.
+  // Giữ lại nghĩa vụ tràn bộ đệm là lựa chọn thận trọng: bỏ qua kiểm tra chưa giải quyết không được
+  // biến lịch sử bị giới hạn thành bằng chứng thành công.
   task.pending = [
     ...task.pending.filter(p => !isPendingCheck(p)).slice(-50),
     ...checks.slice(-63),
     'Resolve command check overflow: earlier unresolved checks exceeded retained detail.',
   ];
 }
-export function observeResult(task: ActiveTaskCheckpoint, call: ToolCall, result: ToolResult, sequence: number): void {
-  task.lastSafeSequence = sequence;
-  // The model's own plan (ADR 0042) replaces the heuristic pending list while it exists.
-  if (call.name === 'update_plan' && result.status === 'ok') {
-    const plan = (call.input as {plan?: {step?: unknown; status?: unknown}[]} | undefined)?.plan;
-    if (Array.isArray(plan))
-      task.pending = [
-        ...task.pending.filter(isPendingCheck),
-        ...plan
-          .filter(item => item.status === 'pending' || item.status === 'in_progress')
-          .map(item => String(item.step).slice(0, 500))
-          .slice(0, 50),
-      ];
-    return;
-  }
+function observePlanUpdate(task: ActiveTaskCheckpoint, call: ToolCall): void {
+  const plan = (call.input as {plan?: {step?: unknown; status?: unknown}[]} | undefined)?.plan;
+  if (!Array.isArray(plan)) return;
+  task.pending = [
+    ...task.pending.filter(isPendingCheck),
+    ...plan
+      .filter(item => item.status === 'pending' || item.status === 'in_progress')
+      .map(item => String(item.step).slice(0, 500))
+      .slice(0, 50),
+  ];
+}
+
+/** Cập nhật kiểm tra session lệnh được quản lý; trả về true khi lệnh vẫn đang chạy bất đồng bộ. */
+function observeCommandSession(task: ActiveTaskCheckpoint, call: ToolCall, result: ToolResult): boolean {
   const input =
     call.input && typeof call.input === 'object'
       ? (call.input as {session_id?: string; cmd?: string; workdir?: string; shell?: string})
@@ -144,13 +143,68 @@ export function observeResult(task: ActiveTaskCheckpoint, call: ToolCall, result
     );
     task.verifiedActions.push({callId: call.id, tool: call.name, status: 'running:' + result.sessionId});
     boundPendingChecks(task);
-    return;
+    return true;
   }
-  // A denied/failed poll says nothing about whether the launched process finished.
+  // Một lượt thăm dò bị từ chối/thất bại không nói lên gì về việc tiến trình đã khởi chạy có kết thúc chưa.
   if (session && result.status === 'ok' && result.exitCode !== undefined && result.exitCode !== null) {
     task.pending = task.pending.filter(p => !p.startsWith('Collect command session ' + session + ' '));
     task.verifiedActions = task.verifiedActions.filter(a => a.status !== 'running:' + session);
   }
+  return false;
+}
+
+function observeHtmlReadVerification(task: ActiveTaskCheckpoint, call: ToolCall, result: ToolResult): void {
+  const path = call.input && typeof call.input === 'object' ? (call.input as {path?: string}).path : undefined;
+  // Một lượt đọc chỉ chứng minh nội dung, không bao giờ chứng minh sửa đổi mã nguồn yêu cầu đã chạy.
+  // Tạo tài liệu HTML còn yêu cầu cấu trúc tài liệu đầy đủ sau khi ghi.
+  if (
+    call.name !== 'read' ||
+    result.status !== 'ok' ||
+    !path ||
+    !task.artifactTargets.includes(path) ||
+    result.truncated ||
+    !/\.html?$/i.test(path) ||
+    !task.verifiedActions.some(a => a.status === 'changed:' + path) ||
+    !/<!doctype\s+html/i.test(result.content) ||
+    !/<html[\s>]/i.test(result.content) ||
+    !/<\/html>/i.test(result.content)
+  ) {
+    return;
+  }
+  task.pending = task.pending.filter(p => p !== `Verify ${path}`);
+  task.verifiedActions.push({callId: call.id, tool: 'read', status: 'verified:' + path});
+}
+
+function observeFileChangeReceipt(task: ActiveTaskCheckpoint, call: ToolCall, result: ToolResult): void {
+  if (!isFileChangeTool(call.name) || result.status !== 'ok') return;
+  try {
+    const receipt = JSON.parse(result.content);
+    for (const change of receipt.changes ?? []) {
+      if (typeof change.path !== 'string' || !task.artifactTargets.includes(change.path)) continue;
+      task.verifiedActions = task.verifiedActions.filter(
+        a => a.status !== 'verified:' + change.path && a.status !== 'changed:' + change.path,
+      );
+      if (change.action !== 'delete') {
+        task.verifiedActions.push({callId: call.id, tool: call.name, status: 'changed:' + change.path});
+      }
+      if (requiresHtmlDocument(task, change.path) && !task.pending.includes(`Verify ${change.path}`)) {
+        task.pending.push(`Verify ${change.path}`);
+      }
+    }
+  } catch {
+    /* Tuyên bố suông của assistant không phải bằng chứng. */
+  }
+}
+
+export function observeResult(task: ActiveTaskCheckpoint, call: ToolCall, result: ToolResult, sequence: number): void {
+  task.lastSafeSequence = sequence;
+  // Kế hoạch riêng của model (ADR 0042) thay thế danh sách chờ heuristic trong lúc nó tồn tại.
+  if (call.name === 'update_plan' && result.status === 'ok') {
+    observePlanUpdate(task, call);
+    return;
+  }
+  if (observeCommandSession(task, call, result)) return;
+
   if (result.exitCode !== undefined && result.exitCode !== null && result.exitCode !== 0)
     task.failures.push(`${call.name} exit ${result.exitCode}`);
   if (result.status === 'ok') {
@@ -164,40 +218,9 @@ export function observeResult(task: ActiveTaskCheckpoint, call: ToolCall, result
   } else task.failures.push(`${call.name} ${result.status}${result.code ? ': ' + result.code : ''}`);
   task.verifiedActions = task.verifiedActions.slice(-64);
   task.failures = task.failures.slice(-16);
-  const path = call.input && typeof call.input === 'object' ? (call.input as {path?: string}).path : undefined;
-  // A read proves content, never that the requested source modification was performed.
-  // HTML document creation additionally requires complete document structure after the write.
-  if (
-    call.name === 'read' &&
-    result.status === 'ok' &&
-    path &&
-    task.artifactTargets.includes(path) &&
-    !result.truncated &&
-    /\.html?$/i.test(path) &&
-    task.verifiedActions.some(a => a.status === 'changed:' + path) &&
-    /<!doctype\s+html/i.test(result.content) &&
-    /<html[\s>]/i.test(result.content) &&
-    /<\/html>/i.test(result.content)
-  ) {
-    task.pending = task.pending.filter(p => p !== `Verify ${path}`);
-    task.verifiedActions.push({callId: call.id, tool: 'read', status: 'verified:' + path});
-  }
-  if (isFileChangeTool(call.name) && result.status === 'ok')
-    try {
-      const receipt = JSON.parse(result.content);
-      for (const change of receipt.changes ?? [])
-        if (typeof change.path === 'string' && task.artifactTargets.includes(change.path)) {
-          task.verifiedActions = task.verifiedActions.filter(
-            a => a.status !== 'verified:' + change.path && a.status !== 'changed:' + change.path,
-          );
-          if (change.action !== 'delete')
-            task.verifiedActions.push({callId: call.id, tool: call.name, status: 'changed:' + change.path});
-          if (requiresHtmlDocument(task, change.path) && !task.pending.includes(`Verify ${change.path}`))
-            task.pending.push(`Verify ${change.path}`);
-        }
-    } catch {
-      /* Plain assistant claims are not evidence. */
-    }
+
+  observeHtmlReadVerification(task, call, result);
+  observeFileChangeReceipt(task, call, result);
   task.verifiedActions = task.verifiedActions.slice(-64);
   boundPendingChecks(task);
 }
@@ -211,11 +234,11 @@ export function artifactWork(task: ActiveTaskCheckpoint): boolean {
     !readOnlyRequest.test(task.objective.trim())
   );
 }
-/** Full HTML structure is relevant to creating a document, not a focused edit to an existing fragment. */
+/** Cấu trúc HTML đầy đủ áp dụng cho việc tạo tài liệu mới, không áp dụng cho sửa cục bộ một đoạn sẵn có. */
 export function requiresHtmlDocument(task: ActiveTaskCheckpoint, path: string): boolean {
   return /\.html?$/i.test(path) && /\b(?:create|build|write)\b|(?:tạo|viết)/iu.test(task.objective);
 }
-/** Artifact evidence only: a changed source file is not a claim that its behavior passed tests. */
+/** Chỉ là bằng chứng artifact: một file mã nguồn đã đổi không khẳng định hành vi của nó đã qua test. */
 export function artifactEvidence(task: ActiveTaskCheckpoint, path: string): boolean {
   return (
     task.verifiedActions.some(a => a.status === 'changed:' + path) &&

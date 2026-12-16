@@ -33,7 +33,7 @@ export const acceptEditsCopy = {
   session: ' trong phiên này ',
 };
 
-/** Labels describe the decision chosen by its existing ID. */
+/** Các nhãn mô tả quyết định được chọn theo ID sẵn có. */
 export function vietnamesePermissionChoice(
   choice: PermissionChoice,
   request: PermissionPromptRequest,

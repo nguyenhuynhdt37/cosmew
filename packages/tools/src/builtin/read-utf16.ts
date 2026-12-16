@@ -34,7 +34,7 @@ export function pastEndOutcome(total: number, offset: number): {ok: true; conten
   return {ok: true, content: `[file has ${total} lines; offset ${offset} is past the end]`, truncated: false};
 }
 
-/** Fill a bounded positional read, including when readSync returns fewer bytes than requested. */
+/** Đọc đủ đoạn có giới hạn theo vị trí, kể cả khi readSync trả về ít byte hơn yêu cầu. */
 export function readAt(fd: number, buffer: Buffer, length: number, position: number): number {
   let filled = 0;
   while (filled < length) {
@@ -49,7 +49,7 @@ export function hasUtf16Bom(bytes: Uint8Array): boolean {
   return bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff));
 }
 
-/** Validate a UTF-16LE/BE BOM prefix on a bounded file sample without falsely rejecting a split trailing surrogate. */
+/** Kiểm tra tiền tố BOM UTF-16LE/BE trên mẫu tệp có giới hạn mà không loại nhầm cặp surrogate bị tách cuối. */
 export function detectUtf16Head(head: Uint8Array, totalSize: number): Utf16Encoding | undefined {
   if (totalSize < 2 || totalSize % 2 !== 0 || head.length < 2) return undefined;
   const encoding: Utf16Encoding | undefined =
@@ -72,7 +72,7 @@ export function detectUtf16Head(head: Uint8Array, totalSize: number): Utf16Encod
   }
 }
 
-/** Decode a complete UTF-16LE/BE BOM file strictly (even size, valid UTF-16, no NUL code units). */
+/** Giải mã nghiêm ngặt toàn bộ tệp BOM UTF-16LE/BE (kích thước chẵn, UTF-16 hợp lệ, không chứa NUL). */
 export function decodeUtf16Bom(
   bytes: Uint8Array,
   totalSize = bytes.length,

@@ -1,7 +1,8 @@
 import type {PluginManagementAction} from '@cosmew/contracts';
 import {formatPluginDoctorCheck} from '../../features/plugins/doctor-copy';
 import {formatPluginResult} from '../../features/plugins/presentation';
-import {commandTranslator, type CommandAction, type CommandHost} from './types';
+import {commandTranslator} from './helpers';
+import type {CommandAction, CommandHost} from './types';
 
 const PLUGIN_TRUST_LABELS = {
   'no-exec': 'không có mã thực thi',

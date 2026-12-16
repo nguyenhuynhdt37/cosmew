@@ -9,7 +9,7 @@ import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select
 import {buildMarketplaceDetailLines} from '../model/marketplace-model';
 import type {MarketplaceManageRow, PluginFeedback} from '../types';
 
-/** Backwards-compatible OpenDialogSelect wrapper for external test imports. */
+/** Wrapper OpenDialogSelect tương thích ngược cho các import test bên ngoài. */
 export function MarketplaceBrowserView(props: {
   marketplace: PluginMarketplaceView;
   marketplaces?: readonly PluginMarketplaceView[];
@@ -74,7 +74,7 @@ export function MarketplaceBrowserView(props: {
   );
 }
 
-/** Backwards-compatible OpenDialogSelect wrapper for external test imports. */
+/** Wrapper OpenDialogSelect tương thích ngược cho các import test bên ngoài. */
 export function MarketplaceManageView(props: {
   width: number;
   availableRows?: number;

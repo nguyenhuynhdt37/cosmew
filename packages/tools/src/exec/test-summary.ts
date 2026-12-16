@@ -64,7 +64,7 @@ const RUNNERS = [
     summary: /^--- (PASS|FAIL|SKIP): .+$/gm,
     empty:
       /^(?:\?\s+\S+\s+\[no test files\]|(?:testing: )?warning: no tests to run|ok\s+[^\n]+\[no tests to run\])\s*$/im,
-    // Quiet Go summaries can include successful packages for which no per-test totals exist.
+    // Tóm tắt ngắn gọn của Go có thể gồm các package đạt mà không có tổng số từng test.
     zeroSummary: (output: string) => {
       const packages = [...output.matchAll(/^ok[ \t]+[^\n]+$/gm)];
       return (

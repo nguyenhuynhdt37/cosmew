@@ -40,7 +40,7 @@ export function createAuthSuccessNotifier(
         validation,
       });
     } catch {
-      /* auth-success hook observers must never disrupt authentication */
+      /* các observer của hook auth-success không được làm gián đoạn quá trình xác thực */
     }
   };
 }
@@ -53,7 +53,7 @@ export function createVerificationInvalidator(accountVerifications: SqliteAccoun
         failure.reason === 'model' ? 'model' : 'account',
       );
     } catch {
-      // Preserve the provider's error if storage has become unavailable.
+      // Giữ nguyên lỗi của provider nếu bộ lưu trữ không còn khả dụng.
     }
   };
 }

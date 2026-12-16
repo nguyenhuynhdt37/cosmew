@@ -41,8 +41,8 @@ function listWorkspaceSessions(deps: SessionPortsDeps) {
   return deps.conversations.list(deps.canonicalWorkspace, {includeOthers: true}).map(summary => {
     const live = summary.activity;
     const shellTasks = running.get(summary.id) ?? 0;
-    // Subagent inspection reads SQLite per session, so only sessions that can have live children pay for it:
-    // the open one and those with a running turn (ADR 0196).
+    // Kiểm tra subagent phải đọc SQLite theo từng session, nên chỉ session có thể có tác vụ con đang sống mới chịu chi phí:
+    // session đang mở và các session có turn đang chạy (ADR 0196).
     const mayHaveAgents =
       (summary.scope === 'global' || summary.workspace === deps.canonicalWorkspace) &&
       (summary.id === openId || live?.state === 'running');
@@ -114,7 +114,7 @@ function buildSessionCrudPorts(deps: SessionPortsDeps) {
     },
     forkSession: (id: string, selection: Selection) => {
       deps.assertSessionWorkspace(id);
-      // Validate the target account/model before creating any durable copy.
+      // Xác thực tài khoản/model đích trước khi tạo bất kỳ bản sao bền vững nào.
       deps.createConversationForSelection(selection, {id, messages: []});
       const record = deps.conversations.fork(id, selection);
       deps.conversations.bindWorkspace(record.id, deps.canonicalWorkspace);

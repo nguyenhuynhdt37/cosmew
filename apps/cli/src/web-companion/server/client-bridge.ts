@@ -44,7 +44,7 @@ export interface JsonResponders {
   readonly jsonError: (status: number, message: string, extraHeaders?: Record<string, string>) => Response;
 }
 
-/** Validate startup options and generate per-server 128-bit cryptographic CSP nonces. */
+/** Kiểm tra tùy chọn khởi động và sinh nonce CSP mật mã 128-bit riêng cho từng máy chủ. */
 export function prepareServerConfig(app: Application, options: WebCompanionOptions): ServerConfig {
   const workspace = canonicalDirectory(options.workspace);
   const requestedPort = validatePort(options.port);
@@ -52,7 +52,7 @@ export function prepareServerConfig(app: Application, options: WebCompanionOptio
   const token = resolveToken(options.token);
   const heartbeatMs = Math.max(500, options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
 
-  // Per-server 128-bit cryptographic CSP nonces (eliminates 'unsafe-inline').
+  // Nonce CSP mật mã 128-bit riêng cho từng máy chủ (loại bỏ 'unsafe-inline').
   const scriptNonce = randomBytes(16).toString('base64');
   const styleNonce = randomBytes(16).toString('base64');
   const securityHeaders = createSecurityHeaders(scriptNonce, styleNonce);
@@ -62,7 +62,7 @@ export function prepareServerConfig(app: Application, options: WebCompanionOptio
   return {workspace, requestedPort, configuredMode, token, heartbeatMs, securityHeaders, redact, html};
 }
 
-/** Resolve or create the attached FutrynClient and capture its pre-bind state for rollback. */
+/** Phân giải hoặc tạo FutrynClient được gắn kèm và lưu trạng thái trước khi bind để rollback. */
 export function resolveCompanionClient(
   app: Application,
   options: WebCompanionOptions,
@@ -81,7 +81,7 @@ export function resolveCompanionClient(
           try {
             await app.connectMcp(waitSignal ?? lifecycleSignal);
           } catch {
-            // User MCP startup failure is non-fatal for the Web Companion.
+            // Lỗi khởi động MCP người dùng không gây lỗi nghiêm trọng cho Web Companion.
           }
         },
       },
@@ -197,7 +197,7 @@ export interface CompanionSessionWiring {
   }) => WebCompanionContext;
 }
 
-/** Wire FutrynClient, mutable session state, responders, and status/context builders. */
+/** Kết nối FutrynClient, trạng thái session khả biến, các responder và hàm tạo status/context. */
 export function wireCompanionSession(
   app: Application,
   options: WebCompanionOptions,

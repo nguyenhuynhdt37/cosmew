@@ -1,7 +1,7 @@
 import {mixHex, resolveReadableRuleColor} from '../../theme/presets';
 import {useTheme} from '../../contexts/theme';
 import {createMemo} from 'solid-js';
-/** Presentation aliases only: the existing ThemeEngine owns mode, customization and NO_COLOR. */
+/** Chỉ là bí danh trình bày: ThemeEngine hiện có quản lý chế độ, tuỳ chỉnh và NO_COLOR. */
 export function useUiTheme() {
   const theme = useTheme();
   const light = () => theme.mode === 'light';
@@ -16,11 +16,11 @@ export function useUiTheme() {
     command: theme.tokens.syntaxFunction,
     thinking: theme.tokens.syntaxKeyword,
     planMode: light() ? '#05727e' : '#8abeb7',
-    /** Selection pointer and chosen option (measured, spec 9). */
+    /** Con trỏ chọn và tuỳ chọn đang chọn (đã đo, spec 9). */
     selected: light() ? '#05727e' : '#8abeb7',
-    /** File paths and inline names. */
+    /** Đường dẫn file và tên nội tuyến. */
     path: theme.tokens.info,
-    /** Rules and panel frames. */
+    /** Đường kẻ phân cách và khung bảng. */
     rule: theme.tokens.border,
     acceptEdits: light() ? '#7952b3' : '#af87ff',
     bypass: theme.tokens.error,

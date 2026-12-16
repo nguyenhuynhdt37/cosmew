@@ -8,8 +8,8 @@ import {
 } from './types';
 
 /**
- * The mode table (ADR 0061). Rules are applied before it (deny > ask > allow), except that `plan`
- * refuses writes and execution first. `bypassPermissions` answers every remaining ask with allow.
+ * Bảng chế độ quyền (ADR 0061). Rule áp dụng trước bảng này (deny > ask > allow), trừ `plan`
+ * từ chối ghi và thực thi trước. `bypassPermissions` trả lời allow cho mọi yêu cầu ask còn lại.
  */
 export function permissionModeDecision(mode: PermissionMode, kind: PermissionKind): 'allow' | 'ask' | 'deny' {
   if (kind === 'read') return 'allow';
@@ -42,7 +42,7 @@ const globSource = (pattern: string) =>
     )
     .join('');
 
-/** Does one rule cover one target? Paths compare workspace-relative with `/` separators. */
+/** Một rule có bao phủ một đích hay không? Đường dẫn so sánh tương đối theo workspace với dấu `/`. */
 export function permissionRuleMatches(rule: string, request: PermissionRuleRequest): boolean {
   if (rule.startsWith('mcp__')) {
     if (request.tool !== 'Mcp') return false;
@@ -77,12 +77,12 @@ export function permissionRuleMatches(rule: string, request: PermissionRuleReque
     } catch {
       if (!/^[a-z0-9.-]+$/i.test(target)) return false;
       host = target.toLowerCase();
-    } // only a bare host is a host
+    } // chỉ host trần mới là host
     return host === domain || host.endsWith('.' + domain);
   }
   if (request.tool === 'Tool')
     return target === pattern || target.startsWith(pattern + ' ') || target.startsWith(pattern + ':');
-  // `//abs` patterns compare against an absolute target; every other pattern against a project-relative one.
+  // Mẫu `//abs` so sánh với đích tuyệt đối; mọi mẫu khác so sánh với đường dẫn tương đối dự án.
   const pathFlags =
     typeof process !== 'undefined' && (process.platform === 'darwin' || process.platform === 'win32') ? 'i' : '';
   if (pattern.startsWith('//')) return new RegExp('^' + globSource(pattern.slice(1)) + '$', pathFlags).test(target);
@@ -92,8 +92,8 @@ export function permissionRuleMatches(rule: string, request: PermissionRuleReque
 }
 
 /**
- * Rule decision for one request, Claude order: deny beats ask beats allow. A request naming several
- * paths (a patch) is denied or asked if any path matches, and allowed only if every path is allowed.
+ * Quyết định theo rule cho một request, thứ tự Claude: deny thắng ask thắng allow. Request nêu nhiều
+ * đường dẫn (patch) bị deny/ask nếu bất kỳ đường dẫn nào khớp, và chỉ allow khi mọi đường dẫn được phép.
  */
 export function permissionRuleDecision(
   rules: PermissionRuleSet | undefined,
@@ -114,20 +114,20 @@ export function permissionRuleDecision(
     return '/' + parts.join('/');
   };
   const hasExplicitTargets = Boolean(request.targets?.length);
-  // Paths are judged normalised: `src/../../.ssh/key` is not under `src/**`.
+  // Đường dẫn được đánh giá sau khi chuẩn hóa: `src/../../.ssh/key` không nằm dưới `src/**`.
   const rawPaths = paths
     ? hasExplicitTargets
       ? [...request.targets!].filter(Boolean)
       : request.target.split(', ').filter(Boolean)
     : [];
   const normalPaths = rawPaths.map(normalizePath);
-  // Keep the whole `request.target` (raw and normalised) in deny/ask checks when callers pass a
-  // legacy string so file names containing `, ` (e.g. `dir/a, b.txt`) still match path rules.
+  // Giữ nguyên toàn bộ `request.target` (gốc và đã chuẩn hóa) khi kiểm tra deny/ask nếu caller truyền
+  // chuỗi cũ để tên file chứa `, ` (vd `dir/a, b.txt`) vẫn khớp rule đường dẫn.
   const wholePathTargets =
     paths && !hasExplicitTargets && request.target
       ? [request.target, normalizePath(request.target)].filter((p): p is string => p !== null)
       : [];
-  // Chained commands are judged per sub-command: `npm test && rm -rf ~` must not ride on `Bash(npm test:*)`.
+  // Lệnh nối chuỗi được xét theo từng lệnh con: `npm test && rm -rf ~` không được ăn theo `Bash(npm test:*)`.
   const targets = paths
     ? [...new Set([...rawPaths, ...normalPaths.filter((p): p is string => p !== null), ...wholePathTargets])]
     : bash
@@ -137,11 +137,11 @@ export function permissionRuleDecision(
     targets.some(target => list.some(rule => permissionRuleMatches(rule, {tool: request.tool, target})));
   if (any(rules.deny)) return 'deny';
   if (any(rules.ask)) return 'ask';
-  // An unparsed script never matches an allow rule (Codex: allow needs every parsed sub-command).
+  // Script không parse được không bao giờ khớp allow rule (Codex: allow cần mọi lệnh con đã parse).
   if (bash && request.segments === null) return undefined;
-  // Substitutions, redirects and control characters cannot be checked by prefix; they never auto-allow.
+  // Biểu thức thay thế, chuyển hướng và ký tự điều khiển không thể kiểm tra theo tiền tố; không tự allow.
   if (bash && /\$\(|`|[<>]|[\u0000-\u0008\u000b-\u001f\u007f]/.test(request.target)) return undefined;
-  // Relative traversal cannot acquire authority. Absolute paths require an explicit //abs rule.
+  // Duyệt ngược tương đối không thể giành quyền. Đường dẫn tuyệt đối bắt buộc có rule `//abs` tường minh.
   if (paths && normalPaths.some(path => path === null)) return undefined;
   const allowTargets = bash
     ? (request.segments ?? shellSegments(request.target))
@@ -173,10 +173,10 @@ const normalizeDenyRule = (rule: string): string => {
 };
 
 /**
- * True when `rules.deny` unconditionally blocks every possible invocation of `toolName`
- * regardless of arguments, paths, commands or domains. Scoped rules such as `Bash(rm:*)`,
- * `Edit(secrets/**)`, `Read(.env)` or `WebFetch(domain:example.com)` return false so discovery
- * keeps offering the tool while `ToolDispatcher` still enforces the scoped rule per call.
+ * True khi `rules.deny` chặn vô điều kiện mọi lời gọi có thể của `toolName`
+ * bất kể tham số, đường dẫn, lệnh hay domain. Các rule theo phạm vi như `Bash(rm:*)`,
+ * `Edit(secrets/**)`, `Read(.env)` hay `WebFetch(domain:example.com)` trả false để bước khám phá
+ * vẫn cung cấp tool trong khi `ToolDispatcher` vẫn thực thi rule phạm vi cho từng lời gọi.
  */
 export function isToolUnconditionallyDenied(rules: PermissionRuleSet | undefined, toolName: string): boolean {
   const deny = rules?.deny;
@@ -197,7 +197,7 @@ export function isToolUnconditionallyDenied(rules: PermissionRuleSet | undefined
   return false;
 }
 
-/** True when `rules.deny` unconditionally blocks every MCP tool/resource on `serverName`. */
+/** True khi `rules.deny` chặn vô điều kiện mọi MCP tool/resource trên `serverName`. */
 export function isMcpServerUnconditionallyDenied(rules: PermissionRuleSet | undefined, serverName: string): boolean {
   const deny = rules?.deny;
   if (!deny?.length || !serverName) return false;
@@ -208,7 +208,7 @@ export function isMcpServerUnconditionallyDenied(rules: PermissionRuleSet | unde
   return false;
 }
 
-/** Sub-commands of a shell line split on `;`, `&&`, `||`, `|`, `&` and line breaks. */
+/** Các lệnh con của một dòng shell tách theo `;`, `&&`, `||`, `|`, `&` và ký tự xuống dòng. */
 export function shellSegments(command: string): string[] {
   return command
     .split(/\|\||&&|[;|&\n\r]/)
@@ -216,7 +216,7 @@ export function shellSegments(command: string): string[] {
     .filter(Boolean);
 }
 
-/** Workspace-relative POSIX path with `.`/`..` resolved; null when absolute or escaping the root. */
+/** Đường dẫn POSIX tương đối theo workspace đã giải quyết `.`/`..`; null nếu tuyệt đối hoặc thoát gốc. */
 export function normalizeRulePath(path: string): string | null {
   if (/[\u0000-\u001f\u007f]/.test(path) || path.startsWith('/') || path.startsWith('~') || /^[a-z]:[\\/]/i.test(path))
     return null;
@@ -231,7 +231,7 @@ export function normalizeRulePath(path: string): string | null {
   return out.join('/') || null;
 }
 
-/** Domains as `sandbox.network.allowedDomains` entries: `example.com` or `*.example.com`. */
+/** Các domain dạng mục `sandbox.network.allowedDomains`: `example.com` hoặc `*.example.com`. */
 export const DOMAIN_PATTERN = /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 export function hostMatchesDomainPattern(host: string, pattern: string): boolean {

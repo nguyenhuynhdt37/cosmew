@@ -3,7 +3,7 @@ import type {McpImportSource, McpManagedServer} from '@cosmew/sdk';
 import {visibleImportSources} from './setup';
 import {useClient} from '../../contexts/client';
 
-/** Discovery only reads user files and must never lock the manager while it runs. */
+/** Quá trình khám phá chỉ đọc tệp người dùng và không bao giờ khóa trình quản lý khi đang chạy. */
 export function useMcpImportSources(configured: () => McpManagedServer[] | undefined) {
   const client = useClient();
   const [scanned, setScanned] = createSignal<McpImportSource[]>([]);

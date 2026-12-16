@@ -40,7 +40,7 @@ export {
 export const sandboxConfig = (options: ToolDispatcherOptions): SandboxConfig =>
   options.sandbox?.() ?? DEFAULT_SANDBOX_CONFIG;
 
-/** Session grant target for one command: bound to the text, the canonical directory and the sandbox policy. */
+/** Đích session grant cho một lệnh: gắn chặt nội dung lệnh, thư mục chuẩn hoá và sandbox policy. */
 export function commandGrantTarget(
   command: string,
   workdirAbsolute: string,
@@ -56,10 +56,10 @@ export function commandGrantTarget(
 }
 
 /**
- * The sandbox a command actually gets: the OS sandbox of the configured kind when the runtime can
- * enforce it, `danger-full-access` (no sandbox) when settings disable it and the runtime can run
- * that. A runtime that cannot enforce a workspace-write sandbox is stepped down to read-only, never
- * up. Undefined means nothing can run: there is never a silent fallback to no sandbox.
+ * Sandbox thực tế áp cho lệnh: OS sandbox đúng loại đã cấu hình khi runtime thực thi được,
+ * `danger-full-access` (không sandbox) khi cấu hình tắt sandbox và runtime cho phép chạy vậy.
+ * Runtime không thực thi được sandbox workspace-write sẽ hạ xuống chỉ đọc, không bao giờ nâng quyền.
+ * Undefined nghĩa là không thể chạy: không bao giờ âm thầm fallback sang không sandbox.
  */
 export function effectiveSandboxMode(
   options: ToolDispatcherOptions,
@@ -87,7 +87,7 @@ export function readDecision(
   return builtin;
 }
 
-/** Fast deep clone for plain JSON descriptor payloads, falling back to structuredClone for exotic values. */
+/** Sao chép sâu nhanh cho payload mô tả JSON thuần, fallback sang structuredClone với giá trị đặc biệt. */
 export function clonePlainJson<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
@@ -106,8 +106,8 @@ export function clonePlainJson<T>(value: T): T {
 }
 
 /**
- * Advisory discovery check: true only when every possible call to `toolName` is unconditionally
- * denied by named-tool policy or blanket permission rules. Execution still enforces full policy.
+ * Kiểm tra khuyến nghị khi khám phá: chỉ đúng khi mọi lệnh gọi `toolName` đều bị từ chối vô điều
+ * kiện bởi policy theo tên tool hoặc rule tổng quát. Lúc thực thi vẫn áp đủ policy đầy đủ.
  */
 export function isToolDiscoveryDenied(
   options: Pick<ToolDispatcherOptions, 'toolPolicy' | 'permissionRules'>,
@@ -123,7 +123,7 @@ export function isToolDiscoveryDenied(
   return isToolUnconditionallyDenied(options.permissionRules?.(), toolName);
 }
 
-/** Advisory discovery check: true when every MCP tool/resource on `serverName` is denied. */
+/** Kiểm tra khuyến nghị khi khám phá: đúng khi mọi tool/tài nguyên MCP trên `serverName` đều bị cấm. */
 export function isMcpServerDiscoveryDenied(
   options: Pick<ToolDispatcherOptions, 'toolPolicy' | 'permissionRules'>,
   serverName: string,

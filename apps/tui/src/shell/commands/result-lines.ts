@@ -3,13 +3,13 @@ import type {UiLanguage} from '@cosmew/sdk';
 export {MCP_GLYPH, mcpRowText, type McpServerRow, type McpState} from '../../features/mcp-manager/presentation';
 export {rewindRows, type RewindRow} from '../../features/rewind/logic';
 
-/** Transcript lines a finished command leaves behind: `❯ /export` then `  ⎿  Export cancelled` (spec 7). */
+/** Các dòng transcript mà lệnh đã xong để lại: `❯ /export` rồi `  ⎿  Export cancelled` (spec 7). */
 export interface CommandResultLines {
   prompt: string;
   result: string[];
 }
 
-/** `⎿` continuation text of Claude Code's command result lines (two spaces, glyph, no-break space, two spaces). */
+/** Văn bản nối tiếp `⎿` trong các dòng kết quả lệnh kiểu Claude Code (hai dấu cách, ký tự, dấu cách không ngắt, hai dấu cách). */
 export const RESULT_PREFIX = '  ⎿ \u00a0';
 
 export function commandResult(command: string, ...result: string[]): CommandResultLines {

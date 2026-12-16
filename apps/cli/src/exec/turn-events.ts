@@ -33,14 +33,14 @@ export interface TurnEventDeps {
   emit: ExecEmit;
 }
 
-/** Updates per-turn accumulator state for one streamed SDK event and forwards it to the headless emitter. */
+/** Cập nhật trạng thái tích lũy theo turn cho một sự kiện SDK đang stream và chuyển tiếp tới emitter headless. */
 export function applyTurnStreamEvent(state: TurnStreamState, event: ExecStreamEvent, deps: TurnEventDeps): void {
   switch (event.type) {
     case 'started':
       if (state.roundInProgress) state.completedRounds++;
       state.roundInProgress = true;
-      // Text-only continuations extend the answer, including splits inside a JSON value.
-      // A tool round is commentary leading into a fresh answer.
+      // Phần tiếp nối chỉ chứa văn bản sẽ nối dài câu trả lời, kể cả khi bị tách giữa một giá trị JSON.
+      // Vòng gọi tool là phần giải thích dẫn tới một câu trả lời mới.
       if (state.roundHadTools) state.text = '';
       state.roundStart = state.text.length;
       state.roundHadTools = false;

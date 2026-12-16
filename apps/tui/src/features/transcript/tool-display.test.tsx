@@ -5,7 +5,7 @@ import {renderTranscript, settle} from '../../testing/feature-harnesses/transcri
 import {cleanupTranscript} from '../../testing/feature-harnesses/transcript-render';
 afterEach(cleanupTranscript);
 import {Spinner, SPINNER_FRAMES, FUTRYN_VERBS, spinnerTokens} from '../../ui/feedback/spinner';
-import {toolDetailSections, toolDisplay} from './tool-display';
+import {parseShellEnvelope, resolveToolStatus, toolDetailSections, toolDisplay} from './tool-display';
 import {reduceTranscript} from './state/reducer';
 import {Transcript} from './main';
 import {TranscriptItem} from './item/main';
@@ -405,4 +405,108 @@ test('turn duration formats sub-second non-zero durations as <1s while keeping 0
   expect(frame).toContain('for <1s · done 11:00 PM');
   expect(frame).toContain('for 0s · done 11:00 PM');
   expect(frame).toContain('for 1s · done 11:00 PM');
+});
+
+test('compact toolDisplay and expanded toolDetailSections parse all shell envelopes consistently', () => {
+  const cmd = call('exec_command', {cmd: 'bun test'});
+  const cases: {
+    name: string;
+    result: ToolResult;
+    expectedEnvelope: boolean;
+    expectedOutput: string[];
+    expectedCompactFirstLine: string;
+  }[] = [
+    {
+      name: 'full dispatcher envelope',
+      result: {
+        callId: '1',
+        name: 'exec_command',
+        status: 'ok',
+        exitCode: 0,
+        content:
+          'Exit code: 0\nWall time: 0.14 s\nLeader exit: exited.\nDescendant termination: confirmed.\nOutput capture: confirmed.\nOutput:\nline 1\nline 2',
+      },
+      expectedEnvelope: true,
+      expectedOutput: ['line 1', 'line 2'],
+      expectedCompactFirstLine: 'line 1',
+    },
+    {
+      name: 'minimal exit + wall time envelope without Output capture line',
+      result: {
+        callId: '2',
+        name: 'exec_command',
+        status: 'ok',
+        exitCode: 2,
+        content: 'Exit code: 2\nWall time: 0.01 s\nOutput:\nassertion failed\nexpected 1',
+      },
+      expectedEnvelope: true,
+      expectedOutput: ['assertion failed', 'expected 1'],
+      expectedCompactFirstLine: 'Error: Exit code 2',
+    },
+    {
+      name: 'timeout envelope with partial output heading',
+      result: {
+        callId: '3',
+        name: 'exec_command',
+        status: 'error',
+        content:
+          'Timed out after 5000 ms; termination requested.\nWall time: 5.00 s\nOutput (capture ended before EOF):\npartial row',
+      },
+      expectedEnvelope: true,
+      expectedOutput: ['partial row'],
+      expectedCompactFirstLine: 'Error: Timed out after 5000 ms; termination requested.',
+    },
+    {
+      name: 'running session envelope',
+      result: {
+        callId: '4',
+        name: 'exec_command',
+        status: 'ok',
+        sessionId: 'sess-1',
+        content: 'Running session: sess-1. Poll or send input with write_stdin.\nWall time: 0.25 s\nOutput:\nbooting',
+      },
+      expectedEnvelope: true,
+      expectedOutput: ['booting'],
+      expectedCompactFirstLine: 'booting',
+    },
+    {
+      name: 'program output containing fake Wall time and Output capture metadata is NOT stripped',
+      result: {
+        callId: '5',
+        name: 'exec_command',
+        status: 'ok',
+        exitCode: 0,
+        content: 'Program banner\nWall time: 9.99 s\nOutput capture: confirmed.\nOutput:\nreal line',
+      },
+      expectedEnvelope: false,
+      expectedOutput: ['Program banner', 'Wall time: 9.99 s', 'Output capture: confirmed.', 'Output:', 'real line'],
+      expectedCompactFirstLine: 'Program banner',
+    },
+  ];
+
+  for (const item of cases) {
+    const raw = item.result.content.split('\n');
+    const parsed = parseShellEnvelope(raw);
+    expect(parsed.isEnvelope, item.name).toBe(item.expectedEnvelope);
+    expect(parsed.outputLines, item.name).toEqual(item.expectedOutput);
+
+    const compact = toolDisplay(cmd, item.result, false, false);
+    const expanded = toolDetailSections(cmd, item.result, false);
+    expect(expanded.outputLines, item.name).toEqual(item.expectedOutput);
+    expect(compact.lines[0], item.name).toBe(item.expectedCompactFirstLine);
+    if (item.expectedEnvelope) {
+      expect(compact.lines, item.name).not.toContain('Wall time: 0.01 s');
+      expect(compact.lines, item.name).not.toContain('Output:');
+    } else {
+      expect(compact.lines.slice(0, 4), item.name).toEqual(item.expectedOutput.slice(0, 4));
+    }
+  }
+
+  expect(resolveToolStatus(undefined, true)).toBe('running');
+  expect(resolveToolStatus(undefined, false)).toBe('stopped');
+  expect(resolveToolStatus(result('read', 'x'), false)).toBe('ok');
+  expect(resolveToolStatus({...result('read', 'x'), sessionId: 's'}, false)).toBe('running');
+  expect(resolveToolStatus({...result('read', 'x'), status: 'denied'}, false)).toBe('denied');
+  expect(resolveToolStatus({...result('read', 'x'), exitCode: 1}, false)).toBe('error');
+  expect(resolveToolStatus({...result('read', 'x'), exitCode: null}, false)).toBe('error');
 });

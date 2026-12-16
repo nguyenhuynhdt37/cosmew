@@ -1,6 +1,6 @@
 import type {Attachment} from '../core/primitives';
 
-/** Host-owned MCP configuration operations. These are user actions, never model tool grants. */
+/** Các thao tác cấu hình MCP do host quản lý. Đây là hành động của người dùng, không bao giờ là cấp quyền tool cho model. */
 export type McpConnectionState =
   'stopped' | 'connecting' | 'connected' | 'reconnecting' | 'needs-auth' | 'failed' | 'disabled';
 export type McpServerConfiguration =
@@ -59,7 +59,7 @@ export interface McpPromptArgumentView {
 }
 
 export interface McpPromptView {
-  /** Qualified name without leading slash: `mcp__<server>__<prompt>`. */
+  /** Tên đầy đủ không có dấu gạch chéo đầu: `mcp__<server>__<prompt>`. */
   qualifiedName: string;
   server: string;
   name: string;
@@ -130,7 +130,7 @@ export type McpManagementAction =
   | {type: 'edit'; name: string; config: McpServerConfiguration; secrets?: Record<string, string>}
   | {type: 'remove'; name: string}
   | {type: 'enable' | 'disable' | 'logout' | 'reconnect' | 'doctor'; name: string}
-  /** A supplied PAT is accepted only for the official GitHub MCP endpoint. */
+  /** PAT cung cấp chỉ được chấp nhận cho endpoint GitHub MCP chính thức. */
   | {type: 'login'; name: string; bearer?: string}
   | {type: 'credentials'; name: string; bearer: string | null; expectedEndpoint?: string}
   | {type: 'search'; query: string; cursor?: string}

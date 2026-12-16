@@ -1,6 +1,6 @@
 import type {ContextSnapshot, TurnReceipt, Usage, UsageBreakdown} from '@cosmew/contracts';
 
-/** Source totals are a partition of usage, never additions to receipt totals. */
+/** Tổng theo nguồn là phân hoạch của mức sử dụng, không cộng thêm vào tổng hoá đơn. */
 export function summarizeUsage(
   receipts: TurnReceipt[],
   historicalTurns: number,
@@ -102,7 +102,7 @@ export function summarizeUsage(
 }
 
 function unknownSource(usage: Usage): UsageBreakdown {
-  // Receipt selection cannot identify the sources of legacy aggregate child usage.
+  // Việc chọn hoá đơn không thể xác định nguồn của mức sử dụng con gộp kiểu cũ.
   const {breakdown: _breakdown, breakdownTruncated: _truncated, ...source} = usage;
   return source;
 }

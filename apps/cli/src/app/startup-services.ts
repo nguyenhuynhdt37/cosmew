@@ -57,8 +57,8 @@ export function resolveVaultBackendMode(
 
 function createCredentialVault(directory: string, redactor: Redactor, injected?: CredentialVault): CredentialVault {
   if (injected) return injected;
-  // macOS defaults to a 0600 file-based master key + AES-256-GCM vault (ADR 0199) to eliminate Keychain prompts.
-  // COSMEW_VAULT_BACKEND=keychain restores ADR 0198 single Keychain master key; =keyring restores legacy per-item store.
+  // macOS mặc định dùng master key dạng file quyền 0600 + vault AES-256-GCM (ADR 0199) để tránh hộp thoại Keychain.
+  // COSMEW_VAULT_BACKEND=keychain khôi phục master key đơn Keychain theo ADR 0198; =keyring khôi phục kho cũ theo từng mục.
   const mode = resolveVaultBackendMode(process.env, process.platform);
   const opener =
     mode === 'file'
@@ -110,7 +110,7 @@ export function createStartupAuthAndMigrations(deps: {
   try {
     removeRuntimeProfiles(directory);
   } catch {
-    /* retried on the next start */
+    /* sẽ thử lại ở lần khởi động tiếp theo */
   }
   const migrationCleanup = (async () => {
     for (const row of outbox.pendingCredentials()) {
@@ -118,7 +118,7 @@ export function createStartupAuthAndMigrations(deps: {
         await vault.delete(row.credential);
         outbox.done(row.id);
       } catch {
-        /* retried on the next start */
+        /* sẽ thử lại ở lần khởi động tiếp theo */
       }
     }
   })();

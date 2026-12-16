@@ -3,7 +3,7 @@ import {resolveAwsCredentials} from '../auth/aws-auth';
 import {signAwsSigV4} from '../auth/aws-sigv4';
 import {GoogleAdcTokenProvider} from '../auth/google-auth';
 
-/** Supplies the bearer token of a `command` or `oauth` provider; may optionally expose `invalidate` for HTTP 401 refresh. */
+/** Cung cấp bearer token cho provider `command` hoặc `oauth`; có thể tùy chọn cung cấp `invalidate` để làm mới khi gặp HTTP 401. */
 export type TokenSource = ((
   provider: Provider,
   account: Account,
@@ -13,9 +13,9 @@ export type TokenSource = ((
 };
 
 /**
- * Host-config request decoration (ADR 0046): query parameters, static headers and headers whose value
- * comes from an environment variable. Credential headers already set by the adapter are never replaced
- * by static headers; env headers are applied only when the variable is set and non-empty (Codex).
+ * Trang trí yêu cầu theo cấu hình host (ADR 0046): tham số query, header tĩnh và header lấy giá trị
+ * từ biến môi trường. Header xác thực đã do adapter đặt sẽ không bị header tĩnh ghi đè;
+ * header biến môi trường chỉ áp dụng khi biến tồn tại và không rỗng (Codex).
  */
 export function decorate(
   provider: Provider,
@@ -33,7 +33,7 @@ export function decorate(
   }
 }
 
-/** Inspect the first complete SSE data without consuming frames from the SDK's stream. */
+/** Kiểm tra dữ liệu SSE hoàn chỉnh đầu tiên mà không tiêu thụ frame khỏi stream của SDK. */
 export function inspectProbeStream() {
   const decoder = new TextDecoder();
   let pending = '';
@@ -42,8 +42,8 @@ export function inspectProbeStream() {
     bytes += chunk.byteLength;
     if (bytes > 64 * 1024) return 'pass';
     pending += decoder.decode(chunk, {stream: true});
-    // Hold a trailing CR across chunk boundaries so `\r\n\r` followed by `\n` in the next chunk
-    // is never split prematurely as an event terminator.
+    // Giữ lại ký tự CR ở cuối qua ranh giới chunk để `\r\n\r` nối tiếp bởi `\n` ở chunk sau
+    // không bao giờ bị tách sớm thành dấu kết thúc sự kiện.
     const trailingCr = pending.endsWith('\r');
     let inspectable = trailingCr ? pending.slice(0, -1) : pending;
     const boundary = /(?:\r\n|\r(?!\n)|\n){2}/;
@@ -68,7 +68,7 @@ export function inspectProbeStream() {
       try {
         frame = JSON.parse(data);
       } catch {
-        // Leave malformed frames and stream terminators to the SDK.
+        // Để SDK tự xử lý các frame sai định dạng và dấu kết thúc stream.
         pending = trailingCr ? inspectable + '\r' : inspectable;
         return 'pass';
       }
@@ -76,8 +76,8 @@ export function inspectProbeStream() {
         pending = trailingCr ? inspectable + '\r' : inspectable;
         return 'pass';
       }
-      // The SDK classifies an error payload. A failure without details is a
-      // protocol error even if the endpoint keeps its stream open.
+      // SDK phân loại payload lỗi. Thất bại không kèm chi tiết là lỗi
+      // giao thức kể cả khi endpoint vẫn giữ stream mở.
       if (frame.type === 'response.failed' && frame.response?.error == null) {
         pending = trailingCr ? inspectable + '\r' : inspectable;
         return 'failed';
@@ -95,16 +95,16 @@ export function inspectProbeStream() {
       accepted = true;
     }
     pending = trailingCr ? inspectable + '\r' : inspectable;
-    // Inspect all frames in this read before accepting, including any failure
-    // that arrived with the initial success frame.
+    // Kiểm tra mọi frame trong lượt đọc này trước khi chấp nhận, kể cả lỗi
+    // đến cùng với frame thành công đầu tiên.
     return accepted ? 'accept' : 'pending';
   };
 }
 
 export interface CloudTransportOptions {
-  /** Optional host diagnostic. Called at HTTP dispatch, returning a hook for the first body chunk. */
+  /** Chẩn đoán phía host (tùy chọn). Được gọi lúc phát HTTP, trả về hook cho chunk body đầu tiên. */
   observeRequest?: () => () => void;
-  /** First-party verification only. Stop after the first successful SSE data frame. */
+  /** Chỉ dùng cho xác minh chính chủ. Dừng ngay sau frame dữ liệu SSE thành công đầu tiên. */
   acceptProbeStream?: () => void;
   env?: Record<string, string | undefined>;
   homeDir?: string;
@@ -112,7 +112,7 @@ export interface CloudTransportOptions {
   googleAdc?: GoogleAdcTokenProvider;
   googleTokenEndpointOverride?: string;
   now?: () => Date;
-  /** Optional callback to invalidate short-lived cached credentials (e.g. token command or OAuth) on HTTP 401. */
+  /** Callback tùy chọn để vô hiệu hóa thông tin xác thực ngắn hạn trong cache (vd lệnh lấy token hoặc OAuth) khi gặp HTTP 401. */
   invalidateCredential?: (provider: Provider, account: Account) => void;
 }
 
@@ -126,7 +126,7 @@ export function resolveDefaultGoogleAdc(
   cloudOptions?: CloudTransportOptions,
 ): GoogleAdcTokenProvider {
   if (cloudOptions?.googleAdc) return cloudOptions.googleAdc;
-  // Isolate tests or callers that inject custom fetch/clock overrides from the shared cache.
+  // Cô lập các bài test hoặc caller truyền fetch/clock tùy chỉnh khỏi cache dùng chung.
   if (fetchImpl !== fetch || cloudOptions?.now) return new GoogleAdcTokenProvider();
   const key = JSON.stringify([
     provider.id,
@@ -159,7 +159,7 @@ function inferAwsRegion(provider: Provider, baseHost: string, env: Record<string
   return 'us-east-1';
 }
 
-/** Controlled AWS Bedrock control-plane catalog host matching the configured Bedrock runtime endpoint. */
+/** Host danh mục control-plane AWS Bedrock được kiểm soát khớp với endpoint Bedrock runtime đã cấu hình. */
 export function bedrockControlPlaneOrigin(provider: Provider): string | undefined {
   if (provider.protocol !== 'bedrock') return undefined;
   const base = new URL(provider.baseURL);
@@ -207,7 +207,7 @@ export async function prepareSignedRequest(params: {
     }
   }
   let payload: BodyInit | null | undefined = init.body;
-  // Large request bodies are zstd-compressed where the provider requires it (ADR 0047).
+  // Body yêu cầu kích thước lớn được nén zstd ở những provider yêu cầu (ADR 0047).
   if (provider.requestEncoding === 'zstd' && typeof payload === 'string' && Buffer.byteLength(payload) > 256 * 1024) {
     payload = new Uint8Array(await Bun.zstdCompress(new TextEncoder().encode(payload))) as unknown as BodyInit;
     headers.set('content-encoding', 'zstd');

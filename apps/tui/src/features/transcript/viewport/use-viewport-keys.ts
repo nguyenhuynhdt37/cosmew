@@ -80,7 +80,7 @@ export function useViewportKeys(input: {
         'transcript:help': () => {
           input.toggleLegend();
         },
-        // Finish consuming this key before restoring the composer's listeners.
+        // Tiêu thụ xong phím này trước khi khôi phục các listener của trình soạn thảo.
         'transcript:exit': () => {
           queueMicrotask(() => input.exitDetailed());
         },

@@ -4,11 +4,11 @@ import type {ToolDispatcherOptions, ToolOutput} from '../../context/types';
 import type {ToolHandler} from '../types';
 
 /**
- * `request_user_input` (ADR 0042) after Codex `request_user_input_spec.rs` (openai/codex
- * 090be4df, read 2026-11-17): one to three short questions with labelled options; the client adds
- * a free-form "Other"; the answer comes back as `{"answers": {id: {"answers": [...]}}}`. From
- * OpenCode `question.ts`: `multiple`, and a dismissed dialog is an answer ("The user dismissed this
- * question"), not an error. An answer is text for the model; it never grants a permission.
+ * `request_user_input` (ADR 0042) dựa theo `request_user_input_spec.rs` của Codex (openai/codex
+ * 090be4df, đọc ngày 2026-11-17): gồm 1 đến 3 câu hỏi ngắn kèm lựa chọn có nhãn; client tự thêm
+ * tuỳ chọn tự nhập "Other"; kết quả trả về dạng `{"answers": {id: {"answers": [...]}}}`. Tiếp nhận từ
+ * `question.ts` của OpenCode: `multiple`, và hộp thoại bị đóng là một câu trả lời ("The user dismissed this
+ * question"), không phải lỗi. Câu trả lời chỉ là văn bản cho model, tuyệt đối không cấp quyền.
  */
 export const questionInput = z.strictObject({
   questions: z.array(userQuestionSchema).min(1).max(3),

@@ -39,7 +39,7 @@ async function prepareValidatedLockfile(params: {
     writeFileSync(lockPath, JSON.stringify(plan.lock), {mode: 0o600, flag: 'wx'});
     return;
   }
-  // Generate an isolated lockfile with zero lifecycle scripts, then validate every transitive artifact before installing.
+  // Tạo lockfile cô lập không chạy lifecycle script, sau đó xác thực mọi gói phụ thuộc bắc cầu trước khi cài.
   await runNpmGenerateLockfile({options, directory, emptyConfig, npmEnv, signal});
   signal.throwIfAborted();
   if (existsSync(join(directory, 'node_modules'))) {

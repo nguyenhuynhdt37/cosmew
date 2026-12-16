@@ -121,7 +121,7 @@ async function promptSamplingApproval(
   plan: ValidatedSamplingPlan,
   signal: AbortSignal,
 ): Promise<void> {
-  // Do not burn the model execution timeout while waiting for interactive user consent.
+  // Không tính vào timeout thực thi model trong lúc chờ người dùng xác nhận tương tác.
   getMcpSamplingContext(req)?.beginApproval();
   const resolution = await plan.client.requestPermission(
     buildSamplingApprovalInput(req, plan, state.deps.redactor),
@@ -134,7 +134,7 @@ async function promptSamplingApproval(
 }
 
 function consumeApprovedQuota(state: SamplingState, req: McpSamplingRequest, plan: ValidatedSamplingPlan): number {
-  // Consume rate-limit quota only after checks and user consent succeed.
+  // Chỉ tiêu thụ hạn mức rate-limit sau khi các kiểm tra và xác nhận của người dùng đều thành công.
   const approvedNow = Date.now();
   pruneSamplingTimestamps(state, approvedNow);
   const recent = state.timestamps.get(req.serverName) ?? [];

@@ -23,7 +23,7 @@ export interface ManagedMcpInstallRecord {
 }
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** Owns only UUID directories created here. Config registration belongs to the manager. */
+/** Chỉ quản lý các thư mục UUID được tạo tại đây. Đăng ký cấu hình thuộc về trình quản lý. */
 export class FileMcpInstallStore {
   readonly directory: string;
   constructor(stateDirectory: string) {
@@ -101,7 +101,7 @@ export class FileMcpInstallStore {
   }
   remove(id: string): void {
     this.assertOwned(id);
-    // rm removes nested symlinks themselves; it does not traverse their targets.
+    // rm xóa chính các symlink lồng nhau; không đi theo đích trỏ tới của chúng.
     rmSync(this.path(id), {recursive: true, force: false});
   }
   private assertOwned(id: string): void {

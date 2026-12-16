@@ -154,7 +154,7 @@ export async function runSelfUpdate(options: RunSelfUpdateOptions = {}): Promise
   }
 }
 
-/** Read the installed CLI version from disk when needed after an in-place package upgrade. */
+/** Đọc phiên bản CLI đã cài từ đĩa khi cần sau một đợt nâng cấp gói tại chỗ. */
 export function readPackageVersion(packageJsonPath: string): string | undefined {
   try {
     const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as {version?: unknown};

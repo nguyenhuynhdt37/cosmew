@@ -3,7 +3,7 @@ export interface ManagedMcpInstallInput {
   packageName: string;
   version: string;
   integrity?: string;
-  /** Complete lock v3, including integrity for every transitive artifact. No lock generation executes. */
+  /** Lockfile v3 hoàn chỉnh gồm mã toàn vẹn cho mọi gói bắc cầu. Không thực thi bước sinh lockfile. */
   lockfile?: string;
   bin?: string;
 }

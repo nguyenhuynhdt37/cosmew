@@ -2,7 +2,7 @@ import {createContext} from 'solid-js';
 import type {Token} from 'marked';
 
 export interface MarkdownProps {
-  /** Absolute source position of a bounded streaming tail, before its prefix. */
+  /** Vị trí nguồn tuyệt đối của phần đuôi streaming có giới hạn, trước tiền tố của nó. */
   sourceOffset?: number;
   text: string;
   streaming?: boolean;

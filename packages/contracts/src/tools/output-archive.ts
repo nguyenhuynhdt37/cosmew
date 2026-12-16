@@ -1,4 +1,4 @@
-/** Redacted captured output only. Handles identify evidence; they never authorize access. */
+/** Chỉ chứa đầu ra thu giữ đã redact. Handle dùng định danh bằng chứng, không bao giờ cấp quyền truy cập. */
 export interface OutputArchiveScope {
   workspace: string;
   session: string;
@@ -8,9 +8,9 @@ export interface OutputArchiveSource {
   tool: string;
   kind: 'read' | 'search' | 'command' | 'web' | 'mcp';
   target: string;
-  /** Live MCP server/hub generation identity bound at capture time. */
+  /** Định danh thế hệ của MCP server/hub đang chạy được gắn tại thời điểm thu giữ. */
   identity?: string;
-  /** Producer already omitted bytes (for example command head/tail capture). */
+  /** Producer đã lược bỏ bớt byte trước đó (ví dụ ghi phần đầu/đuôi của lệnh). */
   truncated: boolean;
 }
 export interface ArchivedToolOutput {
@@ -23,6 +23,6 @@ export interface ArchivedToolOutput {
 export interface ToolOutputArchive {
   put(scope: OutputArchiveScope, output: Omit<ArchivedToolOutput, 'outputId'>): string;
   get(scope: OutputArchiveScope, outputId: string): ArchivedToolOutput | undefined;
-  /** Metadata-only check for context projection. Actual retrieval must still authorize the caller. */
+  /** Kiểm tra chỉ dựa trên metadata để chiếu ngữ cảnh. Lượt truy xuất thực tế vẫn phải kiểm quyền caller. */
   has?(scope: OutputArchiveScope, outputId: string, permissionContext: string): boolean;
 }

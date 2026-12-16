@@ -9,7 +9,7 @@ import type {
   McpManagerSnapshot,
 } from '@cosmew/sdk';
 import type {DialogProps} from '../../ui/dialog/picker-dialog';
-import type {McpOpenTab, McpStudioTab} from './views/mcp-studio-tabs';
+import type {McpStudioTab} from './logic/studio-tabs';
 
 export interface McpManagerDialogProps extends DialogProps {
   fallback?: JSX.Element;
@@ -125,16 +125,3 @@ export type McpStep =
     }
   | {kind: 'problems'}
   | {kind: 'confirm'; request: McpConfirmRequest; returnForm?: McpForm};
-
-/** Keep the file recognisable on narrow terminals: `~/…` stays, long absolute paths keep their tail. */
-export function shortPath(path: string): string {
-  if (path.length <= 48) return path;
-  const parts = path.split('/');
-  return '…/' + parts.slice(-3).join('/');
-}
-
-export function initialRootTab(initialTab?: McpStudioTab): McpOpenTab {
-  if (initialTab === 'Browse') return 'Browse';
-  if (initialTab === 'Import') return 'Import';
-  return 'Installed';
-}

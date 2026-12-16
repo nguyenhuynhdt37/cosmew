@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {closeSync, existsSync, openSync, readSync, realpathSync, statSync} from 'node:fs';
+import {existsSync, realpathSync, statSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {homedir} from 'node:os';
 import {delimiter, dirname, join} from 'node:path';
@@ -12,10 +12,11 @@ import {
 } from '@cosmew/contracts';
 import {SECRET_FILE_EXCEPTIONS, SECRET_FILE_RULES} from '@cosmew/security';
 import {CommandOutputCapture} from '../output';
+import {SYSTEM_EXEC_MAPS, collectExtraDylibs} from './mach-o-dylibs';
 import {NativeCommandRuntime, type NativeRuntimeOptions} from './native';
 import {ProcessSupervisor} from './process';
 
-/** Used on platforms without a tested sandbox: the tool is never offered and nothing runs. */
+/** Dùng trên nền tảng chưa có sandbox được kiểm chứng: tool không bao giờ được cung cấp và không gì chạy. */
 export class UnsupportedRuntime implements CommandRuntime {
   readonly id = 'unsupported';
   readonly label = 'no sandbox available';
@@ -28,7 +29,7 @@ export class UnsupportedRuntime implements CommandRuntime {
   }
 }
 
-/** Case-insensitive SBPL regex fragment for a literal file-name piece. */
+/** Đoạn regex SBPL không phân biệt hoa/thường cho một phần tên tệp nguyên văn. */
 const ci = (text: string) =>
   [...text]
     .map(ch =>
@@ -36,7 +37,7 @@ const ci = (text: string) =>
     )
     .join('');
 
-/** SBPL regexes over absolute paths for every secret-looking file name of the read policy. */
+/** Các regex SBPL trên đường dẫn tuyệt đối cho mọi tên tệp nghi chứa bí mật của policy đọc. */
 export function secretPathRegexes(): {deny: string[]; except: string[]} {
   const deny = SECRET_FILE_RULES.map(rule =>
     rule.match === 'exact'
@@ -49,146 +50,28 @@ export function secretPathRegexes(): {deny: string[]; except: string[]} {
 }
 
 const SYSTEM_READ = ['/usr', '/bin', '/sbin', '/System', '/Library/Apple', '/private/etc', '/private/var/db/timezone'];
-const SYSTEM_EXEC_MAPS = ['/usr/lib', '/System/Library', '/Library/Apple'];
-const MAX_EXTRA_DYLIBS = 32;
-const MH_MAGIC_64 = 0xfeedfacf;
-const FAT_MAGIC = 0xcafebabe;
-const FAT_MAGIC_64 = 0xcafebabf;
-const MAX_MACH_O_CMDS_BYTES = 4 * 1024 * 1024;
-const DYLIB_LOAD_COMMANDS = new Set([0x0c, 0x20, 0x80000018, 0x8000001f, 0x80000023]);
-const machODylibCache = new Map<string, readonly string[]>();
-
-function isSystemExecPath(candidate: string): boolean {
-  return SYSTEM_EXEC_MAPS.some(prefix => candidate === prefix || candidate.startsWith(`${prefix}/`));
-}
-
-function readMachOSliceDylibs(fd: number, sliceOffset: number): string[] {
-  if (!Number.isSafeInteger(sliceOffset) || sliceOffset < 0) return [];
-  const header = Buffer.allocUnsafe(32);
-  if (readSync(fd, header, 0, 32, sliceOffset) < 32) return [];
-  if (header.readUInt32LE(0) !== MH_MAGIC_64) return [];
-  const ncmds = header.readUInt32LE(16);
-  const sizeofcmds = header.readUInt32LE(20);
-  if (ncmds === 0 || sizeofcmds === 0 || sizeofcmds > MAX_MACH_O_CMDS_BYTES) return [];
-  const cmds = Buffer.allocUnsafe(sizeofcmds);
-  if (readSync(fd, cmds, 0, sizeofcmds, sliceOffset + 32) < sizeofcmds) return [];
-
-  const libs: string[] = [];
-  let pos = 0;
-  for (let i = 0; i < ncmds && pos + 8 <= sizeofcmds; i++) {
-    const cmd = cmds.readUInt32LE(pos);
-    const cmdsize = cmds.readUInt32LE(pos + 4);
-    if (cmdsize < 8 || pos + cmdsize > sizeofcmds) break;
-    if (DYLIB_LOAD_COMMANDS.has(cmd) && cmdsize >= 12) {
-      const nameOffset = cmds.readUInt32LE(pos + 8);
-      if (nameOffset >= 12 && nameOffset < cmdsize) {
-        const raw = cmds.subarray(pos + nameOffset, pos + cmdsize);
-        const nul = raw.indexOf(0);
-        const value = (nul >= 0 ? raw.subarray(0, nul) : raw).toString('utf8');
-        if (value) libs.push(value);
-      }
-    }
-    pos += cmdsize;
-  }
-  return libs;
-}
-
-function parseMachODylibs(path: string): readonly string[] {
-  const cached = machODylibCache.get(path);
-  if (cached) return cached;
-  let libs: string[] = [];
-  try {
-    const fd = openSync(path, 'r');
-    try {
-      const header = Buffer.allocUnsafe(8);
-      if (readSync(fd, header, 0, 8, 0) >= 8) {
-        const magicBE = header.readUInt32BE(0);
-        if (magicBE === FAT_MAGIC || magicBE === FAT_MAGIC_64) {
-          const is64 = magicBE === FAT_MAGIC_64;
-          const entrySize = is64 ? 32 : 20;
-          const count = Math.min(header.readUInt32BE(4), 16);
-          const table = Buffer.allocUnsafe(count * entrySize);
-          if (readSync(fd, table, 0, table.length, 8) === table.length) {
-            const collected = new Set<string>();
-            for (let i = 0; i < count; i++) {
-              const offset = is64
-                ? Number(table.readBigUInt64BE(i * entrySize + 8))
-                : table.readUInt32BE(i * entrySize + 8);
-              for (const dep of readMachOSliceDylibs(fd, offset)) collected.add(dep);
-            }
-            libs = [...collected];
-          }
-        } else {
-          libs = readMachOSliceDylibs(fd, 0);
-        }
-      }
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return [];
-  }
-  machODylibCache.set(path, libs);
-  return libs;
-}
-
-/** Resolve non-system Mach-O shared libraries loaded by whitelisted `extraExecutables`. */
-function collectExtraDylibs(
-  executables: readonly {link: string; real: string}[],
-  platform: NodeJS.Platform,
-): {link: string; real: string}[] {
-  if (platform !== 'darwin' || executables.length === 0) return [];
-  const queue = executables.map(exe => exe.real);
-  const visitedTargets = new Set(queue);
-  const seenPairs = new Set<string>();
-  const results: {link: string; real: string}[] = [];
-
-  while (queue.length > 0 && results.length < MAX_EXTRA_DYLIBS) {
-    const target = queue.shift()!;
-    for (const candidate of parseMachODylibs(target)) {
-      if (results.length >= MAX_EXTRA_DYLIBS) break;
-      if (!candidate.startsWith('/') || isSystemExecPath(candidate)) continue;
-      try {
-        if (!statSync(candidate).isFile()) continue;
-        const real = realpathSync.native(candidate);
-        const pairKey = `${candidate}\0${real}`;
-        if (!seenPairs.has(pairKey)) {
-          seenPairs.add(pairKey);
-          results.push({link: candidate, real});
-        }
-        if (!visitedTargets.has(real)) {
-          visitedTargets.add(real);
-          queue.push(real);
-        }
-      } catch {
-        /* ignore unreadable or missing dylib paths */
-      }
-    }
-  }
-  return results;
-}
 
 export interface SeatbeltOptions {
   skillDirectories?: readonly string[];
-  /** User skill resources stay read-only even when home is the workspace. */
+  /** Tài nguyên skill của người dùng luôn chỉ đọc ngay cả khi home là workspace. */
   readOnlySkillDirectories?: readonly string[];
-  /** Canonical workspace root; the only user tree the command may read. */
+  /** Thư mục gốc workspace chuẩn hóa; cây thư mục người dùng duy nhất lệnh được phép đọc. */
   workspaceRoot: string;
-  /** Cosmew's state directory; always denied, even if it lies inside the workspace. */
+  /** Thư mục state của Cosmew; luôn bị từ chối ngay cả khi nằm trong workspace. */
   stateDirectory?: string;
-  /** Extra programs (by name, looked up on the host PATH) the sandbox may execute, e.g. `rg`. */
+  /** Các chương trình bổ sung (theo tên, tra trên PATH của host) mà sandbox được chạy, vd: `rg`. */
   extraExecutables?: string[];
-  /** Override for tests; production always uses the system binary, never PATH. */
+  /** Ghi đè cho kiểm thử; bản chạy thật luôn dùng binary hệ thống, không bao giờ tìm theo PATH. */
   sandboxExec?: string;
   platform?: NodeJS.Platform;
   hostPath?: string;
 }
 
 /**
- * macOS Seatbelt runtime (ADR 0022), modelled on Codex's `sandbox-exec` launcher: deny by default,
- * read-only, no network, reads limited to system locations, the workspace and named executables;
- * Cosmew state, `.git` internals and secret-looking files are denied. The shell is
- * `bash --noprofile --norc` with a fixed environment, so project files cannot inject startup code.
+ * Runtime macOS Seatbelt (ADR 0022), mô phỏng trình khởi chạy `sandbox-exec` của Codex: mặc định từ chối,
+ * chỉ đọc, không mạng, chỉ cho đọc vùng hệ thống, workspace và các file thực thi được nêu tên;
+ * state Cosmew, nội bộ `.git` và tệp nghi chứa bí mật bị chặn. Shell là `bash --noprofile --norc`
+ * với môi trường cố định để tệp dự án không thể chèn mã khởi động.
  */
 export class SeatbeltRuntime implements CommandRuntime {
   private readonly supervisor = new ProcessSupervisor();
@@ -208,7 +91,7 @@ export class SeatbeltRuntime implements CommandRuntime {
         try {
           if (dir && statSync(candidate).isFile()) return [{link: candidate, real: realpathSync.native(candidate)}];
         } catch {
-          /* next */
+          /* tiếp theo */
         }
       }
       return [];
@@ -237,7 +120,7 @@ export class SeatbeltRuntime implements CommandRuntime {
         `(allow file-read-metadata file-test-existence (path-ancestors (param "LIB${i}")) (path-ancestors (param "LIBLINK${i}")))`,
         `(allow file-read* file-test-existence file-map-executable (literal (param "LIB${i}")) (literal (param "LIBLINK${i}")))`,
       ]),
-      // Denials come last so they win over the allowances above.
+      // Quy tắc từ chối đặt sau cùng để ưu tiên hơn các quy tắc cho phép phía trên.
       ...(options.stateDirectory
         ? ['(deny file-read* file-write* file-test-existence (subpath (param "STATE")))']
         : []),
@@ -262,7 +145,7 @@ export class SeatbeltRuntime implements CommandRuntime {
         .slice(0, 16);
   }
 
-  /** The exact profile text, for audit and tests. */
+  /** Nội dung profile nguyên bản, phục vụ audit và kiểm thử. */
   policyText(): string {
     return this.profile;
   }
@@ -284,8 +167,8 @@ export class SeatbeltRuntime implements CommandRuntime {
   }
 
   /**
-   * Production stays closed even when the isolation-only probe passes: process-group cleanup
-   * cannot contain a detached/reparented descendant. ADR 0022 records the real OS reproducer.
+   * Bản production vẫn đóng ngay cả khi phép dò cô lập đạt: dọn dẹp theo nhóm tiến trình
+   * không thể chặn tiến trình con tách rời/đổi cha. ADR 0022 ghi nhận tái hiện thực tế trên OS.
    */
   availability(): RuntimeAvailability {
     return {
@@ -295,7 +178,7 @@ export class SeatbeltRuntime implements CommandRuntime {
     };
   }
 
-  /** Isolation research only. This probe does not certify descendant cleanup or enable the tool. */
+  /** Chỉ phục vụ nghiên cứu cô lập. Phép dò này không chứng nhận dọn tiến trình con hay bật tool. */
   probeIsolation(): RuntimeAvailability {
     if (this.probed) return this.probed;
     if ((this.options.platform ?? process.platform) !== 'darwin')
@@ -344,7 +227,7 @@ export class SeatbeltRuntime implements CommandRuntime {
         ? {capturedOutput: capture.result()}
         : {}),
     };
-    // sandbox-exec reports its own failures (e.g. a rejected profile) on stderr with status 65.
+    // sandbox-exec báo lỗi nội bộ của nó (vd: profile bị từ chối) qua stderr với mã thoát 65.
     if (outcome.kind === 'exited' && outcome.exitCode === 65 && outcome.output.text().startsWith('sandbox-exec:'))
       return {...result, sandboxFailed: true};
     if (outcome.kind === 'spawn-failed') return {...result, sandboxFailed: true};
@@ -357,8 +240,8 @@ export class SeatbeltRuntime implements CommandRuntime {
 }
 
 /**
- * The runtime for this host (ADR 0035, 0062): the OS sandbox (macOS Seatbelt, Linux bubblewrap).
- * Windows is not implemented. `backend: 'none'` disables commands.
+ * Runtime cho host này (ADR 0035, 0062): OS sandbox (macOS Seatbelt, Linux bubblewrap).
+ * Windows chưa được triển khai. `backend: 'none'` sẽ tắt thực thi lệnh.
  */
 export function platformCommandRuntime(
   options: SeatbeltOptions &
@@ -377,7 +260,7 @@ export function platformCommandRuntime(
   });
 }
 
-/** `COSMEW_COMMAND_BACKEND`: `native` (default, also `auto`) or `none`. Any other value, including removed `docker`, disables commands. */
+/** `COSMEW_COMMAND_BACKEND`: `native` (mặc định, cả `auto`) hoặc `none`. Mọi giá trị khác, kể cả `docker` đã bỏ, đều tắt lệnh. */
 export function commandBackendFromEnv(value: string | undefined): 'native' | 'none' {
   if (value === undefined || value === '' || value === 'auto' || value === 'native') return 'native';
   return 'none';

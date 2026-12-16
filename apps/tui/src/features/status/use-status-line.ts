@@ -43,7 +43,7 @@ export function useStatusLine(
       try {
         branch = isRemoteClient(state.client) ? remoteBranch() : state.client.getWorkspaceDiff()?.branch;
       } catch {
-        /* Backend may not expose Git. */
+        /* Backend có thể không cung cấp Git. */
       }
     }
     return {

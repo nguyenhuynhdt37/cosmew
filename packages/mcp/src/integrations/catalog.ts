@@ -1,4 +1,4 @@
-/** Metadata only. No command, package argument or header from a publisher is executed. */
+/** Chỉ chứa metadata. Không thực thi bất kỳ lệnh, đối số gói hay header nào từ nhà phát hành. */
 export type McpCatalogRecipe =
   | {kind: 'remote'; url: string}
   | {kind: 'npm'; packageName: string; version: string}
@@ -26,7 +26,7 @@ const record = (value: unknown): Record<string, unknown> =>
 const plain = (value: unknown, limit: number): string =>
   typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, limit) : '';
 
-/** URLs in search results are data, never fetch targets. Reject ambient/private endpoint hints. */
+/** URL trong kết quả tìm kiếm chỉ là dữ liệu, không phải đích tải. Từ chối gợi ý endpoint cục bộ/private. */
 export function publicMcpMetadataUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 2048) return;
   try {
@@ -172,7 +172,7 @@ export class McpCatalog {
   }
 }
 
-/** Candidates only; no service has a Cosmew-tested badge without real acceptance evidence. */
+/** Chỉ là các ứng viên; không dịch vụ nào có huy hiệu Cosmew-tested nếu thiếu bằng chứng nghiệm thu thực tế. */
 export function recommendedMcpRecipes(): McpCatalogEntry[] {
   const candidates: Array<[string, string, string, string, string, string?]> = [
     [

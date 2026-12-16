@@ -40,7 +40,7 @@ export function ComposerInput(props: ComposerInputProps) {
     const end = nextGrapheme(text, 0);
     return {first: text.slice(0, end), rest: text.slice(end)};
   });
-  // Reserve a cell at the wrap edge for the caret.
+  // Chừa một ô ở mép xuống dòng cho con trỏ.
   const rows = createMemo(() => visualRows(props.displayValue, props.innerWidth - 1));
   const cursorRow = createMemo(() =>
     Math.max(

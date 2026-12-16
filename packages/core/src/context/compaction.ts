@@ -15,7 +15,7 @@ export interface CompactionInput {
   messages: readonly Message[];
   task?: ActiveTaskCheckpoint;
 }
-/** Adapter-specific implementations may provide notes; Cosmew always retains its extractive evidence. */
+/** Bản triển khai theo adapter có thể thêm ghi chú; Cosmew luôn giữ lại bằng chứng trích xuất của mình. */
 export interface ContextCompactor {
   summarize(input: CompactionInput, signal?: AbortSignal): Promise<string>;
 }
@@ -89,9 +89,9 @@ export function continuationHistory(
 }
 
 /**
- * Keep the last two user turns verbatim when at least three user turns exist. For shorter
- * conversations (`< 3` user turns) with at least four messages including tool evidence, compact up
- * to the latest safe non-tool boundary when doing so strictly shrinks the visible context.
+ * Giữ nguyên văn hai turn người dùng cuối khi có ít nhất ba turn người dùng. Với hội thoại ngắn hơn
+ * (`< 3` turn người dùng) nhưng có ít nhất bốn tin nhắn gồm bằng chứng tool, thực hiện compaction tới
+ * ranh giới không phải tool an toàn gần nhất nếu việc đó thực sự thu gọn ngữ cảnh hiển thị.
  */
 export async function compactHistory(
   messages: readonly Message[],
@@ -139,7 +139,7 @@ export async function compactHistory(
   return snapshot;
 }
 
-/** Extractive evidence for precisely the supplied span, including spans shorter than three turns. */
+/** Bằng chứng trích xuất cho đúng đoạn được cung cấp, bao gồm cả các đoạn ngắn hơn ba turn. */
 export function extractiveSummary(
   source: readonly Message[],
   task?: ActiveTaskCheckpoint,
@@ -158,7 +158,7 @@ export function extractiveSummary(
             parsed.changes = parsed.changes.map(({diff: _diff, ...change}: Record<string, unknown>) => change);
           outcome = JSON.stringify(parsed);
         } catch {
-          /* Preserve refusals and unknown outcomes verbatim. */
+          /* Giữ nguyên văn các kết quả từ chối và chưa xác định. */
         }
       else if (outcome.length > 1600)
         outcome =

@@ -90,7 +90,7 @@ export function parseManifestRawObject(realPath: string, parser: 'json' | 'toml'
   if (!isPlainObject(parsedRaw)) {
     throw new Error(`Plugin manifest must be a ${parser.toUpperCase()} object.`);
   }
-  // Codex `plugin.toml` may wrap metadata fields inside `[plugin]`.
+  // File `plugin.toml` của Codex có thể bọc các trường siêu dữ liệu bên trong `[plugin]`.
   if (isPlainObject(parsedRaw.plugin)) {
     const {plugin: nested, ...rest} = parsedRaw;
     return {...rest, ...nested};
@@ -99,11 +99,11 @@ export function parseManifestRawObject(realPath: string, parser: 'json' | 'toml'
 }
 
 /**
- * Validate and parse a plugin directory into normalized metadata, assets, hooks, MCP/LSP specs, and SHA-256 hash.
- * Supports Cosmew (`.cosmew-plugin/plugin.json`, `plugin.json`), Claude Code (`.claude-plugin/plugin.json`),
+ * Xác thực và phân tích thư mục plugin thành siêu dữ liệu chuẩn hoá, tài nguyên, hook, đặc tả MCP/LSP và hash SHA-256.
+ * Hỗ trợ Cosmew (`.cosmew-plugin/plugin.json`, `plugin.json`), Claude Code (`.claude-plugin/plugin.json`),
  * Codex CLI (`.codex-plugin/plugin.{json,toml}`, `plugin.toml`), Cursor (`.cursor-plugin/plugin.json`),
- * Gemini (`.gemini-plugin/plugin.json`), and inferred asset-only plugin layouts.
- * Throws a safe diagnostic Error if the package violates security bounds or has an invalid manifest.
+ * Gemini (`.gemini-plugin/plugin.json`), và cấu trúc plugin chỉ gồm tài nguyên tự suy luận.
+ * Ném Error chẩn đoán an toàn nếu gói vi phạm ranh giới bảo mật hoặc có manifest không hợp lệ.
  */
 export function parsePluginDirectory(
   pluginDir: string,
@@ -159,64 +159,64 @@ export function parsePluginDirectory(
   const homepage = sanitizeHomepageUrl(rawManifest.homepage);
   const tags = sanitizeTags(rawManifest.tags ?? rawManifest.keywords);
 
-  // Codex manifests may use boolean capability toggles (e.g., `skills = true`); treat booleans as default discovery.
-  const skillDirs = normalizePathList(
-    rawManifest.skills,
-    'skills',
-    canonicalRoot,
+  // Manifest Codex có thể dùng cờ boolean bật khả năng (vd `skills = true`); coi boolean như phát hiện mặc định.
+  const skillDirs = normalizePathList({
+    raw: rawManifest.skills,
+    defaultRel: 'skills',
+    pluginRoot: canonicalRoot,
     diagnostics,
-    'skills',
+    label: 'skills',
     rejectAllSymlinks,
-  );
-  const commandDirs = normalizePathList(
-    rawManifest.commands,
-    'commands',
-    canonicalRoot,
+  });
+  const commandDirs = normalizePathList({
+    raw: rawManifest.commands,
+    defaultRel: 'commands',
+    pluginRoot: canonicalRoot,
     diagnostics,
-    'commands',
+    label: 'commands',
     rejectAllSymlinks,
-  );
-  const agentDirs = normalizePathList(
-    rawManifest.agents,
-    'agents',
-    canonicalRoot,
+  });
+  const agentDirs = normalizePathList({
+    raw: rawManifest.agents,
+    defaultRel: 'agents',
+    pluginRoot: canonicalRoot,
     diagnostics,
-    'agents',
+    label: 'agents',
     rejectAllSymlinks,
-  );
+  });
 
-  const hooks = loadPluginJsonAsset<ConfiguredHook[]>(
-    canonicalRoot,
-    rawManifest.hooks,
-    'hooks',
-    HOOKS_FILE_CANDIDATES,
-    [],
+  const hooks = loadPluginJsonAsset<ConfiguredHook[]>({
+    root: canonicalRoot,
+    rawField: rawManifest.hooks,
+    label: 'hooks',
+    candidates: HOOKS_FILE_CANDIDATES,
+    fallback: [],
     diagnostics,
-    raw => parseHooksObject(raw, name, canonicalRoot, diagnostics),
+    parse: raw => parseHooksObject(raw, name, canonicalRoot, diagnostics),
     rejectAllSymlinks,
-  );
+  });
 
-  const rawMcpServers = loadPluginJsonAsset<Record<string, unknown>>(
-    canonicalRoot,
-    rawManifest.mcpServers ?? rawManifest.mcp_servers,
-    'MCP',
-    MCP_FILE_CANDIDATES,
-    {},
+  const rawMcpServers = loadPluginJsonAsset<Record<string, unknown>>({
+    root: canonicalRoot,
+    rawField: rawManifest.mcpServers ?? rawManifest.mcp_servers,
+    label: 'MCP',
+    candidates: MCP_FILE_CANDIDATES,
+    fallback: {},
     diagnostics,
-    raw => parseRawMcpServers(raw, canonicalRoot, diagnostics),
+    parse: raw => parseRawMcpServers(raw, canonicalRoot, diagnostics),
     rejectAllSymlinks,
-  );
+  });
 
-  const rawLspServers = loadPluginJsonAsset<Record<string, unknown>>(
-    canonicalRoot,
-    rawManifest.lspServers ?? rawManifest.lsp_servers,
-    'LSP',
-    LSP_FILE_CANDIDATES,
-    {},
+  const rawLspServers = loadPluginJsonAsset<Record<string, unknown>>({
+    root: canonicalRoot,
+    rawField: rawManifest.lspServers ?? rawManifest.lsp_servers,
+    label: 'LSP',
+    candidates: LSP_FILE_CANDIDATES,
+    fallback: {},
     diagnostics,
-    raw => parseRawLspServers(raw, canonicalRoot, diagnostics),
+    parse: raw => parseRawLspServers(raw, canonicalRoot, diagnostics),
     rejectAllSymlinks,
-  );
+  });
   const lspServerNames = Object.keys(rawLspServers);
 
   const grants: PluginGrantSummary[] = [

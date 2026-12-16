@@ -20,8 +20,10 @@ export function uniqueAccountAlias(
   return alias;
 }
 
-/** Browser sign-in (ChatGPT OAuth + PKCE, ADR 0047) for the CLI. Prints public authorization
- * instructions only; tokens go to the OS keyring. */
+/**
+ * Đăng nhập trình duyệt (ChatGPT OAuth + PKCE, ADR 0047) cho CLI. Chỉ in hướng dẫn
+ * ủy quyền công khai; các token được lưu vào keyring của hệ điều hành.
+ */
 export async function loginOAuth(
   app: Application,
   provider: Provider,
@@ -48,7 +50,7 @@ export async function loginOAuth(
         previous = value;
       }
     } catch {
-      /* completion consumed the challenge */
+      /* bước hoàn tất đã tiêu thụ challenge */
     }
   };
   display();
@@ -102,7 +104,7 @@ async function saveNonOAuthAccount(
   options: CliOptions,
   existing: Account | undefined,
 ): Promise<Account> {
-  // A host-config provider can name its key variable (Codex env_key): use it when it is set.
+  // Provider trong cấu hình host có thể chỉ định tên biến khóa (Codex env_key): dùng biến đó nếu đã được đặt.
   const hintedEnv =
     provider.envKey && !options['key-stdin'] && !str(options, 'method') && !str(options, 'env')
       ? provider.envKey

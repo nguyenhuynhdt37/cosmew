@@ -205,7 +205,7 @@ export function PluginUninstallConfirmDialog(props: {
   );
 }
 
-/** Backwards-compatible wrapper using OpenDialogConfirm so external test imports keep compiling cleanly. */
+/** Wrapper tương thích ngược dùng OpenDialogConfirm để các import test bên ngoài vẫn biên dịch ổn. */
 export function PluginUninstallConfirmView(props: {
   plugin: InstalledPluginView;
   width: number;

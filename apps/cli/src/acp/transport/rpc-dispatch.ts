@@ -57,7 +57,7 @@ function runFailCallbacks(callbacks: readonly (() => void)[]): void {
     try {
       callback();
     } catch {
-      // Best-effort cleanup when the response was not sent.
+      // Dọn dẹp hết mức có thể khi phản hồi chưa được gửi.
     }
   }
 }
@@ -67,7 +67,7 @@ function runAfterReplyCallbacks(callbacks: readonly (() => void)[], disconnect: 
     try {
       callback();
     } catch {
-      // A failure after the response cannot be reported as a second response.
+      // Lỗi xảy ra sau khi đã phản hồi không thể báo lại như một phản hồi thứ hai.
       disconnect();
       break;
     }
@@ -118,7 +118,7 @@ function startRpcRequest(
   const request = Promise.resolve()
     .then(() => handle(method, params, afterReply, requestSignal))
     .then(result => {
-      // Provider verification can register credentials after this request was read.
+      // Quá trình xác minh provider có thể đăng ký thông tin xác thực sau khi yêu cầu này được đọc.
       if (typeof id === 'string' && host.redact(id) !== id) {
         runFailCallbacks(failCallbacks);
         host.sendError(null, new RpcError(-32600, 'Invalid JSON-RPC request ID'));

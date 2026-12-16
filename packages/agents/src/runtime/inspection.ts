@@ -2,7 +2,7 @@ import {combineUsage, type SubagentSummaryView, type Usage} from '@cosmew/contra
 import {cloneTranscriptSteps, extractTranscriptSteps, truncateBalanced} from '../transcript/format';
 import type {SubagentRuntimeState} from './state';
 
-/** Reconstruct a subagent's durable summary and transcript from the conversation store. */
+/** Dựng lại bản tóm tắt bền vững và transcript của subagent từ kho hội thoại. */
 export function inspectSubagent(state: SubagentRuntimeState, agentId: string): SubagentSummaryView | undefined {
   const meta = state.deps.store.getSubagentSession?.(agentId);
   if (!meta) {

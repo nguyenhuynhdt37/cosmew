@@ -6,7 +6,7 @@ export const modeCommand: CommandAction = async ({host, def, args}) => {
   const mode = def.command === '/plan' ? 'plan' : def.command === '/code-review' ? 'review' : 'chat';
   if (mode === 'review') {
     await host.beforeWork?.();
-    // Review evidence is policy-filtered by the public SDK, never raw Git output.
+    // Bằng chứng review được SDK công khai lọc theo policy, không bao giờ dùng đầu ra Git thô.
     const before = client.activeSession();
     const selection = JSON.stringify(client.status().selection);
     const previousMode = client.mode();
@@ -28,8 +28,8 @@ export const modeCommand: CommandAction = async ({host, def, args}) => {
       return;
     }
     await callClient(client, 'setMode', mode);
-    // Read the same cached base after entering review: ask-policy filenames are now
-    // visible without exposing their contents. Preserve the refreshed files for older hosts.
+    // Đọc lại cùng bản base đã cache sau khi vào chế độ review: tên file thuộc policy hỏi giờ
+    // hiển thị mà không lộ nội dung. Giữ các file vừa làm mới cho host cũ hơn.
     const reviewFiles = [
       ...new Map(
         [...report.files, ...(await callClient(client, 'getWorkspaceDiff', {base: 'uncommitted'})).files].map(file => [

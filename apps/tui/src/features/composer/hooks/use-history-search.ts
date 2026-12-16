@@ -127,7 +127,7 @@ export function useHistorySearch(options: HistorySearchOptions) {
   const searchOpen = () => {
     options.dismissMenu();
     if (searchRef) searchMove(1);
-    // The search starts from what is typed (first line), like the reference; Esc restores the draft.
+    // Tìm kiếm bắt đầu từ nội dung đã gõ (dòng đầu) giống bản tham chiếu; Esc khôi phục bản nháp.
     else {
       let scope: PromptHistoryScope = 'everywhere';
       try {
@@ -185,7 +185,7 @@ export function useHistorySearch(options: HistorySearchOptions) {
 
   const navigate = (direction: -1 | 1, historyOnly = false) => {
     const current = options.getDraft();
-    // Multi-line input: the caret moves between lines first; history starts at the first/last line.
+    // Ô nhập nhiều dòng: con trỏ di chuyển giữa các dòng trước; chỉ duyệt lịch sử khi ở dòng đầu/cuối.
     const vertical = historyOnly ? null : verticalMove(current, direction, options.inputWidth());
     if (vertical) {
       options.updateDraft(options.reconcileDraft(current, vertical));
@@ -195,8 +195,8 @@ export function useHistorySearch(options: HistorySearchOptions) {
     if (direction < 0 && waiting.length) {
       void (async () => {
         try {
-          // The store checks eligibility and removes only unclaimed text in the same transaction.
-          // With an empty draft a sole shell can also be reclaimed, retaining its ! mode prefix.
+          // Kho lưu trữ kiểm tra điều kiện và chỉ xóa phần văn bản chưa nhận trong cùng giao dịch.
+          // Khi bản nháp rỗng, một lệnh shell đơn lẻ cũng có thể được lấy lại kèm tiền tố chế độ !.
           const entries = await callClient(client, 'retractQueuedEntries', {
             includeShell: !current.value,
             shellOnlyWhenAlone: true,

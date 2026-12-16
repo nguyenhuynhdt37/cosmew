@@ -22,18 +22,18 @@ export function classifyNtStatus(status: number): 'ok' | 'missing' | 'exists' | 
   switch (status >>> 0) {
     case 0:
       return 'ok';
-    case 0xc000000f: // STATUS_NO_SUCH_FILE
-    case 0xc0000034: // STATUS_OBJECT_NAME_NOT_FOUND
+    case 0xc000000f: // STATUS_NO_SUCH_FILE (không có tệp này)
+    case 0xc0000034: // STATUS_OBJECT_NAME_NOT_FOUND (không tìm thấy tên đối tượng)
       return 'missing';
     case 0xc0000035: // STATUS_OBJECT_NAME_COLLISION
       return 'exists';
-    case 0xc00000ba: // STATUS_FILE_IS_A_DIRECTORY
+    case 0xc00000ba: // STATUS_FILE_IS_A_DIRECTORY (tệp là một thư mục)
       return 'directory';
-    case 0xc0000103: // STATUS_NOT_A_DIRECTORY
-    case 0xc0000279: // STATUS_IO_REPARSE_TAG_NOT_HANDLED
-    case 0xc0000280: // STATUS_REPARSE_POINT_NOT_RESOLVED
+    case 0xc0000103: // STATUS_NOT_A_DIRECTORY (không phải thư mục)
+    case 0xc0000279: // STATUS_IO_REPARSE_TAG_NOT_HANDLED (chưa xử lý thẻ reparse)
+    case 0xc0000280: // STATUS_REPARSE_POINT_NOT_RESOLVED (không phân giải được điểm reparse)
     case 0xc000050b: // STATUS_REPARSE_POINT_ENCOUNTERED
-    case 0x8000002d: // STATUS_STOPPED_ON_SYMLINK
+    case 0x8000002d: // STATUS_STOPPED_ON_SYMLINK (dừng lại tại symlink)
       return 'unsafe';
     default:
       return 'failed';
@@ -49,7 +49,7 @@ export function unsupportedInfoClass(error: number): boolean {
   return error === 1 || error === 50 || error === 87 || error === 120 || error === 124;
 }
 
-// Windows x64 and arm64 both align pointers to 8 bytes (LLP64).
+// Cả Windows x64 và arm64 đều căn chỉnh con trỏ theo 8 byte (LLP64).
 export const windowsLayouts = {
   x64: {unicodeSize: 16, attributesSize: 48, renameSize: 24},
   arm64: {unicodeSize: 16, attributesSize: 48, renameSize: 24},
@@ -68,7 +68,7 @@ export function objectAttributes(arch: WindowsArch, parent: bigint, name: bigint
   buffer.writeUInt32LE(buffer.length, 0);
   buffer.writeBigUInt64LE(parent, 8);
   buffer.writeBigUInt64LE(name, 16);
-  // OBJ_DONT_REPARSE for relative opens. The initial drive name needs DOS device resolution.
+  // Dùng OBJ_DONT_REPARSE khi mở đường dẫn tương đối; tên ổ đĩa đầu cần phân giải thiết bị DOS.
   if (parent !== 0n) buffer.writeUInt32LE(0x1000, 24);
   return buffer;
 }
@@ -118,7 +118,7 @@ export const FileInfo = {
 export const WinFlags = {
   FileRenameInformation: 10,
   FileRenameInformationEx: 65,
-  READ_DATA: 0x1, // FILE_LIST_DIRECTORY for directories.
+  READ_DATA: 0x1, // FILE_LIST_DIRECTORY dành cho thư mục.
   GENERIC_WRITE: 0x40000000,
   TRAVERSE: 0x20,
   READ_ATTRIBUTES: 0x80,
@@ -131,7 +131,7 @@ export const WinFlags = {
   FILE_OPEN_IF: 3,
 } as const;
 
-// HANDLE is an opaque pointer-sized integer, distinct from a Bun FFI memory pointer.
+// HANDLE là số nguyên mờ có kích thước con trỏ, khác với con trỏ bộ nhớ Bun FFI.
 export type WindowsHandle = bigint;
 type Failure = Exclude<ReturnType<typeof classifyNtStatus>, 'ok' | 'missing'>;
 export class WindowsFileError extends Error {

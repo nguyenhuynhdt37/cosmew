@@ -15,16 +15,10 @@ import {useOverlay} from '../../contexts/overlay';
 import {useTranslateText} from '../../contexts/ui-language';
 import type {OpenDialogStatusNotice, OpenDialogTabItem} from '../../ui/dialog/open-dialog';
 import {useDialogSize, useDialogTask, type DialogProps} from '../../ui/dialog/picker-dialog';
-import {
-  looksLikeHooksJson,
-  toMainTab,
-  type HookFormSavePayload,
-  type HooksMainTab,
-  type HooksStackFrame,
-  type HooksStudioTab,
-} from './types';
+import {looksLikeHooksJson, toMainTab} from './logic';
+import type {HookFormSavePayload, HooksMainTab, HooksStackFrame, HooksStudioTab} from './types';
 import {useHooksActions} from './use-hooks-actions';
-import {isHookReadOnly} from './views/configured-helpers';
+import {isHookReadOnly} from './configured-helpers';
 
 export interface UseHooksManagerInput extends DialogProps {
   initialTab?: HooksStudioTab;
@@ -108,27 +102,37 @@ export function useHooksManager(props: UseHooksManagerInput) {
     client,
     task,
     t,
-    initialTab: () => props.initialTab,
-    activeTab,
-    setActiveTab,
-    setDefaultBaseTab,
-    setSnapshot,
-    setUnsupported,
-    setLoadError,
-    initialLoading,
-    setInitialLoading,
-    templatesLoaded,
-    setTemplatesLoaded,
-    templatesLoading,
-    setTemplatesLoading,
-    setTemplates,
-    setImportSources,
-    setImportLoading,
-    includeWorkspaceImport,
-    setMessage,
-    setNoticeTone,
-    setProgress,
-    pushFrame,
+    navigation: {
+      initialTab: () => props.initialTab,
+      activeTab,
+      setActiveTab,
+      setDefaultBaseTab,
+      pushFrame,
+    },
+    snapshotState: {
+      setSnapshot,
+      setUnsupported,
+      setLoadError,
+      initialLoading,
+      setInitialLoading,
+    },
+    templatesState: {
+      loaded: templatesLoaded,
+      setLoaded: setTemplatesLoaded,
+      loading: templatesLoading,
+      setLoading: setTemplatesLoading,
+      setTemplates,
+    },
+    importState: {
+      setSources: setImportSources,
+      setLoading: setImportLoading,
+      includeWorkspace: includeWorkspaceImport,
+    },
+    notice: {
+      setMessage,
+      setTone: setNoticeTone,
+      setProgress,
+    },
   });
 
   onMount(() => {
@@ -174,7 +178,7 @@ export function useHooksManager(props: UseHooksManagerInput) {
     return undefined;
   });
 
-  // Notify parent container (e.g. ExtensionsDialog) only when Hooks Manager is active (never in fallback).
+  // Chỉ báo container cha (như ExtensionsDialog) khi Hooks Manager hoạt động (trừ fallback).
   createEffect(() => {
     if (isFallback() || !snapshot()) return;
     const hasSearch = Boolean(queries()[activeTab()]?.trim());
@@ -182,7 +186,7 @@ export function useHooksManager(props: UseHooksManagerInput) {
     props.onFullscreenChange?.(inSubflow());
   });
 
-  // Allow Esc to cancel an in-flight async mutation cleanly.
+  // Cho phép phím Esc hủy gọn thao tác ghi bất đồng bộ đang chạy.
   useKeymap(
     {
       close: () => actions.cancelActiveMutation(),

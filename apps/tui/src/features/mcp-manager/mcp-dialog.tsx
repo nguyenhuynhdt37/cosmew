@@ -12,7 +12,7 @@ import {useUiTheme} from '../../ui/tokens/ui-theme';
 import {OptionList} from '../../ui/input/option-list';
 import {useDialogRefresh, useDialogSize, type DialogProps} from '../../ui/dialog/picker-dialog';
 import {McpManagerDialog} from './main';
-import type {McpStudioTab} from './views/mcp-studio-tabs';
+import type {McpStudioTab} from './logic/studio-tabs';
 import {mcpRowText} from './presentation';
 
 export function McpDialog(
@@ -28,7 +28,7 @@ export function McpDialog(
   return <McpManagerDialog {...props} fallback={<LegacyMcpDialog {...props} />} />;
 }
 
-/** Read-only metadata: no endpoint, environment or header values cross the snapshot. */
+/** Metadata chỉ đọc: không giá trị endpoint, biến môi trường hay header nào đi qua snapshot. */
 function LegacyMcpDialog(props: DialogProps & {embedded?: boolean}) {
   const tr = useTranslateText();
   const client = useClient();

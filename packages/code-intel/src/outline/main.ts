@@ -9,8 +9,8 @@ import {extractTsOutline} from './extractors/ts';
 import {detectOutlineLanguage, type StaticSymbol} from './types';
 
 /**
- * Extract top-level and class-scoped symbol declarations from source text without launching any
- * external subprocess. Output order strictly follows source line order and is 100% deterministic.
+ * Trích xuất khai báo symbol mức cao nhất và trong lớp từ mã nguồn mà không chạy tiến trình con
+ * bên ngoài. Thứ tự đầu ra bám sát thứ tự dòng mã nguồn và tất định 100%.
  */
 export function extractFileOutline(text: string, filePath: string): StaticSymbol[] {
   const lang = detectOutlineLanguage(filePath);

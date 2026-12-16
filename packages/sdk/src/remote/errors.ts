@@ -3,7 +3,7 @@ import {McpManagementError} from '../domains/types/helpers';
 
 export type RemoteErrorCode = 'UNSUPPORTED_REMOTE' | 'BACKEND_EXITED' | 'PROTOCOL_MISMATCH' | 'REMOTE_DISCONNECTED';
 
-/** Thrown when a synchronous FutrynClient member cannot be served safely from the pushed snapshot. */
+/** Ném ra khi thành viên đồng bộ của FutrynClient không thể phục vụ an toàn từ snapshot đã đẩy. */
 export class UnsupportedRemoteError extends CosmewError {
   readonly remoteCode = 'UNSUPPORTED_REMOTE' as const;
 
@@ -17,7 +17,7 @@ export class UnsupportedRemoteError extends CosmewError {
   }
 }
 
-/** Thrown when the backend child process exits, crashes, or refuses the protocol version. */
+/** Ném ra khi tiến trình con backend thoát, gặp sự cố hoặc từ chối phiên bản giao thức. */
 export class RemoteBackendError extends CosmewError {
   constructor(
     readonly remoteCode: Exclude<RemoteErrorCode, 'UNSUPPORTED_REMOTE'>,

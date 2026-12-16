@@ -1,6 +1,6 @@
 /**
- * Normalize JSON-serializable values (invoking `toJSON()` and stripping non-JSON fields)
- * before redacting every key and leaf string so escaped quotes or backslashes cannot corrupt JSON.
+ * Chuẩn hóa các giá trị tuần tự hóa được sang JSON (gọi `toJSON()` và lược bỏ trường phi JSON)
+ * trước khi redact mọi khóa và chuỗi lá để dấu ngoặc kép hoặc dấu gạch chéo ngược không làm hỏng JSON.
  */
 export function redactJsonValue(value: unknown, redact: (text: string) => string): unknown {
   const serialized = JSON.stringify(value);

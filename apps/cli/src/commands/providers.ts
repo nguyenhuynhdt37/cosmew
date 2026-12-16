@@ -5,7 +5,7 @@ import {ask} from '../shared/input';
 import {check, fail, list, numberOption, output, pairs, progress, str, type CliOptions} from './main-options';
 
 async function handleProvidersAdd(app: Application, argument: string | undefined, options: CliOptions): Promise<void> {
-  // Writes `[model_providers.<id>]` in the user-level config.toml (ADR 0046), the same file a user edits by hand.
+  // Ghi `[model_providers.<id>]` vào tệp config.toml cấp người dùng (ADR 0046), cùng tệp người dùng tự sửa thủ công.
   const id = argument ?? (await ask('Configuration ID'));
   const preset = providerPresets.find(p => p.id === id);
   const protocol =

@@ -129,9 +129,9 @@ export async function runSandboxedFilter(
 }
 
 /**
- * A language server or similar helper (ADR 0043) inside the same OS sandbox as commands, fixed to
- * read-only and no network; the repository's own binaries may be launched only this way. Refused
- * when the sandbox is unavailable — there is no unsandboxed fallback.
+ * Language server hoặc helper tương tự (ADR 0043) chạy trong cùng OS sandbox như lệnh, cố định
+ * chỉ đọc và không mạng; các binary của repository chỉ được khởi chạy theo cách này. Từ chối
+ * khi sandbox không khả dụng — không có fallback ngoài sandbox.
  */
 export function spawnSandboxedService(
   ctx: FilterServiceContext,
@@ -151,8 +151,8 @@ export function spawnSandboxedService(
     throw error;
   }
   if (directory.kind !== 'directory' || workspaceRetargeted(ctx.sandboxEnv)) throw new FutrynError('POLICY');
-  // Keep a trusted leader until its group is killed; its PID cannot be reused before cleanup.
-  // Descendants that create a new session remain unconfirmed on macOS.
+  // Giữ tiến trình leader tin cậy cho đến khi nhóm bị diệt; PID của nó không thể bị tái dùng trước khi dọn dẹp.
+  // Các tiến trình con tạo session mới vẫn chưa thể xác nhận chắc chắn trên macOS.
   const supervised = ['/bin/sh', '-c', `trap 'kill -KILL 0' EXIT; "$@"; exit "$?"`, 'futryn-service', ...argv];
   const serviceSandbox =
     directory.root !== ctx.sandboxEnv.canonicalWorkspaceRoot
@@ -175,13 +175,13 @@ export function spawnSandboxedService(
     try {
       process.kill(-child.pid, 'SIGTERM');
     } catch {
-      /* already gone */
+      /* đã kết thúc */
     }
     setTimeout(() => {
       try {
         if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid!, 'SIGKILL');
       } catch {
-        /* already gone */
+        /* đã kết thúc */
       }
     }, 2000).unref?.();
   };

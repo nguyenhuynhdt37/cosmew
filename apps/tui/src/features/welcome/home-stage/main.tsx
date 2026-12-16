@@ -16,9 +16,9 @@ import {
 export type {HomeStageProps} from '../types';
 
 /**
- * Centered Fullscreen Home Stage (Plan A — OpenCode/Codex-inspired focus layout).
- * Anchors the brand mark, primary composer box, quick actions, and recent sessions
- * cleanly in the center of wide Fullscreen terminals with subtle 1-row top & bottom bars.
+ * Màn hình khởi đầu toàn màn hình căn giữa (Phương án A — bố cục tập trung lấy cảm hứng từ OpenCode/Codex).
+ * Neo dấu hiệu thương hiệu, hộp soạn thảo chính, thao tác nhanh và các session gần đây
+ * gọn gàng ở giữa terminal Fullscreen rộng cùng thanh trên và dưới 1 dòng tinh gọn.
  */
 export function HomeStage(props: HomeStageProps) {
   const stage = useHomeStage(props);

@@ -7,6 +7,7 @@ import {
   agents,
   buildLaunch,
   cosmewAblations,
+  cosmewTarget,
   codexProviderId,
   DEFAULT_PRICES,
   effort,
@@ -220,6 +221,7 @@ export async function main(args: string[]) {
     tasks: ids,
     repeats,
     cosmewDisable: cosmewDisable ?? null,
+    cosmewTarget: cosmewTarget(),
   };
   const git = Bun.which('git');
   if (values['fixtures-only']) {

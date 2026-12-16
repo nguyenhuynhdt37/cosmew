@@ -112,22 +112,22 @@ async function rollbackQuickConnect(
     try {
       await deps.accounts.logout(createdAccount.id, true);
     } catch {
-      /* preserve original error */
+      /* giữ nguyên lỗi gốc */
     }
   }
   if (createdProviderId) {
     try {
       deps.removeProvider(createdProviderId);
     } catch {
-      /* preserve original error */
+      /* giữ nguyên lỗi gốc */
     }
   }
 }
 
 /**
- * Quick third-party provider connection (ADR 0113):
- * parse `<baseURL> | <apiKey> | <model?>`, register secret in redactor immediately,
- * auto-probe `/models` + wire protocol + generation, persist host provider and OS keyring credential.
+ * Kết nối nhanh provider bên thứ ba (ADR 0113):
+ * phân tích `<baseURL> | <apiKey> | <model?>`, đăng ký bí mật ngay vào bộ redact,
+ * tự dò `/models` + giao thức truyền + khả năng sinh văn bản, lưu provider host và khóa trong keyring hệ điều hành.
  */
 export async function quickConnectCustomProvider(
   deps: QuickConnectDeps,

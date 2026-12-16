@@ -24,7 +24,7 @@ import {
   type StoredRow,
 } from './types';
 
-/** Tool messages regain their stored media by call id; nothing else changes. */
+/** Tin nhắn tool được khôi phục lại tệp đa phương tiện đã lưu theo call id; không thay đổi gì khác. */
 export function loadAttachments(db: Database, id: string): Map<string, Attachment[]> {
   const rows = db.query('SELECT call_id, data FROM tool_attachments WHERE conversation=?').all(id) as {
     call_id: string;
@@ -46,8 +46,8 @@ export function withAttachments<T extends Message>(
 }
 
 /**
- * Media of one tool result (ADR 0041). Bounded per conversation: when the total passes
- * `MAX_SESSION_ATTACHMENT_BYTES` the oldest results lose their media (their text stays).
+ * Tệp đa phương tiện của một kết quả tool (ADR 0041). Giới hạn theo hội thoại: khi tổng dung lượng vượt
+ * `MAX_SESSION_ATTACHMENT_BYTES`, các kết quả cũ nhất mất phần media (vẫn giữ văn bản).
  */
 export function saveAttachments(ctx: SessionStoreContext, id: string, callId: string, attachments: Attachment[]): void {
   try {
@@ -75,7 +75,7 @@ export function saveAttachments(ctx: SessionStoreContext, id: string, callId: st
   }
 }
 
-/** A durable inbox, consumed only by beginExecution's user-acceptance transaction. */
+/** Hộp thư bền vững, chỉ được tiêu thụ bởi transaction chấp nhận người dùng của beginExecution. */
 export function enqueueNextTurn(ctx: SessionStoreContext, id: string, content: string): {id: string; content: string} {
   try {
     const message = messageSchema.parse({role: 'user', content: ctx.redact(content.trim())});
@@ -101,7 +101,7 @@ export function listNextTurn(db: Database, id: string): readonly {id: string; co
   }
 }
 
-/** Atomic transfer for send-now: a crash sees either the old steering or its inbox replacement. */
+/** Chuyển giao nguyên tử cho send-now: khi gặp sự cố chỉ thấy steering cũ hoặc bản thay thế trong inbox. */
 export function moveQueuedInputToInbox(
   ctx: SessionStoreContext,
   id: string,
@@ -115,7 +115,7 @@ export function moveQueuedInputToInbox(
     .immediate();
 }
 
-/** Linearizes with beginExecution; live ids are exclusively owned by Conversation. */
+/** Tuần tự hoá cùng beginExecution; các id đang chạy thuộc quyền sở hữu độc quyền của Conversation. */
 export function retractQueuedInput(
   ctx: SessionStoreContext,
   id: string,
@@ -184,7 +184,7 @@ export function beginExecution(
         } | null;
         if (!current) throw new FutrynError('STORAGE');
         if (queuedInputId) {
-          // Validate session, FIFO ordering and exact redacted content before acknowledging anything.
+          // Kiểm tra hợp lệ session, thứ tự FIFO và đúng nội dung đã redact trước khi xác nhận bất kỳ mục nào.
           const pending = listNextTurn(ctx.db, id)[0];
           if (!pending || pending.id !== queuedInputId || pending.content !== ctx.redact(user.content))
             throw new FutrynError('POLICY');

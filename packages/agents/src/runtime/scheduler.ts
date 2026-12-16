@@ -2,12 +2,12 @@ import {DEFAULT_AGENT_MAX_THREADS} from '@cosmew/contracts';
 import type {ActiveSubagentTask, PendingReservationEntry, SlotReservation} from './task-types';
 
 /**
- * Concurrency limiter and live registry for subagent threads (ported from Codex
- * `AgentRegistry::reserve_spawn_slot` in `codex-rs/core/src/agent/registry.rs`).
+ * Bộ giới hạn đồng thời và sổ đăng ký trực tiếp cho các luồng subagent (chuyển từ Codex
+ * `AgentRegistry::reserve_spawn_slot` trong `codex-rs/core/src/agent/registry.rs`).
  *
- * Up to `maxThreads` subagents may hold active slots simultaneously. Attempting to spawn a
- * `maxThreads + 1`-th concurrent subagent fails with `AGENT_LIMIT_REACHED` (Codex
- * `AgentLimitReached { max_threads }`). Releasing a slot is idempotent and guaranteed on exit.
+ * Tối đa `maxThreads` subagent có thể giữ slot hoạt động cùng lúc. Khởi tạo subagent đồng thời
+ * thứ `maxThreads + 1` sẽ thất bại với `AGENT_LIMIT_REACHED` (Codex
+ * `AgentLimitReached { max_threads }`). Việc giải phóng slot là lũy đẳng và luôn đảm bảo khi thoát.
  */
 export class SubagentScheduler {
   private active = 0;
@@ -71,7 +71,7 @@ export class SubagentScheduler {
     this.liveTasks.delete(agentId);
   }
 
-  /** Cancel all live subagents owned by a specific parent turn or parent conversation. */
+  /** Hủy toàn bộ subagent đang chạy thuộc một parent turn hoặc cuộc hội thoại cha cụ thể. */
   cancelForParent(parentConversationId: string, parentTurnId?: string): void {
     for (const task of this.liveTasks.values()) {
       if (task.parentConversationId !== parentConversationId) continue;
@@ -88,7 +88,7 @@ export class SubagentScheduler {
     }
   }
 
-  /** Session/application close: no new children, abort all running (including background) and await their loops. */
+  /** Đóng session/ứng dụng: không nhận tác vụ con mới, hủy tất cả tiến trình đang chạy (kể cả chạy nền) và chờ vòng lặp kết thúc. */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     const pending = [...this.liveTasks.values()].map(task => task.done).filter((p): p is Promise<void> => !!p);
@@ -98,8 +98,8 @@ export class SubagentScheduler {
   }
 }
 
-// Track pre-registration reservations per shared SubagentScheduler so concurrent spawns
-// awaiting hooks/worktrees cannot oversubscribe the parent's remaining budget.
+// Theo dõi phần giữ chỗ trước khi đăng ký theo từng SubagentScheduler dùng chung để các lệnh khởi tạo
+// đồng thời đang chờ hook/worktree không cấp vượt phần ngân sách còn lại của cha.
 const schedulerPendingReservations = new WeakMap<SubagentScheduler, Map<string, PendingReservationEntry>>();
 
 export function getPendingReservationMap(scheduler: SubagentScheduler): Map<string, PendingReservationEntry> {

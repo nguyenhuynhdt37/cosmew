@@ -20,7 +20,7 @@ import {createCosmewError, type HooksManagerOptions, type PluginHooksEntry} from
 
 export type {HooksManagerOptions, PluginHooksEntry};
 
-/** Host-owned lifecycle hook manager backing Hooks Studio and CLI commands (ADR 0184). */
+/** Trình quản lý lifecycle hook phía host phục vụ Hooks Studio và các lệnh CLI (ADR 0184). */
 export class HooksManager {
   private readonly redact: (text: string) => string;
 

@@ -4,11 +4,11 @@ export interface HistoryProps {
   query: string;
   scope?: HistoryScope;
   timestamps?: readonly string[];
-  /** Matching prompts, newest first (see `filterHistory`). */
+  /** Các prompt khớp, xếp mới nhất trước (xem `filterHistory`). */
   matches: readonly string[];
   selected?: number;
   width?: number;
-  /** One-line notice that replaces the key help (for example "Not implemented"). */
+  /** Thông báo một dòng thay thế phần trợ giúp phím (ví dụ "Not implemented"). */
   notice?: string;
   rows?: number;
   onSelect?: (index: number) => void;

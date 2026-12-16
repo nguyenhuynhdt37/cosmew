@@ -58,7 +58,7 @@ export interface WorkspaceCatalogsDeps {
   };
 }
 
-/** User memories live in `~/.cosmew`. Legacy directories are moved by state startup, not here. */
+/** Memory người dùng nằm trong `~/.cosmew`. Thư mục cũ được di chuyển khi khởi động state, không xử lý ở đây. */
 export function resolveUserStateRoot(home: string): string {
   let root: string;
   try {

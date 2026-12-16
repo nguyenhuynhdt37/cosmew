@@ -23,9 +23,9 @@ export type {RemoteCosmewClientOptions, RemoteStreamOptions, RemoteUiHandlers};
 export interface RemoteCosmewClient extends Omit<CosmewClient, 'sendMessage'> {}
 
 /**
- * Out-of-process `CosmewClient` talking to the Cosmew backend over Bun IPC (ADR 0129 §2.2):
- * versioned RPC calls, `sendMessage` streams, pushed `RemoteStateSnapshot` getters, ordered
- * subscriptions, and `UnsupportedRemoteError` (`UNSUPPORTED_REMOTE`) on unsupported sync methods.
+ * `CosmewClient` chạy ngoài tiến trình giao tiếp với backend Cosmew qua Bun IPC (ADR 0129 §2.2):
+ * gọi RPC có phiên bản, luồng `sendMessage`, getter từ `RemoteStateSnapshot` đẩy xuống, đăng ký theo
+ * thứ tự, và ném `UnsupportedRemoteError` (`UNSUPPORTED_REMOTE`) cho hàm đồng bộ không hỗ trợ.
  */
 export class RemoteCosmewClient {
   private exited: BackendExitedEvent | null = null;
@@ -81,7 +81,7 @@ export class RemoteCosmewClient {
     });
   }
 
-  /** Connects to the backend host, verifies protocol version, and receives the initial snapshot. */
+  /** Kết nối tới backend host, xác minh phiên bản giao thức và nhận snapshot ban đầu. */
   static async connect(
     transport: RemoteClientTransport,
     options: RemoteCosmewClientOptions = {},
@@ -92,45 +92,45 @@ export class RemoteCosmewClient {
     return client satisfies CosmewClient;
   }
 
-  /** Observe a new revision and the snapshot fields whose values changed. */
+  /** Theo dõi phiên bản mới và các trường snapshot có giá trị thay đổi. */
   onSnapshotChanged(listener: (fields: ReadonlySet<keyof RemoteStateSnapshot>) => void): () => void {
     return this.snapshotCache.onSnapshotChanged(listener);
   }
 
-  /** Monotonic snapshot revision received from the backend. */
+  /** Số phiên bản snapshot tăng đơn điệu nhận từ backend. */
   snapshotRevision(): number {
     return this.snapshotCache.snapshotRevision();
   }
 
-  /** Report a terminal focus transition to the host. */
+  /** Báo thay đổi tiêu điểm terminal lên host. */
   reportFocus(focused: boolean): void {
     if (this.closed || this.exited) return;
     try {
       this.transport.send({type: 'client-focus', focused});
     } catch {
-      // The backend exit handler owns disconnect cleanup.
+      // Handler thoát backend chịu trách nhiệm dọn dẹp khi ngắt kết nối.
     }
   }
 
-  /** Registers reverse-RPC UI handlers for backend permission/question/plan prompts. */
+  /** Đăng ký các UI handler reverse-RPC cho prompt quyền/câu hỏi/kế hoạch từ backend. */
   setUiHandlers(handlers: RemoteUiHandlers): void {
     this.reverseRpc.setUiHandlers(handlers);
   }
 
-  /** Subscribes to `backend.exited` notifications emitted when the backend child process exits or crashes. */
+  /** Đăng ký nhận thông báo `backend.exited` khi tiến trình con backend thoát hoặc gặp sự cố. */
   onBackendExited(listener: (event: BackendExitedEvent) => void): () => void {
     this.backendExitedListeners.add(listener);
     if (this.exited) {
       try {
         listener(this.exited);
       } catch {
-        // Ignore listener errors.
+        // Bỏ qua lỗi từ listener.
       }
     }
     return () => this.backendExitedListeners.delete(listener);
   }
 
-  /** Close this connection while leaving backend work owned by the host. */
+  /** Đóng kết nối này nhưng giữ nguyên tác vụ backend do host quản lý. */
   detach(): void {
     if (this.closed) return;
     this.closed = true;
@@ -139,7 +139,7 @@ export class RemoteCosmewClient {
     this.transport.close();
   }
 
-  /** Gracefully flushes backend persistence and closes the IPC channel. */
+  /** Xả sạch dữ liệu lưu trữ backend một cách an toàn và đóng kênh IPC. */
   async shutdown(timeoutMs = 5_000): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -168,8 +168,8 @@ export class RemoteCosmewClient {
   }
 
   /**
-   * Type-safe asynchronous RPC escape hatch for invoking any RPC-callable `FutrynClient` method
-   * (including synchronous mutations and backend queries that throw `UNSUPPORTED_REMOTE` when called synchronously).
+   * Lối gọi RPC bất đồng bộ an toàn kiểu cho mọi phương thức `FutrynClient` hỗ trợ RPC
+   * (kể cả hàm sửa đổi đồng bộ và truy vấn backend ném `UNSUPPORTED_REMOTE` khi gọi đồng bộ).
    */
   call<K extends CosmewClientMethodName>(
     method: K,
@@ -214,12 +214,12 @@ export class RemoteCosmewClient {
       try {
         listener(event);
       } catch {
-        // Observer errors must not break exit propagation.
+        // Lỗi của observer không được làm gián đoạn việc lan truyền sự kiện thoát.
       }
     }
   }
 
-  // ---- Internal surface dispatch hooks used by installed prototype methods ----
+  // ---- Hook điều phối surface nội bộ dùng cho các phương thức prototype đã cài ----
   protected get callbacks(): Map<string, (...args: unknown[]) => unknown> {
     return this.reverseRpc.callbacks;
   }
@@ -233,7 +233,7 @@ export class RemoteCosmewClient {
     return this.snapshotCache.readField(key);
   }
 
-  // ---- Custom snapshot getters, RPCs & reverse-RPC executors ----
+  // ---- Getter snapshot tuỳ chỉnh, RPC và bộ thực thi reverse-RPC ----
   appearanceSource(key: keyof AppearanceConfig): 'default' | 'user' | 'workspace' {
     return this.snapshotCache.appearanceSource(key);
   }
@@ -307,7 +307,7 @@ export class RemoteCosmewClient {
     return this.rpc.refreshModelMetadata(options);
   }
 
-  // ---- Streaming ----
+  // ---- Truyền phát (Streaming) ----
   activeStreamId(): string | null {
     return this.snapshotCache.snapshot.activeStreamId ?? null;
   }

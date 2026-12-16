@@ -1,6 +1,6 @@
 import type {BaseRenderable} from '@opentui/core';
 
-// Native nodes keep control ownership without inspecting component names or rebuilding them.
+// Các node gốc giữ quyền sở hữu điều khiển mà không cần kiểm tra tên component hay dựng lại chúng.
 const controls = new WeakSet<BaseRenderable>();
 export function markPanelControl(node: BaseRenderable): void {
   controls.add(node);

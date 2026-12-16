@@ -2,7 +2,7 @@ import {modelIdSchema, type Account, type Integration, type Provider} from '@cos
 import type {PickerItem} from '../../ui/input/list-picker-types';
 import type {CustomProtocol} from './types';
 
-/** Popular built-in provider ordering (inspired by OpenCode's INTEGRATION_PRIORITY). */
+/** Thứ tự các provider tích hợp phổ biến (lấy cảm hứng từ INTEGRATION_PRIORITY của OpenCode). */
 export const POPULAR_PROVIDER_PRIORITY: Readonly<Record<string, number>> = {
   openai: 0,
   anthropic: 1,
@@ -22,7 +22,7 @@ export const DEFAULT_ENV_KEYS: Readonly<Record<string, string>> = {
   xai: 'XAI_API_KEY',
 };
 
-/** Protocols supported by `@cosmew/models` for the custom provider wizard. */
+/** Các giao thức được `@cosmew/models` hỗ trợ cho wizard cấu hình provider tùy chỉnh. */
 export const CUSTOM_PROTOCOL_OPTIONS: readonly {id: CustomProtocol; label: string; description: string}[] = [
   {id: 'chat', label: 'OpenAI chat completions', description: 'POST /chat/completions'},
   {id: 'responses', label: 'OpenAI responses', description: 'POST /responses'},
@@ -31,9 +31,9 @@ export const CUSTOM_PROTOCOL_OPTIONS: readonly {id: CustomProtocol; label: strin
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-/** Environment variable NAME (not value) accepted for env-reference credentials. */
+/** TÊN biến môi trường (không phải giá trị) được chấp nhận cho thông tin xác thực tham chiếu env. */
 export const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,99}$/;
-/** Custom provider IDs (slugs for `[model_providers.<id>]`). */
+/** ID provider tùy chỉnh (slug dùng cho `[model_providers.<id>]`). */
 export const PROVIDER_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 
 export function validateCustomDisplayName(raw: string): string | undefined {
@@ -81,7 +81,7 @@ export function defaultEnvKeyForProvider(providerId?: string, provider?: Provide
   return providerId ? (DEFAULT_ENV_KEYS[providerId] ?? '') : '';
 }
 
-/** Generate a clean `[model_providers.<id>]` slug from a human display name. */
+/** Tạo slug `[model_providers.<id>]` hợp lệ từ tên hiển thị thân thiện. */
 export function slugifyProviderId(displayName: string): string {
   const slug = displayName
     .trim()
@@ -94,7 +94,7 @@ export function slugifyProviderId(displayName: string): string {
   return slug;
 }
 
-/** Validate a custom provider base URL (HTTPS required; HTTP allowed only for loopback hosts). */
+/** Xác thực URL gốc của provider tùy chỉnh (bắt buộc HTTPS; chỉ cho phép HTTP với host loopback). */
 export function validateCustomProviderURL(raw: string): {ok: true; url: string} | {ok: false; message: string} {
   const trimmed = raw.trim();
   if (!trimmed) return {ok: false, message: 'Base URL is required.'};
@@ -124,12 +124,12 @@ export function validateCustomProviderURL(raw: string): {ok: true; url: string} 
   return {ok: false, message: `Unsupported URL scheme "${url.protocol}". Use https:// (or http:// for localhost).`};
 }
 
-/** Backwards-compatible boolean helper used by tests and validators. */
+/** Hàm trợ giúp trả về boolean giữ tương thích ngược cho test và trình xác thực. */
 export function isValidCustomBaseURL(raw: string): boolean {
   return validateCustomProviderURL(raw).ok;
 }
 
-/** Parse comma/whitespace/newline-separated manual model IDs and validate each one. */
+/** Phân tích danh sách ID model nhập thủ công cách nhau bởi dấu phẩy/khoảng trắng/xuống dòng và kiểm tra từng ID. */
 export function parseManualModelIds(raw: string): {ok: true; models: string[]} | {ok: false; message: string} {
   const tokens = raw
     .split(/[,\n]+/)
@@ -239,7 +239,7 @@ export function providerPickerChoices(
   return [...popularItems, ...catalogItems, ...otherItems, ...customItems];
 }
 
-/** Mask the middle API-key segment of a pasted `URL | API_KEY | MODEL` line on screen. */
+/** Che phần API-key ở giữa khi hiển thị dòng `URL | API_KEY | MODEL` vừa dán lên màn hình. */
 export function maskQuickProviderDraft(value: string): string {
   const parts = value.split('|');
   if (parts.length < 2) return value;
@@ -249,7 +249,7 @@ export function maskQuickProviderDraft(value: string): string {
   return [parts[0], maskedKey, ...parts.slice(2)].join('|');
 }
 
-/** `Name=Value; Name2=$ENV_VAR` → static and environment-backed headers; a string is an error message. */
+/** `Name=Value; Name2=$ENV_VAR` → header tĩnh và header lấy từ biến môi trường; chuỗi trả về là thông báo lỗi. */
 export function parseHeaderDraft(
   draft: string,
 ): {httpHeaders?: Record<string, string>; envHttpHeaders?: Record<string, string>} | string {

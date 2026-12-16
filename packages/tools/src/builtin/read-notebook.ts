@@ -1,9 +1,9 @@
 import {MAX_ATTACHMENT_BYTES, type Attachment} from '@cosmew/contracts';
 
 /**
- * Jupyter notebooks for `read` (ADR 0041), as Claude Code's Read presents `.ipynb`: every cell with
- * its number and type, its source, and its text outputs; PNG/JPEG outputs become attachments.
- * Notebook JSON is untrusted data: nothing in it is executed or interpreted beyond these fields.
+ * Đọc sổ tay Jupyter cho `read` (ADR 0041), theo cách Read của Claude Code trình bày `.ipynb`: mọi ô
+ * gồm số thứ tự, loại, mã nguồn và đầu ra văn bản; ảnh PNG/JPEG đầu ra thành tệp đính kèm.
+ * JSON sổ tay là dữ liệu không tin cậy: không thực thi hay diễn giải gì ngoài các trường này.
  */
 const MAX_IMAGES = 8;
 
@@ -17,7 +17,7 @@ const text = (value: unknown): string =>
 export function renderNotebook(
   raw: string,
   path: string,
-  /** Structural and secret check of an output image before it is attached (W1.5 security review). */
+  /** Kiểm tra cấu trúc và bí mật của ảnh đầu ra trước khi đính kèm (rà soát bảo mật W1.5). */
   acceptImage: (data: string, mime: 'image/png' | 'image/jpeg') => boolean = () => true,
 ): {ok: true; text: string; attachments: Attachment[]} | {ok: false} {
   let notebook: {cells?: unknown};

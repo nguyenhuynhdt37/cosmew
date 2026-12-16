@@ -1,6 +1,6 @@
 import {validMcpServerName} from '@cosmew/contracts';
 
-/** One server from the user file `~/.cosmew/mcp.json` (or `COSMEW_HOME/mcp.json`; legacy roots remain supported). */
+/** Một server từ tệp người dùng `~/.cosmew/mcp.json` (hoặc `COSMEW_HOME/mcp.json`; vẫn hỗ trợ thư mục gốc cũ). */
 export type McpServerSpec = {configurationOrigin?: 'plugin'} & (
   | {name: string; transport: 'stdio'; command: string; args: string[]; env: Record<string, string>; enabled?: boolean}
   | {name: string; transport: 'http'; url: string; headers: Record<string, string>; enabled?: boolean}
@@ -8,7 +8,7 @@ export type McpServerSpec = {configurationOrigin?: 'plugin'} & (
 
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,64}$/;
-/** Shell metacharacters never belong in the executable. Arguments stay separate argv entries. */
+/** Không bao giờ cho phép ký tự đặc biệt của shell trong tên tệp thực thi. Các đối số phải tách riêng trong argv. */
 const SHELL_META = /[\n\r\0;&|`$<>]/;
 
 export interface McpConfigParse {
@@ -16,7 +16,7 @@ export interface McpConfigParse {
   problems: string[];
 }
 
-/** `mcp__server__tool`, or null when the pair cannot be a permission-rule target of at most 100 characters. */
+/** `mcp__server__tool`, hoặc null nếu cặp tên không tạo thành mục tiêu rule quyền dài tối đa 100 ký tự. */
 export function qualifiedMcpName(server: string, tool: string): string | null {
   if (!validMcpServerName(server) || !TOOL_NAME.test(tool)) return null;
   const name = `mcp__${server}__${tool}`;
@@ -24,9 +24,9 @@ export function qualifiedMcpName(server: string, tool: string): string | null {
 }
 
 /**
- * Claude-style `mcpServers` object. Stdio is `{command, args?, env?}`. HTTP is `{url, headers?}`
- * (`type` `http` or absent). `sse` is rejected. Values are parsed verbatim. The host may resolve references before connecting.
- * This function does not read a file and does not start a process.
+ * Đối tượng `mcpServers` kiểu Claude. Stdio có dạng `{command, args?, env?}`. HTTP có dạng `{url, headers?}`
+ * (`type` là `http` hoặc bỏ trống). `sse` bị từ chối. Giá trị được đọc nguyên văn; host có thể phân giải tham chiếu trước khi kết nối.
+ * Hàm này không đọc tệp và không khởi chạy tiến trình.
  */
 export function parseMcpConfig(text: string): McpConfigParse {
   const problems: string[] = [];

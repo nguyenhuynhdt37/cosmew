@@ -5,7 +5,7 @@ import {AgentConversationBody, AgentConversationFooter, AgentConversationHeader}
 import type {AgentConversationProps} from './types';
 import {useAgentConversation} from './use-conversation';
 
-/** Full-height child conversation, rendered with consistent transcript styling and keymap. */
+/** Hội thoại tác vụ con toàn chiều cao, render đồng nhất theo kiểu bản ghi và keymap. */
 export function AgentConversation(props: AgentConversationProps) {
   const theme = useTheme();
   const state = useAgentConversation(props);

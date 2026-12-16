@@ -91,7 +91,7 @@ type Buffer = ReturnType<typeof buffer>;
 function updated(state: VimState, draft: PasteState): VimResult {
   const buf = buffer(draft);
   if (state.mode === 'INSERT') {
-    // An edit can merge neighboring graphemes (for example, a ZWJ or combining mark).
+    // Thao tác sửa có thể gộp các grapheme kề nhau (ví dụ ZWJ hoặc dấu kết hợp).
     const index = buf.indexAt(draft.cursor);
     const boundary = buf.offsetAt(index);
     return {state, draft: move(draft, boundary === draft.cursor ? boundary : buf.offsetAt(index + 1))};
@@ -105,7 +105,7 @@ function updated(state: VimState, draft: PasteState): VimResult {
     state: {...state, anchor},
     draft: {
       ...draft,
-      // The caret is kept at the active character. The view uses vimSelection for the inclusive range.
+      // Con trỏ giữ tại ký tự hiện hành; view dùng vimSelection cho vùng chọn gộp cả hai đầu.
       cursor,
       selectionAnchor: linewise ? lineStart(draft.value, from) : from,
     },
@@ -485,7 +485,7 @@ function insertAt(key: string): Command {
 function put(register: Register, after: boolean): Command {
   return (state, draft, count) => {
     const {value, cursor} = draft;
-    // Bound repeated insertion so a large register cannot multiply into an unbounded draft.
+    // Giới hạn số lần chèn lặp để thanh ghi lớn không phình bản nháp vô hạn.
     const text = register.text.repeat(Math.min(count, Math.max(1, Math.floor(1_000_000 / register.text.length))));
     if (register.linewise) {
       const end = lineEnd(value, cursor);
@@ -525,7 +525,7 @@ function indent(dir: string, lines: number): Command {
   return (state, draft) => {
     const [start, end] = repeatedLine(draft.value, draft.cursor, lines);
     let next = draft;
-    // Edit each line separately so collapsed paste entries elsewhere keep their metadata.
+    // Sửa từng dòng riêng để các mục dán thu gọn chỗ khác giữ nguyên metadata.
     const starts: number[] = [];
     for (let at = start; at < end; at = lineEnd(draft.value, at) + 1) starts.push(at);
     for (const at of starts.reverse()) {
@@ -743,7 +743,7 @@ export function stepVim(input: VimState, draft: PasteState, key: string, width =
   return {state, draft};
 }
 
-/** Composer-owned insertion and undo still use PasteState and its metadata. */
+/** Thao tác chèn và hoàn tác của composer vẫn dùng PasteState và metadata của nó. */
 export function reconcileVim(state: VimState, previous: PasteState, next: PasteState): VimResult {
   const tracked =
     state.mode === 'INSERT' && !state.insert && previous.value !== next.value

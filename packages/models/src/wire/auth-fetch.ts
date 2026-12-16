@@ -67,7 +67,7 @@ export function isPromptCacheRetentionRejectionError(error: unknown): boolean {
   return PROMPT_CACHE_RETENTION_REJECTION_MARKER.test(message) || PROMPT_CACHE_RETENTION_REJECTION_MARKER.test(body);
 }
 
-/** Reconcile the SDK's additive thinking budget before ProviderTransport signs the final request. */
+/** Điều chỉnh lại ngân sách suy luận cộng thêm của SDK trước khi ProviderTransport ký yêu cầu cuối. */
 export function capBedrockThinking(body: RequestInit['body'], cap: number): RequestInit['body'] {
   if (typeof body !== 'string') return body;
   const request = JSON.parse(body) as {
@@ -111,7 +111,7 @@ function applyWireAuthHeaders(headers: Headers, provider: Provider, key: string 
     }
     return;
   }
-  // Always resolve auth explicitly; never allow the SDK's environment fallback.
+  // Luôn phân giải xác thực tường minh; không bao giờ cho phép SDK fallback sang biến môi trường.
   if (!key) {
     headers.delete('authorization');
     headers.delete('x-api-key');
@@ -120,7 +120,7 @@ function applyWireAuthHeaders(headers: Headers, provider: Provider, key: string 
   }
 }
 
-/** Update outgoing request headers with a freshly resolved credential before retrying an HTTP request. */
+/** Cập nhật header yêu cầu đi ra bằng thông tin xác thực vừa lấy lại trước khi thử lại yêu cầu HTTP. */
 export function applyRefreshedAuthHeaders(headers: Headers, provider: Provider, key: string | undefined): void {
   if (provider.protocol === 'vertex' || provider.protocol === 'vertex-anthropic') {
     applyWireAuthHeaders(headers, provider, key, 'vertex');
@@ -206,9 +206,9 @@ export function createStandardWireFetch(params: {
     onAnthropicFastModeSent,
   } = params;
   return createWireFetch(p, key, dispatch, responseHeaders, 'standard', (url, init, headers) => {
-    // OpenAI/ChatGPT Responses API routing requires BOTH `prompt_cache_key` in the JSON body AND
-    // the `session_id` HTTP header: without `session_id`, `chatgpt-api` overwrites `prompt_cache_key`
-    // with a fresh random UUID per request, collapsing KV-cache hit rate across rounds.
+    // Định tuyến OpenAI/ChatGPT Responses API cần ĐỒNG THỜI `prompt_cache_key` trong JSON body VÀ
+    // header HTTP `session_id`: thiếu `session_id`, `chatgpt-api` sẽ ghi đè `prompt_cache_key`
+    // bằng UUID ngẫu nhiên mới ở mỗi yêu cầu, làm sụt tỷ lệ trúng KV-cache giữa các vòng.
     if (
       wire.resolvedCacheKey &&
       isResponsesWire(p) &&
@@ -242,8 +242,8 @@ export function createStandardWireFetch(params: {
       body = JSON.stringify({...JSON.parse(body), prompt_cache_key: wire.resolvedCacheKey});
     }
     if (wire.useDefaultReasoningSummary && typeof body === 'string') {
-      // The SDK drops reasoningSummary for model IDs absent from its reasoning catalog.
-      // Add the requested summary at the wire boundary and retain the provider's default effort.
+      // SDK bỏ reasoningSummary với các model ID không có trong danh mục reasoning của nó.
+      // Bổ sung phần tóm tắt được yêu cầu ở ranh giới wire và giữ effort mặc định của provider.
       const payload: {reasoning?: {summary?: string}} = JSON.parse(body);
       if (payload.reasoning?.summary === undefined) {
         payload.reasoning = {...payload.reasoning, summary: 'auto'};

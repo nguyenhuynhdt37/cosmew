@@ -1,9 +1,9 @@
 import type {SlashCommandDef} from './types';
 
 /**
- * Claude Code keeps environment-dependent commands out of the command menu when
- * a capability is unavailable, but still recognizes the full command name so it
- * can explain why it cannot run. Keep the same distinction in the shared registry.
+ * Claude Code ẩn các lệnh phụ thuộc môi trường khỏi menu lệnh khi thiếu năng lực
+ * tương ứng, nhưng vẫn nhận diện tên lệnh đầy đủ để giải thích lý do không chạy
+ * được. Giữ nguyên cách phân biệt này trong bảng đăng ký dùng chung.
  */
 function unavailableClaudeCommand(
   command: string,
@@ -640,8 +640,8 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   ...CLAUDE_UNAVAILABLE_COMMANDS,
 ];
 
-// Legacy COSMEW-only commands remain parseable for existing users. They are
-// intentionally absent from the public discovery, autocomplete, and help list.
+// Các lệnh cũ riêng của COSMEW vẫn phân tích được cho người dùng hiện hữu, nhưng
+// chủ đích ẩn khỏi danh sách khám phá công khai, tự động hoàn thành và trợ giúp.
 export const LEGACY_COMMANDS: readonly SlashCommandDef[] = [
   {
     command: '/theme set',

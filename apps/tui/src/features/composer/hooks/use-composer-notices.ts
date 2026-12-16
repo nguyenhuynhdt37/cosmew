@@ -14,7 +14,7 @@ export function useComposerNotices(options: {onNotice?: (message: string) => voi
     return true;
   };
 
-  /** Transient message right above the input's top rule (where the effort line sits). */
+  /** Thông báo tạm thời ngay phía trên đường kẻ trên của ô nhập (vị trí của dòng mức effort). */
   const [slotNotice, setSlotNotice] = createSignal('');
   let slotTimer: ReturnType<typeof setTimeout> | undefined;
   let noticeTtl = 2500;
@@ -35,7 +35,7 @@ export function useComposerNotices(options: {onNotice?: (message: string) => voi
     clearTimeout(slotTimer);
   });
 
-  /** Short footer message that disappears after `ms` (the default is the usual notice time). */
+  /** Thông báo ngắn ở chân trang tự biến mất sau `ms` (mặc định bằng thời lượng thông báo thông thường). */
   const flashSlot = (message: string, ms = 2500) => {
     clearTimeout(slotTimer);
     setSlotNotice(message);

@@ -7,7 +7,7 @@ export interface ChangeReceipt {
   details: string[];
   partial: boolean;
 }
-/** Only execution receipts establish applied changes; input proposals never do. */
+/** Chỉ biên nhận thực thi mới xác nhận thay đổi đã áp dụng; đề xuất đầu vào thì không bao giờ. */
 export function changeReceipt(result: ToolResult | undefined): ChangeReceipt {
   const partial = result?.status === 'error' && result.code === 'PARTIAL_APPLY';
   const empty: ChangeReceipt = {changes: [], diagnostics: [], details: [], partial};
@@ -53,7 +53,7 @@ export function workspaceUnifiedDiff(file: WorkspaceDiffFile): string {
     .join('\n');
 }
 
-/** Explicit language inference; unsupported extensions stay plain. */
+/** Suy luận ngôn ngữ tường minh; phần mở rộng chưa hỗ trợ giữ nguyên văn bản thuần. */
 export function diffLanguage(path: string): string {
   const extension = path.split('.').at(-1)?.toLowerCase() ?? '';
   return (
@@ -78,7 +78,7 @@ export function diffLanguage(path: string): string {
   );
 }
 
-/** Preserve SDK numbering and real hunk headers. Session snapshots may have only numbered source rows. */
+/** Giữ nguyên đánh số của SDK và tiêu đề hunk thực. Snapshot session có thể chỉ có các dòng nguồn đánh số. */
 export function workspaceViewRows(file: WorkspaceDiffFile): DiffLine[] {
   const rows: DiffLine[] = [];
   let first = 0;
@@ -141,7 +141,7 @@ export const DIFF_FILE_STATUS_LABELS = {
   renamed: 'renamed',
   untracked: 'untracked',
 } as const;
-/** Includes the vertical separator and one trailing cell: the reference body is 52 cells at 120 columns. */
+/** Bao gồm thanh ngăn dọc và một ô cuối: phần thân tham chiếu rộng 52 ô ở màn hình 120 cột. */
 export function diffPanelLayout(columns: number, open: boolean) {
   const visible = open && columns >= DIFF_PANEL_MIN_COLUMNS;
   return {
@@ -159,7 +159,7 @@ export const diffFileStatusStyles = {
   untracked: {marker: '?', token: 'info'},
 } as const;
 
-/** Clip by terminal cells, preserving the filename before sacrificing its directory. */
+/** Cắt theo ô terminal, ưu tiên giữ tên tệp trước khi rút gọn đường dẫn thư mục. */
 export function clipDiffPath(path: string, width: number) {
   const text = safeText(path).replace(/\n/g, ' ');
   if (stringCells(text) <= width) return text;
@@ -176,7 +176,7 @@ export function clipDiffPath(path: string, width: number) {
 export const DIFF_LAYERS = ['all', 'staged', 'unstaged', 'untracked'] as const;
 export type DiffLayer = (typeof DIFF_LAYERS)[number];
 
-/** Compute the next available comparison base and any skipped-base reason for inline notice display. */
+/** Tính mốc so sánh khả dụng tiếp theo và lý do bỏ qua (nếu có) để hiển thị thông báo nội tuyến. */
 export function resolveNextDiffBase(
   report: WorkspaceDiffReport,
   direction: 1 | -1 = 1,
@@ -200,7 +200,7 @@ export function resolveNextDiffBase(
   return {notice: reasons.length === 1 ? reasons[0]! : skipped.join('; ')};
 }
 
-/** Wrap a notice string into physical terminal lines matching `width` cells. */
+/** Xuống dòng chuỗi thông báo thành các dòng terminal vật lý vừa với bề rộng `width` ô. */
 export function wrapDiffNotice(notice: string | undefined, width: number): string[] {
   if (!notice) return [];
   const clean = safeText(notice);
@@ -208,7 +208,7 @@ export function wrapDiffNotice(notice: string | undefined, width: number): strin
   return wrapText(clean, Math.max(1, Math.floor(width)));
 }
 
-/** Balance file-list rows and diff viewport lines inside a bounded dialog body. */
+/** Cân đối số dòng danh sách tệp và số dòng viewport diff trong thân hộp thoại có giới hạn. */
 export function computeDiffDialogBodyLayout(options: {
   availableRows: number;
   fileCount: number;

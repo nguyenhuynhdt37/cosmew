@@ -7,19 +7,19 @@ import {readDecision, sandboxConfig, type ToolDispatcherOptions} from './context
 export const OUTSIDE_WORKING_DIRECTORIES_MESSAGE =
   'Access outside the working directories needs permission. Deny rules and protected paths still apply.';
 
-/** Trusted `permissions.additionalDirectories` for this call. Empty when nothing has been granted. */
+/** Danh sách `permissions.additionalDirectories` đáng tin cho lần gọi này. Rỗng khi chưa cấp thêm. */
 export function additionalDirectories(options: ToolDispatcherOptions): readonly string[] {
   return sandboxConfig(options).additionalDirectories;
 }
 
 /**
- * Normalize file-tool paths, including external targets that still require permission.
- * Instructions stay on `workspace.resolve` alone; this helper is for file, search, LSP and shell tools.
+ * Chuẩn hoá đường dẫn cho tool file, gồm cả đích ngoài vẫn cần xin quyền.
+ * Instruction vẫn chỉ dùng `workspace.resolve`; helper này phục vụ tool file, tìm kiếm, LSP và shell.
  */
 const expand = (input: string) =>
   input === '~' ? homedir() : input.startsWith('~/') ? join(homedir(), input.slice(2)) : input;
 
-/** Normalization root only, not a permission grant or an OS-sandbox writable root. */
+/** Chỉ là gốc chuẩn hoá, không phải grant cấp quyền hay gốc được phép ghi trong sandbox OS. */
 function externalTarget(options: ToolDispatcherOptions, input: string): {absolute: string; root: string} {
   let current = resolve(options.workspace.root, input);
   const missing: string[] = [];
@@ -78,7 +78,7 @@ export function outsideWorkingDirectories(options: ToolDispatcherOptions, absolu
   }
 }
 
-/** Per-call authority. Dedicated skill reads already pin an exact catalog-discovered file; ordinary Read does not gain that exception. */
+/** Thẩm quyền riêng từng lần gọi. Đọc skill chuyên biệt đã ghim đúng file tìm thấy trong danh mục; Read thường không có ngoại lệ này. */
 export function readTargetDecision(options: ToolDispatcherOptions, file: ResolvedPath, skillRead = false) {
   const decision = readDecision(options, file.relative, file.absolute, skillRead);
   if (

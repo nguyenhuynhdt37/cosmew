@@ -40,6 +40,8 @@ export interface ShellTelemetryOptions {
   ready: Accessor<boolean>;
   detailed: Accessor<boolean>;
   transcriptEmpty: () => boolean;
+  publishTick?: Accessor<number>;
+  requestTranscriptPublish?: () => void;
   extraChromeRows?: () => number;
   setTerminalTitle?: (title: string) => void;
 }
@@ -71,8 +73,8 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
     const interval = theme.animate ? 125 : 1000;
     const now = Date.now();
     if (now - untrack(activityTick) >= interval) setActivityTick(now);
-    // Streaming publishes drive the spinner when possible. Only a quiet
-    // stream needs its own wakeup, and it only mutates the activity label.
+    // Các lần công bố streaming điều khiển spinner khi có thể. Chỉ luồng im lặng
+    // mới cần tự đánh thức, và nó chỉ cập nhật nhãn trạng thái hoạt động.
     heartbeat = setTimeout(pulseActivity, interval);
     heartbeat.unref?.();
   };
@@ -92,7 +94,21 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
   );
   const [sessionUsage, setSessionUsage] = createSignal(untrack(nextUsage));
 
-  const bindTranscriptUsage = (requestPublish: () => void) => {
+  if (options.publishTick) {
+    createComputed(
+      on(
+        options.publishTick,
+        () => {
+          setSessionUsage(untrack(nextUsage));
+          pulseActivity();
+        },
+        {defer: true},
+      ),
+    );
+  }
+
+  if (options.requestTranscriptPublish) {
+    const requestPublish = options.requestTranscriptPublish;
     createComputed(
       on(
         nextUsage,
@@ -103,7 +119,7 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
         {defer: true},
       ),
     );
-  };
+  }
 
   const preferences = createMemo(() => {
     options.revision();
@@ -120,8 +136,8 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
       if (!paused) deferredFromOverlay = false;
       return;
     }
-    // Defer transcript preference rebuilds while an overlay (e.g. /config) is open so
-    // toggling Verbose or Show turn duration never blocks dialog input on long sessions.
+    // Hoãn dựng lại tuỳ chọn transcript khi overlay (vd /config) đang mở để
+    // bật/tắt Verbose hay Show turn duration không chặn nhập liệu hộp thoại ở phiên dài.
     if (paused) {
       deferredFromOverlay = true;
       return;
@@ -210,12 +226,7 @@ export function useShellTelemetry(options: ShellTelemetryOptions) {
       activityActive = active;
     },
     stopHeartbeat: () => clearTimeout(heartbeat),
-    syncUsageOnPublish: () => {
-      setSessionUsage(untrack(nextUsage));
-      pulseActivity();
-    },
     sessionUsage,
-    bindTranscriptUsage,
     appliedVerbose,
     appliedShowTurnDuration,
     showHero,

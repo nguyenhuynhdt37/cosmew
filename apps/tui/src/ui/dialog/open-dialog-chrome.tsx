@@ -24,7 +24,7 @@ export type {
   OpenDialogTabsProps,
 };
 
-/** Horizontal inset matching OpenCode's spacious 3-cell dialog gutter on wide terminals. */
+/** Lề ngang khớp khoảng đệm hộp thoại 3 ô rộng rãi của OpenCode trên terminal rộng. */
 export const OPEN_DIALOG_INSET = 3;
 
 export function openDialogInset(width: number): number {
@@ -42,7 +42,7 @@ export function isPrimaryMouseClick(event: MouseEvent): boolean {
   );
 }
 
-/** Single-line OpenCode-style dialog header with title or embedded search on the left and clickable `esc` on the right. */
+/** Tiêu đề hộp thoại một dòng kiểu OpenCode với tiêu đề hoặc ô tìm nhúng bên trái và nút `esc` bấm được bên phải. */
 export function OpenDialogHeader(props: OpenDialogHeaderProps) {
   const theme = useTheme();
   const overlay = useOverlay();
@@ -112,7 +112,7 @@ export function OpenDialogHeader(props: OpenDialogHeaderProps) {
   );
 }
 
-/** Single-line minimal tab strip inspired by OpenCode — zero heavy chrome, instant click & Tab cycling. */
+/** Thanh tab tối giản một dòng lấy cảm hứng từ OpenCode — không khung nặng nề, bấm chọn & xoay Tab tức thì. */
 export function OpenDialogTabs<T extends string>(props: OpenDialogTabsProps<T>) {
   const theme = useTheme();
   const ui = useUiTheme();
@@ -177,7 +177,7 @@ export function OpenDialogTabs<T extends string>(props: OpenDialogTabsProps<T>) 
   );
 }
 
-/** Fixed-footprint 1–3 line detail strip above the footer so item context and status never shift the list. */
+/** Dải chi tiết cố định 1–3 dòng trên footer để ngữ cảnh và trạng thái mục không làm xô lệch danh sách. */
 export function OpenDialogDetailStrip(props: OpenDialogDetailStripProps) {
   const theme = useTheme();
   const ui = useUiTheme();

@@ -2,7 +2,7 @@ import {createMemo, createSignal, type Accessor} from 'solid-js';
 import type {Key} from '../../keymap/key';
 import {graphemes, safeText} from '../primitives/text-layout';
 
-/** Remove the trailing Unicode grapheme cluster so surrogate pairs and combining marks stay intact. */
+/** Xoá cụm grapheme Unicode cuối để cặp surrogate và dấu kết hợp giữ nguyên vẹn. */
 export function backspaceUnicode(value: string): string {
   if (!value) return '';
   let lastIndex = 0;
@@ -49,7 +49,7 @@ export interface FilterableList<T> {
   handleFilterKey: (input: string, key: Pick<Key, 'backspace' | 'delete'>) => boolean;
 }
 
-/** Reactive filtering, clamped selection index, and scrolling window state for dialog lists. */
+/** Lọc phản ứng, chặn chỉ số lựa chọn và trạng thái cửa sổ cuộn cho danh sách hộp thoại. */
 export function useFilterableList<T>(options: FilterableListOptions<T>): FilterableList<T> {
   const maxQueryLength = Math.max(1, Math.floor(options.maxQueryLength ?? 256));
   const [query, setQuery] = createSignal(options.initialQuery ?? '');

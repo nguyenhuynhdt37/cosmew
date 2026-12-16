@@ -3,7 +3,8 @@ import type {McpManagedServer} from '@cosmew/sdk';
 import {englishMcpText, type McpTranslate} from './copy';
 import {describeMcpProblem} from './diagnose';
 import type {UiThemeToken} from '../../ui/tokens/ui-theme';
-import {shortPath, type ServerStatusKind} from './types';
+import {shortPath} from './logic/studio-tabs';
+import type {ServerStatusKind} from './types';
 
 export type {ServerStatusKind} from './types';
 export {
@@ -270,7 +271,7 @@ export function serverRow(server: McpManagedServer, tr: McpTranslate = englishMc
   return `${server.name} · ${desc} · ${badge.text}`;
 }
 
-/** Status glyphs of `/mcp`: connected, needs sign-in, failed, not connected. */
+/** Ký hiệu trạng thái của `/mcp`: đã kết nối, cần đăng nhập, lỗi, chưa kết nối. */
 export const MCP_GLYPH = {
   connected: '✔',
   'needs-auth': '⚠',

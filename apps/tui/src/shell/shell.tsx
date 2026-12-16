@@ -12,7 +12,7 @@ import type {SolidShellProps} from './types';
 
 export type {SolidAppSlots, SolidShellProps} from './types';
 
-/** Sole owner of turns, command tasks and shutdown; feature dialogs only mediate SDK operations. */
+/** Chủ sở hữu duy nhất của turn, tác vụ lệnh và tắt ứng dụng; hộp thoại tính năng chỉ trung gian thao tác SDK. */
 export function SolidShell(props: SolidShellProps) {
   const controller = useShellController(props, {
     renderCommandPalette: palette => (

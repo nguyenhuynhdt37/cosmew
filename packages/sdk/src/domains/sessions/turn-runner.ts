@@ -12,8 +12,8 @@ import {rememberSessionMode} from './turn-state-and-mode';
 import type {SessionTurnState, SessionTurnsHost} from './types';
 
 /**
- * Run a user-typed `!command` through the workspace exec_command tool. There is no second shell
- * path: without folder consent, a backend or an available sandbox, nothing runs.
+ * Chạy lệnh `!command` người dùng gõ qua tool exec_command của workspace. Không có nhánh shell
+ * thứ hai: thiếu đồng thuận thư mục, backend hay sandbox khả dụng thì không chạy gì cả.
  */
 export async function runShellCommand(
   host: SessionTurnsHost,
@@ -155,7 +155,7 @@ export async function* sendMessage(
           host.notifyStateChange();
           break;
         case 'responseDiscarded':
-          // Provisional text of a retried or preempted response is void (ADR 0033).
+          // Văn bản tạm của phản hồi bị thử lại hoặc bị ngắt ưu tiên sẽ bị huỷ bỏ (ADR 0033).
           assistantText = assistantText.slice(0, responseStart);
           state.streamingText = assistantText;
           host.notifyStateChange();
@@ -167,7 +167,7 @@ export async function* sendMessage(
           );
           break;
         case 'steered':
-          // The steering message became model-visible here; text before it belongs to the earlier response.
+          // Tin nhắn steering bắt đầu hiển thị với mô hình tại đây; phần văn bản trước thuộc phản hồi cũ.
           if (assistantText) state.streamingSteps.push({role: 'assistant', content: assistantText});
           state.streamingSteps.push({role: 'user', content: event.content});
           assistantText = '';
@@ -205,7 +205,7 @@ export async function* sendMessage(
                 host.notify('memory.extracted', `Auto-saved ${savedMemories.length} memory entry: ${labels}`);
               }
             } catch {
-              /* Auto-memory extraction is best-effort and never fails the completed turn. */
+              /* Trích xuất auto-memory chạy cố gắng tối đa và không bao giờ làm lỗi turn đã hoàn tất. */
             }
           }
           host.emitReactiveEvent('done', event.finishReason);
@@ -229,7 +229,7 @@ export async function* sendMessage(
         session.messages = stored.recovery.messages;
       }
     } catch {
-      /* Preserve the original turn error if session storage is unavailable during teardown. */
+      /* Giữ nguyên lỗi gốc của turn nếu kho lưu session không khả dụng lúc dọn dẹp. */
     }
     const code = err instanceof CosmewError ? err.code : 'ERROR';
     host.emitReactiveEvent('error', code);
@@ -244,7 +244,7 @@ export async function* sendMessage(
     throw err;
   } finally {
     flushUsage();
-    // Reservations are transient; the inbox row is acknowledged atomically by the backend.
+    // Lượt đặt chỗ chỉ là tạm thời; dòng inbox được backend xác nhận nguyên tử.
     state.claimedNextTurn.delete(session.id);
     state.sending = false;
     state.sendAbort = undefined;
@@ -256,8 +256,8 @@ export async function* sendMessage(
 }
 
 /**
- * `/compact [instructions]` (ADR 0054): replace older model-visible history by a model-written
- * handoff summary plus recent user messages.
+ * `/compact [instructions]` (ADR 0054): thay lịch sử cũ hiển thị với mô hình bằng bản tóm tắt
+ * bàn giao do mô hình viết kèm các tin nhắn người dùng gần đây.
  */
 export async function compact(
   host: SessionTurnsHost,
@@ -270,7 +270,7 @@ export async function compact(
   const session = state.currentSessionState;
   if (!session) return {compacted: false, tokensBefore: 0, tokensAfter: 0, usage: null, reason: 'empty'};
   host.resetSandboxStats();
-  state.sending = true; // blocks sendMessage and session changes while the checkpoint is written
+  state.sending = true; // chặn sendMessage và đổi session trong lúc đang ghi checkpoint
   host.emitReactiveEvent('thinking', 'Compacting context');
   try {
     const outcome = await host.ports.compactSession(session.id, instructions?.trim() || undefined, options?.signal);
@@ -284,7 +284,7 @@ export async function compact(
   }
 }
 
-/** Explicit user/host decision. Requirement IDs are scoped to the active conversation. */
+/** Quyết định tường minh từ người dùng/host. Mã yêu cầu gắn phạm vi với hội thoại hiện tại. */
 export async function supersedeRequirement(
   host: SessionTurnsHost,
   state: SessionTurnState,

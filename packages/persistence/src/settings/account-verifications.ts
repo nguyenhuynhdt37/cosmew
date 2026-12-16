@@ -17,8 +17,8 @@ export class SqliteAccountVerifications {
   }
 
   record({accountId, authGeneration, providerId, modelId}: AccountVerificationKey, verifiedAtMs = Date.now()): void {
-    // The generation must still be current when the probe finishes. The conditional write and the
-    // settings triggers fence this even if another process logs out while a request is in flight.
+    // Generation phải vẫn còn hiệu lực khi probe hoàn tất. Thao tác ghi có điều kiện và các trigger
+    // của settings bảo vệ điều này ngay cả khi tiến trình khác đăng xuất lúc yêu cầu đang chạy.
     this.db
       .query(
         `INSERT INTO account_verifications

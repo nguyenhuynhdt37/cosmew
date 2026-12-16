@@ -1,9 +1,9 @@
 import type {KeyringEntryLike} from './vault-key-file';
 
 export interface LegacyMigrationOptions {
-  /** Delete migrated entries from the legacy Keychain after saving them to `vault.v1.enc`. Defaults to false. */
+  /** Xoá các mục đã di trú khỏi Keychain cũ sau khi lưu vào `vault.v1.enc`. Mặc định là false. */
   deleteLegacy?: boolean;
-  /** Inspect what is already in `vault.v1.enc` vs pending without touching legacy Keychain entries. */
+  /** Kiểm tra mục nào đã có trong `vault.v1.enc` và mục nào đang chờ mà không đụng tới Keychain cũ. */
   dryRun?: boolean;
 }
 

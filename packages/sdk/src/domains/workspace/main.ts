@@ -52,9 +52,9 @@ import type {WorkspaceResourcesHost} from './types';
 export type {WorkspaceResourcesHost};
 
 /**
- * Owns image/prompt attachments, workspace resources (memories, lessons, skills,
- * hooks, plugins, MCP server management, workspace diff/files), subagent &
- * background task observation/controls, account limits, and user appearance/preferences.
+ * Quản lý tệp đính kèm ảnh/prompt, tài nguyên workspace (memory, bài học, skill,
+ * hook, plugin, quản lý máy chủ MCP, tệp/diff workspace), giám sát & điều khiển
+ * subagent/tác vụ nền, hạn mức tài khoản cùng giao diện/tuỳ chọn người dùng.
  */
 export class WorkspaceResourcesController {
   private readonly attachmentsAndDiff: AttachmentsAndDiffManager;
@@ -69,7 +69,7 @@ export class WorkspaceResourcesController {
     this.subagentsAndTasks = new SubagentsAndTasksManager(host);
   }
 
-  // ---- Attachments ----
+  // ---- Tệp đính kèm ----
   stagePromptAttachments(attachments: readonly Attachment[] | undefined): void {
     this.attachmentsAndDiff.stagePromptAttachments(attachments);
   }
@@ -95,7 +95,7 @@ export class WorkspaceResourcesController {
     return this.attachmentsAndDiff.removeImageAttachment(id);
   }
 
-  // ---- Memories, Lessons & Skills ----
+  // ---- Memory, Bài học & Skill ----
   memories(): MemoryInfo[] {
     return this.preferencesAndContext.memories();
   }
@@ -136,7 +136,7 @@ export class WorkspaceResourcesController {
     return this.preferencesAndContext.projectContext();
   }
 
-  // ---- Plugins, Hooks, MCP & Capabilities ----
+  // ---- Plugin, Hook, MCP & Năng lực ----
   plugins(): PluginSnapshot {
     return this.extensions.plugins();
   }
@@ -177,7 +177,7 @@ export class WorkspaceResourcesController {
     return this.extensions.effectiveTerminalRuntime();
   }
 
-  // ---- Subagents & Background Tasks ----
+  // ---- Subagent & Tác vụ nền ----
   subagents(sessionId?: string): SubagentSummaryView[] {
     return this.subagentsAndTasks.subagents(sessionId);
   }
@@ -224,7 +224,7 @@ export class WorkspaceResourcesController {
     this.subagentsAndTasks.handleSubagentNotice(notice);
   }
 
-  // ---- Limits ----
+  // ---- Hạn mức ----
   limits(): AccountLimits[] {
     return this.attachmentsAndDiff.limits();
   }
@@ -232,7 +232,7 @@ export class WorkspaceResourcesController {
     return this.attachmentsAndDiff.refreshLimits(signal);
   }
 
-  // ---- Appearance, Preferences & Workspace Diff ----
+  // ---- Giao diện, Tuỳ chọn & Diff Workspace ----
   appearanceSource(key: keyof AppearanceConfig): 'default' | 'user' | 'workspace' {
     return this.preferencesAndContext.appearanceSource(key);
   }

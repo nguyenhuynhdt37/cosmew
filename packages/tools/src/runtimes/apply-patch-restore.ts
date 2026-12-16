@@ -43,7 +43,7 @@ export function checkpointFileFromChange(
   };
 }
 
-/** Trusted preimages use the same protected path checks, snapshot and approval as every edit. */
+/** Các bản gốc (preimage) đáng tin dùng cùng kiểm tra đường dẫn bảo vệ, snapshot và duyệt như mọi thao tác sửa. */
 export function verifyRestorePlan(
   options: ToolDispatcherOptions,
   entries: CheckpointFile[],

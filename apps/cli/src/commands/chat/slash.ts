@@ -180,7 +180,7 @@ async function handleDefinitionFallback({ctx, text, parsed}: SlashCall): Promise
   return false;
 }
 
-/** Handles slash commands in the line-based chat REPL. Returns true if handled, false to send as chat text. */
+/** Xử lý các lệnh slash trong REPL chat dạng dòng. Trả về true nếu đã xử lý, false để gửi như tin nhắn chat. */
 export async function handleChatSlashCommand(
   ctx: ChatSlashContext,
   line: string,

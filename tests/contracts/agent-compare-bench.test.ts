@@ -272,6 +272,44 @@ test('Cosmew ablation disables one feature and clears inherited optimization ove
   }
 });
 
+test('Cosmew ablation arms: all-off master switch, each per-feature flag, and route override', () => {
+  const keys = ['COSMEW_BENCH_ACCOUNT', 'COSMEW_BENCH_MODEL'] as const;
+  const previous = keys.map(key => process.env[key]);
+  const launchFor = (ablation?: Parameters<typeof buildLaunch>[6]) =>
+    buildLaunch('cosmew', tasks[0]!, '/tmp/bench/workspace', '/tmp/bench', null, '/tmp/bench/home', ablation);
+  try {
+    for (const key of keys) delete process.env[key];
+    const all = launchFor('all');
+    expect(all.env.COSMEW_OPT_MODE).toBe('off');
+    expect(Object.keys(all.env).filter(key => key.startsWith('COSMEW_OPT_'))).toEqual(['COSMEW_OPT_MODE']);
+    const flags = {
+      'stable-prefix': 'COSMEW_OPT_STABLE_PREFIX',
+      'tool-schema': 'COSMEW_OPT_TOOL_SCHEMA',
+      'provider-cache': 'COSMEW_OPT_PROVIDER_CACHE',
+    } as const;
+    for (const [arm, flag] of Object.entries(flags))
+      expect(launchFor(arm as keyof typeof flags).env).toMatchObject({COSMEW_OPT_MODE: 'on', [flag]: 'off'});
+    // Default route is unchanged.
+    const baseline = launchFor();
+    expect(baseline.argv).toContain('chatgpt-1');
+    expect(baseline.argv).toContain('--fast');
+    expect(baseline.argv).toContain('gpt-6-sol');
+    process.env.COSMEW_BENCH_ACCOUNT = 'xai';
+    process.env.COSMEW_BENCH_MODEL = 'grok-4.7';
+    const overridden = launchFor();
+    expect(overridden.argv).toContain('xai');
+    expect(overridden.argv).toContain('grok-4.7');
+    expect(overridden.argv).not.toContain('chatgpt-1');
+    expect(overridden.argv).not.toContain('--fast');
+    expect(overridden.provider).toBe('xai (Cosmew account)');
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
+  }
+});
+
 test('reports incomplete claims on passes and counts failed attempts in tokens per success', () => {
   const collector = eventCollector('codex');
   collector.accept({type: 'turn.completed', usage: {input_tokens: 100, cached_input_tokens: 80, output_tokens: 10}}, 4);

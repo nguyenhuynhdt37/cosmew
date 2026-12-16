@@ -12,7 +12,7 @@ import {
   HOOK_SCOPE_CATEGORY,
   HOOK_SCOPE_ORDER,
   isHookReadOnly,
-} from './configured-helpers';
+} from '../configured-helpers';
 
 export interface ConfiguredHooksViewProps<TTab extends string = string> {
   snapshot: HooksManagerSnapshot;
@@ -37,7 +37,7 @@ export interface ConfiguredHooksViewProps<TTab extends string = string> {
   onClose: () => void;
 }
 
-/** 1-column full-viewport Configured Hooks studio built on OpenDialogSelect. */
+/** Studio Configured Hooks 1 cột toàn viewport dựng trên OpenDialogSelect. */
 export function ConfiguredHooksView<TTab extends string = string>(props: ConfiguredHooksViewProps<TTab>) {
   const t = useTranslateText();
   const sortedHooks = createMemo(() => {

@@ -18,7 +18,7 @@ import {
 import {denyPendingPermissions} from './prompt-queue';
 import type {PermissionGateHost, PermissionGateState} from './types';
 
-/** The starting mode (ADR 0061): the launch flag, else `permissions.defaultMode`, else `default`. */
+/** Chế độ khởi đầu (ADR 0061): lấy cờ khởi chạy, rồi `permissions.defaultMode`, cuối cùng là `default`. */
 export function initialPermissionMode(host: PermissionGateHost, state: PermissionGateState): PermissionMode {
   const mode = host.ports.permissionMode ?? state.settingsPort.snapshot().defaultMode;
   return mode && PERMISSION_MODES.includes(mode) ? mode : DEFAULT_PERMISSION_MODE;
@@ -30,11 +30,11 @@ export function setPermissionMode(
   mode: PermissionMode,
 ): PermissionMode {
   if (!PERMISSION_MODES.includes(mode)) throw new CosmewError('INVALID_INPUT');
-  // bypassPermissions can only be entered by starting in it.
+  // Chỉ có thể vào chế độ bypassPermissions bằng cách khởi động sẵn ở chế độ đó.
   if (mode === 'bypassPermissions' && initialPermissionMode(host, state) !== 'bypassPermissions')
     throw new CosmewError('POLICY');
   if (mode !== state.permissionModeValue) {
-    // Answers given under the old mode (prompts, session grants) never outlive a mode change.
+    // Các quyết định dưới chế độ cũ (prompt, grant phiên) không bao giờ tồn tại sau khi đổi chế độ.
     denyPendingPermissions(host, state);
     revokeToolGrants(host, state);
   }
@@ -44,8 +44,8 @@ export function setPermissionMode(
 }
 
 /**
- * Shift+Tab: default -> acceptEdits -> plan -> default (bypassPermissions joins the cycle only
- * when the session started in it).
+ * Shift+Tab: default -> acceptEdits -> plan -> default (bypassPermissions chỉ tham gia vòng xoay
+ * khi session được khởi động ở chế độ này).
  */
 export function cyclePermissionMode(host: PermissionGateHost, state: PermissionGateState): PermissionMode {
   const order: PermissionMode[] =
@@ -56,7 +56,7 @@ export function cyclePermissionMode(host: PermissionGateHost, state: PermissionG
   return setPermissionMode(host, state, order[(index + 1) % order.length]!);
 }
 
-/** The merged, trust-filtered settings every decision reads (ADR 0061). */
+/** Settings đã gộp và lọc độ tin cậy mà mọi quyết định đều đọc từ đó (ADR 0061). */
 export function permissionSettings(state: PermissionGateState): PermissionSettingsSnapshot {
   return state.settingsPort.snapshot();
 }
@@ -73,7 +73,7 @@ export function sandboxSummary(state: PermissionGateState) {
   };
 }
 
-/** Change user sandbox policy for subsequent commands; invalidate pending approvals and grants. */
+/** Đổi policy sandbox người dùng cho các lệnh sau; vô hiệu hoá mọi yêu cầu duyệt chờ và grant. */
 export function updateSandbox(
   host: PermissionGateHost,
   state: PermissionGateState,
@@ -87,7 +87,7 @@ export function updateSandbox(
   return permissionSettings(state);
 }
 
-/** Add an additional working directory via explicit user `/add-dir` action. */
+/** Thêm thư mục làm việc bổ sung qua thao tác `/add-dir` tường minh của người dùng. */
 export function addAdditionalDirectory(
   host: PermissionGateHost,
   state: PermissionGateState,
@@ -122,13 +122,13 @@ export function recordSandboxDenied(state: PermissionGateState, result: ToolResu
   state.sandboxBlockedOperations++;
 }
 
-/** Effective rules of the working directory: user + project + local settings (deny > ask > allow). */
+/** Các rule có hiệu lực của thư mục làm việc: settings user + project + local (deny > ask > allow). */
 export function permissionRules(state: PermissionGateState): PermissionRuleSet {
   const {rules} = state.settingsPort.snapshot();
   return {allow: [...rules.allow], ask: [...rules.ask], deny: [...rules.deny]};
 }
 
-/** Save a rule in one settings file (default: the local, uncommitted one). */
+/** Lưu một rule vào tệp settings (mặc định là tệp local chưa commit). */
 export function addPermissionRule(
   host: PermissionGateHost,
   state: PermissionGateState,
@@ -139,8 +139,8 @@ export function addPermissionRule(
   const parsed = permissionRuleSchema.safeParse(rule.trim());
   if (!parsed.success || !PERMISSION_SETTINGS_SCOPES.includes(scope)) throw new CosmewError('INVALID_INPUT');
   state.settingsPort.addRule(scope, effect, parsed.data);
-  // Tightening policy invalidates old prompts and session grants. Adding Allow is a relaxation
-  // (including the `always` prompt answer), so active prompts and session grants stay intact.
+  // Siết chặt policy sẽ vô hiệu hoá prompt cũ và grant phiên. Thêm rule Allow là nới lỏng
+  // (kể cả câu trả lời `always`), nên các prompt đang chờ và grant phiên được giữ nguyên.
   if (effect !== 'allow') {
     denyPendingPermissions(host, state);
     revokeToolGrants(host, state);
@@ -163,7 +163,7 @@ export function removePermissionRule(
   return permissionRules(state);
 }
 
-/** Rule paths are workspace-relative; runtimes may report absolute ones. */
+/** Đường dẫn trong rule là tương đối theo workspace; runtime có thể báo đường dẫn tuyệt đối. */
 export function workspaceRelative(host: PermissionGateHost, target: string): string {
   const root = host.ports.workspace.replace(/\/+$/, '');
   return target
@@ -180,16 +180,16 @@ export function clearAuthorization(host: PermissionGateHost, state: PermissionGa
   denyPendingPermissions(host, state);
 }
 
-/** Files the user allowed tools to read for the rest of this session. */
+/** Các tệp người dùng cho phép tool đọc trong phần còn lại của session này. */
 export function listToolGrants(host: PermissionGateHost): string[] {
   return host.ports.toolGrants?.list() ?? [];
 }
 
-/** Revoke every session tool grant; the next read asks again. */
+/** Thu hồi mọi grant tool của phiên; lần đọc tiếp theo sẽ hỏi lại. */
 export function revokeToolGrants(host: PermissionGateHost, state: PermissionGateState): void {
   host.abortSubagentMessages();
-  // Both stores: the dispatcher's grants and the prompt cache that answers 'session' without
-  // asking. Clearing only the first let a revoked file or command be re-granted silently.
+  // Xoá cả hai kho: grant của dispatcher và cache prompt trả lời 'session' không cần
+  // hỏi. Chỉ xoá kho đầu sẽ khiến tệp hoặc lệnh đã thu hồi bị tự động cấp quyền lại.
   host.ports.toolGrants?.clear();
   state.sessionGrants.clear();
   state.networkOnce.clear();
@@ -197,7 +197,7 @@ export function revokeToolGrants(host: PermissionGateHost, state: PermissionGate
 }
 
 export function invalidateMcpPermissions(host: PermissionGateHost, state: PermissionGateState): void {
-  // Advance the dispatcher's MCP epoch before waking stale prompt waiters.
+  // Tăng epoch MCP của dispatcher trước khi đánh thức các waiter của prompt đã lỗi thời.
   host.ports.toolGrants?.clear('mcp.call');
   for (const [scopeHash, capability] of state.sessionGrants)
     if (capability === 'mcp.call') state.sessionGrants.delete(scopeHash);
@@ -205,7 +205,7 @@ export function invalidateMcpPermissions(host: PermissionGateHost, state: Permis
   host.notifyStateChange();
 }
 
-/** Switching account or provider drops elevated state: it never carries over to another backend. */
+/** Đổi tài khoản hoặc provider sẽ huỷ trạng thái nâng quyền: không bao giờ mang sang backend khác. */
 export function guardElevation(host: PermissionGateHost, state: PermissionGateState): void {
   if (state.guarding) return;
   const account = host.currentAccountId();
@@ -234,7 +234,7 @@ export function guardElevation(host: PermissionGateHost, state: PermissionGateSt
   }
 }
 
-/** In-memory settings for a client built without files (tests, embedding): no trust, no persistence. */
+/** Settings trong bộ nhớ cho client dựng không cần tệp (test, nhúng): không tin cậy, không lưu đĩa. */
 export function memoryPermissionSettings(): PermissionSettingsPort {
   const scopes = PERMISSION_SETTINGS_SCOPES;
   const files = new Map<PermissionSettingsScope, {rules: PermissionRuleSet; domains: string[]}>(

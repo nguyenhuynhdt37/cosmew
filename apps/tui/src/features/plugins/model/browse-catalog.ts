@@ -142,7 +142,7 @@ function catalogCategoryLabel(category: string, translate: PluginTranslate): str
   }
 }
 
-/** Stably group items by category so OpenDialogSelect renders clean non-repeating category headers when browsing. */
+/** Gom nhóm ổn định theo danh mục để OpenDialogSelect hiển thị tiêu đề danh mục gọn, không lặp lại khi duyệt. */
 export function groupCatalogItemsByCategory(items: readonly PluginCatalogItem[]): PluginCatalogItem[] {
   const buckets = new Map<string, PluginCatalogItem[]>();
   for (const item of items) {

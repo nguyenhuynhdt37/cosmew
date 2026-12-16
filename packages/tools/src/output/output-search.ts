@@ -5,8 +5,8 @@ const SEARCH_DEADLINE_MS = 300;
 const MAX_ACTIVE_SEARCHES = 2;
 let active = 0;
 
-// The URL embeds fixed worker code so packaged binaries need no external script. Only redacted text
-// and pattern data cross the thread boundary. Kill the worker on deadline even inside RegExp.exec.
+// URL nhúng sẵn mã worker cố định để binary đóng gói không cần script ngoài. Chỉ văn bản đã redact
+// và dữ liệu mẫu vượt ranh giới luồng. Dừng worker ngay khi hết hạn kể cả khi đang trong RegExp.exec.
 const WORKER_SOURCE = `
   onmessage = ({data: {pattern, text, offset}}) => {
     try {
@@ -68,7 +68,7 @@ export async function searchOutputRegex(
   });
 }
 
-/** Count/seek code-point offsets without allocating a character array for the artifact. */
+/** Đếm/dịch chuyển vị trí theo code-point mà không cấp phát mảng ký tự cho artifact. */
 export function countCodePoints(text: string, end = text.length) {
   let count = 0;
   for (let index = 0; index < end; count++) index += text.codePointAt(index)! > 0xffff ? 2 : 1;
@@ -93,7 +93,7 @@ export function seekLine(text: string, line: number) {
   return index;
 }
 
-/** Find a UTF-8 page boundary and prefer a nearby complete line when paging. */
+/** Tìm ranh giới trang UTF-8 và ưu tiên dòng hoàn chỉnh gần nhất khi phân trang. */
 export function pageOutput(text: string, start: number, limit: number, align: boolean, showRewrites: boolean) {
   let end = start;
   let newline = start;

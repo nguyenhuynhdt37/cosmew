@@ -98,9 +98,11 @@ export class ProviderRegistry {
   }
 }
 
-/** Composition-owned method registration. Future plugin hosts may receive only a
- * provider-scoped registrar, never SettingsStore or CredentialVault. No plugin
- * loading or delegated authentication is enabled by this metadata registry. */
+/**
+ * Đăng ký phương thức thuộc quyền sở hữu của composition root. Host plugin sau này chỉ được nhận
+ * registrar giới hạn theo provider, không bao giờ nhận SettingsStore hay CredentialVault. Sổ đăng ký
+ * metadata này không kích hoạt tải plugin hay xác thực ủy quyền.
+ */
 export class AuthMethodRegistry {
   methods(provider: Provider): AuthMethod[] {
     if (provider.auth === 'oauth')
@@ -187,7 +189,7 @@ export class IntegrationRegistry {
   }
   private describe(provider: Provider): Integration {
     const bundled = catalogIntegrations.get(provider.id);
-    // Once connected, the stored provider keeps its endpoint even if a future snapshot changes it.
+    // Sau khi kết nối, provider đã lưu giữ nguyên endpoint ngay cả khi snapshot tương lai thay đổi nó.
     const modelsDev =
       bundled && (bundled.provider === provider || Bun.deepEquals(bundled.provider, provider))
         ? bundled.metadata

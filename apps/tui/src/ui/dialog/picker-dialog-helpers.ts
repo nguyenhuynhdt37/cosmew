@@ -22,18 +22,18 @@ export interface TextEntryProps {
   label: string;
   onSubmit(value: string): unknown;
   onCancel?: () => void;
-  /** Disable keyboard, paste, and Esc input (for example while a parent task is busy). */
+  /** Vô hiệu hoá bàn phím, dán và phím Esc (ví dụ khi tác vụ cha đang bận). */
   isActive?: boolean;
-  /** Optional available dialog width for cursor window slicing. */
+  /** Độ rộng khả dụng tuỳ chọn của hộp thoại để cắt cửa sổ con trỏ. */
   width?: number;
-  /** Clear the input after a valid submission unless the caller returns `false` (default `true`). */
+  /** Xoá ô nhập sau khi gửi hợp lệ trừ khi bên gọi trả về `false` (mặc định `true`). */
   clearOnSubmit?: boolean;
-  /** Optional synchronous validator; returning an error string preserves the current input. */
+  /** Hàm kiểm tra đồng bộ tuỳ chọn; trả về chuỗi lỗi sẽ giữ nguyên nội dung đang nhập. */
   validate?: (value: string) => string | undefined;
   hidden?: boolean;
-  /** When `hidden` is true, reveal the last N characters once length > N (e.g. 4 for API keys). */
+  /** Khi `hidden` là true, hiện N ký tự cuối khi độ dài > N (vd 4 cho API key). */
   revealLast?: number;
-  /** Strip surrounding whitespace and embedded newlines from pasted/submitted values (e.g. API keys). */
+  /** Loại bỏ khoảng trắng hai đầu và ký tự xuống dòng ẩn khỏi giá trị dán/gửi (vd API key). */
   stripWhitespace?: boolean;
   mask?: (value: string) => string;
   initialValue?: string;
@@ -46,7 +46,7 @@ export interface TextEntryProps {
   readClipboard?: () => Promise<string | undefined>;
 }
 
-/** Streaming deltas do not invalidate dialog discovery snapshots. */
+/** Các delta streaming không làm mất hiệu lực snapshot khám phá của hộp thoại. */
 export function useDialogRefresh() {
   const [revision, setRevision] = createSignal(0);
   const refresh = () => {
@@ -85,7 +85,7 @@ export function useDialogSize(props: DialogProps) {
   };
 }
 
-/** Mask a secret string while optionally showing at most the final N chars once length exceeds N. */
+/** Che chuỗi bí mật đồng thời tuỳ chọn hiển thị tối đa N ký tự cuối khi độ dài vượt N. */
 export function maskSecretValue(value: string, revealLast = 0): string {
   const chars = Array.from(value);
   if (!chars.length) return '';
@@ -94,7 +94,7 @@ export function maskSecretValue(value: string, revealLast = 0): string {
   return '•'.repeat(hiddenCount) + chars.slice(-revealLast).join('');
 }
 
-/** Normalize pasted text for single-line dialog inputs; strip surrounding whitespace/newlines for secrets. */
+/** Chuẩn hoá văn bản dán cho ô nhập hộp thoại một dòng; cắt khoảng trắng/xuống dòng thừa với bí mật. */
 export function sanitizePastedEntry(raw: string, stripWhitespace: boolean): string {
   const clean = safeText(raw).replace(/\r\n?/g, '\n');
   if (stripWhitespace) return clean.replace(/[\r\n]+/g, '').trim();
@@ -222,7 +222,7 @@ export function useTextEntryController(props: TextEntryProps) {
   return {state, validationError, stacked, rendered};
 }
 
-/** Abort work on close and prevent late task completion from changing a disposed dialog. */
+/** Huỷ công việc khi đóng và ngăn tác vụ hoàn tất muộn làm thay đổi hộp thoại đã huỷ. */
 export function useDialogTask() {
   const router = useOverlay();
   const [busy, setBusy] = createSignal(false);

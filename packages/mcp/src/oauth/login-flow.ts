@@ -11,9 +11,8 @@ import {
   failed,
   issuerOf,
   UNREACHABLE_SERVER_MESSAGE,
-  type Login,
-  type McpBoundProviderHost,
 } from './refresh-coordinator';
+import type {Login, McpBoundProviderHost} from './types';
 
 export interface McpLoginFlowHost extends McpBoundProviderHost {
   readonly timeoutMs?: number;
@@ -58,7 +57,7 @@ function isTransientTransportError(
 
 async function probeChallenge(endpoint: string, fetchFn: FetchLike) {
   try {
-    // Initialize is the ordinary MCP handshake. No configured headers or credentials are sent.
+    // Initialize là bắt tay MCP thông thường. Không gửi header cấu hình hay thông tin xác thực.
     const response = await fetchFn(endpoint, {
       method: 'POST',
       headers: {'Content-Type': 'application/json', Accept: 'application/json, text/event-stream'},
@@ -77,7 +76,7 @@ async function probeChallenge(endpoint: string, fetchFn: FetchLike) {
     await response.body?.cancel();
     return challenge;
   } catch {
-    // An explicit login can still use the standard metadata locations when no challenge is available.
+    // Đăng nhập tường minh vẫn có thể dùng các đường dẫn metadata chuẩn khi không có challenge.
     return {};
   }
 }
@@ -108,7 +107,7 @@ export async function runMcpOAuthLogin(
   const provider = new BoundProvider(host, endpoint, host.generationOf(endpoint), login);
   try {
     const code = new Promise<string>((resolve, reject) => {
-      // A rejection handler is attached immediately; early cancellation never leaks a rejection.
+      // Gắn ngay rejection handler để việc hủy sớm không bao giờ rò rỉ unhandled rejection.
       abort.signal.addEventListener('abort', () => reject(failed()), {once: true});
       server = createServer((request, response) => {
         const finish = (status: number, message: string) => {
@@ -193,12 +192,12 @@ export async function runMcpOAuthLogin(
         try {
           target = new URL(request);
         } catch {
-          /* Let fetchFor validate malformed URLs. */
+          /* Để fetchFor kiểm tra các URL sai định dạng. */
         }
         return host.fetchFor(endpoint, request, {...init, signal: callerSignal}).then(
           response => {
             if (target?.origin === endpointOrigin) login.reachedOrigin = true;
-            // Record only the status of the advertised registration POST, not provider-controlled error text.
+            // Chỉ ghi nhận mã trạng thái của POST đăng ký được quảng bá, không ghi chuỗi lỗi do provider kiểm soát.
             if (
               !response.ok &&
               login.stage === 'registration-failed' &&

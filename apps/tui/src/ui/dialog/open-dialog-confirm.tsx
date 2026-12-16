@@ -45,7 +45,7 @@ function resolveDefaultFocus(
   return 'confirm';
 }
 
-/** Full-viewport confirmation dialog with OpenCode's left/right button focus, keyboard shortcuts, and 1-click mouse support. */
+/** Hộp thoại xác nhận toàn viewport với focus nút trái/phải kiểu OpenCode, phím tắt và hỗ trợ click chuột 1 lần. */
 export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
   const tr = useTranslateText();
   const theme = useTheme();
@@ -98,8 +98,8 @@ export function OpenDialogConfirm(props: OpenDialogConfirmProps) {
     },
   );
 
-  // While busy, allow a parent studio's Select-level cancel handler (rank 6) to abort in-flight work,
-  // while blocking SolidShell's Chat-level useOverlayDismissals (rank 3) from dismissing the overlay mid-save.
+  // Khi đang bận, cho phép handler huỷ cấp Select của studio cha (hạng 6) ngắt tác vụ đang chạy,
+  // đồng thời chặn useOverlayDismissals cấp Chat của SolidShell (hạng 3) đóng overlay giữa chừng lúc đang lưu.
   createKeybindings(
     {
       Chat: {

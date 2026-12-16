@@ -5,7 +5,7 @@ import {join, resolve} from 'node:path';
 import {CosmewError, emptySettings, providerSchema, type Account} from '@cosmew/contracts';
 import {openPrivateDatabase} from '@cosmew/persistence';
 import {REMOTE_IPC_PROTOCOL_VERSION} from '@cosmew/sdk';
-import {spawnBackendProcess} from './backend-host';
+import {spawnBackendProcess} from './backend/main';
 
 test('the backend starts over schema 15 settings containing reserved verified models', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'cosmew-startup-models-'));

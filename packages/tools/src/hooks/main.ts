@@ -1,6 +1,6 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {
-  FutrynError,
+  CosmewError,
   HOOK_NO_MCP_EVENTS,
   HOOK_NO_MODEL_EVAL_EVENTS,
   HOOK_SHORT_TIMEOUT_EVENTS,
@@ -43,12 +43,12 @@ import {
 export type {HookExecutorOptions} from './types';
 
 /**
- * Executes trusted lifecycle hooks across all 5 handler types (`command`, `mcp_tool`, `http`,
+ * Thực thi các lifecycle hook đáng tin trên cả 5 loại handler (`command`, `mcp_tool`, `http`,
  * `prompt`, `agent`) (ADR 0120, ADR 0164, ADR 0165).
- * - Never runs hooks from untrusted repository or plugin settings.
- * - Disabled in `plan` mode (read-only invariant).
- * - Respects `sandbox.enabled` & `sandbox.network.allowedDomains` without silent bypasses.
- * - Never grants permissions or bypasses dispatcher policy/approval checks.
+ * - Không bao giờ chạy hook từ settings repository hoặc plugin chưa được tin cậy.
+ * - Vô hiệu hoá trong chế độ `plan` (bất biến chỉ đọc).
+ * - Tuân thủ `sandbox.enabled` & `sandbox.network.allowedDomains`, không âm thầm vượt qua.
+ * - Không bao giờ cấp quyền hay bỏ qua kiểm tra policy/duyệt của dispatcher.
  */
 export class HookExecutor implements HookPort {
   private readonly backgroundTasks = new Set<Promise<void>>();
@@ -67,7 +67,7 @@ export class HookExecutor implements HookPort {
       try {
         controller.abort();
       } catch {
-        /* ignore abort errors */
+        /* bỏ qua lỗi huỷ */
       }
     }
   }
@@ -94,7 +94,7 @@ export class HookExecutor implements HookPort {
       try {
         await runner(bgController.signal);
       } catch {
-        /* background hook errors must not crash the host */
+        /* lỗi hook nền không được làm sập host */
       } finally {
         this.backgroundAborts.delete(bgController);
         this.backgroundTasks.delete(bgTask);
@@ -122,7 +122,7 @@ export class HookExecutor implements HookPort {
   }
 
   async run(input: HookInput, signal?: AbortSignal): Promise<HookOutcome> {
-    if (signal?.aborted) throw new FutrynError('CANCELLED');
+    if (signal?.aborted) throw new CosmewError('CANCELLED');
     if (this.options.getPermissionMode() === 'plan') {
       this.abortBackground();
       return {action: 'continue', events: []};
@@ -161,12 +161,7 @@ export class HookExecutor implements HookPort {
       });
       if (!shouldBlock) return undefined;
       const additionalContext = combinedContext();
-      return {
-        action: 'block',
-        reason: clipped,
-        ...(additionalContext ? {additionalContext} : {}),
-        events,
-      };
+      return {action: 'block', reason: clipped, ...(additionalContext ? {additionalContext} : {}), events};
     };
 
     const applyRaw = (
@@ -175,9 +170,9 @@ export class HookExecutor implements HookPort {
       raw: RawHookRun,
       allowUpdatedInput: boolean,
     ): HookOutcome | undefined => {
-      const outcome = processHookResult(
-        this.options.redact,
-        effectiveHook,
+      const outcome = processHookResult({
+        redact: this.options.redact,
+        hook: effectiveHook,
         input,
         name,
         raw,
@@ -186,7 +181,7 @@ export class HookExecutor implements HookPort {
         contexts,
         handleFailure,
         combinedContext,
-      );
+      });
       if (outcome.blockedOutcome) return outcome.blockedOutcome;
       if (allowUpdatedInput && outcome.updatedInput && input.event === 'PreToolUse') {
         latestUpdatedInput = outcome.updatedInput;
@@ -197,7 +192,7 @@ export class HookExecutor implements HookPort {
     };
 
     for (const hook of matched) {
-      if (signal?.aborted) throw new FutrynError('CANCELLED');
+      if (signal?.aborted) throw new CosmewError('CANCELLED');
       const name = this.options.redact(hookDisplayName(hook));
       const effectiveTimeoutMs = HOOK_SHORT_TIMEOUT_EVENTS.has(input.event)
         ? Math.min(hook.timeoutMs, MAX_SHORT_EVENT_TIMEOUT_MS)
@@ -219,7 +214,7 @@ export class HookExecutor implements HookPort {
           continue;
         }
         const raw = await runMcpHook(this.ctx, hook, getPayloadJson, effectiveTimeoutMs, pluginDataDir, signal);
-        if (signal?.aborted) throw new FutrynError('CANCELLED');
+        if (signal?.aborted) throw new CosmewError('CANCELLED');
         const blocked = applyRaw(hook, name, raw, true);
         if (blocked) return blocked;
         continue;
@@ -233,7 +228,15 @@ export class HookExecutor implements HookPort {
         }
         const effectiveHook = effectiveTimeoutMs === hook.timeoutMs ? hook : {...hook, timeoutMs: effectiveTimeoutMs};
         const invokeHttp = (payload: () => string, sig?: AbortSignal) =>
-          runHttpHook(this.ctx, effectiveHook, payload, effectiveTimeoutMs, pluginDataDir, settings.sandbox, sig);
+          runHttpHook({
+            ctx: this.ctx,
+            hook: effectiveHook,
+            getPayloadJson: payload,
+            timeoutMs: effectiveTimeoutMs,
+            pluginDataDir,
+            sandbox: settings.sandbox,
+            signal: sig,
+          });
         if (effectiveHook.async) {
           const taskPayload = getPayloadJson();
           this.scheduleBackground(
@@ -250,7 +253,7 @@ export class HookExecutor implements HookPort {
           continue;
         }
         const raw = await invokeHttp(getPayloadJson, signal);
-        if (signal?.aborted) throw new FutrynError('CANCELLED');
+        if (signal?.aborted) throw new CosmewError('CANCELLED');
         const blocked = applyRaw(effectiveHook, name, raw, true);
         if (blocked) return blocked;
         continue;
@@ -276,7 +279,7 @@ export class HookExecutor implements HookPort {
           pluginDataDir,
           signal,
         );
-        if (signal?.aborted) throw new FutrynError('CANCELLED');
+        if (signal?.aborted) throw new CosmewError('CANCELLED');
         const blocked = applyRaw(effectiveHook, name, raw, false);
         if (blocked) return blocked;
         continue;
@@ -321,7 +324,7 @@ export class HookExecutor implements HookPort {
       const raw = settings.sandbox.enabled
         ? await runSandboxed(this.ctx, effectiveHook, currentInput, getPayloadJson, preparedDataDir, signal)
         : await runDirect(this.ctx, effectiveHook, currentInput, getPayloadJson(), preparedDataDir, signal);
-      if (signal?.aborted) throw new FutrynError('CANCELLED');
+      if (signal?.aborted) throw new CosmewError('CANCELLED');
       const blocked = applyRaw(effectiveHook, name, raw, true);
       if (blocked) return blocked;
     }

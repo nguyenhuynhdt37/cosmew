@@ -19,11 +19,8 @@ import {
   McpRefreshCoordinator,
   registerBoundProviderOwner,
   validateDiscovery,
-  type AuthRecord,
-  type Login,
-  type McpRefreshHost,
-  type TokenContext,
 } from './refresh-coordinator';
+import type {AuthRecord, Login, McpRefreshHost, TokenContext} from './types';
 
 export class McpOAuthError extends UnauthorizedError {
   constructor(
@@ -61,7 +58,7 @@ export interface McpLogoutResult {
   remoteStatus: 'revoked' | 'unsupported' | 'failed' | 'not-needed';
 }
 
-/** Refresh is available to HTTP transports; opening a browser requires login(). */
+/** Transport HTTP có thể tự làm mới token; việc mở trình duyệt đòi hỏi gọi login(). */
 export class McpOAuthService {
   private readonly providers = new Map<string, BoundProvider>();
   private readonly generations = new Map<string, number>();
@@ -269,7 +266,7 @@ export class McpOAuthService {
     try {
       record = await this.read(endpoint);
     } catch {
-      /* Local clearing must also repair corrupt metadata. */
+      /* Xóa dữ liệu cục bộ cũng phải khôi phục được metadata bị hỏng. */
     }
     await this.options.store.delete(endpoint);
     const result = (remoteStatus: McpLogoutResult['remoteStatus']): McpLogoutResult => ({

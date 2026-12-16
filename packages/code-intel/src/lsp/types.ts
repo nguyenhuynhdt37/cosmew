@@ -9,30 +9,30 @@ export interface LspDiagnostic {
   code?: string | number;
 }
 
-/** Diagnostics publish wait (OpenCode v1 debounce 150 ms) and cap (plan: at most 3 s). */
+/** Thời gian chờ phát hành chẩn đoán (OpenCode v1 debounce 150 ms) và mức trần (kế hoạch: tối đa 3 giây). */
 export const DIAGNOSTIC_DEBOUNCE_MS = 150;
 export const DIAGNOSTIC_WAIT_MS = 3_000;
 
 /**
- * Language servers Cosmew can use (ADR 0043, ADR 0124): built-in presets plus optional user-declared
- * servers from `~/.cosmew/config.toml` `[lsp.<id>]`. Nothing is downloaded or installed: a server is
- * the project's own `node_modules/.bin` entry (JS/TS/Python) or an absolute program on PATH outside
- * the workspace, and it always runs inside the command sandbox (read-only, no network).
+ * Các language server Cosmew có thể dùng (ADR 0043, ADR 0124): preset tích hợp cùng các server
+ * người dùng khai báo thêm trong `~/.cosmew/config.toml` `[lsp.<id>]`. Không tải hay cài đặt gì:
+ * server lấy từ `node_modules/.bin` của dự án (JS/TS/Python) hoặc chương trình tuyệt đối trên PATH
+ * nằm ngoài workspace, và luôn chạy trong command sandbox (chỉ đọc, không có mạng).
  */
 export interface ServerSpec {
   id: string;
   extensions: string[];
-  /** Files that mark a project root, nearest first. */
+  /** Các tệp đánh dấu thư mục gốc dự án, ưu tiên gần nhất trước. */
   roots: string[];
-  /** LSP languageId per extension. */
+  /** Giá trị languageId của LSP theo từng phần mở rộng tệp. */
   languageId(extension: string): string;
-  /** Candidate command lines, in preference order; `bin:` = project node_modules/.bin, `path:` = PATH. */
+  /** Các dòng lệnh ứng viên theo thứ tự ưu tiên; `bin:` = node_modules/.bin của dự án, `path:` = PATH. */
   commands(rootAbsolute: string, workspaceRoot: string, workingRoot?: string): string[][];
-  /** How to install it, shown when nothing is found. */
+  /** Hướng dẫn cài đặt, hiển thị khi không tìm thấy server. */
   install: string;
 }
 
-/** User-level custom LSP server entry declared under `[lsp.<id>]` in `~/.cosmew/config.toml` (ADR 0124). */
+/** Mục cấu hình LSP server tùy chỉnh cấp người dùng khai báo dưới `[lsp.<id>]` trong `~/.cosmew/config.toml` (ADR 0124). */
 export interface CustomLspServerConfig {
   id: string;
   extensions: string[];
@@ -42,10 +42,10 @@ export interface CustomLspServerConfig {
   languageId?: string;
 }
 
-/** Starts a server process inside the command sandbox; throws when no sandbox is available. */
+/** Khởi chạy tiến trình server bên trong command sandbox; ném lỗi khi không có sandbox. */
 export type LspLauncher = (argv: string[], cwd: string) => ServiceProcess;
 
-/** Restart budget per server (plan W4), sync size cap, retry cooldown and idle shutdown (10 minutes). */
+/** Hạn mức khởi động lại mỗi server (kế hoạch W4), trần kích thước đồng bộ, thời gian chờ thử lại và tự tắt sau 10 phút nhàn rỗi. */
 export const LSP_LIMITS = {
   maxRestarts: 3,
   restartBaseMs: 250,
@@ -61,22 +61,22 @@ export type LspStatus =
 
 export interface LspManagerOptions {
   workspace: WorkspaceRoot;
-  /** Undefined when the host has no command sandbox: LSP is then unavailable. */
+  /** Bằng undefined khi host không có command sandbox: lúc đó LSP không khả dụng. */
   launch?: LspLauncher;
   available?: () => boolean;
   servers?: readonly ServerSpec[];
   idleMs?: number;
-  /** Base restart/startup-retry backoff; defaults to `LSP_LIMITS.restartBaseMs`. */
+  /** Thời gian backoff cơ sở khi khởi động lại/thử khởi động; mặc định là `LSP_LIMITS.restartBaseMs`. */
   restartBaseMs?: number;
-  /** Cooldown before retrying after exhausting the restart/startup budget; defaults to `LSP_LIMITS.failedCooldownMs`. */
+  /** Thời gian chờ trước khi thử lại sau khi hết hạn mức khởi động lại/khởi động; mặc định là `LSP_LIMITS.failedCooldownMs`. */
   failedCooldownMs?: number;
-  /** Request deadline; defaults to 10 s. */
+  /** Hạn chót của yêu cầu; mặc định là 10 giây. */
   requestTimeoutMs?: number;
-  /** Re-evaluate read policy before background sync; absent disables background reads. */
+  /** Đánh giá lại policy đọc trước khi đồng bộ nền; nếu không truyền sẽ tắt việc đọc nền. */
   canRead?(file: ResolvedPath): boolean;
 }
 
-/** The human/model-readable message for an LSP failure. */
+/** Thông điệp dễ đọc cho người/model khi xảy ra lỗi LSP. */
 export function lspFailureMessage(error: unknown): string | undefined {
   return (error as {lspMessage?: string} | undefined)?.lspMessage;
 }

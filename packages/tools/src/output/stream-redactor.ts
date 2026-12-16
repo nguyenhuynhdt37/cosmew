@@ -18,13 +18,13 @@ const ARCHIVE_SESSION_LIMIT = 128;
 type ArchiveTail = {text: string; skipLine: boolean};
 type ArchiveTails = Record<'stdout' | 'stderr', ArchiveTail>;
 
-/** Hold back incomplete ANSI escapes and URL credentials across live stream chunk boundaries. */
+/** Giữ lại chuỗi thoát ANSI và thông tin xác thực URL chưa hoàn chỉnh qua ranh giới chunk stream trực tiếp. */
 export function streamSafePrefix(text: string): string {
   let end = text.length;
-  // Hold back incomplete trailing ANSI CSI/OSC escapes so chunk boundaries never shrink sanitized text.
+  // Giữ lại chuỗi thoát ANSI CSI/OSC dở dang ở cuối để ranh giới chunk không bao giờ làm co văn bản đã lọc sạch.
   const ansi = /\x1b(?:\[[0-9;?:<=>!#$%&'()*+,\-./]*|\][^\x07\x1b]*(?:\x1b)?)?$/.exec(text);
   if (ansi) end = Math.min(end, ansi.index);
-  // Hold back incomplete URL userinfo (`https://user:pass` before `@`) up to 256 chars.
+  // Giữ lại phần userinfo URL chưa hoàn chỉnh (`https://user:pass` trước `@`), tối đa 256 ký tự.
   const tail = text.slice(Math.max(0, end - 256), end);
   const urlCred = /https?:\/\/[^\s"'<>/@]*:[^\s"'<>/@]*$/i.exec(tail);
   if (urlCred) end = Math.min(end, end - (tail.length - urlCred.index));
@@ -32,8 +32,8 @@ export function streamSafePrefix(text: string): string {
 }
 
 /**
- * Redact the cumulative stream prefix before emitting each delta so registered secrets split
- * across chunk boundaries cannot leak to live observers.
+ * Redact tiền tố tích luỹ của stream trước khi phát mỗi delta để các bí mật đã đăng ký bị tách
+ * qua ranh giới chunk không thể rò rỉ tới bên quan sát trực tiếp.
  */
 export function createOutputStreamForwarder(
   redact: ToolDispatcherOptions['redact'],
@@ -67,7 +67,7 @@ export function createOutputStreamForwarder(
   };
 }
 
-/** Stateful capture sanitizer preserving line boundaries and secret masking across `write_stdin` polls. */
+/** Bộ lọc dữ liệu thu thập có trạng thái, giữ ranh giới dòng và che bí mật xuyên suốt các lần poll `write_stdin`. */
 export class CommandCaptureSanitizer {
   private readonly archiveTails = new Map<string, ArchiveTails>();
 
@@ -87,7 +87,7 @@ export class CommandCaptureSanitizer {
     const clean = (stream: keyof ArchiveTails) => {
       const tail = previous?.[stream];
       let chunk = capture[stream];
-      // A lost tail or capture gap is a discontinuity. Discard an orphaned line fragment.
+      // Mất phần đuôi hoặc khoảng trống thu thập là điểm gián đoạn. Loại bỏ mảnh dòng bị cô lập.
       let skipLine = tail?.skipLine === true || (polledSession !== undefined && (!tail || (gap && !!tail.text)));
       if (skipLine) {
         const newline = chunk.indexOf('\n');
@@ -99,7 +99,7 @@ export class CommandCaptureSanitizer {
       let end = plain.length;
       if (incomplete) {
         end = plain.lastIndexOf('\n') + 1;
-        // The redactor recognizes Bearer followed by whitespace, which can span lines.
+        // Bộ redact nhận diện Bearer theo sau bởi khoảng trắng, mẫu này có thể trải qua nhiều dòng.
         const bearer = /Bearer(?:\s+[^\s"']*)?$/i.exec(plain);
         if (bearer) end = Math.min(end, bearer.index);
       }
@@ -109,7 +109,7 @@ export class CommandCaptureSanitizer {
       return {
         content: this.redact(plain.slice(0, end), incomplete),
         tail: {
-          // Copy the suffix so keeping a short tail cannot pin a whole capture window.
+          // Sao chép phần hậu tố để việc giữ một đuôi ngắn không ghim cả cửa sổ thu thập trong bộ nhớ.
           text: open && !gap && !overflow ? Buffer.from(suffix, 'utf16le').toString('utf16le') : '',
           skipLine: skipLine || gap || overflow,
         },
@@ -145,7 +145,7 @@ export interface FinalizeToolResultParams {
   authorizationScopeHash?: string;
 }
 
-/** Redact, digest, optionally archive, clip to byte budget, validate schema, and emit completed audit. */
+/** Redact, tạo digest, tuỳ chọn lưu archive, cắt theo ngân sách byte, xác thực schema và phát audit hoàn tất. */
 export function finalizeToolResult(params: FinalizeToolResultParams): ToolResult {
   const {
     options,
@@ -173,8 +173,8 @@ export function finalizeToolResult(params: FinalizeToolResultParams): ToolResult
     ...result
   } = rawOutput;
 
-  // Native Read is the only producer of this private receipt. Its page was redacted
-  // before slicing, including matches that cross this page's boundaries.
+  // Native Read là nguồn duy nhất tạo biên nhận riêng này. Trang dữ liệu đã được redact
+  // trước khi cắt lát, bao gồm cả các khớp vượt qua ranh giới trang.
   const cursorPage = call.name === 'read' ? readCursor : undefined;
   if (cursorPage) signal?.throwIfAborted();
   if (cursorPage && !cursorPage.publish()) {
@@ -203,8 +203,8 @@ export function finalizeToolResult(params: FinalizeToolResultParams): ToolResult
   }));
   const archived = capturedEvidence?.content ?? content;
   const sourceTruncated = capturedEvidence?.truncated ?? !!result.truncated;
-  // Hash the actual evidence so two shell previews with different middle output
-  // do not share a digest. Producer-supplied handles are never authoritative.
+  // Băm trực tiếp bằng chứng thực tế để hai bản xem trước shell có phần giữa khác nhau
+  // không dùng chung digest. Handle do producer cung cấp không bao giờ mang tính thẩm quyền.
   const evidenceDigest = createHash('sha256')
     .update(
       JSON.stringify([
@@ -215,7 +215,7 @@ export function finalizeToolResult(params: FinalizeToolResultParams): ToolResult
       ]),
     )
     .digest('hex');
-  // Best-effort evidence persistence must never turn a completed side effect into a retryable failure.
+  // Lưu bằng chứng theo kiểu cố gắng hết sức không bao giờ được biến tác dụng phụ đã hoàn tất thành lỗi có thể thử lại.
   const budget = call.name === 'skill' ? 65536 : 60000;
   const contentBytes = Buffer.byteLength(content);
   const skipCompleteReadArchive = outputFolding && archive?.source.tool === 'read';

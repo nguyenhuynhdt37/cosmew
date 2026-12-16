@@ -34,34 +34,34 @@ export interface ActiveSubagentTask {
   toolCount: number;
   currentTool?: string;
   usage: Usage | null;
-  /** Unfolded usage reported by the currently executing turn, used for sibling reservation without double counting. */
+  /** Mức dùng chưa gộp do turn đang chạy báo cáo, dùng để giữ chỗ giữa các con cùng cấp mà không tính trùng. */
   turnUsage?: Usage | null;
   steps: SubagentTranscriptStep[];
   abortController: AbortController;
-  /** S5b: follow-ups queued for the child's next turn when steering was not accepted. */
+  /** S5b: các tin nhắn nối tiếp được xếp hàng cho turn kế tiếp của con khi điều hướng không được chấp nhận. */
   inbox: string[];
-  /** True once a background loop committed to exiting and is awaiting settlement/worktree close. */
+  /** Bằng true khi vòng lặp chạy nền đã chốt thoát và đang chờ kết sổ/đóng worktree. */
   settling?: boolean;
-  /** `agent_wait` callers currently blocked on this child; a notification is skipped while > 0. */
+  /** Số bên gọi `agent_wait` đang chờ tác vụ con này; bỏ qua thông báo khi > 0. */
   waiters: number;
-  /** Deferred parent notification captured while `waiters > 0`, flushed if all waiters abort without delivering. */
+  /** Thông báo cho cha bị hoãn lại khi `waiters > 0`, sẽ được đẩy ra nếu mọi bên chờ đều hủy mà chưa giao. */
   deferredNotification?: {
     status: 'completed' | 'failed' | 'cancelled';
     summary: string;
     errorCode?: string;
   };
-  /** Resolves when the child's run loop has fully ended (turns done, slot released). */
+  /** Hoàn tất khi vòng lặp chạy của con kết thúc hoàn toàn (xong các turn, đã giải phóng slot). */
   done?: Promise<void>;
-  /** Why the run was aborted, so only a user stop notifies the parent. */
+  /** Lý do phiên chạy bị hủy, để chỉ thao tác dừng từ người dùng mới báo về cha. */
   cancelReason?: 'user' | 'close' | 'shutdown' | 'parent';
-  /** Last turn's redacted summary / error code, for `agent_wait` and notifications. */
+  /** Bản tóm tắt đã redact / mã lỗi của turn cuối, dùng cho `agent_wait` và thông báo. */
   finalSummary?: string;
   errorCode?: string;
-  /** Called whenever the child's status changes (turn started/finished). */
+  /** Được gọi mỗi khi trạng thái của con thay đổi (bắt đầu/kết thúc turn). */
   listeners: Set<() => void>;
-  /** S5c: limits granted to the running turn; reserved against the parent's caps until the turn is folded in. */
+  /** S5c: giới hạn cấp cho turn đang chạy; được giữ chỗ vào hạn mức của cha cho tới khi gộp kết quả turn. */
   reservation?: SubagentChildLimits;
-  /** S5c: the child runs in a host-owned Git worktree. */
+  /** S5c: tác vụ con chạy trong một Git worktree do host quản lý. */
   isolation?: 'worktree';
 }
 
@@ -87,18 +87,18 @@ export interface ChildRunContext {
   selection: Selection;
   modelInfo: ModelInfo;
   reasoningEffort?: string;
-  /** True when the caller explicitly requested a `model` argument on the `agent` tool call. */
+  /** Bằng true khi bên gọi truyền tường minh tham số `model` trên tool call `agent`. */
   explicitModel?: boolean;
   forkContext: boolean;
   forkedPromptPrefix?: ForkedPromptPrefix;
   initialMessages: Message[];
   attribution: SubagentPromptAttribution;
-  /** S5b: a follow-up turn on an existing child conversation (reopen it from the store). */
+  /** S5b: turn nối tiếp trên cuộc hội thoại con sẵn có (mở lại từ kho lưu trữ). */
   resume: boolean;
-  /** Untrusted user-context notes for the child (custom agent definition); never `ModelRequest.instructions`. */
+  /** Ghi chú ngữ cảnh người dùng không tin cậy cho con (định nghĩa agent tùy chỉnh); không bao giờ đặt vào `ModelRequest.instructions`. */
   contextNotes: string[];
-  /** S5c: caps inherited from the parent turn (and `[agents] max_child_*`); applied to every turn of the child. */
+  /** S5c: hạn mức kế thừa từ turn của cha (và `[agents] max_child_*`); áp dụng cho mọi turn của con. */
   limits: SubagentChildLimits;
-  /** S5c: the child's host-owned Git worktree (workspace and only writable root). */
+  /** S5c: Git worktree do host quản lý của con (là workspace và thư mục gốc duy nhất được ghi). */
   worktree?: SubagentWorktree;
 }

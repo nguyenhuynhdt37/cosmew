@@ -18,15 +18,15 @@ import {runVaultLegacyMigration, type LegacyMigrationOptions, type LegacyMigrati
 export type {KeyringEntryLike, LegacyMigrationOptions, LegacyMigrationReport, VaultBackendMode};
 
 /**
- * Consolidated AES-256-GCM credential store (ADR 0198 & ADR 0199).
+ * Kho lưu thông tin xác thực AES-256-GCM hợp nhất (ADR 0198 & ADR 0199).
  *
- * macOS Keychain (`SecKeychain`) prompts per item and per binary signature (`bun` vs compiled `cosmew` vs upgrades).
- * ADR 0199 defaults macOS to a 0600 file-based master key (`vault.key`) paired with `vault.v1.enc` so normal launches
- * never trigger Apple password prompts. Keychain master-key mode (`COSMEW_VAULT_BACKEND=keychain`) remains opt-in with
- * strict session circuit-breakers so a single cancel/denial never causes a prompt storm.
+ * macOS Keychain (`SecKeychain`) hỏi mật khẩu theo từng mục và chữ ký binary (`bun`, `cosmew` biên dịch, bản nâng cấp).
+ * ADR 0199 mặc định trên macOS dùng khoá chính dạng tệp 0600 (`vault.key`) ghép với `vault.v1.enc` để khởi chạy
+ * bình thường không bật hộp thoại mật khẩu Apple. Chế độ khoá chính Keychain (`COSMEW_VAULT_BACKEND=keychain`) vẫn
+ * có thể bật tuỳ chọn với bộ ngắt mạch nghiêm ngặt theo phiên để một lần huỷ/từ chối không gây bão prompt.
  */
 
-// Keep the legacy keyring service identity so existing credentials remain accessible.
+// Giữ nguyên định danh dịch vụ keyring cũ để các thông tin xác thực hiện có vẫn truy cập được.
 const KEYRING_SERVICE = 'hannes.provider-auth.v1';
 const FILE_VERSION = 1;
 const MASTER_KEY_ACCOUNT = 'vault-master-key-v1';
@@ -77,15 +77,15 @@ interface EncryptedFile {
 }
 
 export interface EncryptedVaultOptions {
-  /** Absolute path of the encrypted vault file. */
+  /** Đường dẫn tuyệt đối của tệp vault đã mã hoá. */
   path: string;
-  /** Optional path of the 0600 master key file (ADR 0199). When set, Keychain is bypassed during normal startup. */
+  /** Đường dẫn tuỳ chọn tới tệp khoá chính 0600 (ADR 0199). Khi đặt, bỏ qua Keychain lúc khởi động thường. */
   keyFilePath?: string;
-  /** Opens a Keychain-like entry; used for keychain mode, one-time ADR 0198 upgrade, and explicit migration. */
+  /** Mở mục kiểu Keychain; dùng cho chế độ keychain, nâng cấp ADR 0198 một lần và di trú tường minh. */
   openLegacy?: (key: string) => Promise<KeyringEntryLike> | KeyringEntryLike;
-  /** Automatically query `openLegacy` on cache miss. Defaults to `false` when `keyFilePath` is set. */
+  /** Tự động truy vấn `openLegacy` khi trượt cache. Mặc định là `false` khi đã thiết lập `keyFilePath`. */
   migrateLegacyOnRead?: boolean;
-  /** Also remove keys from `openLegacy` during `deleteCredential()`. Defaults to `migrateLegacyOnRead`. */
+  /** Đồng thời xoá khoá khỏi `openLegacy` khi gọi `deleteCredential()`. Mặc định theo `migrateLegacyOnRead`. */
   deleteLegacyOnRemove?: boolean;
 }
 
@@ -114,8 +114,8 @@ export class EncryptedFileVault {
   }
 
   /**
-   * Explicitly migrates credential keys (including multipart chunks) from the legacy Keychain into `vault.v1.enc`.
-   * Aborts immediately on any Keychain denial/error instead of looping into a prompt storm.
+   * Di trú tường minh các khoá xác thực (gồm cả phần chia mảnh) từ Keychain cũ sang `vault.v1.enc`.
+   * Dừng ngay khi gặp bất kỳ lỗi hoặc từ chối Keychain nào thay vì lặp gây bão hộp thoại.
    */
   migrateLegacyKeys(keys: readonly string[], options: LegacyMigrationOptions = {}): Promise<LegacyMigrationReport> {
     return this.serial(() =>
@@ -179,7 +179,7 @@ export class EncryptedFileVault {
     const entry = await this.options.openLegacy(MASTER_KEY_ACCOUNT);
     const stored = await entry.getPassword();
     if (stored) return parseMasterKeyBase64(stored);
-    // A missing key with an existing file would make the file unreadable: never overwrite it silently.
+    // Thiếu khoá khi tệp đã tồn tại sẽ khiến tệp không đọc được: tuyệt đối không âm thầm ghi đè.
     if (fileExistsAtPath(this.options.path)) throw new Error('vault master key is missing');
     const created = randomBytes(32);
     await entry.setPassword(created.toString('base64'));
@@ -255,7 +255,7 @@ export class EncryptedFileVault {
       legacy = await this.options.openLegacy(key);
       old = await legacy.getPassword();
     } catch (error) {
-      // Stop further legacy Keychain queries in this process to prevent a prompt storm on Cancel/Deny.
+      // Dừng mọi truy vấn Keychain cũ khác trong tiến trình này để tránh bão hộp thoại khi người dùng Huỷ/Từ chối.
       this.legacyAborted = true;
       throw error;
     }
@@ -291,13 +291,13 @@ export class EncryptedFileVault {
 
 export async function openKeychainEntry(key: string): Promise<KeyringEntryLike> {
   const {AsyncEntry} = await import('@napi-rs/keyring');
-  // Require persistent Secret Service on Linux, never silently switch backend.
+  // Yêu cầu Secret Service bền vững trên Linux, không bao giờ âm thầm chuyển backend.
   return new AsyncEntry(KEYRING_SERVICE, key, {linux: {store: 'secret-service'}});
 }
 
 /**
- * Default macOS entry opener (ADR 0199): stores secrets in `vault.v1.enc` encrypted by a 0600 `vault.key` file.
- * Zero Keychain prompts on normal startup; upgrades an existing ADR 0198 `vault.v1.enc` master key once if needed.
+ * Trình mở mục macOS mặc định (ADR 0199): lưu bí mật trong `vault.v1.enc` mã hoá bằng tệp `vault.key` 0600.
+ * Không bật hộp thoại Keychain khi khởi chạy thường; nâng cấp khoá chính ADR 0198 của `vault.v1.enc` một lần nếu cần.
  */
 export function fileKeyEncryptedEntryOpener(
   directory: string,
@@ -314,8 +314,8 @@ export function fileKeyEncryptedEntryOpener(
 }
 
 /**
- * Opt-in entry opener backed by `vault.v1.enc` plus one Keychain master key (`COSMEW_VAULT_BACKEND=keychain`, ADR 0198).
- * Disables automatic per-key legacy Keychain scanning on startup so missing keys never trigger prompt storms.
+ * Trình mở mục tuỳ chọn dùng `vault.v1.enc` kết hợp một khoá chính Keychain (`COSMEW_VAULT_BACKEND=keychain`, ADR 0198).
+ * Tắt quét tự động từng khoá trên Keychain cũ khi khởi động để khoá thiếu không gây bão hộp thoại.
  */
 export function encryptedFileEntryOpener(
   path: string,

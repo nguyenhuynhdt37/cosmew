@@ -6,7 +6,7 @@ import {useUiLanguage, useUiText} from '../../contexts/ui-language';
 import {useDialogRefresh, useDialogTask} from '../../ui/dialog/picker-dialog';
 import {connectionChoices, describeProviderError} from './auth-flow';
 import {ENV_NAME, validateAccountAlias, validateEnvVarName} from './providers';
-import {createEmptyCustomDraft, type ConnectStep} from './types';
+import {createEmptyCustomDraft, type ConnectProviderState, type ConnectStep} from './types';
 import {activateAccountManagementStep, activateAuthMethod, authenticateAccount} from './auth-actions';
 import {isBrokenAccountStatus, STEP_HINTS, VI_STEP_HINTS} from './constants';
 import type {AuthFlowContext, ConnectDialogProps, CustomWizardContext} from './view-types';
@@ -71,18 +71,16 @@ export function useConnect(props: ConnectDialogProps) {
       try {
         await work(signal);
       } catch (error) {
-        if (!signal.aborted && stack.live.current) {
-          task.setMessage(describeProviderError(client, error, stack.state().providerId));
-          if (stack.state().step === 'busy') {
-            if (stack.stepStack.canPop()) stack.stepStack.pop();
-            else stack.stepStack.replace('method');
-            stack.setState(s => ({
-              ...s,
-              step: stack.stepStack.current(),
-              history: stack.stepStack.stack().slice(0, -1),
-            }));
-          }
-        }
+        if (signal.aborted || !stack.live.current) return;
+        task.setMessage(describeProviderError(client, error, stack.state().providerId));
+        if (stack.state().step !== 'busy') return;
+        if (stack.stepStack.canPop()) stack.stepStack.pop();
+        else stack.stepStack.replace('method');
+        stack.setState(s => ({
+          ...s,
+          step: stack.stepStack.current(),
+          history: stack.stepStack.stack().slice(0, -1),
+        }));
       }
     });
 
@@ -143,6 +141,34 @@ export function useConnect(props: ConnectDialogProps) {
     goBack: stack.goBack,
   };
 
+  const handleMethodSelection = async (st: ConnectProviderState, id: string, signal: AbortSignal) => {
+    if (id === '__manage-accounts') return stack.pushStep('accounts');
+    if (id === '__edit-custom') {
+      const existing = client.listProviders().find(p => p.id === st.providerId);
+      if (existing) startEditCustomProvider(customCtx, existing);
+      return;
+    }
+    if (id === '__remove-custom') return stack.pushStep('confirm-remove-provider');
+    await activateAuthMethod(authCtx, st, id, signal);
+  };
+
+  const handleDoneSelection = (st: ConnectProviderState, id: string) => {
+    if (id === 'models') return openModels(st.connectedAccountId);
+    if (id === 'providers') {
+      stack.replaceStep('provider', {
+        history: [],
+        providerId: undefined,
+        providerLabel: undefined,
+        accountId: undefined,
+        connectedAccountId: undefined,
+        verificationSummary: undefined,
+      });
+      return;
+    }
+    props.onChanged?.();
+    router.close();
+  };
+
   const activate = (id: string) =>
     execute(async signal => {
       const st = stack.state();
@@ -157,51 +183,19 @@ export function useConnect(props: ConnectDialogProps) {
         return;
       }
       if (st.step === 'provider') {
-        if (id === '__skip-onboarding' && props.onOnboardingDone) {
-          props.onOnboardingDone();
-          return;
-        }
+        if (id === '__skip-onboarding' && props.onOnboardingDone) return props.onOnboardingDone();
         const integration = integrationFor(id);
         stack.pushStep('method', {
           providerId: id,
           providerLabel: integration?.provider.name ?? id,
           accountId: undefined,
         });
-      } else if (st.step === 'method') {
-        if (id === '__manage-accounts') {
-          stack.pushStep('accounts');
-          return;
-        }
-        if (id === '__edit-custom') {
-          const existing = client.listProviders().find(p => p.id === st.providerId);
-          if (existing) startEditCustomProvider(customCtx, existing);
-          return;
-        }
-        if (id === '__remove-custom') {
-          stack.pushStep('confirm-remove-provider');
-          return;
-        }
-        await activateAuthMethod(authCtx, st, id, signal);
-      } else if (await activateCustomStep(customCtx, st, id, signal, stack.goBack)) {
         return;
-      } else if (st.step === 'done') {
-        if (id === 'models') openModels(st.connectedAccountId);
-        else if (id === 'providers')
-          stack.replaceStep('provider', {
-            history: [],
-            providerId: undefined,
-            providerLabel: undefined,
-            accountId: undefined,
-            connectedAccountId: undefined,
-            verificationSummary: undefined,
-          });
-        else {
-          props.onChanged?.();
-          router.close();
-        }
-      } else {
-        await activateAccountManagementStep(authCtx, st, id, signal);
       }
+      if (st.step === 'method') return handleMethodSelection(st, id, signal);
+      if (await activateCustomStep(customCtx, st, id, signal, stack.goBack)) return;
+      if (st.step === 'done') return handleDoneSelection(st, id);
+      await activateAccountManagementStep(authCtx, st, id, signal);
     });
 
   const submit = (value: string) =>
@@ -217,20 +211,21 @@ export function useConnect(props: ConnectDialogProps) {
           }
         }
         await authenticateAccount(authCtx, st, trimmed, signal);
-      } else if (await submitCustomStep(customCtx, st, value, signal)) {
         return;
-      } else if (st.step === 'rename') {
-        const trimmed = value.trim();
-        const problem = validateAccountAlias(trimmed);
-        stack.setState(s => ({...s, draft: value}));
-        if (problem) {
-          task.setMessage(problem);
-          return;
-        }
-        await callClient(client, 'renameAccount', st.accountId!, trimmed);
-        stack.replaceStep('accounts', {accountId: undefined});
-        props.onChanged?.();
       }
+      if (await submitCustomStep(customCtx, st, value, signal)) return;
+      if (st.step !== 'rename') return;
+
+      const trimmed = value.trim();
+      const problem = validateAccountAlias(trimmed);
+      stack.setState(s => ({...s, draft: value}));
+      if (problem) {
+        task.setMessage(problem);
+        return;
+      }
+      await callClient(client, 'renameAccount', st.accountId!, trimmed);
+      stack.replaceStep('accounts', {accountId: undefined});
+      props.onChanged?.();
     });
 
   const validateInput = (value: string): string | undefined => {

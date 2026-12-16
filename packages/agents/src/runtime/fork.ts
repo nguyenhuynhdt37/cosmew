@@ -14,9 +14,9 @@ export const INHERITED_CONTEXT_PREAMBLE =
   '[Inherited parent conversation context: the preceding messages belong to your parent session and are provided as background context only. Earlier tasks, roles, and action-specific approvals belong to the parent. Follow your own subagent role and complete the assigned task below.]';
 
 /**
- * Filter parent messages safe to copy into a `fork_context: true` child conversation.
- * Incomplete or unanswered tool calls from the parent's currently executing round are omitted so
- * the child never starts with an orphan tool call.
+ * Lọc các tin nhắn của cha an toàn để sao chép sang hội thoại con `fork_context: true`.
+ * Các tool call chưa hoàn tất hoặc chưa có phản hồi từ lượt đang chạy của cha bị lược bỏ để
+ * con không bao giờ bắt đầu với tool call mồ côi.
  */
 export function prepareForkedParentMessages(messages: readonly Message[]): Message[] {
   const answeredToolCallIds = new Set(messages.filter(m => m.role === 'tool' && m.toolCallId).map(m => m.toolCallId!));
@@ -31,8 +31,8 @@ export function prepareForkedParentMessages(messages: readonly Message[]): Messa
         continue;
       }
       const {providerReplay, reasoning, ...visible} = message;
-      // A signed response describes its original ordered calls. Filtering a partial response
-      // invalidates that continuation; do not accidentally turn it into legacy reasoning replay.
+      // Phản hồi có chữ ký mô tả đúng chuỗi gọi gốc có thứ tự. Lọc một phản hồi dở dang
+      // làm mất hiệu lực phần nối tiếp đó; đừng vô tình biến nó thành phát lại suy luận kiểu cũ.
       const unchanged = answeredCalls.length === message.toolCalls.length;
       forked.push({
         ...visible,

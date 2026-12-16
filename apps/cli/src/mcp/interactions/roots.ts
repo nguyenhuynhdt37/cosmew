@@ -78,7 +78,7 @@ function sensitiveHomePrefixes(): string[] {
     try {
       homeCandidates.add(realpathSync.native(resolved));
     } catch {
-      /* home may not resolve in synthetic environments */
+      /* thư mục home có thể không phân giải được trong môi trường giả lập */
     }
   }
   const prefixes: string[] = [];
@@ -89,7 +89,7 @@ function sensitiveHomePrefixes(): string[] {
       try {
         prefixes.push(realpathSync.native(joined));
       } catch {
-        /* optional sensitive path may not exist */
+        /* đường dẫn nhạy cảm tùy chọn có thể không tồn tại */
       }
     }
   }
@@ -188,12 +188,12 @@ export function createTrustedMcpRootsResolver(deps: {
 
 const activeMcpClientStorage = new AsyncLocalStorage<{client?: McpClientLike; workspace?: string}>();
 
-/** Bind an active session client to the async execution context for multi-session MCP sampling/elicitation routing. */
+/** Gắn một session client đang hoạt động vào ngữ cảnh thực thi bất đồng bộ để định tuyến MCP sampling/elicitation đa phiên. */
 export function runWithMcpClient<T>(client: McpClientLike, fn: () => T): T {
   return activeMcpClientStorage.run({client, workspace: client.status().workspace}, fn);
 }
 
-/** Bind a workspace scope for MCP sampling/elicitation fallback when multiple workspaces are open. */
+/** Gắn phạm vi workspace làm fallback cho MCP sampling/elicitation khi có nhiều workspace đang mở. */
 export function runWithMcpWorkspace<T>(workspace: string, fn: () => T): T {
   return activeMcpClientStorage.run({workspace}, fn);
 }

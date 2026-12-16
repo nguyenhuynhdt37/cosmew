@@ -5,7 +5,7 @@ import type {UiThemeToken} from '../../tokens/ui-theme';
 
 export interface OpenDialogSelectOption<T = string> {
   value: T;
-  /** Optional stable identity string when `value` is an object. */
+  /** Chuỗi định danh ổn định tuỳ chọn khi `value` là một đối tượng. */
   id?: string;
   title: string;
   description?: string;
@@ -21,7 +21,7 @@ export interface OpenDialogSelectOption<T = string> {
 
 export interface OpenDialogSelectKeybind<T = string> {
   id: string;
-  /** Shortcut chord such as `ctrl+a`, `ctrl+b`, `ctrl+g`, `ctrl+i`, `ctrl+r`, `alt+x`. */
+  /** Tổ hợp phím tắt như `ctrl+a`, `ctrl+b`, `ctrl+g`, `ctrl+i`, `ctrl+r`, `alt+x`. */
   chord: string;
   title: string;
   keybindLabel?: string;
@@ -35,7 +35,7 @@ export interface OpenDialogSelectKeybind<T = string> {
 export interface OpenDialogSelectProps<T = string, TTab extends string = string> {
   title: string;
   subtitle?: string;
-  /** Embed live search directly in the single-line header like OpenCode's DialogMcp / DialogAgent. Defaults to true when filterable. */
+  /** Nhúng ô tìm kiếm trực tiếp vào tiêu đề một dòng như DialogMcp / DialogAgent của OpenCode. Mặc định true khi lọc được. */
   searchInTitle?: boolean;
   placeholder?: string;
   filterable?: boolean;
@@ -45,7 +45,7 @@ export interface OpenDialogSelectProps<T = string, TTab extends string = string>
   query?: string;
   initialQuery?: string;
   onQueryChange?: (query: string) => void;
-  /** Intercept raw pasted text (e.g. JSON config pasted directly into /mcp). Return true when consumed. */
+  /** Chặn văn bản dán thô (vd cấu hình JSON dán trực tiếp vào /mcp). Trả về true nếu đã tiêu thụ. */
   onRawPaste?: (text: string) => boolean;
   tabs?: readonly OpenDialogTabItem<TTab>[];
   selectedTab?: TTab;

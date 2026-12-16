@@ -76,7 +76,7 @@ export function formatImageModelStatus(status: ImageModelStatus, banner?: string
   return lines.join('\n');
 }
 
-/** CLI handler for `cosmew models image [list | use <model> [--account <alias-or-id>] | clear] [--json]`. */
+/** Bộ xử lý CLI cho `cosmew models image [list | use <model> [--account <alias-or-id>] | clear] [--json]`. */
 export function handleImageModelsCommand(
   app: Application,
   subcommand: string | undefined,

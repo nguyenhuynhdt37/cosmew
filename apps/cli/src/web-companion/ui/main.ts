@@ -15,16 +15,16 @@ import {WEB_COMPANION_MESSAGE_STYLES} from './styles/messages';
 import {WEB_COMPANION_TOKEN_STYLES} from './styles/tokens';
 
 /**
- * Self-contained HTML/CSS/JS UI for the Cosmew Local Web Companion (ADR 0190).
+ * Giao diện HTML/CSS/JS tự chứa cho Cosmew Local Web Companion (ADR 0190).
  *
- * Security invariants:
- * - Zero external scripts, stylesheets, fonts, or CDN URLs.
- * - Dynamic CSP nonces on inline style and script tags (no 'unsafe-inline').
- * - Never embeds the bearer token in HTML; reads `#token=` from the URL fragment once,
- *   strips it immediately via `history.replaceState`, exchanges it for an HttpOnly
- *   SameSite=Strict session cookie, and keeps any fallback token in closure memory only.
- * - Uses `fetch()` streaming with credentials / Authorization header for SSE (never `?token=`).
- * - Renders all text and Markdown purely via DOM APIs (`createElement` + `textContent`).
+ * Các bất biến bảo mật:
+ * - Không dùng bất kỳ script, stylesheet, font hay URL CDN bên ngoài nào.
+ * - Dùng nonce CSP động cho thẻ style và script nội tuyến (không dùng 'unsafe-inline').
+ * - Không nhúng bearer token vào HTML; chỉ đọc `#token=` từ phân đoạn URL một lần,
+ *   xóa ngay bằng `history.replaceState`, đổi lấy cookie session HttpOnly
+ *   SameSite=Strict, và chỉ giữ token fallback trong bộ nhớ closure.
+ * - Dùng `fetch()` streaming kèm credentials / header Authorization cho SSE (không dùng `?token=`).
+ * - Chỉ render toàn bộ văn bản và Markdown qua DOM API (`createElement` + `textContent`).
  */
 export interface RenderWebCompanionHtmlOptions {
   scriptNonce?: string;

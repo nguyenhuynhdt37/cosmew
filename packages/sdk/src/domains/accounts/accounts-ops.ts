@@ -63,7 +63,7 @@ export async function connectAccount(
     if (signal?.aborted) throw new CosmewError('CANCELLED');
     const refreshed = host.ports.getAccount(account.id);
     const currentSession = host.currentSession();
-    // Reconnecting a switch target must retain the source chat until explicit continuation.
+    // Kết nối lại mục tiêu chuyển đổi phải giữ nguyên hội thoại nguồn cho tới khi xác nhận tiếp tục.
     if (
       input.activate === false ||
       (input.reauthenticateAccountId && currentSession && currentSession.selection.accountId !== refreshed.id)
@@ -98,7 +98,7 @@ export async function connectAccount(
     host.notifyStateChange();
     return host.ports.getAccount(refreshed.id);
   } catch (error) {
-    // A failed or cancelled login cannot leave a usable credential behind.
+    // Đăng nhập thất bại hoặc bị huỷ không được để lại thông tin xác thực còn dùng được.
     if (account) await host.ports.logoutAccount(account.id, !input.reauthenticateAccountId);
     if (account && host.sessionSelection()?.accountId === account.id) host.setSessionSelection(null);
     const currentSession = host.currentSession();
@@ -114,7 +114,7 @@ export async function connectAccount(
   }
 }
 
-/** Share verification for the pinned selection and retry recoverable failures on the next check. */
+/** Dùng chung kết quả xác minh cho lựa chọn đang ghim và thử lại lỗi phục hồi được ở lần kiểm tra sau. */
 export async function verifyAccount(
   host: AccountsAndModelsHost,
   state: AccountsModelState,
@@ -161,7 +161,7 @@ export async function verifyAccount(
   }
 
   const result = await pending;
-  // A model or connection can recover without an account or selection change.
+  // Mô hình hoặc kết nối có thể tự phục hồi mà không cần đổi tài khoản hay lựa chọn.
   if (
     !result.ok &&
     (result.reason === 'model' || result.reason === 'network') &&
@@ -277,7 +277,7 @@ export async function switchAccount(
       try {
         host.ports.setSessionSelection(source.id, source.selection);
       } catch {
-        /* preserve primary error */
+        /* giữ nguyên lỗi chính */
       }
       throw error;
     }

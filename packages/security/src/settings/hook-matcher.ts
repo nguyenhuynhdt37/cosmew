@@ -1,6 +1,6 @@
 import {HOOK_EVENTS_WITH_MATCHERS, type HookEventName} from '@cosmew/contracts';
 
-/** Linear-time glob match for `*` wildcards without dynamic regex backtracking. */
+/** Khớp glob thời gian tuyến tính cho ký tự đại diện `*`, không dùng regex động gây backtracking. */
 function matchWildcard(pattern: string, text: string): boolean {
   let p = 0;
   let t = 0;
@@ -24,7 +24,7 @@ function matchWildcard(pattern: string, text: string): boolean {
   return p === pattern.length;
 }
 
-/** Does a command match one `sandbox.excludedCommands` entry (`git`, `docker:*`, `npm run *`)? */
+/** Kiểm tra lệnh có khớp một mục trong `sandbox.excludedCommands` (`git`, `docker:*`, `npm run *`) không. */
 export function matchesExcludedCommand(pattern: string, command: string): boolean {
   const text = command.trim();
   const head = pattern.endsWith(':*') ? pattern.slice(0, -2) : pattern;
@@ -48,8 +48,8 @@ const HOOK_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Expands `|` alternations including single-level `^(A|B)$` or `(A|B)` groups commonly written
- * in Claude Code / Codex hook matchers, without using dynamic `RegExp`.
+ * Khai triển phép chọn `|` kể cả nhóm một tầng `^(A|B)$` hoặc `(A|B)` thường dùng trong
+ * hook matcher của Claude Code / Codex mà không dùng `RegExp` động.
  */
 function expandMatcherBranches(matcher: string): string[] {
   const trimmed = matcher.trim();
@@ -73,7 +73,7 @@ function expandMatcherBranches(matcher: string): string[] {
     .filter(Boolean);
 }
 
-/** Normalizes `.*` to `*` and strips single-character backslash escapes in linear time. */
+/** Chuẩn hoá `.*` thành `*` và gỡ dấu escape gạch chéo ngược đơn ký tự trong thời gian tuyến tính. */
 function normalizeMatcherCore(raw: string): string {
   let out = '';
   for (let i = 0; i < raw.length; i++) {
@@ -134,8 +134,8 @@ function matchCompiledBranch(branch: CompiledHookBranch, candidate: string): boo
 }
 
 /**
- * Matches a hook `matcher` (`*`, `.*`, `Bash|Edit`, `^(Bash|Edit)$`, `^Bash$`, `mcp__github__*`, or exact name)
- * against a tool name and its Claude Code canonical aliases using linear-time matching (zero ReDoS).
+ * So khớp `matcher` của hook (`*`, `.*`, `Bash|Edit`, `^(Bash|Edit)$`, `^Bash$`, `mcp__github__*`, hoặc tên chính xác)
+ * với tên tool cùng bí danh chuẩn Claude Code theo thời gian tuyến tính (không ReDoS).
  */
 export function matchesHookMatcher(matcher: string | undefined, toolName: string | undefined): boolean {
   if (!matcher) return true;
@@ -163,8 +163,8 @@ export function matchesHookMatcher(matcher: string | undefined, toolName: string
 const HOOK_MATCHER_EVENT_SET = new Set<string>(HOOK_EVENTS_WITH_MATCHERS);
 
 /**
- * Matches a hook `matcher` against the event-specific target (tool aliases for tool hooks,
- * exact/wildcard/anchored `|` branches for session/compaction/subagent hooks, or wildcard for unmatched events).
+ * So khớp `matcher` của hook với đích theo sự kiện (bí danh tool cho hook tool,
+ * nhánh `|` chính xác/wildcard/neo cho hook session/compaction/subagent, hoặc wildcard cho sự kiện khác).
  */
 export function matchesHookEventMatcher(
   event: HookEventName,

@@ -39,7 +39,7 @@ function releaseRefreshLock(lockPath: string, lockToken: string): void {
     if (!stat.isFile() || stat.isSymbolicLink()) return;
     if (readFileSync(lockPath, 'utf8').includes(lockToken)) unlinkSync(lockPath);
   } catch {
-    /* Lock already released or removed. */
+    /* Khóa đã được giải phóng hoặc xóa. */
   }
 }
 
@@ -73,7 +73,7 @@ function tryClearStaleLock(lockPath: string, lockStaleMs: number): 'retry' | 'wa
   try {
     unlinkSync(lockPath);
   } catch {
-    /* Peer may have already unlinked or replaced it. */
+    /* Tiến trình khác có thể đã xóa hoặc thay thế tệp khóa. */
   }
   return 'retry';
 }

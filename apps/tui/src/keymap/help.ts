@@ -3,16 +3,16 @@ import {chordsFor, type Keymap} from './keymap';
 import {parseChord, displayChord} from './keystroke';
 
 export interface HelpCapabilities {
-  /** The active model advertises effort levels (shows `shift+↑/↓ to change effort`). */
+  /** Model đang dùng có khai báo các mức effort (hiển thị `shift+↑/↓ to change effort`). */
   efforts: boolean;
-  /** Option key is printed `opt` (macOS) rather than `alt`. */
+  /** Phím Option được in là `opt` (macOS) thay vì `alt`. */
   mac: boolean;
   transcriptItems?: boolean;
   vim?: boolean;
 }
 /**
- * Actions exposed by the shortcut source. Transcript parity entries register the legend here;
- * their shell behavior is wired separately by Tasks 3–6 of the transcript parity plan.
+ * Các hành động được nguồn phím tắt công bố. Mục tương đồng bản ghi đăng ký chú giải tại đây;
+ * hành vi trên shell của chúng được nối riêng ở các Task 3–6 của kế hoạch tương đồng bản ghi.
  */
 export const IMPLEMENTED_ACTIONS: ReadonlySet<string> = new Set([
   'diff:focus',
@@ -57,13 +57,13 @@ export const IMPLEMENTED_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 interface Line {
   column: 0 | 1 | 2;
-  /** Fixed text (not a key action), or an action whose current key prefixes `text`. */
+  /** Văn bản cố định (không phải hành động phím), hoặc hành động có phím hiện tại đứng trước `text`. */
   fixed?: string;
   context?: KeyContext;
   action?: string;
   text?: string;
   needs?: 'efforts' | 'transcriptItems';
-  /** Help spelling of the default key when the terminal key differs from the doc (Ctrl+_ is typed with Shift). */
+  /** Cách viết trợ giúp cho phím mặc định khi phím terminal khác tài liệu (Ctrl+_ được gõ kèm Shift). */
   alias?: Record<string, string>;
 }
 const LINES: readonly Line[] = [
@@ -104,7 +104,7 @@ const LINES: readonly Line[] = [
   {column: 2, context: 'Chat', action: 'task:background', text: 'to background task'},
   {column: 2, fixed: '/keybindings to customize'},
 ];
-/** Shortcut table of `?` and `/help`, column-major. Lines of unbound or unimplemented keys are left out. */
+/** Bảng phím tắt của `?` và `/help`, xếp theo cột trước. Các dòng phím chưa gán hoặc chưa cài đặt bị lược bỏ. */
 export function shortcutColumns(
   keymap: Keymap,
   capabilities: HelpCapabilities,
@@ -166,7 +166,7 @@ export function shortcutColumns(
   return columns;
 }
 
-/** B3's transcript legend; prefer its displayed aliases only while they remain bound. */
+/** Chú giải bản ghi của B3; chỉ ưu tiên bí danh hiển thị của nó khi chúng vẫn còn được gán. */
 export function transcriptLegend(keymap: Keymap, editorName = 'editor'): string[] {
   const label = (action: string, preferred?: readonly string[], context: KeyContext = 'Transcript') => {
     const chords = chordsFor(keymap, context, action);

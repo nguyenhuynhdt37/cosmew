@@ -23,8 +23,8 @@ function normalizeLock(mode: boolean | ExecutionLockMode): Lock {
 function conflicts(a: Lock, b: Lock): boolean {
   if (a.kind === 'barrier' || b.kind === 'barrier') return true;
   if (a.kind === 'shared' && b.kind === 'shared') return false;
-  // Wildcard shared locks (e.g. directory-wide grep/glob or pathless lsp) can observe
-  // arbitrary workspace files, so they must not overlap with exclusive-key writers.
+  // Khoá chia sẻ dạng wildcard (vd grep/glob toàn thư mục hoặc lsp không đường dẫn) có thể đọc
+  // bất kỳ file nào trong workspace nên không được chạy chồng với lệnh ghi độc quyền.
   if ((a.kind === 'shared' && a.keys.size === 0) || (b.kind === 'shared' && b.keys.size === 0)) return true;
   for (const key of a.keys) if (b.keys.has(key)) return true;
   return false;
@@ -37,18 +37,18 @@ function abortError(): FutrynError {
 }
 
 /**
- * Bounded tool concurrency. Each request takes all its keys atomically and waits behind earlier
- * conflicting requests. Barriers preserve the original exclusive mode and conflict with all calls.
+ * Giới hạn độ đồng thời của tool. Mỗi request chiếm nguyên tử toàn bộ khoá và đợi sau các request
+ * xung đột trước đó. Barrier giữ nguyên chế độ độc quyền gốc và xung đột với mọi lệnh gọi.
  *
- * The gate only orders execution. Policy, approval and path checks stay in the injected ToolPort, so a
- * call that holds the gate still passes the whole permission pipeline.
+ * Cổng này chỉ sắp thứ tự thực thi. Policy, duyệt quyền và kiểm tra đường dẫn vẫn nằm trong ToolPort
+ * được truyền vào, nên lệnh đã qua cổng vẫn phải đi hết luồng kiểm duyệt quyền.
  */
 export class ExecutionGate {
   private readonly active = new Set<Lock>();
   private readonly queue: {lock: Lock; grant: (release: () => void) => void}[] = [];
   constructor(private readonly maxShared: number) {}
 
-  /** Resolves with a release function; rejects with AbortError if cancelled before grant. */
+  /** Trả về hàm giải phóng khoá; reject với AbortError nếu bị huỷ trước khi cấp. */
   acquire(mode: boolean | ExecutionLockMode, signal?: AbortSignal): Promise<() => void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -88,7 +88,7 @@ export class ExecutionGate {
       if (this.active.size > 0 && this.active.size >= this.maxShared) return;
       const {lock, grant} = this.queue[i]!;
       if (!this.fits(lock) || blocked.some(earlier => conflicts(earlier, lock))) {
-        // No later waiter can pass a queued barrier.
+        // Không lệnh chờ nào phía sau được vượt qua barrier đang xếp hàng.
         if (lock.kind === 'barrier') return;
         blocked.push(lock);
         i++;

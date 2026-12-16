@@ -1,4 +1,4 @@
-/** Claude Code 2.1.330 B5/B7: recent detailed history, separate from the 200-message render cap. */
+/** Claude Code 2.1.330 B5/B7: lịch sử chi tiết gần đây, tách biệt với giới hạn render 200 tin nhắn. */
 export const DETAILED_RECENT_LIMIT = 30;
 
 export function visibleWindow<T>(

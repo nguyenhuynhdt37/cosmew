@@ -32,7 +32,7 @@ type Authorize = (
 type Filtered = {output: string} | {reason: string};
 type FormatterGrants = {revision: number; targets: Map<ToolDispatcherOptions['grants'], Set<string>>};
 
-// Dispatchers for subagents in the same workspace share tracked formatter code changes.
+// Các dispatcher của subagent trong cùng workspace dùng chung trạng thái theo dõi thay đổi mã formatter.
 const workspaceGrants = new WeakMap<WorkspaceRoot, FormatterGrants>();
 
 function decodeOutput(outcome: CommandFilterOutcome): Filtered {
@@ -58,7 +58,7 @@ function decodeOutput(outcome: CommandFilterOutcome): Filtered {
   }
 }
 
-/** Invoked only by ToolOrchestrator, with its normal permission and audit route. */
+/** Chỉ do ToolOrchestrator gọi, đi qua luồng quyền và audit tiêu chuẩn của nó. */
 export class PatchFormatter {
   private readonly bySession = new Map<string, DetectedFormatter[]>();
   private readonly declined = new Set<string>();
@@ -193,7 +193,7 @@ export class PatchFormatter {
     audit: Audit,
     signal?: AbortSignal,
   ): Promise<Authorization | undefined> {
-    // Serialize asks for one formatter. An "once" answer is consumed by its own invocation.
+    // Tuần tự hoá câu hỏi cho từng formatter. Câu trả lời "once" chỉ tiêu thụ cho đúng lần gọi của nó.
     let pending: Promise<Authorization> | undefined;
     while ((pending = this.pending.get(key))) {
       await pending.catch(() => undefined);

@@ -26,7 +26,7 @@ export async function execCli(args: string[]): Promise<number> {
 
   const timings = options.json && process.env.COSMEW_EXEC_TIMINGS === '1' ? new ExecTimings() : undefined;
   timings?.mark('cliParsedMs');
-  // Never block on interactive [y/N] prompts in machine-readable --json mode or when stderr is redirected/piped.
+  // Không bao giờ chặn chờ nhập [y/N] ở chế độ --json cho máy đọc hoặc khi stderr bị chuyển hướng/pipe.
   const interactive = !!process.stdin.isTTY && !!process.stderr.isTTY && !options.json && options.prompt !== '-';
   const controller = new AbortController();
   const epipe = installStdoutEpipeGuard(controller);

@@ -22,44 +22,44 @@ export interface ListDetailStudioTabs<T extends string = string> {
   hint?: string;
   isActive?: boolean;
   showHint?: boolean;
-  /** Cycle tabs with Tab / Shift+Tab while true (see `StudioTabs.cycleKeys`). */
+  /** Chuyển vòng tab bằng Tab / Shift+Tab khi true (xem `StudioTabs.cycleKeys`). */
   cycleKeys?: boolean;
 }
 
 export interface ListDetailStudioProps<T extends string = string> {
   title: string;
-  /** Terminal width the panel is drawn at. */
+  /** Độ rộng terminal dùng để vẽ bảng. */
   width: number;
-  /** Width of the tab bar / summary strip. Defaults to `width`. */
+  /** Độ rộng thanh tab / dải tóm tắt. Mặc định bằng `width`. */
   chromeWidth?: number;
   onClose: () => void;
   focused?: boolean;
-  /** Use the measured DialogFrame for studios with a scrolling DialogBody. */
+  /** Dùng DialogFrame có đo đạc cho các studio có DialogBody cuộn được. */
   frame?: 'panel' | 'dialog';
 
   tabs?: ListDetailStudioTabs<T>;
-  /** Summary strip under the tabs. Replaced by `empty` when that is set. */
+  /** Dải tóm tắt dưới các tab. Được thay bằng `empty` khi prop đó được đặt. */
   overview?: {total: string; segments?: readonly StudioOverviewSegment[]};
-  /** Shown instead of the summary strip while the studio has nothing to list. */
+  /** Hiển thị thay cho dải tóm tắt khi studio không có mục nào để liệt kê. */
   empty?: {intro: string};
-  /** Extra content above the pane, such as breadcrumbs or a filter summary. */
+  /** Nội dung phụ phía trên khung, như breadcrumb hoặc tóm tắt bộ lọc. */
   intro?: JSX.Element;
 
   footer: readonly FooterActionItem[];
   footerActive?: boolean;
   wrapFooter?: boolean;
-  /** One-line status or error. */
+  /** Trạng thái hoặc lỗi một dòng. */
   message?: string;
   messageTone?: 'warning' | 'error';
-  /** By default the message is pinned with the footer. */
+  /** Mặc định thông báo được ghim cùng footer. */
   messagePlacement?: 'body' | 'footer';
 
-  /** The `MasterDetailPane` (plus anything that belongs under it); the chrome above and below is drawn here. */
+  /** `MasterDetailPane` (cộng mọi thứ thuộc bên dưới nó); phần khung trên và dưới được vẽ tại đây. */
   children: JSX.Element;
 }
 
 /**
- * Shared studio chrome for list/detail screens. Features supply their pane, data, and callbacks.
+ * Khung studio dùng chung cho màn hình danh sách/chi tiết. Tính năng tự cung cấp khung, dữ liệu và callback.
  */
 export function ListDetailStudio<T extends string = string>(props: ListDetailStudioProps<T>): JSX.Element {
   const ui = useUiTheme();

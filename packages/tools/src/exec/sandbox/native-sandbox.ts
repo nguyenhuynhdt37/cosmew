@@ -1,15 +1,15 @@
 import type {CommandSandbox} from '@cosmew/contracts';
 
-/** An OS sandbox that can wrap one shell command (ADR 0035). */
+/** Một OS sandbox có thể bọc một lệnh shell (ADR 0035). */
 export interface NativeSandbox {
   readonly name: 'macos-seatbelt' | 'linux-bubblewrap';
 
   /**
-   * Whether the sandbox itself guarantees that every descendant dies with the command.
-   * True for bubblewrap (PID namespace); false for Seatbelt, where `setsid` can escape.
+   * Cho biết bản thân sandbox có đảm bảo mọi tiến trình con chết cùng lệnh hay không.
+   * Đúng với bubblewrap (PID namespace); sai với Seatbelt, nơi `setsid` có thể thoát ra.
    */
   readonly containsDescendants: boolean;
 
-  /** Returns the argv that runs `argv` inside the sandbox with the given policy. */
+  /** Trả về mảng argv để chạy `argv` bên trong sandbox với policy đã cho. */
   wrap(argv: string[], sandbox: CommandSandbox, cwd: string, readOnlyScratch?: boolean): string[];
 }

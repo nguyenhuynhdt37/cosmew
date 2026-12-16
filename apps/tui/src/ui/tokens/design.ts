@@ -1,6 +1,6 @@
 import type {ThemeTokenKey} from '@cosmew/contracts';
 
-/** Terminal cells. Compact dialogs use inset horizontally and none between body rows. */
+/** Đơn vị ô terminal. Hộp thoại gọn dùng lề ngang và không chừa khoảng giữa các hàng thân. */
 export const spacing = {none: 0, inset: 1, section: 2, column: 4} as const;
 
 export const textRoles = {
@@ -12,7 +12,7 @@ export const textRoles = {
   code: {token: 'syntaxString', bold: false},
 } as const satisfies Record<string, {token: ThemeTokenKey; bold: boolean}>;
 
-/** Resolve these through ThemeEngine so terminal capability and NO_COLOR still apply. */
+/** Phân giải qua ThemeEngine để năng lực terminal và NO_COLOR vẫn có hiệu lực. */
 export const statusRoles = {
   success: 'success',
   warning: 'warning',
@@ -22,7 +22,7 @@ export const statusRoles = {
   muted: 'foregroundMuted',
 } as const satisfies Record<string, ThemeTokenKey>;
 
-/** ASCII support is independent of color. Reserve the measured width of either variant. */
+/** Hỗ trợ ASCII độc lập với màu sắc. Dành sẵn độ rộng đo được cho cả hai biến thể. */
 export const glyphs = {
   bullet: {unicode: '•', ascii: '*'},
   selection: {unicode: '❯', ascii: '>'},
@@ -40,14 +40,14 @@ export interface SectionHeaderSpec {
   status?: {role: keyof typeof statusRoles; label: string};
 }
 
-/** `keys` comes from the active keymap. `essential` prioritizes the hint in compact layouts. */
+/** `keys` lấy từ keymap đang dùng. `essential` ưu tiên gợi ý trong bố cục gọn. */
 export interface KeyHintSpec {
   keys: string;
   label: string;
   essential?: boolean;
 }
 
-/** The body takes the rows left after the subject, choices and essential keys. */
+/** Phần thân chiếm số hàng còn lại sau chủ đề, các lựa chọn và phím thiết yếu. */
 export interface DialogFrameSpec<Content> {
   header: SectionHeaderSpec;
   subject?: Content;

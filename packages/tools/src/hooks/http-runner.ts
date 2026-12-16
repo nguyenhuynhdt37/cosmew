@@ -2,7 +2,7 @@ import {lookup} from 'node:dns/promises';
 import {request as httpRequest} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 import {isIP} from 'node:net';
-import {domainAllowed, FutrynError, validateHookHttpUrl, type ConfiguredHook} from '@cosmew/contracts';
+import {CosmewError, domainAllowed, validateHookHttpUrl, type ConfiguredHook} from '@cosmew/contracts';
 import {clipBytes} from '../limits';
 import {filterPublicResolvedAddresses, isPublicAddress, pinnedLookup, type ResolvedAddress} from '../ssrf-guard';
 import {ensurePluginDataDirectory, expandPluginDataPlaceholders} from './env-and-payload';
@@ -13,6 +13,19 @@ import {
   type HookRuntimeContext,
   type RawHookRun,
 } from './types';
+
+const RESTRICTED_HTTP_HEADERS = new Set([
+  'host',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'accept-encoding',
+]);
+
+const DEFAULT_LOOPBACK_ADDRESSES: ResolvedAddress[] = [
+  {address: '127.0.0.1', family: 4},
+  {address: '::1', family: 6},
+];
 
 export function findDisallowedHeaderEnvVars(
   headers: Record<string, string> | undefined,
@@ -62,7 +75,7 @@ export function postJsonPinned(
 ): Promise<{status: number; body: string}> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
-      reject(new FutrynError('CANCELLED'));
+      reject(new CosmewError('CANCELLED'));
       return;
     }
     let settled = false;
@@ -127,15 +140,86 @@ export function postJsonPinned(
   });
 }
 
-export async function runHttpHook(
-  ctx: HookRuntimeContext,
+function buildHttpHookHeaders(
   hook: ConfiguredHook,
-  getPayloadJson: () => string,
-  timeoutMs: number,
-  pluginDataDir: string | undefined,
-  sandbox: {enabled: boolean; allowedDomains: readonly string[]},
-  signal?: AbortSignal,
-): Promise<RawHookRun> {
+  preparedDataDir: string | undefined,
+  sourceEnv: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const allowSet = new Set(hook.allowedEnvVars ?? []);
+  const headers: Record<string, string> = {};
+  for (const [key, rawTemplate] of Object.entries(hook.httpHeaders ?? {})) {
+    if (RESTRICTED_HTTP_HEADERS.has(key.toLowerCase())) continue;
+    const withPluginData = expandPluginDataPlaceholders(rawTemplate, preparedDataDir);
+    headers[key] = expandHttpHeaderEnvVars(withPluginData, allowSet, sourceEnv);
+  }
+  return headers;
+}
+
+async function resolveHttpHookAddresses(params: {
+  cleanHost: string;
+  loopback: boolean;
+  resolveWithSignal: (host: string) => Promise<ResolvedAddress[]>;
+  isTimedOut: () => boolean;
+  signal?: AbortSignal;
+}): Promise<{addresses: ResolvedAddress[]} | {early: RawHookRun}> {
+  const {cleanHost, loopback, resolveWithSignal, isTimedOut, signal} = params;
+  if (loopback) {
+    if (cleanHost === '127.0.0.1') return {addresses: [{address: '127.0.0.1', family: 4}]};
+    if (cleanHost === '::1') return {addresses: [{address: '::1', family: 6}]};
+    try {
+      const resolved = await resolveWithSignal(cleanHost);
+      if (resolved.some(addr => addr.address !== '127.0.0.1' && addr.address !== '::1')) {
+        return {early: hookRunError('Blocked HTTP hook SSRF policy (localhost resolved to non-loopback address).')};
+      }
+      return {addresses: resolved.length ? resolved : DEFAULT_LOOPBACK_ADDRESSES};
+    } catch (error) {
+      if (signal?.aborted || (error instanceof CosmewError && error.code === 'CANCELLED')) {
+        throw new CosmewError('CANCELLED');
+      }
+      if (isTimedOut()) return {early: {exitCode: null, stdout: '', stderr: '', timedOut: true}};
+      return {addresses: DEFAULT_LOOPBACK_ADDRESSES};
+    }
+  }
+  const literalFamily = isIP(cleanHost);
+  if (literalFamily !== 0) {
+    if (!isPublicAddress(cleanHost)) return {early: hookRunError('Blocked HTTP hook SSRF policy (non-public IP).')};
+    return {addresses: [{address: cleanHost, family: literalFamily}]};
+  }
+  let resolved: ResolvedAddress[];
+  try {
+    resolved = await resolveWithSignal(cleanHost);
+  } catch (error) {
+    if (signal?.aborted || (error instanceof CosmewError && error.code === 'CANCELLED')) {
+      throw new CosmewError('CANCELLED');
+    }
+    if (isTimedOut()) return {early: {exitCode: null, stdout: '', stderr: '', timedOut: true}};
+    return {early: hookRunError(`HTTP hook DNS resolution failed for "${cleanHost}".`)};
+  }
+  const checked = filterPublicResolvedAddresses(cleanHost, resolved);
+  if (!checked.ok) {
+    return {
+      early: hookRunError(
+        checked.reason === 'no-public'
+          ? 'Blocked HTTP hook SSRF policy (no public IP address).'
+          : 'Blocked HTTP hook SSRF policy (private or non-public address).',
+      ),
+    };
+  }
+  return {addresses: checked.addresses};
+}
+
+export interface RunHttpHookParams {
+  ctx: HookRuntimeContext;
+  hook: ConfiguredHook;
+  getPayloadJson: () => string;
+  timeoutMs: number;
+  pluginDataDir: string | undefined;
+  sandbox: {enabled: boolean; allowedDomains: readonly string[]};
+  signal?: AbortSignal;
+}
+
+export async function runHttpHook(params: RunHttpHookParams): Promise<RawHookRun> {
+  const {ctx, hook, getPayloadJson, timeoutMs, pluginDataDir, sandbox, signal} = params;
   const depthState = ctx.causalDepth.getStore();
   if (depthState && (depthState.mcpDepth > 0 || depthState.evalDepth > 0)) {
     return hookRunError('Skipped recursive HTTP hook.');
@@ -143,9 +227,8 @@ export async function runHttpHook(
   const preparedDataDir = ensurePluginDataDirectory(pluginDataDir);
   const rawUrl = expandPluginDataPlaceholders(hook.httpUrl ?? hook.command, preparedDataDir).trim();
   const urlCheck = validateHookHttpUrl(rawUrl);
-  if (!urlCheck.ok) {
-    return hookRunError(`Blocked HTTP hook: ${urlCheck.reason}.`);
-  }
+  if (!urlCheck.ok) return hookRunError(`Blocked HTTP hook: ${urlCheck.reason}.`);
+
   const {url, loopback} = urlCheck;
   const cleanHost = url.hostname
     .replace(/^\[|\]$/g, '')
@@ -168,11 +251,11 @@ export async function runHttpHook(
   const resolveHost = ctx.options.resolveHost ?? (host => lookup(host, {all: true, verbatim: true}));
   const resolveWithSignal = async (host: string): Promise<ResolvedAddress[]> => {
     if (controller.signal.aborted) {
-      throw signal?.aborted ? new FutrynError('CANCELLED') : new Error('DNS resolution timed out.');
+      throw signal?.aborted ? new CosmewError('CANCELLED') : new Error('DNS resolution timed out.');
     }
     return await new Promise<ResolvedAddress[]>((resolveDns, rejectDns) => {
       const onCancel = () => {
-        rejectDns(signal?.aborted ? new FutrynError('CANCELLED') : new Error('DNS resolution timed out.'));
+        rejectDns(signal?.aborted ? new CosmewError('CANCELLED') : new Error('DNS resolution timed out.'));
       };
       controller.signal.addEventListener('abort', onCancel, {once: true});
       resolveHost(host).then(
@@ -189,88 +272,24 @@ export async function runHttpHook(
   };
 
   try {
-    let addresses: ResolvedAddress[];
-    if (loopback) {
-      if (cleanHost === '127.0.0.1') {
-        addresses = [{address: '127.0.0.1', family: 4}];
-      } else if (cleanHost === '::1') {
-        addresses = [{address: '::1', family: 6}];
-      } else {
-        try {
-          const resolved = await resolveWithSignal(cleanHost);
-          if (resolved.some(addr => addr.address !== '127.0.0.1' && addr.address !== '::1')) {
-            return hookRunError('Blocked HTTP hook SSRF policy (localhost resolved to non-loopback address).');
-          }
-          addresses = resolved.length
-            ? resolved
-            : [
-                {address: '127.0.0.1', family: 4},
-                {address: '::1', family: 6},
-              ];
-        } catch (error) {
-          if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
-            throw new FutrynError('CANCELLED');
-          }
-          if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
-          addresses = [
-            {address: '127.0.0.1', family: 4},
-            {address: '::1', family: 6},
-          ];
-        }
-      }
-    } else if (isIP(cleanHost) !== 0) {
-      if (!isPublicAddress(cleanHost)) {
-        return hookRunError('Blocked HTTP hook SSRF policy (non-public IP).');
-      }
-      addresses = [{address: cleanHost, family: isIP(cleanHost)}];
-    } else {
-      let resolved: ResolvedAddress[];
-      try {
-        resolved = await resolveWithSignal(cleanHost);
-      } catch (error) {
-        if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
-          throw new FutrynError('CANCELLED');
-        }
-        if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
-        return hookRunError(`HTTP hook DNS resolution failed for "${cleanHost}".`);
-      }
-      const checked = filterPublicResolvedAddresses(cleanHost, resolved);
-      if (!checked.ok) {
-        return hookRunError(
-          checked.reason === 'no-public'
-            ? 'Blocked HTTP hook SSRF policy (no public IP address).'
-            : 'Blocked HTTP hook SSRF policy (private or non-public address).',
-        );
-      }
-      addresses = checked.addresses;
-    }
+    const resolvedTargets = await resolveHttpHookAddresses({
+      cleanHost,
+      loopback,
+      resolveWithSignal,
+      isTimedOut: () => timedOut,
+      signal,
+    });
+    if ('early' in resolvedTargets) return resolvedTargets.early;
 
-    const allowSet = new Set(hook.allowedEnvVars ?? []);
-    const sourceEnv = ctx.options.env ?? process.env;
-    const headers: Record<string, string> = {};
-    for (const [key, rawTemplate] of Object.entries(hook.httpHeaders ?? {})) {
-      const lower = key.toLowerCase();
-      if (
-        lower === 'host' ||
-        lower === 'content-length' ||
-        lower === 'transfer-encoding' ||
-        lower === 'connection' ||
-        lower === 'accept-encoding'
-      ) {
-        continue;
-      }
-      const withPluginData = expandPluginDataPlaceholders(rawTemplate, preparedDataDir);
-      headers[key] = expandHttpHeaderEnvVars(withPluginData, allowSet, sourceEnv);
-    }
-
+    const headers = buildHttpHookHeaders(hook, preparedDataDir, ctx.options.env ?? process.env);
     const payloadJson = getPayloadJson();
     let lastError: unknown;
-    for (const addr of addresses) {
-      if (signal?.aborted) throw new FutrynError('CANCELLED');
+    for (const addr of resolvedTargets.addresses) {
+      if (signal?.aborted) throw new CosmewError('CANCELLED');
       if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
       try {
         const response = await postJsonPinned(url, addr, headers, payloadJson, controller.signal);
-        if (signal?.aborted) throw new FutrynError('CANCELLED');
+        if (signal?.aborted) throw new CosmewError('CANCELLED');
         if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
         if (response.status >= 300 && response.status < 400) {
           return {
@@ -297,8 +316,8 @@ export async function runHttpHook(
         };
       } catch (error) {
         lastError = error;
-        if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED')) {
-          throw new FutrynError('CANCELLED');
+        if (signal?.aborted || (error instanceof CosmewError && error.code === 'CANCELLED')) {
+          throw new CosmewError('CANCELLED');
         }
         if (timedOut) return {exitCode: null, stdout: '', stderr: '', timedOut: true};
       }

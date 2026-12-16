@@ -23,7 +23,7 @@ export interface TextLineProps extends Omit<TextProps, 'children'> {
   children: string;
   width?: number;
 }
-/** Single-box sanitized text line with grapheme-aware wrapping. */
+/** Dòng văn bản đã làm sạch trong một khung duy nhất với ngắt dòng nhận biết grapheme. */
 export function TextLine(props: TextLineProps) {
   return (
     <Box width={props.width === undefined ? undefined : Math.max(1, props.width)} minWidth={0}>
@@ -38,7 +38,7 @@ export interface ResultLineProps {
   children: JSX.Element;
   width?: number;
 }
-/** `  ⎿  ` connector with a hanging body: wrapped lines stay aligned under the first character. */
+/** Ký hiệu nối `  ⎿  ` kèm phần thân treo lề: các dòng ngắt luôn thẳng hàng dưới ký tự đầu tiên. */
 export function ResultLine(props: ResultLineProps) {
   const {color} = useTheme();
   return (

@@ -109,7 +109,7 @@ export function useDiffPanel(input: DiffSidePanelProps) {
   });
 
   const inputEnabled = useInputEnabled(() => props.isActive);
-  // Wheel events only scroll within the panel; mouse clicks move keyboard focus here.
+  // Sự kiện con lăn chỉ cuộn bên trong bảng; nhấp chuột sẽ chuyển focus bàn phím vào đây.
   const mouse = useMouseTarget(
     event => {
       if ('direction' in event) setOffset(value => Math.max(0, Math.min(maxOffset(), value + event.direction * 3)));

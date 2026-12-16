@@ -117,7 +117,7 @@ export class ThemeEngine {
     if (next !== this.systemDarkPreference) this.setSystemDarkPreference(next);
   }
 
-  /** An answer from the terminal (OSC 11) wins over COLORFGBG and COSMEW_THEME_MODE for `auto`. */
+  /** Phản hồi từ terminal (OSC 11) ưu tiên hơn COLORFGBG và COSMEW_THEME_MODE cho chế độ `auto`. */
   public applyTerminalBackground(rgb: Rgb | undefined): void {
     if (!rgb || this.fixedSystemPreference) return;
     const update = computeTerminalBackgroundChange(this.terminalBackground, this.systemDarkPreference, rgb);
@@ -139,7 +139,7 @@ export class ThemeEngine {
     this.notify();
   }
 
-  /** The theme an appearance shows now: the single choice, or the light/dark slot when synced. */
+  /** Theme mà giao diện đang hiển thị: lựa chọn đơn, hoặc khe sáng/tối khi đồng bộ. */
   public resolveThemeId(appearance: AppearanceConfig): string {
     return resolve.resolveThemeIdFor(appearance, this.systemDarkPreference);
   }
@@ -154,12 +154,12 @@ export class ThemeEngine {
     return this.tokensFor(this.getActiveThemeManifest(), this.getEffectiveMode());
   }
 
-  /** The mode a theme shows when previewed: its own mode, or the system preference for `auto`. */
+  /** Chế độ theme hiển thị khi xem trước: chế độ riêng của nó, hoặc tuỳ chọn hệ thống với `auto`. */
   public previewModeFor(id: string): 'dark' | 'light' {
     return resolve.resolvePreviewMode(id, this.systemDarkPreference);
   }
 
-  /** Tokens a manifest renders with on this terminal (16-colour terminals fall back to ANSI). */
+  /** Các token mà manifest dùng để render trên terminal này (terminal 16 màu fallback sang ANSI). */
   public tokensFor(manifest: ThemeManifest, mode: 'dark' | 'light'): ThemeTokens {
     return resolve.resolveTokensFor(manifest, mode, {
       colorCapability: this.colorCapability,
@@ -221,7 +221,7 @@ export class ThemeEngine {
     );
   }
 
-  /** Turns sync with system on or off and optionally assigns the light/dark slots. */
+  /** Bật hoặc tắt đồng bộ với hệ thống và tuỳ chọn gán các khe sáng/tối. */
   public async setSync(input: ThemeSyncInput, scope: ThemeScope = 'global'): Promise<AppearanceConfig> {
     this.cancelPreview();
     return this.updateAppearance(resolve.buildSetSyncPatch(input, this.committedAppearance, this.lookupTheme), scope);

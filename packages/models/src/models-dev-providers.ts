@@ -1,6 +1,6 @@
 // Generated from https://models.dev/api.json (accessed 2026-12-01). Do not edit.
-// Source SHA-256: 508893cf48a18dbc83b0f9f1c047cca064de3e288914d1f35c9a37fdecb7d87c
-// Generator: bun scripts/import-models-dev-providers.ts <path-to-api.json> 2026-12-01
+// SHA-256 nguồn: 508893cf48a18dbc83b0f9f1c047cca064de3e288914d1f35c9a37fdecb7d87c
+// Lệnh tạo: bun scripts/import-models-dev-providers.ts <path-to-api.json> 2026-12-01
 import type {Provider} from '@cosmew/contracts';
 
 export const modelsDevProviders: readonly {

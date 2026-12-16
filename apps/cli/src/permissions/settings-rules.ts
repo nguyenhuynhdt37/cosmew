@@ -43,7 +43,7 @@ function ensureList(parent: Record<string, unknown>, key: string): string[] {
   return [...(value as string[])];
 }
 
-/** Record before displaying, so successful startup never repeats the upgrade notice. */
+/** Ghi nhận trước khi hiển thị để lần khởi động thành công sau không lặp lại thông báo nâng cấp. */
 export function recordSandboxDefaultsNotice(loader: SettingsFileLoader): string | undefined {
   const loaded = loader.load('user');
   if (loaded.diagnostics.length) return undefined;
@@ -54,7 +54,7 @@ export function recordSandboxDefaultsNotice(loader: SettingsFileLoader): string 
       value.sandboxDefaultsNoticeVersion = 1;
     });
   } catch {
-    return undefined; // Do not claim a one-time notice was recorded when persistence failed.
+    return undefined; // Không báo đã ghi nhận thông báo một lần khi thao tác lưu thất bại.
   }
   return 'Sandbox is now off by default; shell commands use regular permissions. Run /sandbox to turn it on.';
 }
@@ -153,8 +153,8 @@ export function addWorkingAdditionalDirectory(
     if (error instanceof FutrynError) throw error;
     throw new FutrynError('NOT_FOUND');
   }
-  // Security invariant: never allow adding `.git`, `.cosmew`, `.futryn`, `.hannes` (case-insensitive)
-  // or Cosmew's own state directory (logical or canonical) as a working directory.
+  // Bất biến bảo mật: không bao giờ cho thêm `.git`, `.cosmew`, `.futryn`, `.hannes` (không phân biệt hoa thường)
+  // hoặc thư mục state của chính Cosmew (dạng logic hay chuẩn hóa) làm thư mục làm việc.
   if (hasProtectedDirectorySegment(expanded) || hasProtectedDirectorySegment(canonical)) {
     throw new FutrynError('POLICY');
   }
@@ -163,7 +163,7 @@ export function addWorkingAdditionalDirectory(
   try {
     canonicalStateRoot = realpathSync.native(logicalStateRoot);
   } catch {
-    /* state dir may not exist in synthetic tests */
+    /* thư mục state có thể chưa tồn tại trong test giả lập */
   }
   if (
     isSameOrUnderDirectory(expanded, logicalStateRoot) ||
@@ -190,10 +190,10 @@ export function addWorkingAdditionalDirectory(
 }
 
 /**
- * Rules saved by the previous model (per-workspace, in Cosmew's own settings store) move into
- * this project's local settings file so nothing is lost. `Network(...)`/`Unsandboxed(...)` rules
- * have no Claude Code counterpart: deny/ask forms become `Bash(...)` rules, allow forms are
- * reported and dropped (the sandbox proxy and `dangerouslyDisableSandbox` always ask).
+ * Các rule lưu theo mô hình cũ (theo workspace, trong kho settings riêng của Cosmew) được chuyển vào
+ * tệp settings local của dự án để không mất dữ liệu. Rule `Network(...)`/`Unsandboxed(...)`
+ * không có bản tương ứng ở Claude Code: dạng deny/ask chuyển thành `Bash(...)`, còn dạng allow
+ * sẽ được báo cáo và bỏ qua (proxy sandbox và `dangerouslyDisableSandbox` luôn hỏi).
  */
 export function migrateLegacyPermissionRules(
   loader: SettingsFileLoader,
@@ -247,7 +247,7 @@ export function migrateLegacyPermissionRules(
       ],
     };
   } catch {
-    // Keep the old store untouched; the rules still apply as a trusted user overlay (never lost).
+    // Giữ nguyên kho cũ không đụng vào; các rule vẫn áp dụng như lớp phủ người dùng đáng tin cậy (không bao giờ mất).
     return {
       legacyOverlay: converted,
       migration: ['could not move saved permission rules to the local settings file; they stay in effect'],

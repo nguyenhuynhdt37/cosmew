@@ -9,9 +9,9 @@ import {HooksSubflowView} from './views/subflow-view';
 export type {HooksManagerDialogProps} from './types';
 
 /**
- * Full-viewport 1-column OpenCode-style Hooks Manager (ADR 0184).
- * Zero MasterDetailPane / focus traps: always-on fuzzy search, smart Templates default when empty,
- * Space toggle, Enter action/install pickers, Ctrl+A Add Sheet (Builder / Paste JSON), and Esc back-stack.
+ * Trình quản lý Hooks Manager 1 cột toàn viewport phong cách OpenCode (ADR 0184).
+ * Không MasterDetailPane / không kẹt focus: tìm mờ luôn bật, mặc định Templates thông minh khi trống,
+ * Space bật/tắt, Enter mở trình chọn hành động/cài đặt, Ctrl+A mở bảng Thêm (Builder / dán JSON), và Esc lùi trang.
  */
 export function HooksManagerDialog(props: HooksManagerDialogProps) {
   const m = useHooksManager(props);

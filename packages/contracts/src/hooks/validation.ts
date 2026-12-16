@@ -31,8 +31,8 @@ import type {
 } from './types';
 
 /**
- * Normalizes a hook matcher entry from canonical `{matcher?, hooks: [...]}` or shorthand
- * single-handler objects `{matcher?, type?, command, ...}` (used by `dsh` and flat configs).
+ * Chuẩn hóa mục matcher của hook từ dạng chuẩn `{matcher?, hooks: [...]}` hoặc đối tượng rút gọn
+ * một handler `{matcher?, type?, command, ...}` (dùng bởi `dsh` và cấu hình phẳng).
  */
 export function normalizeHookMatcherEntry(raw: unknown): {matcher?: unknown; hooks: unknown[]} | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -310,7 +310,7 @@ function createHookHandlerSchema(options: ParseHookHandlerOptions) {
     });
 }
 
-/** Validates and normalizes one hook handler (`command`, `mcp_tool`, `http`, `prompt`, or `agent`) for settings and plugins. */
+/** Kiểm tra, chuẩn hóa hook handler (`command`, `mcp_tool`, `http`, `prompt`, `agent`) cho settings/plugin. */
 export function parseHookHandlerDefinition(
   raw: unknown,
   options: ParseHookHandlerOptions,

@@ -21,7 +21,7 @@ import {
 } from '../handlers/types';
 import {MCP_SAMPLING_TIMEOUT_MS, type McpHandlerRegistrationOptions} from './types';
 
-/** Builds MCP `Client` capabilities strictly from explicitly registered handlers. */
+/** Dựng tập capability của MCP `Client` hoàn toàn dựa trên các handler đã đăng ký tường minh. */
 export function buildMcpClientCapabilities(
   options: Pick<McpHandlerRegistrationOptions, 'roots' | 'onSampling' | 'onElicitation'>,
 ): Record<string, unknown> {
@@ -63,9 +63,9 @@ export function linkAbortSignals(signals: readonly AbortSignal[]): {controller: 
   };
 }
 
-/** Tracks per-event byte size across arbitrary chunk boundaries for SSE (`text/event-stream`) streams. */
+/** Theo dõi kích thước byte từng event xuyên qua mọi ranh giới chunk của stream SSE (`text/event-stream`). */
 export function createSseEventByteTracker(maxEventBytes: number): (chunk: Uint8Array) => boolean {
-  // EOL state: 0 = none, 1 = saw \r, 2 = saw 1 EOL (\n or \r\n), 3 = saw 1 EOL + \r
+  // Trạng thái EOL: 0 = chưa có, 1 = thấy \r, 2 = thấy 1 EOL (\n hoặc \r\n), 3 = thấy 1 EOL + \r
   let eolState = 0;
   let eventBytes = 0;
   return (chunk: Uint8Array): boolean => {
@@ -107,7 +107,7 @@ export function createSseEventByteTracker(maxEventBytes: number): (chunk: Uint8A
   };
 }
 
-/** Registers opt-in MCP server-to-client request handlers and list-changed notifications on `client`. */
+/** Đăng ký các handler request chủ động từ MCP server tới client và thông báo list-changed trên `client`. */
 export function registerMcpClientHandlers(
   client: Client,
   options: McpHandlerRegistrationOptions,

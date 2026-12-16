@@ -4,42 +4,42 @@ import {SECRET_FILE_EXCEPTIONS, SECRET_FILE_RULES} from '@cosmew/security';
 
 export const PROTECTED_STATE_NAMES = 'cosmew|futryn|hannes';
 
-/** Regex fragments that match the secret-file name table of the read tool, ignoring case. */
+/** Các mảnh regex khớp bảng tên tệp bí mật của tool đọc, không phân biệt hoa/thường. */
 export interface SecretPatterns {
   deny: string[];
   except: string[];
 }
 
 export interface SeatbeltOptions {
-  /** Only discovered skill directories. Outside-workspace resources are read-only. */
+  /** Chỉ các thư mục skill đã phát hiện. Tài nguyên ngoài workspace chỉ được đọc. */
   skillDirectories?: readonly string[];
-  /** User skill resources stay read-only even when home is the workspace. */
+  /** Tài nguyên skill của người dùng luôn chỉ đọc ngay cả khi home là workspace. */
   readOnlySkillDirectories?: readonly string[];
-  /** Canonical workspace root. */
+  /** Thư mục gốc workspace chuẩn hóa. */
   workspace: string;
-  /** Cosmew's state directory; never readable or writable. */
+  /** Thư mục state của Cosmew; không bao giờ được đọc hay ghi. */
   state?: string;
-  /** Private per-runtime directory holding the command's HOME and TMPDIR. */
+  /** Thư mục riêng theo từng runtime chứa HOME và TMPDIR của lệnh. */
   scratch: string;
-  /** The real home directory: its credential directories and secret-named files are hidden (ADR 0061). */
+  /** Thư mục home thật: các thư mục xác thực và tệp mang tên bí mật bên trong đều bị ẩn (ADR 0061). */
   home: string;
-  /** When set, secret-named project files are hidden too. */
+  /** Khi bật, các tệp dự án có tên bí mật cũng bị ẩn. */
   secrets?: SecretPatterns;
-  /** Exact files that are never readable or writable, even inside an exposed toolchain directory. */
+  /** Các tệp cụ thể không bao giờ được đọc hay ghi, ngay cả trong thư mục toolchain được lộ ra. */
   denied?: string[];
-  /** Localhost bind/connect (default true); helper services turn it off. */
+  /** Cho phép bind/kết nối localhost (mặc định true); các dịch vụ helper sẽ tắt tùy chọn này. */
   loopback?: boolean;
-  /** Optional override for `$XDG_RUNTIME_DIR` protection; defaults to `process.env.XDG_RUNTIME_DIR`. */
+  /** Giá trị ghi đè tùy chọn cho bảo vệ `$XDG_RUNTIME_DIR`; mặc định là `process.env.XDG_RUNTIME_DIR`. */
   xdgRuntimeDir?: string;
 }
 
 export const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Case-insensitive regex for a literal text, e.g. `.env` → `[.][eE][nN][vV]`. */
+/** Regex không phân biệt hoa/thường cho chuỗi nguyên văn, vd: `.env` → `[.][eE][nN][vV]`. */
 export const caseInsensitive = (text: string) =>
   [...text].map(ch => (/[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : escapeRegex(ch))).join('');
 
-/** SBPL regex for an absolute glob (`*` = within a segment, `**` = across segments); matches the path and everything below it. */
+/** Regex SBPL cho glob tuyệt đối (`*` = trong một phân đoạn, `**` = xuyên phân đoạn); khớp đường dẫn và mọi thứ bên dưới. */
 export function globToSbplRegex(glob: string): string {
   const body = glob
     .split(/(\*\*\/|\*\*|\*|\?)/)
@@ -78,9 +78,9 @@ export const quote = (text: string) => encodeSbplString(text);
 export const subpath = (path: string) => `(subpath ${quote(path)})`;
 
 /**
- * Emit an SBPL regex literal. Raw `#"..."` regex tokens in macOS TinyScheme cannot represent `"`
- * (even `\"` closes the literal) or control bytes; when present, emit an escaped Scheme string
- * literal `"..."`, which `(regex ...)` accepts natively and unescapes before POSIX ERE compile.
+ * Xuất regex literal SBPL. Token regex thô `#"..."` trong TinyScheme trên macOS không thể biểu diễn
+ * `"` (kể cả `\"` cũng đóng literal) hoặc byte điều khiển; khi xuất hiện, xuất chuỗi Scheme đã escape
+ * `"..."`, vốn được `(regex ...)` hỗ trợ gốc và giải escape trước khi biên dịch POSIX ERE.
  */
 export function sbplRegexLiteral(regex: string): string {
   if (!/["\x00-\x1f\x7f]/.test(regex)) return `#"${regex}"`;
@@ -98,8 +98,8 @@ export function hasProtectedSegment(path: string): boolean {
 }
 
 /**
- * Fallback Unix socket directory used by `backend-daemon` when `<stateDir>/run/backend-*.sock`
- * exceeds `sun_path` limits (ADR 0189). Both canonical and case-insensitive APFS forms are denied.
+ * Thư mục Unix socket fallback do `backend-daemon` dùng khi `<stateDir>/run/backend-*.sock` vượt
+ * giới hạn `sun_path` (ADR 0189). Cả dạng chuẩn hóa lẫn dạng không phân biệt hoa/thường trên APFS đều bị chặn.
  */
 export const DAEMON_TMP_RUN_REGEX = '^(/private)?/tmp/cosmew-run-[0-9]+(/|$)';
 export const DAEMON_TMP_RUN_CI_REGEX = `^(${caseInsensitive('/private')})?${caseInsensitive('/tmp/cosmew-run-')}([0-9]+|${caseInsensitive('user')})(/|$)`;
@@ -142,7 +142,7 @@ export function secretPatterns(): SecretPatterns {
   return {deny, except};
 }
 
-/** Codex `seatbelt_base_policy.sbpl` sysctl allow-list. */
+/** Danh sách sysctl được phép theo `seatbelt_base_policy.sbpl` của Codex. */
 const SYSCTL_NAMES = [
   'hw.activecpu',
   'hw.busfrequency_compat',
@@ -198,10 +198,10 @@ const SYSCTL_PREFIXES = [
 ];
 
 /**
- * Mach services every command may use (Codex base + preferences policy, plus dirhelper for temp
- * dirs). `com.apple.FSEvents` is not in Codex's pinned policy; file watchers (Turbopack, Vite,
- * watchman) die with "unable to start FSEvent stream" without it. The service reports file-system
- * events of paths the process may already read; it grants no read or write itself (ADR 0053).
+ * Các dịch vụ Mach mọi lệnh được phép dùng (policy cơ sở + preferences của Codex, thêm dirhelper cho
+ * thư mục tạm). `com.apple.FSEvents` không có trong policy ghim của Codex; các bộ theo dõi tệp (Turbopack,
+ * Vite, watchman) sẽ chết với lỗi "unable to start FSEvent stream" nếu thiếu nó. Dịch vụ chỉ báo sự kiện
+ * hệ thống tệp của các đường dẫn tiến trình vốn đã được đọc; tự nó không cấp quyền đọc hay ghi (ADR 0053).
  */
 const BASE_MACH_SERVICES = [
   'com.apple.FSEvents',
@@ -212,7 +212,7 @@ const BASE_MACH_SERVICES = [
   'com.apple.cfprefsd.agent',
 ];
 
-/** Mach services needed for networking (Codex `seatbelt_network_policy.sbpl`); only with approval. */
+/** Các dịch vụ Mach cần cho kết nối mạng (`seatbelt_network_policy.sbpl` của Codex); chỉ bật khi được duyệt. */
 const NETWORK_MACH_SERVICES = [
   'com.apple.bsd.dirhelper',
   'com.apple.system.opendirectoryd.membership',
@@ -228,8 +228,8 @@ const NETWORK_MACH_SERVICES = [
 const globalNames = (services: string[]) => services.map(name => `(global-name ${quote(name)})`).join(' ');
 
 /**
- * Processes, signals and system services. There is no blanket `mach-lookup`: LaunchServices,
- * AppleEvents and the pasteboard (e.g. `open -a`) could otherwise start programs outside the sandbox.
+ * Tiến trình, tín hiệu và dịch vụ hệ thống. Không cấp `mach-lookup` tràn lan: nếu không, LaunchServices,
+ * AppleEvents và pasteboard (vd: `open -a`) có thể khởi chạy chương trình bên ngoài sandbox.
  */
 export function buildSeatbeltProcessRules(sandbox: CommandSandbox): string[] {
   const sysctls = [
@@ -243,7 +243,7 @@ export function buildSeatbeltProcessRules(sandbox: CommandSandbox): string[] {
     `(allow sysctl-read ${sysctls})`,
     '(allow sysctl-write (sysctl-name "kern.grade_cputype"))',
     '(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))',
-    // TLS trust and proxy configuration need these Mach services; they carry no network access of their own.
+    // Xác thực TLS và cấu hình proxy cần các dịch vụ Mach này; tự chúng không cung cấp quyền truy cập mạng.
     `(allow mach-lookup ${globalNames(sandbox.proxyUrl ? [...BASE_MACH_SERVICES, ...NETWORK_MACH_SERVICES] : BASE_MACH_SERVICES)} (local-name "com.apple.cfprefsd.agent"))`,
     '(allow ipc-posix-sem)',
     '(allow ipc-posix-shm-read-data ipc-posix-shm-write-create ipc-posix-shm-write-unlink (ipc-posix-name-regex #"^/__KMP_REGISTERED_LIB_[0-9]+$"))',
@@ -252,7 +252,7 @@ export function buildSeatbeltProcessRules(sandbox: CommandSandbox): string[] {
   ];
 }
 
-/** Only the session's own PTY (sandbox extension) and /dev/tty; ioctl works on inherited fds. */
+/** Chỉ PTY riêng của session (sandbox extension) và /dev/tty; ioctl hoạt động trên các fd kế thừa. */
 export function buildSeatbeltTerminalRules(): string[] {
   return [
     '(allow pseudo-tty)',

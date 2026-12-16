@@ -1,4 +1,4 @@
-/** Keep recently painted content reusable across remounts without retaining the entire transcript. */
+/** Giữ nội dung vừa vẽ có thể tái sử dụng qua các lần remount mà không giữ toàn bộ transcript. */
 export function renderCache<Key, Value>(
   limit: number,
   options?: {maxWeight: number; weight(key: Key, value: Value): number},
@@ -14,7 +14,7 @@ export function renderCache<Key, Value>(
     }
     const value = compute();
     const weight = options?.weight(key, value) ?? 1;
-    // Huge transient snapshots should neither persist nor flush the useful small cache.
+    // Các snapshot tạm khổng lồ không nên lưu lại cũng không nên xả sạch cache nhỏ hữu ích.
     if (options && weight > options.maxWeight) return value;
     entries.set(key, {value, weight});
     retained += weight;

@@ -2,7 +2,7 @@ import type {Message} from '../models/messages';
 import {parseSyntheticSystemNotification} from '../notifications/synthetic-notifications';
 import {isFileChangeTool} from '../tools/tools';
 
-/** UTF-8 byte slice with complete code points at both boundaries. */
+/** Cắt lát byte UTF-8 đảm bảo code point nguyên vẹn ở cả hai biên. */
 export function utf8Slice(bytes: Buffer, start: number, end: number): string {
   while (start < end && (bytes[start]! & 0xc0) === 0x80) start++;
   while (end < bytes.length && end > start && (bytes[end]! & 0xc0) === 0x80) end--;
@@ -53,10 +53,10 @@ function countDiffLines(diff: string): {additions: number; deletions: number} {
 }
 
 /**
- * Compact a file-change tool receipt for model requests. Strips large unified diffs and file
- * hash/mode metadata while keeping deterministic per-file summary stats (`path`, `action`,
- * `additions`, `deletions`), bounded post-format diffs when a formatter ran, and bounded LSP
- * diagnostics. Plain-text refusals/errors are returned verbatim.
+ * Nén biên nhận tool thay đổi file cho request gửi model. Loại bỏ unified diff lớn và metadata
+ * hash/mode của file nhưng giữ thống kê tóm tắt tất định theo file (`path`, `action`,
+ * `additions`, `deletions`), diff giới hạn sau format nếu formatter chạy và chẩn đoán LSP
+ * giới hạn. Các từ chối/lỗi dạng văn bản thuần được trả nguyên văn.
  */
 export function compactFileChangeReceiptForModel(content: string): string {
   let parsed: unknown;
@@ -168,9 +168,9 @@ const SUBAGENT_OUTPUT_REFERENCE_RE = /\[tool_output output_id=[^\s;\]]+(?:;[^\]\
 const TASK_NOTIFICATION_OUTPUT_TAIL_MAX_CHARS = 4_000;
 
 /**
- * Compact a foreground subagent tool result for model requests. Strips the noisy `Activity:`
- * step list (already visible in TUI/SQLite) and bounds huge `Result:` payloads while keeping
- * header and plain-text errors verbatim.
+ * Nén kết quả tool của subagent chạy tiền cảnh cho request gửi model. Cắt bỏ danh sách bước
+ * `Activity:` nhiễu (đã hiển thị trên TUI/SQLite) và giới hạn payload `Result:` lớn trong khi
+ * giữ nguyên phần tiêu đề và lỗi văn bản thuần.
  */
 export function compactSubagentResultForModel(content: string): string {
   const firstBreak = content.indexOf('\n\n');
@@ -217,9 +217,9 @@ export function compactSubagentResultForModel(content: string): string {
 }
 
 /**
- * Compact a background shell `<task-notification>` for model requests by replacing its
- * double-escaped `JSON.stringify(task)` payload with a plain metadata + bounded `output_tail`
- * block. Non-matching or non-JSON notifications stay verbatim.
+ * Nén `<task-notification>` của shell chạy nền cho request gửi model bằng cách thay payload
+ * `JSON.stringify(task)` bị escape hai lần bằng metadata thuần + khối `output_tail` giới hạn.
+ * Các thông báo không khớp hoặc không phải JSON được giữ nguyên văn.
  */
 export function compactTaskNotificationForModel(content: string): string {
   const parsed = parseSyntheticSystemNotification(content);
@@ -228,7 +228,7 @@ export function compactTaskNotificationForModel(content: string): string {
   const body = parsed.body.endsWith('\n') ? parsed.body.slice(0, -1) : parsed.body;
   const lastNewline = body.lastIndexOf('\n');
   const prefix = lastNewline >= 0 ? body.slice(0, lastNewline) : '';
-  // Guard idempotency: an already-compacted notification with `output_tail:` must not re-parse a JSON tail line.
+  // Đảm bảo tính lũy đẳng: thông báo đã nén chứa `output_tail:` không được parse lại dòng JSON đuôi.
   if (prefix === 'output_tail:' || prefix.startsWith('output_tail:\n') || prefix.includes('\noutput_tail:')) {
     return content;
   }
@@ -279,9 +279,9 @@ const CLEAN_COMMAND_HEADER_RE =
   /^Exit code: (-?\d+)\nWall time: [^\n]+\nLeader exit: exited\.\nDescendant termination: confirmed\.\nOutput capture: closed\.\nOutput:\n/;
 
 /**
- * Strip the 4 clean lifecycle boilerplate lines from settled `exec_command`/`write_stdin`
- * results (`Exit code: <N>\nOutput:\n...`), keeping anomalies (sandboxDenied, omittedBytes,
- * cut-off/unconfirmed lifecycle, timeouts, cancellations, running sessions) verbatim.
+ * Loại bỏ 4 dòng mẫu vòng đời sạch khỏi kết quả `exec_command`/`write_stdin` đã hoàn tất
+ * (`Exit code: <N>\nOutput:\n...`), giữ nguyên các bất thường (sandboxDenied, omittedBytes,
+ * vòng đời bị cắt/chưa xác nhận, timeout, hủy bỏ, session đang chạy).
  */
 export function compactCommandResultForModel(content: string): string {
   const match = CLEAN_COMMAND_HEADER_RE.exec(content);
@@ -315,9 +315,9 @@ function cachedCompactContent(message: Message, compute: (content: string) => st
 }
 
 /**
- * Compact heavy tool receipts, clean command headers, foreground subagent activity logs, and
- * background shell task notifications in model-visible history without mutating durable messages,
- * TUI tool results, or journal records. Deterministic so prompt prefixes stay cache-identical.
+ * Nén biên nhận tool nặng, tiêu đề lệnh sạch, log hoạt động subagent tiền cảnh và thông báo
+ * tác vụ shell chạy nền trong lịch sử model thấy mà không sửa tin nhắn bền vững, kết quả
+ * tool TUI hay bản ghi journal. Tất định để tiền tố prompt khớp cache.
  */
 export function compactModelVisibleHistory(messages: readonly Message[]): Message[] {
   return messages.map(message => {

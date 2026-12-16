@@ -38,7 +38,7 @@ export interface EventsCatalogViewProps<TTab extends string = string> {
   onClose: () => void;
 }
 
-/** 1-column full-viewport catalog of all 20 lifecycle hook events with attached counts and instant Add on Enter. */
+/** Danh mục 1 cột toàn viewport gồm đủ 20 sự kiện vòng đời hook kèm số lượng đã gắn và thêm nhanh bằng Enter. */
 export function EventsCatalogView<TTab extends string = string>(props: EventsCatalogViewProps<TTab>) {
   const t = useTranslateText();
   const hooksByEvent = createMemo(() => {

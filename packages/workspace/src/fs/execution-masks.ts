@@ -3,13 +3,13 @@ import {join} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 import type {WorkspaceRoot} from './paths';
 
-/** What a sandboxed command must not see or change inside the live workspace mount (ADR 0034). */
+/** Những gì lệnh chạy trong sandbox không được thấy hay sửa bên trong điểm gắn workspace trực tiếp (ADR 0034). */
 export interface ExecutionMasks {
-  /** Files replaced by an empty read-only file (secrets). Workspace-relative, `/` separators. */
+  /** Các file bị thay bằng file rỗng chỉ đọc (bí mật). Tương đối theo workspace, phân tách bằng `/`. */
   hiddenFiles: string[];
-  /** Directories replaced by an empty read-only directory (Cosmew state, patch temporaries). */
+  /** Các thư mục bị thay bằng thư mục rỗng chỉ đọc (trạng thái Cosmew, file tạm patch). */
   hiddenDirectories: string[];
-  /** Entries mounted read-only over their real content (Git metadata). */
+  /** Các mục được gắn chỉ đọc đè lên nội dung thật (siêu dữ liệu Git). */
   readOnly: string[];
   entries: number;
 }
@@ -17,10 +17,10 @@ export interface ExecutionMasks {
 export type MaskDecision = 'hide' | 'read-only' | 'keep';
 
 /**
- * Walks the workspace without following symlinks (Dirent types come from the directory, not the
- * target) and classifies every entry. Hidden and read-only directories are not descended. The walk
- * is bounded; a tree that exceeds it, or a path that cannot be expressed as a mount target, fails
- * closed instead of launching with an unmasked secret.
+ * Duyệt workspace mà không đi theo symlink (kiểu Dirent lấy từ thư mục chứ không từ
+ * đích) và phân loại từng mục. Không đi xuống thư mục ẩn hoặc chỉ đọc. Quá trình duyệt
+ * có giới hạn; cây vượt ngưỡng hoặc đường dẫn không biểu diễn được thành đích gắn sẽ lỗi
+ * đóng (fail-closed) thay vì khởi chạy với bí mật chưa được che.
  */
 export function scanExecutionMasks(
   workspace: WorkspaceRoot,
@@ -41,7 +41,7 @@ export function scanExecutionMasks(
     for (const entry of entries) {
       if (++masks.entries > limits.maxEntries) throw new FutrynError('BUDGET');
       const path = relative ? `${relative}/${entry.name}` : entry.name;
-      // Symlinks are never mask targets: the runtime would resolve the target inside the container.
+      // Symlink không bao giờ là đích che phủ: runtime sẽ phân giải đích bên trong container.
       if (entry.isSymbolicLink()) continue;
       const directory = entry.isDirectory();
       const decision = classify(path, directory);

@@ -16,7 +16,7 @@ export interface RemoteStreamManagerDeps {
   send(message: RemoteClientMessage): void;
 }
 
-/** Runs the versioned IPC `hello` handshake and resolves with the initial snapshot revision + state. */
+/** Thực hiện bắt tay IPC `hello` có phiên bản và trả về phiên bản + trạng thái snapshot ban đầu. */
 export function performHandshake(
   transport: RemoteClientTransport,
   options: RemoteCosmewClientOptions,
@@ -108,7 +108,7 @@ export function performHandshake(
   });
 }
 
-/** Owns remote `ModelEvent` stream queues, cancellation/detachment, and stream wire message dispatch. */
+/** Quản lý hàng đợi luồng `ModelEvent` từ xa, huỷ/tách kết nối và điều phối thông điệp luồng. */
 export class RemoteStreamManager {
   private readonly activeStreams = new Map<string, StreamQueue>();
 
@@ -186,7 +186,7 @@ export class RemoteStreamManager {
       try {
         this.deps.send({type, id});
       } catch {
-        // The transport may be closing concurrently.
+        // Transport có thể đang đóng đồng thời.
       }
     };
     const onAbort = () => release('cancel');

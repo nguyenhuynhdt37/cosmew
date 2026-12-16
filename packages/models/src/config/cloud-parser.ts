@@ -11,7 +11,7 @@ const GCP_LOCATION_RE = /^(?:global|[a-z]{2,12}-[a-z0-9-]{2,20})$/;
 const AZURE_API_VERSION_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9-]+)?$/;
 const DEFAULT_AZURE_API_VERSION = '2025-04-01-preview';
 
-/** Public, credential-free HTTP(S) base URL; plain HTTP only for loopback. Path prefixes are kept. */
+/** Base URL HTTP(S) công khai không chứa thông tin xác thực; HTTP thường chỉ dùng cho loopback. Giữ nguyên tiền tố đường dẫn. */
 export function validateBaseURL(value: unknown, field = 'base_url'): string {
   if (typeof value !== 'string' || !value) return fail(`${field} is required`);
   let url: URL;

@@ -37,7 +37,7 @@ const NAMED_KEYS = new Set([
   'delete',
 ]);
 
-/** Convert an OpenTUI KeyEvent directly into a Keystroke. */
+/** Chuyển đổi trực tiếp OpenTUI KeyEvent thành Keystroke. */
 export function fromOpenTuiKey(event: KeyEvent): Keystroke | undefined {
   if (event.eventType === 'release') return undefined;
   const name = event.name.toLowerCase();
@@ -73,11 +73,11 @@ export function fromOpenTuiKey(event: KeyEvent): Keystroke | undefined {
   }
   return undefined;
 }
-/** Adapt only the terminal event shape. The existing pure keymap retains all chord semantics. */
+/** Chỉ chuyển đổi cấu trúc sự kiện terminal. Keymap thuần hiện có giữ nguyên mọi ngữ nghĩa tổ hợp phím. */
 export function keyInput(event: KeyEvent): {input: string; key: Key} {
   const name = event.name.toLowerCase();
   let input = name === 'space' ? ' ' : NAMED_KEYS.has(name) ? '' : event.sequence;
-  // Control/Alt/Super sequences contain escape/control bytes; the parser's name is the decoded character.
+  // Chuỗi Control/Alt/Super chứa byte thoát/điều khiển; trường name của bộ phân tích là ký tự đã giải mã.
   if ((event.ctrl || event.meta || event.option || event.super) && [...name].length === 1) input = name;
   if (!input && [...name].length === 1) input = name;
   return {

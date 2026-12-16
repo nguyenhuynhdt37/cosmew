@@ -16,9 +16,9 @@ export interface SessionShortcutsOptions {
 }
 
 /**
- * Registers root session list Ctrl+N/R/F/D shortcuts.
- * Deferred inside an effect tracking `isActive` so registration runs AFTER child ListPicker
- * bindings (KeyRouter dispatches LIFO, letting Ctrl+N preempt select:next while passing arrows through).
+ * Đăng ký phím tắt Ctrl+N/R/F/D cho danh sách session gốc.
+ * Hoãn trong effect theo dõi `isActive` để việc đăng ký chạy SAU các binding của ListPicker con
+ * (KeyRouter điều phối kiểu LIFO, giúp Ctrl+N chặn trước select:next mà vẫn cho phím mũi tên đi qua).
  */
 export function useSessionShortcuts(options: SessionShortcutsOptions): void {
   const canActOnHighlighted = () => !options.disabled?.() && options.hasHighlighted();

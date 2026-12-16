@@ -3,8 +3,8 @@ import Ajv from 'ajv';
 import Ajv2020 from 'ajv/dist/2020.js';
 import {FutrynError, type ModelRequest} from '@cosmew/contracts';
 
-// Keep Ajv aligned with `compileMcpSchema`. Ajv's strict lint rules for
-// type, tuples and required properties reject valid schema compositions.
+// Giữ Ajv đồng nhất với `compileMcpSchema`. Các quy tắc lint nghiêm ngặt của Ajv về
+// kiểu, tuple và thuộc tính bắt buộc hay từ chối các tổ hợp schema hợp lệ.
 const schemaOptions = {
   strict: true,
   strictTypes: false,
@@ -26,8 +26,8 @@ function hasSchemaIdentity(schema: unknown): boolean {
   );
 }
 
-// Requests and adapters are rebuilt across turns. Validate by content and retain
-// only a bounded number of detached schemas, so an edited MCP tool gets a fresh compile.
+// Request và adapter được tạo mới qua từng turn. Kiểm tra theo nội dung và chỉ giữ
+// số lượng có giới hạn các schema tách rời, để MCP tool khi chỉnh sửa luôn được biên dịch mới.
 const maxCachedSchemas = 512;
 const cachedSchemas = new Map<string, {value: unknown; compiled: ReturnType<typeof jsonSchema>}>();
 
@@ -46,7 +46,7 @@ export function prepareToolSchemas(descriptors: ModelRequest['tools']) {
     try {
       serialized = JSON.stringify(inputSchema);
     } catch {
-      // The schema still goes through Ajv when it cannot be cached as JSON.
+      // Schema vẫn đi qua Ajv khi không thể lưu cache dưới dạng JSON.
     }
     const cacheKey = serialized !== undefined && serialized.length <= 64 * 1024 ? `${name}:${serialized}` : undefined;
     const cached = cacheKey === undefined ? undefined : cachedSchemas.get(cacheKey);
@@ -60,8 +60,8 @@ export function prepareToolSchemas(descriptors: ModelRequest['tools']) {
       const modern =
         dialect === 'https://json-schema.org/draft/2020-12/schema' ||
         dialect === 'https://json-schema.org/draft/2020-12/schema#';
-      // Nested IDs and anchors can still populate Ajv's reference registry
-      // even with addUsedSchema disabled. Each such tool owns its namespace.
+      // ID và anchor lồng nhau vẫn có thể ghi vào sổ đăng ký tham chiếu của Ajv
+      // dù đã tắt addUsedSchema. Mỗi tool như vậy cần một namespace riêng.
       const validator = hasSchemaIdentity(inputSchema)
         ? new (modern ? Ajv2020 : Ajv)(schemaOptions)
         : modern
@@ -79,7 +79,7 @@ export function prepareToolSchemas(descriptors: ModelRequest['tools']) {
 
     const snapshot = cacheKey === undefined ? undefined : JSON.parse(serialized!);
     const cacheable = cacheKey !== undefined && Bun.deepEquals(snapshot, inputSchema, true);
-    // The tool router owns argument validation. The adapter only validates the definition.
+    // Tool router chịu trách nhiệm kiểm tra đối số. Adapter chỉ kiểm tra phần định nghĩa.
     const compiled = jsonSchema(cacheable ? snapshot : inputSchema, {validate: value => ({success: true, value})});
     tools[name] = {description, inputSchema: compiled};
     if (cacheable) {

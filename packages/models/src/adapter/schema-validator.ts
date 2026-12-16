@@ -18,8 +18,8 @@ export interface CompiledOutputSchema {
 }
 
 /**
- * Parses and compiles a user-supplied JSON Schema (`--json-schema`, ADR 0124) using Ajv (draft-07 or 2020-12).
- * Rejects oversized schemas, non-object schemas, external `$ref` URLs, and uncompilable schemas before any model call.
+ * Phân tích và biên dịch JSON Schema người dùng cung cấp (`--json-schema`, ADR 0124) bằng Ajv (draft-07 hoặc 2020-12).
+ * Từ chối schema quá cỡ, không phải object, có `$ref` URL ngoài hoặc không biên dịch được trước khi gọi model.
  */
 export function compileOutputJsonSchema(raw: string | Record<string, unknown>): CompiledOutputSchema {
   let schema: unknown;
@@ -62,7 +62,7 @@ export function compileOutputJsonSchema(raw: string | Record<string, unknown>): 
   };
 }
 
-/** Extracts a single JSON value from raw model output (bare JSON or fenced ```json block). */
+/** Trích xuất một giá trị JSON duy nhất từ output thô của model (JSON trần hoặc khối ```json). */
 export function extractStructuredJson(
   text: string,
 ): {ok: true; value: unknown; canonicalText: string} | {ok: false; reason: string} {

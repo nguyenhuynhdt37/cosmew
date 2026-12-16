@@ -2,7 +2,7 @@ import {dlopen, read} from 'bun:ffi';
 import {closeSync, constants, existsSync, fstatSync, openSync} from 'node:fs';
 import {WriteBoundaryError} from './secure-files-shared';
 
-/** Trusted system libc only. No shell, user-selected library or native helper. */
+/** Chỉ dùng libc hệ thống đáng tin. Không dùng shell, thư viện người dùng chọn hay helper native. */
 function loadPosixLibc() {
   if (process.platform !== 'darwin' && process.platform !== 'linux') return null;
   const library =
@@ -54,7 +54,7 @@ export const POSIX_ELOOP = process.platform === 'darwin' ? 62 : 40;
 export const POSIX_EPERM = 1;
 export const POSIX_ENOTSUP = process.platform === 'darwin' ? 45 : 95;
 
-/** Maps low-level POSIX errno values to typed `WriteBoundaryError` codes. */
+/** Ánh xạ các giá trị errno POSIX tầng thấp sang mã lỗi định kiểu `WriteBoundaryError`. */
 export function mapPosixErrno(
   code: number,
   fallback: 'UNSAFE_PATH' | 'WRITE_FAILED' = 'WRITE_FAILED',
@@ -67,8 +67,8 @@ export function mapPosixErrno(
 }
 
 /**
- * Walks `segments` beneath `baseRoot` exclusively via `openat(..., O_DIRECTORY | O_NOFOLLOW)`,
- * optionally creating missing directories with `mkdirat`, and returns the pinned parent directory fd.
+ * Duyệt các phân đoạn `segments` dưới `baseRoot` thuần qua `openat(..., O_DIRECTORY | O_NOFOLLOW)`,
+ * tuỳ chọn tạo thư mục còn thiếu bằng `mkdirat`, và trả về fd thư mục cha đã ghim.
  */
 export function openPosixParentDirectory(
   baseRoot: string,

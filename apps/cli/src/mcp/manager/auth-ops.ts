@@ -141,7 +141,7 @@ function resolveTargetHttpUrl(ctx: McpManagerContext, name: string, directUrl?: 
     const spec = ctx.read().servers.find(server => server.name === name);
     return spec?.transport === 'http' ? spec.url : undefined;
   } catch {
-    /* Config problems are handled by the requested action. */
+    /* Lỗi cấu hình sẽ do hành động được yêu cầu xử lý. */
     return undefined;
   }
 }

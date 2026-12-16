@@ -50,7 +50,7 @@ export interface McpManagerOptions {
   installRunner?: ManagedMcpInstallerOptions['runner'];
   onChange?(): void;
   onStatusChange?(): void;
-  /** Additional MCP server specs from enabled, SHA-256 trusted user plugins (ADR 0125). User mcp.json always wins on clash. */
+  /** Các spec MCP server bổ sung từ plugin người dùng đã bật và tin cậy SHA-256 (ADR 0125). Tệp mcp.json người dùng luôn thắng khi trùng. */
   extraSpecs?: () => readonly McpServerSpec[];
   roots?: () => readonly McpRoot[];
   onSampling?: (request: McpSamplingRequest, signal: AbortSignal) => Promise<McpSamplingResult>;
@@ -105,7 +105,7 @@ export interface McpManagerContext {
   connect(signal?: AbortSignal): Promise<McpSnapshot>;
 }
 
-/** GitHub Remote MCP needs a host-registered app for browser OAuth. */
+/** GitHub Remote MCP cần một ứng dụng đã đăng ký trên host cho OAuth trình duyệt. */
 export function usesGitHubPat(spec: McpServerSpec): boolean {
   if (spec.transport !== 'http') return false;
   const url = new URL(spec.url);

@@ -9,7 +9,7 @@ export const UNCHANGED_READ_NOTICE =
 export const budgetRefusal = (limit: number) =>
   `[tool budget] The tool-call budget of ${limit} set for this turn is reached, so this call was not run. Answer from the evidence gathered and say what is still missing.`;
 
-/** One dispatched call: `settled` never rejects; a cancellation or failure travels in `error`. */
+/** Một lệnh gọi đã điều phối: `settled` không bao giờ reject; huỷ bỏ hoặc lỗi nằm trong `error`. */
 export interface InFlight {
   call: ToolCall;
   settled: Promise<{result: ToolResult; error?: unknown}>;
@@ -18,20 +18,20 @@ export interface InFlight {
 export function lockPath(input: unknown, workspaceRoot?: string): string | undefined {
   if (typeof input !== 'string' || !input.trim() || input.includes('\0')) return undefined;
   try {
-    // Match file tools' home-directory expansion before resolving against the workspace.
+    // Khớp cách mở rộng thư mục home của các tool tệp trước khi phân giải theo workspace.
     const path = input === '~' ? homedir() : input.startsWith('~/') ? join(homedir(), input.slice(2)) : input;
     if (isAbsolute(path)) return resolve(path);
     if (workspaceRoot && isAbsolute(workspaceRoot) && !workspaceRoot.includes('\0'))
       return resolve(workspaceRoot, path);
   } catch {
-    // Dispatch still runs normal path validation. Give uncertain targets the conservative lock.
+    // Bộ điều phối vẫn kiểm tra đường dẫn bình thường; cấp khoá an toàn cho đích chưa chắc chắn.
   }
 }
 
 const patchHeader = /^\*\*\* (Add|Delete|Update) File: (.+)$/;
 const moveHeader = '*** Move to: ';
 
-/** Recognize the dispatcher patch grammar for scheduling, without reading files or building a patch plan. */
+/** Nhận diện cú pháp patch của dispatcher để lập lịch mà không đọc file hay dựng kế hoạch patch. */
 export function patchLockKeys(input: unknown, workspaceRoot?: string): string[] | undefined {
   if (typeof input !== 'string' || input.includes('\0')) return undefined;
   let lines = input.trim().split(/\r?\n/);
@@ -109,7 +109,7 @@ export function executionLockMode(
     case 'mcp.call':
       return {kind: 'shared'};
     case 'agent.spawn':
-      // Read-only and worktree-isolated children can reach the subagent scheduler concurrently.
+      // Tác tử con chỉ đọc hoặc cô lập worktree có thể truy cập bộ lập lịch subagent đồng thời.
       if (
         call.name === 'agent' &&
         (args?.agent_type === 'explore' || args?.agent_type === 'plan' || args?.isolation === 'worktree')
@@ -120,7 +120,7 @@ export function executionLockMode(
   return {kind: 'barrier'};
 }
 
-/** Reuse the dispatcher identity only for a retry with the same lexical target set. No filesystem access. */
+/** Chỉ tái dùng định danh dispatcher khi thử lại đúng tập đích từ vựng cũ, không đụng filesystem. */
 export function writeTargetKey(
   call: ToolCall,
   descriptor?: ToolDescriptor,
@@ -131,7 +131,7 @@ export function writeTargetKey(
   return stable([call.name, [...new Set(target.keys)].sort()]);
 }
 
-/** JSON with sorted keys, so two equal inputs never look different. */
+/** Chuỗi JSON đã sắp xếp khoá để hai input bằng nhau luôn giống hệt nhau. */
 export function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -143,7 +143,7 @@ export function stable(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
-/** The history message that answers a tool call. */
+/** Message lịch sử dùng để trả lời một tool call. */
 export function toolMessage(call: ToolCall, result: ToolResult): Message {
   const content =
     result.status === 'ok'
@@ -158,7 +158,7 @@ export function toolMessage(call: ToolCall, result: ToolResult): Message {
   };
 }
 
-/** A result without its media: what the journal and the UI receive (ADR 0041). */
+/** Kết quả đã lược bỏ media: dữ liệu mà journal và UI nhận được (ADR 0041). */
 export function withoutAttachments(result: ToolResult): ToolResult {
   if (!result.attachments) return result;
   const {attachments: _attachments, ...rest} = result;
@@ -169,7 +169,7 @@ export function toolErrorResult(call: ToolCall, code: string, content: string): 
   return {callId: call.id, name: call.name, status: 'error', code, content};
 }
 
-/** Legacy projection for an identical reread. */
+/** Bản chiếu kiểu cũ cho thao tác đọc lại giống hệt. */
 export function markUnchangedResult(result: ToolResult): ToolResult {
   const {attachments: _attachments, ...rest} = result;
   const pointer = result.evidenceOutputId
@@ -219,7 +219,7 @@ export function applyWriteDenial(
   if (key && identity) state.deniedWriteTargets.set(key, identity);
 }
 
-/** A reason not to run this call at all: a used-up budget or an earlier denied write. */
+/** Lý do không chạy lệnh gọi này: đã cạn ngân sách hoặc có thao tác ghi bị từ chối trước đó. */
 export function resolveToolRefusal(
   call: ToolCall,
   descriptor: ToolDescriptor | undefined,
@@ -235,7 +235,7 @@ export function resolveToolRefusal(
   if (budget.maxToolCalls !== undefined && executed >= budget.maxToolCalls) {
     return toolErrorResult(call, 'TOOL_BUDGET', budgetRefusal(budget.maxToolCalls));
   }
-  // Codex tool_start_denial: a work budget used up while the call waited for its slot refuses it.
+  // Codex tool_start_denial: ngân sách cạn trong lúc lệnh chờ tới lượt thì từ chối thực thi.
   const spent = workExhausted();
   if (spent) {
     return toolErrorResult(

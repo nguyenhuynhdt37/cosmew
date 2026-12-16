@@ -36,7 +36,7 @@ export interface SolidShellProps {
   slots?: SolidAppSlots;
   client?: CosmewClient;
   initialCommand?: string;
-  /** Zero selects natural-height inline rendering. */
+  /** Giá trị 0 chọn chế độ render inline theo chiều cao tự nhiên. */
   rows?: number;
   onExit?: () => void;
   onEdit?: (draft: string) => Promise<string | undefined>;

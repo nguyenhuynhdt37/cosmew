@@ -1,13 +1,13 @@
 import type {HostAgentsConfig, Provider} from '@cosmew/contracts';
 
 /**
- * Host provider configuration (ADR 0046): `[model_providers.<id>]` tables of the user-level
- * `~/.cosmew/config.toml` (legacy roots remain readable), using Codex field names. This module is pure: it validates already parsed
- * TOML and renders TOML text. Reading the file, running the token command and every network call
- * belong to the composition root and the transport.
+ * Cấu hình provider phía host (ADR 0046): các bảng `[model_providers.<id>]` trong tệp cấp người dùng
+ * `~/.cosmew/config.toml` (vẫn đọc thư mục gốc cũ), dùng tên trường kiểu Codex. Module này thuần túy:
+ * chỉ kiểm tra TOML đã phân tích và dựng văn bản TOML. Việc đọc tệp, chạy lệnh lấy token và mọi gọi mạng
+ * thuộc về composition root và tầng transport.
  */
 
-/** Codex `auth` table: a command that prints a bearer token, run without a shell. */
+/** Bảng `auth` của Codex: một lệnh in ra bearer token, chạy không qua shell. */
 export interface TokenCommand {
   command: string;
   args: string[];
@@ -21,7 +21,7 @@ export interface HostProviderEntry {
 }
 
 export interface HostConfigDiagnostic {
-  /** Provider id the problem belongs to; absent for file-level problems. */
+  /** ID provider gặp sự cố; bỏ trống với sự cố ở cấp tệp. */
   providerId?: string;
   message: string;
 }
@@ -32,9 +32,9 @@ export interface HostConfig {
 }
 
 /**
- * Permissions moved to Claude Code style settings files (ADR 0061): `~/.cosmew/settings.json` and the
- * project's `.cosmew/settings.json` / `settings.local.json` (legacy roots remain readable). The Codex keys of ADR 0053/0055 are no
- * longer read; finding one in `config.toml` is reported so nobody believes it still applies.
+ * Cấu hình quyền đã chuyển sang tệp settings kiểu Claude Code (ADR 0061): `~/.cosmew/settings.json` và
+ * `.cosmew/settings.json` / `settings.local.json` của dự án (vẫn đọc thư mục gốc cũ). Các khóa Codex của ADR 0053/0055
+ * không còn được đọc; nếu phát hiện trong `config.toml` sẽ báo lại để tránh hiểu nhầm rằng chúng còn hiệu lực.
  */
 export interface HostPermissionConfig {
   diagnostics: HostConfigDiagnostic[];

@@ -19,7 +19,7 @@ import {hookScopeLabel, hookTemplateCopy} from '../copy';
 import {HookFormView} from '../form/main';
 import {AddHookChoiceView, PasteJsonHookView} from '../form/review';
 import type {HookFormSavePayload, HooksStackFrame, HookTestTarget} from '../types';
-import {formatHookScope, isHookReadOnly} from './configured-helpers';
+import {formatHookScope, isHookReadOnly} from '../configured-helpers';
 import {HookActionsView} from './hook-actions-view';
 import {ImportCandidatePicker} from './import-picker';
 import {TemplateInstallPicker} from './templates-view';

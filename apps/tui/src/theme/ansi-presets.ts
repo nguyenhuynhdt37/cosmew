@@ -68,8 +68,8 @@ function nearestAnsiColor(hex: string): string {
 }
 
 /**
- * Intent-based accessible / ANSI approximations; measured Claude colours: Needs verification.
- * 16-colour themes keep the blue/orange change markers of the former colorblind-friendly variants.
+ * Các xấp xỉ ANSI / trợ năng theo ngữ nghĩa; màu Claude đo thực tế: Needs verification.
+ * Các theme 16 màu giữ dấu hiệu thay đổi xanh lam/cam của các biến thể thân thiện người mù màu trước đây.
  */
 export function buildAnsiThemes(systemTheme: ThemeManifest): readonly ThemeManifest[] {
   return ['dark-ansi', 'light-ansi'].map(id => {
@@ -83,7 +83,7 @@ export function buildAnsiThemes(systemTheme: ThemeManifest): readonly ThemeManif
     for (const key of Object.keys(tokens) as (keyof ThemeTokens)[]) {
       tokens[key] = nearestAnsiColor(tokens[key]);
     }
-    // Nearest RGB alone collapses several distinct text roles to the same gray.
+    // Chỉ chọn RGB gần nhất sẽ gộp nhiều vai trò văn bản khác nhau về cùng một màu xám.
     Object.assign(tokens, mode === 'dark' ? DARK_ANSI_OVERRIDES : LIGHT_ANSI_OVERRIDES);
     return {
       ...systemTheme,

@@ -22,7 +22,7 @@ export function canSplitMasterDetail(
   return width >= minWidth && (rows === undefined || rows >= minRows);
 }
 
-/** Responsive two-column studio layout with optional interactive focus control. */
+/** Bố cục studio hai cột thích ứng kèm điều khiển focus tương tác tuỳ chọn. */
 export function MasterDetailPane(props: MasterDetailPaneProps) {
   const ui = useUiTheme();
   const fullScreen = useDialogFullScreen();

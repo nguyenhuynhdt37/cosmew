@@ -16,7 +16,7 @@ function summarizeCommandDescription(description: string): string {
   return singleLine.length > 160 ? singleLine.slice(0, 159) + '…' : singleLine;
 }
 
-/** Session ownership and completion delivery for existing unified-exec sessions (ADR 0070). */
+/** Quyền sở hữu session và chuyển phát thông báo hoàn tất cho các session unified-exec hiện có (ADR 0070). */
 export class BackgroundTasks {
   private readonly runtime = readOptimizationFlags().runtime;
   private readonly pendingUpdates = new Map<string, {event: BackgroundTaskEvent; parentSessionId: string}>();
@@ -68,7 +68,7 @@ export class BackgroundTasks {
     this.publish(event, parentSessionId);
   }
 
-  /** Pending progress is a display snapshot. Start/finish and completion delivery are synchronous. */
+  /** Tiến độ đang chờ chỉ là snapshot hiển thị. Bắt đầu/kết thúc và chuyển phát hoàn tất diễn ra đồng bộ. */
   flushUpdates(): void {
     clearTimeout(this.updateTimer);
     this.updateTimer = undefined;
@@ -79,7 +79,7 @@ export class BackgroundTasks {
       try {
         this.publish(event, parentSessionId);
       } catch {
-        // A failed progress write cannot prevent later updates or synchronous completion.
+        // Lỗi ghi tiến độ không được chặn các lần cập nhật sau hay quá trình hoàn tất đồng bộ.
       }
     }
   }
@@ -91,7 +91,7 @@ export class BackgroundTasks {
       outputTail: this.options.redact(event.task.outputTail).slice(-8192),
     };
     this.options.history?.save(parentSessionId, task);
-    // Never expose a completion notice until its input is durable or accepted by the running turn.
+    // Không bao giờ phát thông báo hoàn tất cho tới khi dữ liệu đầu vào đã bền vững hoặc được turn đang chạy tiếp nhận.
     const delivery =
       event.type === 'task.finished' &&
       !event.foregroundConsumed &&
@@ -114,7 +114,7 @@ export class BackgroundTasks {
       try {
         listener({...event, task, parentSessionId, ...(delivery ? {delivery} : {})});
       } catch {
-        /* observers cannot break completion */
+        /* observer không được làm gián đoạn quá trình hoàn tất */
       }
     }
   }
@@ -124,7 +124,7 @@ export class BackgroundTasks {
     for (const task of this.options.history?.list(sessionId) ?? []) {
       tasks.set(task.id, {
         ...task,
-        // A durable snapshot proves history, never liveness or authority to stop a process.
+        // Snapshot lưu bền vững chỉ chứng minh lịch sử, không chứng minh tiến trình còn sống hay quyền dừng nó.
         status: task.status === 'running' ? 'stopped' : task.status,
         description: this.options.redact(task.description).slice(0, 1024),
         outputTail: this.options.redact(task.outputTail).slice(-8192),
@@ -144,7 +144,7 @@ export class BackgroundTasks {
     return [...tasks.values()];
   }
 
-  /** Running shell tasks per owning session, from live runtimes only (durable snapshots never prove liveness). */
+  /** Danh sách tác vụ shell đang chạy theo từng session sở hữu, chỉ lấy từ runtime sống (snapshot bền vững không chứng minh tiến trình còn sống). */
   runningCounts(): Map<string, number> {
     const counts = new Map<string, number>();
     for (const source of new Set(this.sources.values())) {
@@ -165,7 +165,7 @@ export class BackgroundTasks {
     if (options?.notifyParent !== false) return source.stopBackgroundTask(id);
     this.silentStops.add(id);
     try {
-      // The runtime publishes the finish event before its stop promise settles.
+      // Runtime phát sự kiện kết thúc trước khi promise dừng hoàn tất.
       return await source.stopBackgroundTask(id);
     } finally {
       this.silentStops.delete(id);

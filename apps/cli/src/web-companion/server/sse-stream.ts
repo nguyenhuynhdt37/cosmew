@@ -116,7 +116,7 @@ export function createSseStreamResponse(params: OpenSseStreamParams): Response {
         try {
           controller.close();
         } catch {
-          // Stream already closed.
+          // Stream đã đóng.
         }
         return;
       }
@@ -129,7 +129,7 @@ export function createSseStreamResponse(params: OpenSseStreamParams): Response {
         try {
           controller.close();
         } catch {
-          // Stream already closed.
+          // Stream đã đóng.
         }
       };
 

@@ -59,7 +59,7 @@ export function OpenDialogSelectListView<T>(props: OpenDialogSelectListViewProps
       const budget = listBudget();
       if (total <= budget) return {start: 0, end: total, above: 0, below: 0};
 
-      // Reserve 1 row for subtle overflow indicator when needed.
+      // Chừa 1 hàng cho chỉ báo tràn danh sách tinh tế khi cần.
       const visibleCount = Math.max(2, budget - 1);
       let start = Math.max(0, Math.min(prev.start, Math.max(0, total - visibleCount)));
       const target = activeRowPos();

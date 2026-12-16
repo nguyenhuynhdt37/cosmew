@@ -47,9 +47,9 @@ export function inlineRuns(tokens: Token[], style?: InlineStyle, depth = 0): Wra
 }
 
 /**
- * Common long Markdown answers consist of short paragraphs, headings and single-line code fences.
- * Each supported block is known to consume one terminal row. Fall back to the regular layout for blocks
- * whose exact height depends on wrapping, nested structure or a multi-line code renderer.
+ * Câu trả lời Markdown dài phổ biến gồm đoạn ngắn, tiêu đề và khối mã một dòng.
+ * Mỗi block hỗ trợ được biết chắc chiếm một hàng terminal. Fallback sang bố cục thường với block
+ * có chiều cao phụ thuộc ngắt dòng, cấu trúc lồng nhau hoặc trình render mã nhiều dòng.
  */
 export function singleLineBlocks(tokens: Token[], width: number): (Token | null)[] | undefined {
   const blocks = tokens.filter(token => token.type !== 'space');
@@ -93,9 +93,9 @@ export function parseMarkdown(text: string): Token[] {
 }
 
 /**
- * Retain every top-level block except the last non-space block: that block may
- * still become a setext heading/table, a loose list or an open fence. Marked
- * remains responsible for block boundaries and all Markdown grammar.
+ * Giữ lại mọi block cấp cao trừ block không phải khoảng trắng cuối cùng: block đó vẫn có thể
+ * trở thành tiêu đề setext/bảng, danh sách rời hoặc khối mã đang mở. Marked
+ * vẫn chịu trách nhiệm ranh giới block và toàn bộ ngữ pháp Markdown.
  */
 export function createMarkdownParser() {
   let previous = '';
@@ -122,8 +122,8 @@ export function createMarkdownParser() {
       renderedLinks = '';
       openFence = undefined;
     }
-    // Completed items reuse the shared bounded cache when remounted by the
-    // viewport; an active stream owns its incremental state until disposal.
+    // Các mục đã hoàn tất tái sử dụng cache giới hạn dùng chung khi viewport mount lại;
+    // luồng đang hoạt động tự giữ trạng thái tăng dần của nó cho tới khi huỷ.
     if (!streaming && !previous) {
       previous = source;
       result = parseMarkdown(source);
@@ -131,9 +131,9 @@ export function createMarkdownParser() {
     }
     const appended = source.slice(previous.length);
     previous = source;
-    // Within a zero-indent open fence, ordinary appended characters cannot
-    // change Markdown structure. Marker characters re-enter Marked so closing
-    // fences, longer markers and subsequent blocks keep the exact grammar.
+    // Trong khối mã đang mở không thụt lề, ký tự thường nối thêm không thể
+    // đổi cấu trúc Markdown. Ký tự dấu hiệu sẽ vào lại Marked để dấu đóng
+    // khối mã, dấu hiệu dài hơn và các block tiếp sau giữ đúng ngữ pháp.
     if (openFence && !/[`~]/.test(appended)) {
       const raw = source.slice(offset);
       const token = {...openFence.token, raw, text: raw.slice(openFence.body).replace(/\n$/, '')};
@@ -148,9 +148,9 @@ export function createMarkdownParser() {
       const tail = lexer.lex(source.slice(offset));
       const signature = JSON.stringify(lexer.tokens.links);
       if (signature !== renderedLinks) {
-        // A definition can arrive after its use. Only reference-sensitive
-        // completed blocks need their inlines refreshed; ordinary prose/code
-        // keeps its token identity and never enters the lexer again.
+        // Định nghĩa liên kết có thể tới sau chỗ dùng. Chỉ các block đã xong nhạy cảm
+        // với tham chiếu mới cần làm mới inline; văn bản/mã thường giữ nguyên
+        // định danh token và không bao giờ chạy lại lexer.
         committed = committed.map(token => {
           if (!token.raw.includes('[') || token.type === 'code' || token.type === 'def') return token;
           const refresh = new Lexer({gfm: true});
@@ -171,7 +171,7 @@ export function createMarkdownParser() {
         const opening = /^(`{3,}|~{3,})[^\n]*\n/.exec(token.raw);
         if (opening && markdownFenceOpen(token.raw)) openFence = {token, body: opening[0].length};
       }
-      // Preserve the links property returned by Marked for callers/tests.
+      // Giữ nguyên thuộc tính links do Marked trả về cho bên gọi/bài test.
       result = Object.assign([...committed, ...tail.slice(keep)], {links: lexer.tokens.links});
       return result;
     } catch {
@@ -186,7 +186,7 @@ export function createMarkdownParser() {
   };
 }
 
-/** Marked includes the closing marker in raw, but omits it from code.text. */
+/** Marked đưa dấu đóng vào raw, nhưng lược bỏ nó khỏi code.text. */
 export function markdownFenceOpen(raw: string): boolean {
   const lines = raw.trimEnd().split('\n');
   const open = /^ {0,3}(`{3,}|~{3,})/.exec(lines[0] ?? '');

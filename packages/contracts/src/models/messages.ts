@@ -15,7 +15,7 @@ import type {Usage} from '../telemetry/usage';
 import type {ToolResult} from '../tools/tools';
 import {protocolSchema} from './provider';
 
-/** Private provider continuation state (ADR 0082). Never display, log or treat as instructions. */
+/** Trạng thái tiếp nối nội bộ của provider (ADR 0082). Không bao giờ hiển thị, ghi log hay coi là chỉ dẫn. */
 const replayMetadataSchema = z.strictObject({
   itemId: z.string().max(512).optional(),
   reasoningEncryptedContent: z.string().max(524288).optional(),
@@ -67,29 +67,29 @@ export const providerReplaySchema = z
             : [];
     if (replay.parts.some(part => part.metadata && Object.keys(part.metadata).some(key => !allowed.includes(key))))
       ctx.addIssue({code: 'custom', message: 'invalid continuation metadata'});
-    // Bound encoded storage in bytes, including multibyte text and escaped JSON.
+    // Giới hạn dung lượng lưu trữ đã mã hóa theo byte, gồm cả chuỗi multibyte và JSON đã escape.
     if (new TextEncoder().encode(JSON.stringify(replay)).byteLength > 1048576)
       ctx.addIssue({code: 'custom', message: 'continuation state exceeds limit'});
   });
 export type ProviderReplay = z.infer<typeof providerReplaySchema>;
 
 /**
- * Conversation message. `assistant` may carry `toolCalls` (then `content` may be empty);
- * `tool` carries one tool result for `toolCallId`. Plain user/assistant text messages are
- * unchanged, so stored sessions from before tool support still parse.
+ * Tin nhắn hội thoại. `assistant` có thể mang `toolCalls` (khi đó `content` có thể rỗng);
+ * `tool` mang một kết quả tool cho `toolCallId`. Tin nhắn văn bản user/assistant thuần được
+ * giữ nguyên để các session lưu từ trước khi hỗ trợ tool vẫn parse được.
  */
 export const messageSchema = z
   .strictObject({
     role: z.enum(['user', 'assistant', 'tool']),
-    // No size ceilings (Codex): the context window bounds history.
+    // Không giới hạn trần kích thước (Codex): cửa sổ ngữ cảnh sẽ tự giới hạn lịch sử.
     content: z.string(),
     toolCalls: z.array(toolCallSchema).min(1).optional(),
     toolCallId: z.string().min(1).max(200).optional(),
     toolName: idSchema.optional(),
-    /** Assistant messages with tool calls: the model's reasoning, sent back only to providers that require it (ADR 0048). */
+    /** Tin nhắn assistant kèm tool call: phần suy luận của model, chỉ gửi lại cho provider yêu cầu (ADR 0048). */
     reasoning: z.string().optional(),
     providerReplay: providerReplaySchema.optional(),
-    /** User or tool media (ADRs 0041/0072/0193). User attachment bytes are ephemeral; never journaled. */
+    /** Media từ người dùng hoặc tool (ADR 0041/0072/0193). Dữ liệu byte đính kèm của user là tạm thời, không ghi journal. */
     attachments: z.array(attachmentSchema).max(8).optional(),
   })
   .superRefine((m, ctx) => {
@@ -127,18 +127,18 @@ export type Message = z.infer<typeof messageSchema>;
 export const requestSchema = z.strictObject({
   requestId: z.string().uuid(),
   modelId: modelIdSchema,
-  // No message-count ceiling (ADR 0030): the context window, checked by the agent loop, bounds history.
+  // Không giới hạn số lượng tin nhắn (ADR 0030): cửa sổ ngữ cảnh do vòng lặp agent kiểm tra sẽ giới hạn lịch sử.
   messages: z.array(messageSchema).min(1).max(100000),
-  /** Absent: no cap is sent (Codex); the provider uses the model's own output limit. */
+  /** Bỏ trống: không gửi giới hạn trần (Codex); provider tự dùng giới hạn đầu ra của model. */
   maxOutputTokens: z.number().int().min(1).optional(),
   temperature: z.number().min(0).max(2).optional(),
   stopSequences: z.array(z.string().max(256)).max(16).optional(),
   reasoningEffort: z.string().min(1).max(40).optional(),
   fastMode: z.boolean().optional(),
   maxEstimatedCostUSD: z.number().positive().max(1000).optional(),
-  /** Forward well-formed calls to registered tools withheld from `tools` by policy/deferral to the dispatcher. */
+  /** Chuyển tiếp các lời gọi hợp lệ tới tool đã đăng ký nhưng bị ẩn khỏi `tools` do policy/tải lười sang dispatcher. */
   reportHiddenTools: z.array(idSchema).max(500).optional(),
-  // MCP catalogs can offer many more tools than a model calls in a response.
+  // Danh mục MCP có thể cung cấp nhiều tool hơn số lượng model gọi trong một phản hồi.
   tools: z
     .array(
       z.strictObject({
@@ -150,27 +150,27 @@ export const requestSchema = z.strictObject({
     .default([]),
   toolChoice: z.enum(['auto', 'none']).optional(),
   /**
-   * Host guidance (ADR 0020) plus explicitly labeled untrusted skill metadata (ADR 0056). Adapters place it in the
-   * provider's system/developer channel; it is not stored with the conversation.
+   * Chỉ dẫn từ host (ADR 0020) kèm metadata skill không tin cậy được gắn nhãn rõ (ADR 0056). Adapter đưa vào
+   * kênh system/developer của provider; không lưu cùng lịch sử hội thoại.
    */
   instructions: z.string().min(1).max(32768).optional(),
   /**
-   * Opaque conversation identifier for provider prompt caching. Adapters hash it before it leaves
-   * the process; it is never a secret and carries no user text.
+   * Định danh hội thoại mờ phục vụ prompt caching của provider. Adapter băm giá trị này trước khi
+   * rời tiến trình; không phải bí mật và không chứa văn bản người dùng.
    */
   cacheKey: z.string().min(1).max(200).optional(),
 });
 export type ModelRequest = z.infer<typeof requestSchema>;
 
-/** What one compaction did to the model-visible context. Durable history is never changed. */
+/** Kết quả một lần compaction lên ngữ cảnh model thấy được. Lịch sử bền vững không bao giờ bị sửa. */
 export interface ContextCompaction {
   trigger: 'auto' | 'manual';
-  /** `model`: handoff summary written by the current model; `excerpt`: deterministic fallback. */
+  /** `model`: bản tóm tắt bàn giao do model hiện tại viết; `excerpt`: fallback tất định. */
   strategy: 'model' | 'excerpt';
-  /** Estimated model-visible tokens before and after (conservative estimate, not provider-measured). */
+  /** Số token ước lượng model thấy trước và sau (ước tính thận trọng, không phải số đo từ provider). */
   tokensBefore: number;
   tokensAfter: number;
-  /** True when the model summary failed and the excerpt checkpoint was used instead. */
+  /** True khi tóm tắt bằng model thất bại và phải dùng excerpt checkpoint thay thế. */
   fallback?: boolean;
 }
 
@@ -178,32 +178,32 @@ export type ModelEvent =
   | {type: 'started'; requestId: string}
   | {type: 'textDelta'; text: string; source?: 'lesson-verification'}
   | {type: 'reasoningDelta'; text: string}
-  /** Private adapter-to-core state; consume internally, never forward as an agent/UI event. */
+  /** Trạng thái nội bộ từ adapter gửi core; xử lý nội bộ, không chuyển tiếp thành sự kiện agent/UI. */
   | {type: 'providerReplay'; replay: ProviderReplay}
   | {type: 'usage'; usage: Usage}
   | {type: 'context'; context: ContextMeasurement}
   | {type: 'toolCallComplete'; call: ToolCall}
   | {type: 'toolOutputDelta'; callId: string; name: string; stream: 'stdout' | 'stderr'; text: string}
   | {type: 'toolResult'; result: ToolResult}
-  /** Steering input accepted during the turn was delivered to model-visible history before the next request. */
+  /** Đầu vào điều hướng được chấp nhận trong turn đã được đưa vào lịch sử model thấy trước request kế tiếp. */
   | {type: 'steered'; steerId: string; content: string}
   /**
-   * `endTurn: false` is a provider statement that the turn is not over (Codex `Completed { end_turn }`;
-   * Anthropic `pause_turn`). Absent means the provider exposed no such signal.
+   * `endTurn: false` là tín hiệu từ provider báo turn chưa kết thúc (Codex `Completed { end_turn }`;
+   * Anthropic `pause_turn`). Vắng mặt nghĩa là provider không phát tín hiệu này.
    */
   | {type: 'completed'; finishReason: string; usage: Usage; endTurn?: boolean}
-  /** Streamed text/reasoning of the current response is void: it is being retried or was preempted by steering. */
+  /** Văn bản/suy luận đang streaming của phản hồi hiện tại bị hủy bỏ: đang thử lại hoặc bị điều hướng chen ngang. */
   | {type: 'responseDiscarded'; reason: 'retry' | 'preempted' | 'lesson'; attempt?: number; maxRetries?: number}
-  /** Accepted steering the turn could not deliver (budget, context or interruption); it opens the next turn. */
+  /** Điều hướng đã nhận nhưng turn chưa kịp gửi (hết ngân sách, ngữ cảnh hoặc bị ngắt); sẽ mở turn kế tiếp. */
   | {type: 'inputDeferred'; steerIds: string[]; reason: string}
-  /** Older history was replaced by a handoff summary (or, as a fallback, an excerpt checkpoint). ADR 0054. */
+  /** Lịch sử cũ đã được thay bằng bản tóm tắt bàn giao (hoặc fallback bằng excerpt checkpoint). ADR 0054. */
   | ({type: 'context.compacted'} & ContextCompaction)
-  /** Subagent lifecycle and progress events (Wave 2 S5). */
+  /** Các sự kiện vòng đời và tiến độ của subagent (Wave 2 S5). */
   | SubagentEvent
   | HookRanEvent
   | LessonLearnedEvent;
 
-/** A provider API adapter: Cosmew sends the request and reads the response; it owns the loop and tools. */
+/** Adapter API của provider: Cosmew gửi request và đọc phản hồi; Cosmew nắm vòng lặp và mọi tool. */
 export interface ModelPort {
   stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent>;
   generate(

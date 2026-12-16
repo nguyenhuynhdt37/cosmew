@@ -12,7 +12,7 @@ import {lspRenameDescriptor, position, refuse, renameInput, type TextEdit} from 
 
 export {lspRenameDescriptor} from './lsp-types-format';
 
-/** WorkspaceEdit → per-file text edits + optional expected versions; file creation/rename/deletion is refused. */
+/** WorkspaceEdit → chỉnh sửa văn bản từng tệp + phiên bản kỳ vọng tùy chọn; từ chối tạo/đổi tên/xóa tệp. */
 function workspaceEdits(
   edit: unknown,
 ):
@@ -128,7 +128,7 @@ export function lspRenameHandler(options: ToolDispatcherOptions, ledger?: ReadLe
       return {
         kind: 'deferred',
         file,
-        // Never called: the orchestrator executes what `resolve` returns.
+        // Không bao giờ được gọi: orchestrator thực thi trực tiếp kết quả trả về từ `resolve`.
         execute: () => refuse('INVALID_STATE', 'Rename was not resolved.'),
         resolve: async (signal): Promise<PreparedTool | ToolOutput> => {
           let result: unknown;
@@ -201,7 +201,7 @@ export function lspRenameHandler(options: ToolDispatcherOptions, ledger?: ReadLe
               anchorKey = file.relative;
             }
 
-            // Capture expected synced content for every destination file in the WorkspaceEdit.
+            // Ghi nhận nội dung đồng bộ kỳ vọng cho mọi tệp đích trong WorkspaceEdit.
             const expectedByPath = new Map<string, string>();
             expectedByPath.set(anchorKey, sourceText);
             for (const [path, target] of targetsByPath) {

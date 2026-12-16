@@ -15,7 +15,7 @@ import type {RemoteBackendMessage, RemoteEventChannel, RemoteStateSnapshot} from
 import {decodeWireValue} from '../wire-codec';
 import type {SubscriptionChannel} from './types';
 
-/** Owns the remote state snapshot cache, revision tracking, snapshot listeners, and event channels. */
+/** Quản lý cache snapshot trạng thái từ xa, theo dõi phiên bản, listener snapshot và các kênh sự kiện. */
 export class RemoteSnapshotCache {
   snapshot!: RemoteStateSnapshot;
   private publishedReactiveEvent!: ReactiveAgentEvent;
@@ -107,7 +107,7 @@ export class RemoteSnapshotCache {
       changed.add(key);
     };
     for (const key of Object.keys(next) as (keyof RemoteStateSnapshot)[]) update(key);
-    // Events update the live phase before the snapshot publishes it to state observers.
+    // Sự kiện cập nhật pha trực tiếp trước khi snapshot phát ra cho các observer trạng thái.
     if (next.currentReactiveEvent && !Bun.deepEquals(this.publishedReactiveEvent, next.currentReactiveEvent, true)) {
       this.publishedReactiveEvent = next.currentReactiveEvent;
       changed.add('currentReactiveEvent');
@@ -139,7 +139,7 @@ export class RemoteSnapshotCache {
       try {
         listener(changed);
       } catch {
-        /* UI observers cannot interrupt IPC delivery. */
+        /* Observer phía UI không được làm gián đoạn việc gửi nhận IPC. */
       }
     }
   }
@@ -152,7 +152,7 @@ export class RemoteSnapshotCache {
         if (args) listener(args[1] ? structuredClone(args[0]) : args[0]);
         else listener();
       } catch {
-        // Isolate observer errors.
+        // Cô lập lỗi của observer.
       }
     }
   }
@@ -189,7 +189,7 @@ export class RemoteSnapshotCache {
     this.emitChannel(channel, [payload, channel === 'goal']);
   }
 
-  // ---- Custom Snapshot Getters ----
+  // ---- Getter snapshot tuỳ chỉnh ----
   appearanceSource(key: keyof AppearanceConfig): 'default' | 'user' | 'workspace' {
     return this.snapshot.appearanceSources[key] ?? 'default';
   }

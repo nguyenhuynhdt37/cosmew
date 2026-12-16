@@ -5,7 +5,7 @@ export const PLAN_GLYPHS: Record<PlanItem['status'], string> = {
   pending: '☐',
   cancelled: '☒',
 };
-/** Distinct status glyphs for the live pinned todo checklist. */
+/** Các ký hiệu trạng thái riêng biệt cho danh sách todo ghim trực tiếp. */
 export const LIVE_PLAN_GLYPHS: Record<PlanItem['status'], string> = {
   completed: '✔',
   in_progress: '▸',

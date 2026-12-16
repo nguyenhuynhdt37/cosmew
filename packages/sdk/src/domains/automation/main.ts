@@ -29,9 +29,9 @@ import {
 export type {AutomationAndExportsHost};
 
 /**
- * Owns scheduled jobs (`/loop`, `/schedule`), autonomous goals (`/goal`),
- * parallel `/batch`, ephemeral `/btw` side questions, session exports,
- * and MCP slash prompt argument parsing/resolution.
+ * Quản lý tác vụ định kỳ (`/loop`, `/schedule`), mục tiêu tự chủ (`/goal`),
+ * `/batch` song song, câu hỏi phụ tức thời `/btw`, xuất session,
+ * và phân tích/phân giải tham số lệnh gạch chéo prompt MCP.
  */
 export class AutomationAndExportsController {
   private scheduledTurnExecutor?: (
@@ -47,13 +47,13 @@ export class AutomationAndExportsController {
 
   constructor(private readonly host: AutomationAndExportsHost) {}
 
-  /** List active and historical in-session scheduled/loop jobs (ADR 0125). */
+  /** Liệt kê các tác vụ định kỳ/vòng lặp đang chạy và đã lưu trong session (ADR 0125). */
   scheduledJobs(sessionId = this.host.currentSession()?.id): ScheduledJobView[] {
     if (!this.host.ports.scheduledJobs) return [];
     return structuredClone(this.host.ports.scheduledJobs(sessionId));
   }
 
-  /** Start an in-session `/loop` or `/schedule` job bound to the active session (ADR 0125). */
+  /** Khởi chạy tác vụ `/loop` hoặc `/schedule` gắn với session hiện tại (ADR 0125). */
   startScheduledJob(spec: ScheduledJobSpec): ScheduledJobView {
     if (!this.host.ports.startScheduledJob) throw new CosmewError('UNSUPPORTED');
     if (!this.host.selection()) throw new CosmewError('AUTH');
@@ -63,7 +63,7 @@ export class AutomationAndExportsController {
     return job;
   }
 
-  /** Stop one scheduled job by ID or `'all'` for the active session. */
+  /** Dừng một tác vụ định kỳ theo ID hoặc `'all'` cho session hiện tại. */
   stopScheduledJob(idOrAll = 'all', sessionId = this.host.currentSession()?.id, reason?: string): ScheduledJobView[] {
     if (!this.host.ports.stopScheduledJob) return [];
     const stopped = structuredClone(this.host.ports.stopScheduledJob(idOrAll, sessionId, reason));
@@ -71,13 +71,13 @@ export class AutomationAndExportsController {
     return stopped;
   }
 
-  /** Subscribe to scheduled job lifecycle events (ADR 0125). */
+  /** Đăng ký nhận các sự kiện vòng đời của tác vụ định kỳ (ADR 0125). */
   observeScheduledJobs(listener: (event: ScheduledJobEvent) => void): () => void {
     if (!this.host.ports.observeScheduledJobs) return () => {};
     return this.host.ports.observeScheduledJobs(event => listener(structuredClone(event)));
   }
 
-  /** Optional UI hook so scheduled turns render live in interactive shells like TUI. */
+  /** Hook UI tuỳ chọn để các turn định kỳ hiển thị trực tiếp trong giao diện tương tác như TUI. */
   setScheduledTurnExecutor(
     executor?: (
       job: ScheduledJobView,
@@ -88,7 +88,7 @@ export class AutomationAndExportsController {
     this.scheduledTurnExecutor = executor;
   }
 
-  /** Execute one scheduled iteration via the registered UI executor or direct headless `sendMessage`. */
+  /** Thực thi một lượt định kỳ qua bộ chạy UI đã đăng ký hoặc gọi trực tiếp `sendMessage` không giao diện. */
   async executeScheduledTurn(
     job: ScheduledJobView,
     iteration: number,
@@ -217,7 +217,7 @@ export class AutomationAndExportsController {
     if (id && this.host.ports.goal?.(id)?.status === 'active') this.host.ports.pauseGoal?.(id, reason);
   }
 
-  /** Fan out parallel subagent tasks (`/batch`, ADR 0125) bounded by `SubagentScheduler`. */
+  /** Phân tán song song các tác vụ subagent (`/batch`, ADR 0125) trong giới hạn của `SubagentScheduler`. */
   async runBatch(
     request: BatchRunRequest,
     options?: {signal?: AbortSignal; onProgress?: (items: readonly BatchTaskItemView[]) => void},
@@ -255,14 +255,14 @@ export class AutomationAndExportsController {
 function goalChangedPaths(result: ToolResult): string[] {
   const observed = result.lessonEvidence?.changedPaths;
   if (observed?.length) return observed;
-  // The file tools share apply_patch's receipt, including when lessons are off.
+  // Các tool thao tác tệp dùng chung biên nhận của apply_patch, kể cả khi tắt bài học.
   try {
     const receipt = JSON.parse(result.content) as {status?: unknown; changes?: unknown} | null;
     if (receipt?.status === 'applied' && Array.isArray(receipt.changes)) {
       return receipt.changes.flatMap(change => (typeof change?.path === 'string' ? [change.path] : []));
     }
   } catch {
-    // A single-file tool may return plain text with a normalized result target.
+    // Tool thao tác một tệp có thể trả về văn bản thuần kèm đường dẫn đích chuẩn hoá.
   }
   return result.target ? [result.target] : [];
 }

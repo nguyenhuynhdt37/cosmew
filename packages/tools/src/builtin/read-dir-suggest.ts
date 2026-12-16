@@ -6,9 +6,9 @@ import {LIMITS, clipBytes} from '../limits';
 import type {ReadOutcome} from './read-utf16';
 
 /**
- * Directory listing (OpenCode `read` list page): directories first, then files, each sorted; `/`
- * marks directories. Entries policy denies (`.git`, Cosmew state) or symlinks pointing there or
- * outside the workspace are omitted.
+ * Liệt kê thư mục (trang liệt kê `read` kiểu OpenCode): thư mục trước, tệp sau, mỗi nhóm sắp xếp;
+ * dấu `/` đánh dấu thư mục. Các mục bị policy cấm (`.git`, trạng thái Cosmew) hoặc symlink trỏ tới đó
+ * hay ra ngoài workspace đều bị lược bỏ.
  */
 export function listDirectory(
   workspace: WorkspaceRoot,
@@ -52,7 +52,7 @@ export function listDirectory(
   const offset = input.offset ?? 1;
   const limit = input.limit ?? LIMITS.readLines;
   const selected = entries.slice(offset - 1, offset - 1 + limit).map(e => e.name + (e.directory ? '/' : ''));
-  // Page on whole entry lines so a byte cut never truncates an entry name or skips it on continuation.
+  // Phân trang theo trọn dòng mục để ngưỡng byte không cắt cụt tên hay bỏ sót khi đọc tiếp.
   const page: string[] = [];
   const worstHeaderBytes = Buffer.byteLength(
     `Directory ${file.relative}: entries ${offset}-${offset + Math.max(0, selected.length - 1)} of ${entries.length}`,
@@ -91,10 +91,10 @@ function editDistance(a: string, b: string): number {
 }
 
 /**
- * One readable path the model probably meant (OpenCode `read` did-you-mean): the same name in
- * another case or extension, a small typo, or an absolute path written from the wrong root whose
- * tail exists in the workspace. Only a path whose read policy is plain allow is suggested, so a
- * suggestion never names Git internals, Cosmew state or a secret file.
+ * Gợi ý một đường dẫn đọc được mà model có thể định gõ (did-you-mean của `read` OpenCode): cùng tên
+ * khác chữ hoa/thường hoặc phần mở rộng, lỗi chính tả nhỏ, hoặc đường dẫn tuyệt đối sai gốc nhưng phần
+ * đuôi tồn tại trong workspace. Chỉ gợi ý đường dẫn có policy đọc là allow thuần, để không bao giờ
+ * tiết lộ nội bộ Git, trạng thái Cosmew hay tệp bí mật.
  */
 export function suggestReadPath(
   workspace: WorkspaceRoot,
@@ -152,7 +152,7 @@ export function suggestReadPath(
     })
     .sort((a, b) => a.rank - b.rank);
   const best = ranked[0];
-  // Exactly one candidate at the best rank, or no suggestion at all.
+  // Đúng một ứng viên hạng cao nhất, hoặc không gợi ý gì cả.
   if (!best || ranked.filter(r => r.rank === best.rank).length !== 1) return null;
   return allowed(parent.relative === '.' ? best.name : `${parent.relative}/${best.name}`);
 }

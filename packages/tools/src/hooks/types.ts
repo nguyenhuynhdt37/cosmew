@@ -43,30 +43,30 @@ export interface HookExecutorOptions {
   getPermissionMode(): PermissionMode;
   redact(text: string): string;
   beforeCommand?(): void;
-  /** Optional OS sandbox runtime (or lazy getter) used when `sandbox.enabled` is true (never silently bypassed). */
+  /** Runtime sandbox OS tuỳ chọn (hoặc getter tải lười) dùng khi `sandbox.enabled` bật (không âm thầm bỏ qua). */
   commands?: CommandRuntime | (() => CommandRuntime | undefined);
   getSandboxConfig?(): SandboxConfig;
-  /** Test seam for host POSIX shell path; defaults to `/bin/sh`. */
+  /** Điểm chèn test cho đường dẫn POSIX shell của host; mặc định là `/bin/sh`. */
   shell?: string;
-  /** Trusted plugin hooks merged alongside user/project settings hooks (ADR 0125). */
+  /** Các hook plugin đáng tin được gộp cùng hook từ settings người dùng/dự án (ADR 0125). */
   extraHooks?: () => readonly ConfiguredHook[];
-  /** Number of plugin hooks currently ignored because their plugin is untrusted or modified. */
+  /** Số lượng hook plugin hiện bị bỏ qua do plugin chưa đáng tin hoặc đã bị sửa đổi. */
   extraUntrustedHooksCount?: () => number;
-  /** Installed plugin hook counts grouped by lifecycle event (including disabled/untrusted entries). */
+  /** Số lượng hook plugin đã cài gom theo sự kiện vòng đời (gồm cả mục tắt/chưa đáng tin). */
   extraInstalledHooksByEvent?: () => Partial<Record<HookEventName, number>>;
-  /** Diagnostics collected while parsing or validating plugin hooks. */
+  /** Các chẩn đoán thu thập được trong quá trình phân tích hoặc xác thực hook plugin. */
   extraDiagnostics?: () => readonly string[];
-  /** Trusted MCP execution port for `type: "mcp_tool"` hooks (ADR 0164). */
+  /** Cổng thực thi MCP đáng tin dành cho hook loại `type: "mcp_tool"` (ADR 0164). */
   mcp?: HookMcpPort;
-  /** Returns true when `mcp__server__tool` is explicitly denied by permission rules. */
+  /** Trả về true khi `mcp__server__tool` bị từ chối tường minh bởi rule phân quyền. */
   isMcpToolDenied?: (qualifiedToolName: string) => boolean;
-  /** Single-turn LLM evaluator port for `type: "prompt"` hooks (ADR 0165). */
+  /** Cổng đánh giá LLM một lượt dành cho hook loại `type: "prompt"` (ADR 0165). */
   promptEvaluator?: HookPromptPort;
-  /** Read-only diagnostic subagent evaluator port for `type: "agent"` hooks (ADR 0165). */
+  /** Cổng đánh giá subagent chẩn đoán chỉ đọc dành cho hook loại `type: "agent"` (ADR 0165). */
   agentEvaluator?: HookAgentPort;
-  /** Optional DNS lookup override for testing `type: "http"` SSRF enforcement cleanly. */
+  /** Hàm ghi đè tra cứu DNS tuỳ chọn để kiểm thử sạch cơ chế chống SSRF của `type: "http"`. */
   resolveHost?: (host: string) => Promise<ResolvedAddress[]>;
-  /** Optional environment map override for testing header variable interpolation. */
+  /** Bản đồ biến môi trường ghi đè tuỳ chọn để kiểm thử nội suy biến trong header. */
   env?: NodeJS.ProcessEnv;
 }
 

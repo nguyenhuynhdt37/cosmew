@@ -4,8 +4,8 @@ import {McpHub, parseMcpConfig, type McpSnapshot} from '@cosmew/mcp';
 import {registerConfigSecrets} from '@cosmew/security';
 
 /**
- * User MCP file only (`<state>/mcp.json`, normally `~/.cosmew/mcp.json`; legacy roots are reused). Project files are not
- * read and not started: a repository must not launch a process (ADR 0068).
+ * Chỉ dùng tệp MCP của người dùng (`<state>/mcp.json`, thường là `~/.cosmew/mcp.json`; tái sử dụng thư mục gốc cũ). Không đọc
+ * và không chạy tệp trong dự án: repository không được phép khởi chạy tiến trình (ADR 0068).
  */
 export function openUserMcp(
   directory: string,
@@ -28,7 +28,7 @@ export function openUserMcp(
   return new McpHub(parsed.servers, {redact, configPath, problems: [...problems, ...parsed.problems]});
 }
 
-/** stderr only, and only when a server failed or the file had a problem. Never prints secrets. */
+/** Chỉ ghi ra stderr khi server lỗi hoặc tệp gặp vấn đề. Không bao giờ in thông tin bí mật. */
 export function writeMcpNotices(report: McpSnapshot): void {
   for (const problem of report.problems) process.stderr.write(`Notice: ${problem}\n`);
   for (const server of report.servers) {

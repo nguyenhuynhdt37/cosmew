@@ -3,7 +3,7 @@ import {existsSync, lstatSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {ManagedMcpInstallRunner, ManagedMcpInstallerOptions} from './types';
 
-/** Returns a cross-platform empty npm config path so ambient user/global `.npmrc` files are never read. */
+/** Trả về đường dẫn cấu hình npm rỗng đa nền tảng để không bao giờ đọc các tệp `.npmrc` người dùng/toàn cục sẵn có. */
 export function resolveEmptyNpmConfig(directory: string, platform: NodeJS.Platform = process.platform): string {
   if (platform !== 'win32') return '/dev/null';
   const emptyPath = join(directory, '.npmrc-empty');
@@ -40,8 +40,8 @@ export const defaultInstallRunner: ManagedMcpInstallRunner = async request => {
     let settled = false;
     let escalation: ReturnType<typeof setTimeout> | undefined;
     const abort = () => {
-      // Wait for close before deleting the owned directory: an abort error alone
-      // does not prove the package manager has stopped writing to it.
+      // Chờ sự kiện close trước khi xóa thư mục sở hữu: chỉ riêng lỗi hủy
+      // chưa chứng minh trình quản lý gói đã ngừng ghi vào đó.
       escalation = setTimeout(() => child.kill('SIGKILL'), 1000);
       escalation.unref();
     };

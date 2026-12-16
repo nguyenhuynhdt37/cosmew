@@ -12,9 +12,9 @@ import type {OpenDialogSelectProps} from './types';
 import {useOpenDialogSelect} from './use-open-dialog-select';
 
 /**
- * Full-viewport 1-column selection studio with OpenCode's exact interaction grammar:
- * always-on live fuzzy search + simultaneous ↑/↓ navigation, full-bleed `┃` active row,
- * contextual `Space` toggle, `Enter` direct action, fixed detail strip, and raised 2-group footer.
+ * Studio chọn 1 cột toàn viewport đúng ngữ pháp tương tác của OpenCode:
+ * tìm kiếm mờ trực tiếp luôn bật + điều hướng ↑/↓ đồng thời, hàng đang chọn `┃` tràn lề,
+ * bật/tắt `Space` theo ngữ cảnh, hành động trực tiếp `Enter`, dải chi tiết cố định và footer nổi 2 nhóm.
  */
 export function OpenDialogSelect<T = string, TTab extends string = string>(props: OpenDialogSelectProps<T, TTab>) {
   const ctrl = useOpenDialogSelect(props);

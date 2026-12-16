@@ -4,7 +4,7 @@ import {messageSchema} from '../models/messages';
 import {requestContextSchema} from '../telemetry/context-budget';
 import {toolResultSchema} from '../tools/tools';
 
-/** Strip the removed `verification` observation field when replaying legacy journal/continuation rows (ADR 0186). */
+/** Lược bỏ trường quan sát `verification` đã gỡ bỏ khi phát lại các bản ghi journal/continuation cũ (ADR 0186). */
 const stripLegacyVerificationField = (value: unknown): unknown => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('verification' in value)) return value;
   const {verification: _legacy, ...rest} = value as Record<string, unknown>;
@@ -28,15 +28,15 @@ const contextIntegritySchema = z.object({
 export type ContextIntegrityCounts = z.infer<typeof contextIntegritySchema>;
 
 export const executionEventDataSchema = z.discriminatedUnion('type', [
-  /** `carried`: steering accepted by an earlier turn but never delivered, now part of this turn's input (ADR 0033). */
+  /** `carried`: đầu vào điều hướng được turn trước chấp nhận nhưng chưa giao, nay thành phần đầu vào của turn này (ADR 0033). */
   z.object({
     type: z.literal('user.accepted'),
     message: messageSchema,
     carried: z.array(z.string().uuid()).max(64).optional(),
   }),
-  /** User input accepted into the active turn (Codex steer_input). Model-visible at the next request boundary. */
+  /** Đầu vào người dùng được nhận vào turn đang chạy (Codex steer_input). Model sẽ thấy ở ranh giới yêu cầu tiếp theo. */
   z.object({type: z.literal('user.steered'), steerId: z.string().uuid(), message: messageSchema}),
-  /** `protocol: 2` marks a request whose streamed text is provisional until `model.completed` (ADR 0033). */
+  /** `protocol: 2` đánh dấu yêu cầu có văn bản streaming chỉ là tạm thời cho đến khi có `model.completed` (ADR 0033). */
   z.object({
     type: z.literal('model.requested'),
     stepId: z.string().uuid(),
@@ -44,7 +44,7 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     context: requestContextSchema.optional(),
     integrity: contextIntegritySchema.optional(),
   }),
-  /** The provider completed this request's response (Codex ResponseEvent::Completed); its text is committed. */
+  /** Provider đã hoàn tất phản hồi cho yêu cầu này (Codex ResponseEvent::Completed); văn bản của nó đã được chốt. */
   z.object({type: z.literal('context.integrity'), counts: contextIntegritySchema}),
   z.object({type: z.literal('model.completed'), stepId: z.string().uuid()}),
   z.object({
@@ -66,7 +66,7 @@ export const executionEventDataSchema = z.discriminatedUnion('type', [
     steered: z.literal(true).optional(),
   }),
   z.object({type: z.literal('lesson.correction')}),
-  // Passive legacy schemas so historical SQLite journals created before ADR 0186 still replay cleanly.
+  // Các schema cũ thụ động để những SQLite journal lịch sử tạo trước ADR 0186 vẫn phát lại sạch sẽ.
   z.object({type: z.literal('verification.started')}).passthrough(),
   z.object({type: z.literal('verification.updated')}).passthrough(),
   z.object({type: z.literal('verification.workspace')}).passthrough(),
@@ -118,14 +118,14 @@ export interface ContextSnapshot {
   throughRevision: number;
   sourceHash: string;
   createdAt: string;
-  /** `deterministic`: extractive checkpoint; `model`: handoff summary plus retained user messages (ADR 0054). */
+  /** `deterministic`: checkpoint trích lọc; `model`: bản tóm tắt bàn giao kèm các tin nhắn người dùng giữ lại (ADR 0054). */
   strategy: 'deterministic' | 'model';
-  /** Extractive user requirements and result references; never an approval grant. */
+  /** Yêu cầu người dùng và tham chiếu kết quả được trích lọc; không bao giờ là sự cấp quyền duyệt. */
   summary: string;
   retainedUserRequests: string[];
   ledger?: ContinuationCursor;
 }
-/** Host provenance for messages copied into a fork; stored beside the copied message. */
+/** Nguồn gốc phía host cho các tin nhắn sao chép sang nhánh fork; lưu ngay cạnh tin nhắn được sao chép. */
 export const inheritedContinuationSchema = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('historical')}),
   z.object({kind: z.literal('user'), supersededBy: z.number().int().positive().optional()}),
@@ -146,7 +146,7 @@ export interface RecoveredConversation {
   messageSources?: ContinuationMessageSource[];
   task?: ActiveTaskCheckpoint;
   compaction?: ContextSnapshot;
-  /** Steering a finished turn accepted but never delivered; it opens the next turn (Codex on_task_finished keeps it). */
+  /** Điều hướng một turn đã kết thúc nhận nhưng chưa giao; nó mở ra turn tiếp theo (Codex on_task_finished giữ lại). */
   pendingInput?: {steerId: string; message: z.infer<typeof messageSchema>}[];
 }
 export const activeTaskCheckpointSchema = z.object({

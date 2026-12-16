@@ -27,7 +27,7 @@ export interface AutomationAndExportsHost {
   notifyStateChange(): void;
 }
 
-/** Ask an ephemeral side question (`/btw`) without running tools or modifying durable session history. */
+/** Đặt câu hỏi phụ tức thời (`/btw`) mà không chạy tool hay sửa đổi lịch sử session bền vững. */
 export async function askSideQuestion(
   host: AutomationAndExportsHost,
   question: string,
@@ -50,7 +50,7 @@ export async function askSideQuestion(
   };
 }
 
-/** Structured export of the active conversation (`markdown` or `json`), sanitized and without private replay state. */
+/** Xuất có cấu trúc hội thoại hiện tại (`markdown` hoặc `json`), đã làm sạch và bỏ trạng thái phát lại riêng tư. */
 export function exportSession(host: AutomationAndExportsHost, format: 'markdown' | 'json'): string {
   const session = host.currentSession();
   const sanitize = (value: string) => host.ports.sanitizeText(value);
@@ -178,7 +178,7 @@ export async function resolveMcpPrompt(
   };
 }
 
-/** Parse `/mcp__<server>__<prompt> [args]` into qualified name and raw argument tail. */
+/** Phân tích `/mcp__<server>__<prompt> [args]` thành tên đầy đủ và chuỗi tham số thô phía sau. */
 function parseMcpPromptSlash(raw: string): {qualifiedName: string; rawArgs: string} | null {
   const trimmed = raw.trim();
   const match = /^\/(mcp__[A-Za-z0-9_-]{1,32}__[A-Za-z0-9_-]{1,64})(?:\s+([\s\S]*))?$/.exec(trimmed);

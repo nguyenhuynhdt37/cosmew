@@ -6,7 +6,7 @@ import {WorkspaceRoot} from '../fs/paths';
 import {ignoredDirectories} from '../fs/files';
 import {SKILL_NAME, scalar} from './parser';
 
-/** Custom agent files are bounded smaller than skills: the whole body reaches one child's context. */
+/** File định nghĩa agent tuỳ chỉnh bị giới hạn nhỏ hơn skill: toàn bộ nội dung đi thẳng vào ngữ cảnh của agent con. */
 export const AGENT_FILE_BYTES = 32768;
 export const AGENT_DESCRIPTION_CHARS = 1024;
 const MAX_AGENT_FILES = 256;
@@ -41,9 +41,9 @@ function toolList(raw: string, continuation: string[]): string[] {
 }
 
 /**
- * Minimal Claude-Code-style agent file: `---` frontmatter with `name`, `description`, `tools` (comma list, flow list
- * or block list), `model`, `reasoning_effort`; the Markdown body is the agent's guidance. Any other key
- * (`permissionMode`, `hooks`, `disallowedTools`...) has no semantics here and can never grant anything.
+ * File agent tối giản kiểu Claude Code: frontmatter `---` gồm `name`, `description`, `tools` (danh sách dấu phẩy, flow
+ * hay block), `model`, `reasoning_effort`; phần thân Markdown là chỉ dẫn cho agent. Mọi khoá khác
+ * (`permissionMode`, `hooks`, `disallowedTools`...) không có ngữ nghĩa tại đây và không bao giờ cấp quyền.
  */
 export function parseAgentDocument(content: string): Omit<CustomAgentDefinition, 'source' | 'shortPath'> {
   if (Buffer.byteLength(content) > AGENT_FILE_BYTES || content.includes('\0')) return invalid();
@@ -108,10 +108,10 @@ interface Entry {
 }
 
 /**
- * Snapshot discovery of custom agents (S5b, ADR 0058): workspace up to the repository root, nearer scopes first
- * (`.cosmew`, `.claude`, `.agents` in each), then the user's state roots. Files are
- * regular, non-symlinked, bounded UTF-8 `*.md`; the first definition of a name wins. Discovery decides nothing about
- * permissions: every definition is untrusted data.
+ * Phát hiện dạng snapshot cho các agent tuỳ chỉnh (S5b, ADR 0058): từ workspace ngược lên gốc repository, phạm vi gần trước
+ * (`.cosmew`, `.claude`, `.agents` ở mỗi cấp), rồi tới các gốc state của người dùng. File phải là
+ * file thường, không symlink, UTF-8 có giới hạn `*.md`; định nghĩa đầu tiên của mỗi tên được ưu tiên. Bước phát hiện không quyết định
+ * quyền: mọi định nghĩa đều là dữ liệu không tin cậy.
  */
 export class AgentDefinitionCatalog {
   private readonly entries = new Map<string, Entry>();
@@ -122,23 +122,23 @@ export class AgentDefinitionCatalog {
     home?: string;
     canRead?: (relative: string, absolute: string) => boolean;
     reserved?: (name: string) => boolean;
-    /** Extra agent roots from enabled user plugins (ADR 0125). */
+    /** Các gốc agent bổ sung từ plugin người dùng đang bật (ADR 0125). */
     extraRoots?: () => readonly {path: string; pluginId: string}[];
   };
   constructor(options: {
     workspace: WorkspaceRoot;
     home?: string;
-    /** Project/user Read policy: deny and ask rules hide a definition (same hook skills use). */
+    /** Policy Read của dự án/người dùng: rule deny và ask ẩn định nghĩa đi (cùng cơ chế hook mà skill dùng). */
     canRead?: (relative: string, absolute: string) => boolean;
-    /** Names that are reserved by built-in types; a definition using one keeps the built-in and warns. */
+    /** Các tên dành riêng cho loại built-in; định nghĩa trùng tên sẽ giữ nguyên built-in và phát cảnh báo. */
     reserved?: (name: string) => boolean;
-    /** Extra agent roots from enabled user plugins (ADR 0125). */
+    /** Các gốc agent bổ sung từ plugin người dùng đang bật (ADR 0125). */
     extraRoots?: () => readonly {path: string; pluginId: string}[];
   }) {
     this.options = options;
     this.reload();
   }
-  /** Rescan project, user, and enabled plugin agent roots in place. */
+  /** Quét lại tại chỗ các gốc agent của dự án, người dùng và plugin đang bật. */
   reload(): void {
     this.entries.clear();
     this.errors.length = 0;
@@ -149,7 +149,7 @@ export class AgentDefinitionCatalog {
     try {
       home = realpathSync(homePath);
     } catch {
-      /* Missing user roots do not disable project agents. */
+      /* Thiếu thư mục gốc người dùng không làm tắt agent của dự án. */
     }
     let repo = options.workspace.root;
     for (let cursor = repo; ; cursor = dirname(cursor)) {
@@ -165,8 +165,8 @@ export class AgentDefinitionCatalog {
       scopes.push(scope);
       if (scope === repo) break;
     }
-    // Only existing project roots get the Git ignore check (no `git check-ignore` process when there
-    // are none); a root created after this point is skipped until the next reload.
+    // Chỉ các gốc dự án đang tồn tại mới kiểm tra Git ignore (không chạy tiến trình `git check-ignore` khi không
+    // có gốc nào); gốc tạo sau thời điểm này bị bỏ qua cho tới lần nạp lại tiếp theo.
     const checkedProjectRoots = new Set<string>();
     for (const scope of scopes)
       for (const dir of ['.cosmew', '.claude', '.agents'])
@@ -257,7 +257,7 @@ export class AgentDefinitionCatalog {
     if (size > AGENT_FILE_BYTES) throw new Error('AGENT_TOO_LARGE');
     return parseAgentDocument(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
   }
-  /** Definitions without bodies, in precedence order. */
+  /** Các định nghĩa không kèm phần thân, xếp theo thứ tự ưu tiên. */
   report(): AgentDefinitionsReport {
     return structuredClone({
       definitions: [...this.entries.values()].map(({definition: {body: _body, ...rest}}) => rest),
@@ -265,7 +265,7 @@ export class AgentDefinitionCatalog {
       warnings: this.warnings,
     });
   }
-  /** Re-read and re-validate one definition at spawn time (swap/edit since discovery is detected). */
+  /** Đọc và xác thực lại một định nghĩa tại thời điểm spawn (phát hiện mọi thay thế/chỉnh sửa sau khi khám phá). */
   load(name: string): CustomAgentDefinition | undefined {
     const entry = this.entries.get(name.trim().toLowerCase());
     if (!entry) return undefined;

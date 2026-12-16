@@ -10,7 +10,7 @@ import {catalogInstalledServer} from '../presentation-actions';
 import type {AddMethodOptionValue, McpStep} from '../types';
 import type {McpManagerState} from '../hooks/use-mcp-manager';
 import {McpCatalogInstallView, McpCatalogRecipesView} from './catalog-views';
-import {buildAddMethodOptions} from './import-options';
+import {buildAddMethodOptions} from '../logic/import-options';
 import {CandidateReview} from './review-view';
 import {McpRootViews} from './root-views';
 import {McpProblemsView} from './server-info-views';

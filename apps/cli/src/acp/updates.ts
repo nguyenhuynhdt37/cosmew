@@ -14,7 +14,7 @@ import {
 
 export type {TextRedactionStream};
 
-/** Translate SDK events and buffer consecutive text deltas for one prompt. */
+/** Chuyển đổi các sự kiện SDK và đệm (buffer) các đoạn văn bản delta liên tiếp cho một prompt. */
 export class TurnUpdates {
   private text = '';
   private kind: StreamChunkKind = 'agent_message_chunk';

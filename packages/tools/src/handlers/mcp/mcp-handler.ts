@@ -19,11 +19,11 @@ const MAX_DEFERRED_SESSIONS = 32;
 const MAX_ACTIVATED_PER_SESSION = 64;
 
 /**
- * Remote MCP tools are registered lazily and kept by name so an approval that awaits the user
- * still executes the same handler. A name that disappears from the hub is dropped. When the
- * catalog exceeds the deferral threshold (ADR 0119), only session-activated tools are exposed in
- * `descriptors()` while `resolve()` continues to route all live tools through full validation and
- * ToolDispatcher authorization.
+ * Các tool MCP từ xa được đăng ký lười và giữ theo tên để lượt duyệt đang chờ người dùng vẫn
+ * thực thi đúng handler đó. Tên biến mất khỏi hub sẽ bị gỡ bỏ. Khi danh mục vượt ngưỡng hoãn tải
+ * (ADR 0119), chỉ các tool đã kích hoạt trong session mới lộ ra ở `descriptors()`, trong khi
+ * `resolve()` vẫn định tuyến mọi tool đang sống qua đầy đủ bước xác thực và cấp quyền của
+ * ToolDispatcher.
  */
 export class McpToolSource {
   private readonly handlers = new Map<

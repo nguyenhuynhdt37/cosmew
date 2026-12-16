@@ -25,7 +25,7 @@ export interface TextReadPage {
 const HEAD = 8192;
 const CHUNK = 64 * 1024;
 const MAX_SCAN = 128 * 1024 * 1024;
-// Three bytes per UTF-16 code unit, plus room for BOM, CR and a split code point.
+// Ba byte mỗi đơn vị mã UTF-16, cộng thêm chỗ cho BOM, CR và code point bị tách.
 const LINE_PREFIX = (LIMITS.lineChars + 2) * 3 + 3;
 const lineMarker = '… [line truncated]';
 
@@ -53,7 +53,7 @@ function pastEnd(total: number, start: number): Extract<ReadOutcome, {ok: true}>
   return {ok: true, content: `[file has ${total} lines; offset ${start} is past the end]`, truncated: false};
 }
 
-/** undefined delegates media, directories, notebooks and large tail scans to the existing reader. */
+/** undefined chuyển tiếp media, thư mục, notebook và quét đuôi lớn cho trình đọc hiện có. */
 export function readTextPage(
   workspace: WorkspaceRoot,
   file: ResolvedPath,
@@ -306,7 +306,7 @@ function streamPage(
   }
 
   if (column) {
-    // Redact the whole bounded line before slicing so a credential spanning pages stays masked.
+    // Redact trọn dòng đã giới hạn trước khi cắt lát để thông tin xác thực vắt ngang trang vẫn bị che.
     const text = takeColumnLine(number === 1);
     if (text === undefined)
       return {

@@ -104,8 +104,10 @@ function projectRows(
   }
 }
 
-/** Exact logical rows for Markdown blocks with a flat text layout. Complex
- * blocks retain the general renderer. Unchanged tokens keep their row objects. */
+/**
+ * Các hàng logic chính xác cho block Markdown có bố cục văn bản phẳng. Block phức tạp
+ * giữ renderer tổng quát. Token không đổi giữ nguyên đối tượng hàng.
+ */
 export function createMarkdownRows() {
   let width = 0;
   let palette: ThemeValue['tokens'] | undefined;
@@ -139,8 +141,8 @@ export function createMarkdownRows() {
       rows.length = ends.length = 0;
       unsupported = undefined;
     }
-    // Trailing space tokens only terminate a block. Gap rows between blocks
-    // carry their own stable identity, exactly like marginBottom in Blocks.
+    // Token khoảng trắng cuối chỉ kết thúc block. Hàng trống giữa các block
+    // mang định danh ổn định riêng, giống hệt marginBottom trong Blocks.
     let first = 0;
     let index = 0;
     for (; index < tokens.length && first < blocks.length; index++) {
@@ -169,8 +171,10 @@ export function createMarkdownRows() {
   };
 }
 
-/** Layout callbacks run inside the native frame. Staged changes participate
- * in that frame, so asking the renderer for a second turn is redundant. */
+/**
+ * Callback bố cục chạy bên trong khung hình gốc. Thay đổi đã xếp hàng tham gia
+ * vào khung đó, nên yêu cầu renderer chạy thêm lượt thứ hai là dư thừa.
+ */
 export class MarkdownWindowText extends TextRenderable {
   private composing = false;
 
@@ -196,8 +200,10 @@ declare module '@opentui/solid' {
   }
 }
 
-/** Logical height stays in Yoga. Only viewport rows and two rows of overscan
- * are encoded in a single selectable native text buffer. */
+/**
+ * Chiều cao logic vẫn ở trong Yoga. Chỉ các hàng trong viewport cùng hai hàng overscan
+ * được mã hoá vào một buffer văn bản gốc duy nhất có thể bôi đen.
+ */
 export function createMarkdownWindow() {
   let rows: readonly Row[] = [];
   let root: Renderable | undefined;

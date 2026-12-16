@@ -26,7 +26,7 @@ function extractHintTokens(text: string): Set<string> {
   return new Set(text.toLowerCase().match(MISS_HINT_TOKEN_RE) ?? []);
 }
 
-/** Return a bounded line-numbered window around the closest matching lines when an edit misses. */
+/** Trả về cửa sổ đánh số dòng có giới hạn quanh các dòng khớp gần nhất khi thao tác sửa không khớp. */
 export function buildEditMissHint(source: string, search: string): string | undefined {
   const sourceLines = source.split('\n');
   if (sourceLines.at(-1) === '') sourceLines.pop();
@@ -122,7 +122,7 @@ export function buildEditMissHint(source: string, search: string): string | unde
   return clipped.clipped ? `${clipBytes(formatted, MAX_MISS_HINT_BYTES - 3).text}…` : clipped.text;
 }
 
-/** An LF view matches Read output. Source offsets preserve untouched bytes and each matched line ending. */
+/** Góc nhìn LF khớp với output của Read. Offset nguồn bảo toàn các byte không đụng tới và kiểu ngắt dòng của từng đoạn khớp. */
 export function replaceText(before: string, input: EditStep, maxCodeUnits?: number): string {
   const {old_string: from, new_string: to} = input;
   if (from === to) throw new PatchError('EDIT_NO_CHANGE', 'old_string and new_string are identical; nothing to edit.');
@@ -132,7 +132,7 @@ export function replaceText(before: string, input: EditStep, maxCodeUnits?: numb
   const normalize = (text: string) => text.replaceAll('\r\n', '\n');
   const fromLF = normalize(from);
   const toLF = normalize(to);
-  // An explicit newline-only edit matches the raw bytes to let the caller change their spelling.
+  // Chỉnh sửa tường minh chỉ đổi ký tự xuống dòng sẽ khớp theo byte thô để bên gọi đổi kiểu ngắt dòng.
   const endingsOnly = fromLF === toLF;
   const source = endingsOnly ? body : normalize(body);
   const search = endingsOnly ? from : fromLF;
@@ -160,7 +160,7 @@ export function replaceText(before: string, input: EditStep, maxCodeUnits?: numb
   const parts: string[] = [];
   let length = bom.length;
   const append = (part: string) => {
-    // A lower bound on UTF-8 size that prevents replace_all from building an oversized string.
+    // Cận dưới kích thước UTF-8 nhằm ngăn replace_all tạo ra chuỗi quá cỡ.
     length += part.length;
     if (maxCodeUnits !== undefined && length > maxCodeUnits) throw editTooLarge();
     parts.push(part);

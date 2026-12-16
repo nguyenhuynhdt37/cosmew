@@ -1,35 +1,15 @@
-import {constants, closeSync, fstatSync, lstatSync, openSync, readSync} from 'node:fs';
 import type {HookEventName, HookHandlerDefinition} from '@cosmew/contracts';
+import {readBoundedFile} from '../shared/read-bounded-file';
 
 export const MAX_HOOK_IMPORT_FILE_BYTES = 256 * 1024;
 const MAX_SUMMARY_CHARS = 160;
 
-/** Read a bounded regular file and refuse symlinks at the final component or TOCTOU swaps. */
+/** Đọc tệp thường có giới hạn dung lượng và từ chối symlink ở thành phần cuối hoặc hoán đổi TOCTOU. */
 export function readBoundedHookFile(path: string, limit = MAX_HOOK_IMPORT_FILE_BYTES): string {
-  const before = lstatSync(path);
-  if (!before.isFile()) throw new Error('Expected a regular file, without a symbolic link.');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || before.dev !== stat.dev || before.ino !== stat.ino) {
-      throw new Error('The file changed during discovery.');
-    }
-    if (stat.size > limit) throw new Error(`File exceeds ${limit / 1024} KiB.`);
-    const buffer = Buffer.alloc(limit + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const read = readSync(fd, buffer, length, buffer.length - length, null);
-      if (!read) break;
-      length += read;
-    }
-    if (length > limit) throw new Error(`File exceeds ${limit / 1024} KiB.`);
-    return buffer.subarray(0, length).toString('utf8');
-  } finally {
-    closeSync(fd);
-  }
+  return readBoundedFile(path, limit);
 }
 
-/** Formats a concise single-line summary for a validated hook handler definition. */
+/** Định dạng bản tóm tắt một dòng ngắn gọn cho định nghĩa hook handler đã kiểm tra hợp lệ. */
 export function summarizeHookDefinition(definition: HookHandlerDefinition): string {
   const raw =
     definition.type === 'mcp_tool'
@@ -42,7 +22,7 @@ export function summarizeHookDefinition(definition: HookHandlerDefinition): stri
   return raw.length > MAX_SUMMARY_CHARS ? raw.slice(0, MAX_SUMMARY_CHARS - 3) + '...' : raw;
 }
 
-/** Deterministic deduplication signature across event, matcher, handler type, and target payload. */
+/** Chữ ký chống trùng lặp tất định dựa trên event, matcher, loại handler và payload đích. */
 export function hookSignature(item: {
   event: HookEventName;
   matcher?: string;

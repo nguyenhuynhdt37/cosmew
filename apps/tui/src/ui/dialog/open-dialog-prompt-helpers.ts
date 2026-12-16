@@ -164,8 +164,8 @@ export function useOpenDialogPromptKeybindings(params: OpenDialogPromptKeybindin
     },
   );
 
-  // While busy, keep parent Select-level cancel handlers (rank 6) reachable while trapping Esc before
-  // SolidShell's Chat-level useOverlayDismissals (rank 3) can dismiss the active overlay mid-save.
+  // Khi đang bận, giữ các handler huỷ cấp Select của cha (hạng 6) chạm tới được, đồng thời giữ phím Esc trước khi
+  // useOverlayDismissals cấp Chat của SolidShell (hạng 3) kịp đóng overlay đang mở giữa lúc lưu.
   createKeybindings(
     {
       Chat: {

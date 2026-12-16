@@ -20,7 +20,7 @@ async function reportIpcStartupError(error: unknown): Promise<void> {
     protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
     error: serializeError(error instanceof FutrynError ? error : new FutrynError('INVALID_INPUT')),
   };
-  // Keep IPC open until the parent has received the failure and closes or kills this child.
+  // Giữ kênh IPC mở cho tới khi tiến trình cha nhận được lỗi và đóng hoặc kill tiến trình con này.
   await new Promise<void>(resolve => {
     const finish = () => {
       clearTimeout(timer);
@@ -35,7 +35,7 @@ async function reportIpcStartupError(error: unknown): Promise<void> {
       finish();
     }
   });
-  // If the parent timed out or disappeared, the IPC channel must not keep this child alive.
+  // Nếu tiến trình cha bị timeout hoặc biến mất, kênh IPC không được giữ tiến trình con này sống mãi.
   if (process.connected) process.disconnect?.();
 }
 
@@ -68,8 +68,8 @@ function watchParentProcess(parentPid: number, onParentGone: () => void): Return
 }
 
 /**
- * Runs the Cosmew backend over Bun IPC with its parent process.
- * Exits cleanly when the parent dies, disconnects, or requests shutdown.
+ * Chạy backend Cosmew qua Bun IPC với tiến trình cha.
+ * Thoát gọn gàng khi tiến trình cha chết, ngắt kết nối hoặc yêu cầu tắt.
  */
 export async function runBackendHost(argv: string[]): Promise<void> {
   if (typeof process.send !== 'function') {
@@ -114,7 +114,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
       await host.dispose();
     } finally {
       resolveDone();
-      // Exit explicitly so unref'd timers/handles cannot keep an orphaned backend alive.
+      // Thoát tường minh để các timer/handle đã unref không thể giữ một backend mồ côi sống sót.
       queueMicrotask(() => process.exit(exitCode));
     }
   };
@@ -135,7 +135,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
       shuttingDown = true;
       detachProcessListeners();
       resolveDone();
-      // Let the host send `shutdown-ack` synchronously before exiting.
+      // Để host gửi `shutdown-ack` đồng bộ trước khi thoát.
       setTimeout(() => process.exit(0), 20).unref?.();
     },
   });
@@ -144,7 +144,7 @@ export async function runBackendHost(argv: string[]): Promise<void> {
   process.once('disconnect', onDisconnect);
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
-  // Guard against abrupt parent death (e.g. SIGKILL) even if IPC disconnect lags.
+  // Phòng ngừa tiến trình cha chết đột ngột (ví dụ SIGKILL) ngay cả khi sự kiện ngắt IPC bị trễ.
   parentWatch = watchParentProcess(process.ppid, onDisconnect);
   await done;
 }

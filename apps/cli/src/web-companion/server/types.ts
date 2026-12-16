@@ -32,11 +32,11 @@ export interface WebCompanionOptions {
   port?: number;
   permissionMode?: WebPermissionMode;
   signal?: AbortSignal;
-  /** Test-only override for deterministic bearer token verification. */
+  /** Ghi đè chỉ dùng trong test để xác minh bearer token có tính tất định. */
   token?: string;
-  /** SSE ping heartbeat interval in milliseconds. */
+  /** Chu kỳ gửi nhịp tim SSE ping tính bằng mili giây. */
   heartbeatMs?: number;
-  /** Test seam to inject a pre-configured SDK client. */
+  /** Điểm chèn cho test để tiêm SDK client đã cấu hình sẵn. */
   client?: FutrynClient;
 }
 

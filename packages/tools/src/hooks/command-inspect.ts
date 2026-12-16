@@ -100,149 +100,123 @@ export function matcherTargetForInput(input: HookInput): string | undefined {
   }
 }
 
-/**
- * Pure static tokenizer for the leading simple command of a shell string (never executes anything).
- * Returns the executable name/path to look up, or `undefined` for builtins, assignments, or dynamic expansions.
- */
-export function extractFirstCommandToken(command: string): string | undefined {
-  const words: CommandWord[] = [];
-  let i = 0;
+const WORD_BREAK_CHARS = new Set([' ', '\t', ';', '\n', '\r', '|', '&', '>', '<']);
+const STATEMENT_BREAK_CHARS = new Set([';', '\n', '\r', '|', '&', '>', '<', '#']);
+const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+function skipCommandSubstitution(command: string, start: number): number {
+  let i = start;
   const len = command.length;
-  const skipCmdSub = () => {
-    let depth = 1;
-    let quote: "'" | '"' | null = null;
-    while (i < len && depth > 0) {
-      const ch = command[i]!;
-      if (quote === "'") {
-        if (ch === "'") quote = null;
-        i++;
-        continue;
-      }
-      if (ch === '\\' && i + 1 < len) {
-        i += 2;
-        continue;
-      }
-      if (quote === '"') {
-        if (ch === '"') quote = null;
-        else if (ch === '$' && command[i + 1] === '(') {
-          depth++;
-          i += 2;
-          continue;
-        }
-        i++;
-        continue;
-      }
-      if (ch === "'" || ch === '"') {
-        quote = ch;
-        i++;
-        continue;
-      }
-      if (ch === '$' && command[i + 1] === '(') {
+  let depth = 1;
+  let quote: "'" | '"' | null = null;
+  while (i < len && depth > 0) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < len) {
+      i += 2;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      else if (ch === '$' && command[i + 1] === '(') {
         depth++;
         i += 2;
-        continue;
-      }
-      if (ch === '(') {
-        depth++;
-        i++;
-        continue;
-      }
-      if (ch === ')') {
-        depth--;
-        i++;
         continue;
       }
       i++;
+      continue;
     }
-  };
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      i++;
+    } else if (ch === '$' && command[i + 1] === '(') {
+      depth++;
+      i += 2;
+    } else if (ch === '(') {
+      depth++;
+      i++;
+    } else if (ch === ')') {
+      depth--;
+      i++;
+    } else {
+      i++;
+    }
+  }
+  return i;
+}
 
-  while (i < len && words.length < 16) {
-    while (i < len && (command[i] === ' ' || command[i] === '\t')) i++;
-    if (i >= len) break;
-    const ch = command[i]!;
-    if (
-      ch === ';' ||
-      ch === '\n' ||
-      ch === '\r' ||
-      ch === '|' ||
-      ch === '&' ||
-      ch === '>' ||
-      ch === '<' ||
-      ch === '#'
-    ) {
-      break;
-    }
-    if (ch === '(' || ch === '{') return undefined;
-    let value = '';
-    let hasExpansion = false;
-    while (i < len) {
-      const c = command[i]!;
-      if (
-        c === ' ' ||
-        c === '\t' ||
-        c === ';' ||
-        c === '\n' ||
-        c === '\r' ||
-        c === '|' ||
-        c === '&' ||
-        c === '>' ||
-        c === '<'
-      ) {
-        break;
-      }
-      if (c === "'") {
-        i++;
-        while (i < len && command[i] !== "'") {
-          value += command[i]!;
-          i++;
-        }
-        if (i < len && command[i] === "'") i++;
-        continue;
-      }
-      if (c === '"') {
-        i++;
-        while (i < len && command[i] !== '"') {
-          if (command[i] === '\\' && i + 1 < len) {
-            value += command[i + 1]!;
-            i += 2;
-            continue;
-          }
-          if (command[i] === '$' && command[i + 1] === '(') {
-            hasExpansion = true;
-            i += 2;
-            skipCmdSub();
-            continue;
-          }
+function readSingleWord(command: string, start: number): {word: CommandWord; next: number} {
+  let i = start;
+  const len = command.length;
+  let value = '';
+  let hasExpansion = false;
+  while (i < len && !WORD_BREAK_CHARS.has(command[i]!)) {
+    const c = command[i]!;
+    if (c === "'") {
+      i++;
+      while (i < len && command[i] !== "'") value += command[i++]!;
+      if (i < len && command[i] === "'") i++;
+    } else if (c === '"') {
+      i++;
+      while (i < len && command[i] !== '"') {
+        if (command[i] === '\\' && i + 1 < len) {
+          value += command[i + 1]!;
+          i += 2;
+        } else if (command[i] === '$' && command[i + 1] === '(') {
+          hasExpansion = true;
+          i = skipCommandSubstitution(command, i + 2);
+        } else {
           if (command[i] === '$' || command[i] === '`') hasExpansion = true;
-          value += command[i]!;
-          i++;
+          value += command[i++]!;
         }
-        if (i < len && command[i] === '"') i++;
-        continue;
       }
-      if (c === '\\' && i + 1 < len) {
-        value += command[i + 1]!;
-        i += 2;
-        continue;
-      }
-      if (c === '$' && command[i + 1] === '(') {
-        hasExpansion = true;
-        i += 2;
-        skipCmdSub();
-        continue;
-      }
+      if (i < len && command[i] === '"') i++;
+    } else if (c === '\\' && i + 1 < len) {
+      value += command[i + 1]!;
+      i += 2;
+    } else if (c === '$' && command[i + 1] === '(') {
+      hasExpansion = true;
+      i = skipCommandSubstitution(command, i + 2);
+    } else {
       if (c === '$' || c === '`') hasExpansion = true;
       value += c;
       i++;
     }
-    if (value) words.push({value, hasExpansion});
   }
+  return {word: {value, hasExpansion}, next: i};
+}
+
+function tokenizeLeadingCommandWords(command: string): CommandWord[] | undefined {
+  const words: CommandWord[] = [];
+  let i = 0;
+  const len = command.length;
+  while (i < len && words.length < 16) {
+    while (i < len && (command[i] === ' ' || command[i] === '\t')) i++;
+    if (i >= len || STATEMENT_BREAK_CHARS.has(command[i]!)) break;
+    if (command[i] === '(' || command[i] === '{') return undefined;
+    const {word, next} = readSingleWord(command, i);
+    i = next;
+    if (word.value) words.push(word);
+  }
+  return words;
+}
+
+/**
+ * Bộ tách token tĩnh thuần tuý cho lệnh đơn đứng đầu chuỗi shell (không bao giờ thực thi).
+ * Trả về tên/đường dẫn file thực thi cần tra cứu, hoặc `undefined` cho lệnh built-in, phép gán hay mở rộng động.
+ */
+export function extractFirstCommandToken(command: string): string | undefined {
+  const words = tokenizeLeadingCommandWords(command);
+  if (!words) return undefined;
 
   let idx = 0;
-  const isEnvAssign = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
   while (idx < words.length) {
     const current = words[idx]!;
-    if (isEnvAssign(current.value)) {
+    if (ENV_ASSIGN_RE.test(current.value)) {
       idx++;
       continue;
     }
@@ -255,15 +229,9 @@ export function extractFirstCommandToken(command: string): string | undefined {
       idx++;
       while (idx < words.length) {
         const next = words[idx]!.value;
-        if (next === '-u' || next === '-C' || next === '--unset' || next === '--chdir') {
-          idx += 2;
-          continue;
-        }
-        if (next.startsWith('-') || isEnvAssign(next)) {
-          idx++;
-          continue;
-        }
-        break;
+        if (next === '-u' || next === '-C' || next === '--unset' || next === '--chdir') idx += 2;
+        else if (next.startsWith('-') || ENV_ASSIGN_RE.test(next)) idx++;
+        else break;
       }
       continue;
     }

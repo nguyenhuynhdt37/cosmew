@@ -10,7 +10,7 @@ import {
 
 const SHELL_PROGRAMS = new Set(['bash', 'zsh', 'sh', 'dash', 'ksh', 'fish']);
 
-/** Unknown wrapper/interpreter forms must not be mistaken for a checked plain command. */
+/** Không được nhầm lẫn dạng wrapper/trình thông dịch lạ với lệnh đơn giản đã kiểm tra. */
 function ambiguousCommand(
   argv: string[],
   parsers: ShellParsers,
@@ -41,10 +41,10 @@ function ambiguousCommand(
 }
 
 /**
- * Classify the script `exec_command` runs as `<shell> -c <script>`. A plain script is split into
- * sub-commands; a single `bash|zsh|sh -c|-lc <script>` sub-command is unwrapped the same way, as
- * Codex parses `bash -lc` invocations. Every sub-command (or the opaque `<shell> -c <script>`) goes
- * through the dangerous heuristic.
+ * Phân loại script mà `exec_command` chạy dưới dạng `<shell> -c <script>`. Script đơn giản được
+ * tách thành lệnh con; lệnh con đơn `bash|zsh|sh -c|-lc <script>` cũng được bóc tách tương tự cách
+ * Codex phân tích `bash -lc`. Mọi lệnh con (hoặc `<shell> -c <script>` mờ đục) đều qua bộ đánh giá
+ * nguy hiểm.
  */
 export function classifyCommand(
   script: string,
@@ -57,7 +57,7 @@ export function classifyCommand(
   let commands = parsers.plain(script);
   if (commands && commands.length === 1 && trustedShell(commands[0]![0] ?? '', workspaceRoot)) {
     const inner = extractShellScript(commands[0]!);
-    // Codex parses `bash -lc <script>` only when the script is plain; otherwise it stays opaque.
+    // Codex chỉ phân tích `bash -lc <script>` khi script đơn giản; nếu không nó giữ nguyên dạng mờ đục.
     if (inner !== null) commands = parsers.plain(inner);
   }
   if (commands && (!commands.length || commands.some(command => ambiguousCommand(command, parsers, workspaceRoot))))
@@ -69,12 +69,12 @@ export function classifyCommand(
   return {commands, dangerous};
 }
 
-/** A sub-command as text for project rules (`Bash(npm test:*)`); quoted when needed. */
+/** Biểu diễn văn bản lệnh con cho rule dự án (`Bash(npm test:*)`); bọc ngoặc kép khi cần. */
 export function commandText(argv: string[]): string {
   return argv.map(word => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)).join(' ');
 }
 
-/** Permission kind for a policy reason, so every tool shares one mode table (ADR 0061). */
+/** Loại quyền tương ứng với lý do policy, để mọi tool dùng chung một bảng chế độ (ADR 0061). */
 export const APPROVAL_KIND_FOR_REASON: Record<string, PermissionKind> = {
   'secret-file': 'secret',
   'workspace-patch': 'edit',

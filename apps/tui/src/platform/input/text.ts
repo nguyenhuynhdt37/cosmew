@@ -1,4 +1,4 @@
-/** UTF-16 offsets for JS strings, with edits and terminal columns at grapheme boundaries. */
+/** Offset UTF-16 cho chuỗi JS, xử lý chỉnh sửa và cột terminal theo ranh giới grapheme. */
 const segmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 export const graphemes = (text: string) => [...segmenter.segment(text)];
 export const textWidth = (text: string): number => Bun.stringWidth(text);
@@ -19,7 +19,7 @@ export function nextGrapheme(text: string, cursor: number): number {
   return text.length;
 }
 
-/** Wrap whole words in terminal cells; only an over-wide single word splits at graphemes. */
+/** Xuống dòng theo nguyên từ theo ô terminal; chỉ tách ở mức grapheme khi một từ đơn quá rộng. */
 export function wrapWords(text: string, width: number): string[] {
   const room = Math.max(1, width);
   const lines: string[] = [];

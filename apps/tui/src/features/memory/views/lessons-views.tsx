@@ -10,7 +10,7 @@ import {ListPicker} from '../../../ui/input/list-picker';
 import {StudioTabs} from '../../../ui/layout/studio-chrome';
 import {TextLine} from '../../../ui/primitives/text-line';
 import {Detail, Dialog, PickerDialog} from '../../../ui/dialog/picker-dialog';
-import {formatLessonTitle} from '../types';
+import {formatLessonTitle} from '../logic';
 import type {MemoryState} from '../use-memory';
 import {DetailBackKey, LessonInspectorBody, MemoryOverviewStrip} from './memory-inspector';
 

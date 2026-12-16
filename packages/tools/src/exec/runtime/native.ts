@@ -1,7 +1,7 @@
 import {type ChildProcess} from 'node:child_process';
 import {rmSync} from 'node:fs';
 import {
-  FutrynError,
+  CosmewError,
   type BackgroundTask,
   type BackgroundTaskEvent,
   type CommandFilterOutcome,
@@ -47,7 +47,14 @@ import {
   spawnSandboxedService,
   type FilterServiceContext,
 } from './native-service';
-import {createSession, interruptForeground, NATIVE_LIMITS, sendInput, type NativeSession} from './native-session';
+import {
+  createSession,
+  interruptForeground,
+  NATIVE_LIMITS,
+  reclaimCompletedSessionSlots,
+  sendInput,
+  type NativeSession,
+} from './native-session';
 import {NativeTaskTracker, resolveCommandLaunch} from './native-tasks';
 import {ProcessSupervisor} from './process';
 
@@ -61,10 +68,10 @@ export {
 };
 
 /**
- * Native unified-exec runtime (ADR 0035), the Codex model: each command runs on the host inside
- * the OS sandbox (macOS Seatbelt, Linux bubblewrap). Readable: the system, PATH toolchains and the
- * workspace — never other user files or Cosmew state. Writable in workspace-write: the workspace
- * except `.git`, plus a private temp directory. No network unless approved for the command.
+ * Runtime unified-exec gốc (ADR 0035) theo mô hình Codex: mỗi lệnh chạy trên host bên trong
+ * OS sandbox (macOS Seatbelt, Linux bubblewrap). Quyền đọc: hệ thống, toolchain trên PATH và
+ * workspace — không bao giờ đọc file người dùng khác hay state Cosmew. Quyền ghi ở workspace-write:
+ * workspace trừ `.git`, cộng thư mục tạm riêng. Không có mạng trừ khi lệnh được duyệt.
  */
 export class NativeCommandRuntime implements CommandRuntime {
   readonly id: string;
@@ -80,7 +87,7 @@ export class NativeCommandRuntime implements CommandRuntime {
   private windowsPtyAvailable?: boolean;
   private windowsBunTerminal?: boolean;
 
-  /** Helper processes started by `spawnService`, stopped on shutdown. */
+  /** Các tiến trình helper do `spawnService` khởi chạy, dừng khi tắt. */
   private readonly services = new Set<ChildProcess>();
   private readonly filters = new ProcessSupervisor();
   private readonly serviceCtx: FilterServiceContext;
@@ -142,7 +149,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     return this.proven;
   }
 
-  /** Advisory status only. A failed probe can still be retried at launch. */
+  /** Chỉ là trạng thái tham khảo. Lần dò lỗi vẫn có thể thử lại lúc khởi chạy. */
   knownAvailability(): RuntimeAvailability | undefined {
     return this.preflightAvailability() ?? this.lastProbe;
   }
@@ -152,13 +159,8 @@ export class NativeCommandRuntime implements CommandRuntime {
   }
 
   private runSelfTestAsync(probe: string, signal?: AbortSignal): Promise<boolean> {
-    return runSandboxSelfTestAsync(
-      this.sandboxEnv,
-      probe,
-      buildCommandEnv(this.sandboxEnv, this.options.home, false),
-      () => this.closed,
-      signal,
-    );
+    const env = buildCommandEnv(this.sandboxEnv, this.options.home, false);
+    return runSandboxSelfTestAsync(this.sandboxEnv, probe, env, () => this.closed, signal);
   }
 
   availability(): RuntimeAvailability {
@@ -168,7 +170,7 @@ export class NativeCommandRuntime implements CommandRuntime {
     return result.ok ? (this.proven = result) : (this.lastProbe = result);
   }
 
-  /** Nonblocking variant of `availability()` for background warmup so IPC/UI stays responsive. */
+  /** Biến thể không chặn của `availability()` để khởi động ấm nền, giữ IPC/UI phản hồi nhanh. */
   warmAvailability(signal?: AbortSignal): Promise<RuntimeAvailability> {
     const known = this.preflightAvailability();
     if (known) return Promise.resolve(known);
@@ -201,21 +203,14 @@ export class NativeCommandRuntime implements CommandRuntime {
     signal?: AbortSignal,
     initialStdin?: string,
   ): Promise<CommandOutcome> {
-    if (this.closed || this.sandboxEnv.invalidWorkspaceReason) throw new FutrynError('UNSUPPORTED');
-    if (initialStdin?.includes('\u0000')) throw new FutrynError('INVALID_INPUT');
+    if (this.closed || this.sandboxEnv.invalidWorkspaceReason) throw new CosmewError('UNSUPPORTED');
+    if (initialStdin?.includes('\u0000')) throw new CosmewError('INVALID_INPUT');
     const sandbox = request.sandbox ?? READ_ONLY;
-    if (!sandbox.unsandboxed && !this.availability().ok) throw new FutrynError('UNSUPPORTED');
+    if (!sandbox.unsandboxed && !this.availability().ok) throw new CosmewError('UNSUPPORTED');
     signal?.throwIfAborted();
-    if (request.tty && process.platform === 'win32' && !this.capabilities().tty) throw new FutrynError('UNSUPPORTED');
-    // Completed background tasks already have bounded snapshots; reclaim their terminal slots
-    // when admission needs one, without consuming any live session's pending output.
-    if (this.sessions.size >= NATIVE_LIMITS.maxSessions) {
-      for (const [id, session] of this.sessions) {
-        if (this.sessions.size < NATIVE_LIMITS.maxSessions) break;
-        if (session.background && session.ended && !session.busy) this.sessions.delete(id);
-      }
-    }
-    if (this.sessions.size >= NATIVE_LIMITS.maxSessions) throw new FutrynError('BUDGET');
+    if (request.tty && process.platform === 'win32' && !this.capabilities().tty) throw new CosmewError('UNSUPPORTED');
+    reclaimCompletedSessionSlots(this.sessions);
+    if (this.sessions.size >= NATIVE_LIMITS.maxSessions) throw new CosmewError('BUDGET');
     validateCommandRequest(request, NATIVE_LIMITS);
 
     const {argv, cwdAbsolute, guarded} = resolveCommandLaunch(this.sandboxEnv, request, sandbox);
@@ -228,10 +223,10 @@ export class NativeCommandRuntime implements CommandRuntime {
       else startPipeProcess(session, argv, cwdAbsolute, env, initialStdin);
     } catch {
       if (session.tty && process.platform === 'win32') this.windowsPtyAvailable = false;
-      throw new FutrynError('UNSUPPORTED');
+      throw new CosmewError('UNSUPPORTED');
     }
 
-    // The lease is the hard deadline for the command and everything it started.
+    // Thời hạn lease là giới hạn cứng cho lệnh và mọi thứ nó khởi chạy.
     session.lease = setTimeout(() => {
       void stopNativeSession(session, 'timeout');
     }, request.timeoutMs);
@@ -280,14 +275,14 @@ export class NativeCommandRuntime implements CommandRuntime {
     const session = this.sessions.get(id);
     const validSize =
       Number.isInteger(cols) && cols >= 10 && cols <= 1000 && Number.isInteger(rows) && rows >= 5 && rows <= 500;
-    if (!session || !session.tty || session.ended || !validSize) throw new FutrynError('POLICY');
+    if (!session || !session.tty || session.ended || !validSize) throw new CosmewError('POLICY');
     session.ptyChild?.terminal?.resize(cols, rows);
   }
 
   /**
-   * Codex write_stdin: empty input polls; other input goes to the session's pipe or PTY. SIGINT (or
-   * `\x03` on a pipe session) interrupts the foreground job, which may survive it; SIGTERM ends the
-   * whole session. The original lease never extends.
+   * Codex write_stdin: input rỗng để dò trạng thái; input khác đi vào pipe hoặc PTY của session. SIGINT
+   * (hoặc `\x03` trên session pipe) ngắt tác vụ nền trước, tác vụ có thể vẫn sống; SIGTERM kết thúc
+   * toàn bộ session. Thời hạn lease ban đầu không bao giờ được gia hạn.
    */
   async writeStdin(
     id: string,
@@ -300,8 +295,8 @@ export class NativeCommandRuntime implements CommandRuntime {
     const session = this.sessions.get(id);
     const validInput = chars.length <= NATIVE_LIMITS.maxStdinChars && !chars.includes('\u0000');
     const validYield = Number.isInteger(yieldTimeMs) && yieldTimeMs >= 0 && yieldTimeMs <= EXEC_LIMITS.maxYieldMs;
-    if (!session || session.busy || this.closed || !validInput || !validYield) throw new FutrynError('POLICY');
-    if (session.ended && (chars || interrupt)) throw new FutrynError('POLICY');
+    if (!session || session.busy || this.closed || !validInput || !validYield) throw new CosmewError('POLICY');
+    if (session.ended && (chars || interrupt)) throw new CosmewError('POLICY');
 
     session.busy = true;
     session.observer = onOutput;
@@ -339,14 +334,12 @@ export class NativeCommandRuntime implements CommandRuntime {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
       } catch {
-        /* already gone */
+        /* đã kết thúc */
       }
     }
     this.services.clear();
-    await Promise.all([
-      this.filters.shutdown(),
-      ...[...this.sessions.values()].map(session => stopNativeSession(session, 'cancelled')),
-    ]);
+    const stops = [...this.sessions.values()].map(session => stopNativeSession(session, 'cancelled'));
+    await Promise.all([this.filters.shutdown(), ...stops]);
     this.sessions.clear();
     rmSync(this.sandboxEnv.scratch, {recursive: true, force: true});
   }

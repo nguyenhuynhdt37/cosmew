@@ -21,7 +21,7 @@ export function savePlanProposal(ctx: SessionStoreContext, id: string, proposal:
   try {
     const parsed = planProposalSchema.parse(cleanValue(ctx, proposal));
     if (parsed.sessionId !== id) throw new FutrynError('STORAGE');
-    // The durable store chooses the path: callers can never target arbitrary files.
+    // Kho lưu trữ bền vững tự chọn đường dẫn: bên gọi không bao giờ nhắm được vào tệp tuỳ ý.
     const database = ctx.db.query('PRAGMA database_list').get() as {file: string};
     if (database.file) {
       const directory = join(dirname(database.file), 'plans');
@@ -46,7 +46,7 @@ export function savePlanProposal(ctx: SessionStoreContext, id: string, proposal:
         createdPath = path;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        // Open first, then inspect and read that same inode; never follow a swapped symlink.
+        // Mở trước, rồi kiểm tra và đọc trên đúng inode đó; tuyệt đối không đi theo symlink bị đánh tráo.
         fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       }
       try {
@@ -63,7 +63,7 @@ export function savePlanProposal(ctx: SessionStoreContext, id: string, proposal:
             existing.size !== expected.length
           )
             throw new FutrynError('STORAGE');
-          // One extra byte detects growth after fstat, without allocating from an untrusted file size.
+          // Đọc dư một byte để phát hiện tệp phình sau fstat mà không cấp phát theo kích thước tệp không tin cậy.
           const bytes = Buffer.alloc(expected.length + 1);
           const count = readSync(fd, bytes, 0, bytes.length, 0);
           if (count !== expected.length || !bytes.subarray(0, count).equals(expected)) throw new FutrynError('STORAGE');
@@ -71,7 +71,7 @@ export function savePlanProposal(ctx: SessionStoreContext, id: string, proposal:
       } finally {
         closeSync(fd);
       }
-      // Make the newly created directory entry durable before SQLite publishes its path.
+      // Đảm bảo mục thư mục vừa tạo bền vững trên đĩa trước khi SQLite công bố đường dẫn.
       const directoryFd = openSync(directory, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         fsyncSync(directoryFd);
@@ -92,7 +92,7 @@ export function savePlanProposal(ctx: SessionStoreContext, id: string, proposal:
       try {
         unlinkSync(createdPath);
       } catch {
-        /* no authority from an orphan */
+        /* không có thẩm quyền từ tệp mồ côi */
       }
     }
     throw new FutrynError('STORAGE');
@@ -148,10 +148,10 @@ export function unlinkUnreferencedPlanFiles(db: Database, paths: readonly string
         if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
         unlinkSync(target);
       } catch {
-        // Best-effort cleanup after commit; SQLite state is already removed.
+        // Dọn dẹp cố gắng tối đa sau khi commit; trạng thái SQLite đã được xoá.
       }
     }
   } catch {
-    // Best-effort cleanup after commit.
+    // Dọn dẹp cố gắng tối đa sau khi commit.
   }
 }

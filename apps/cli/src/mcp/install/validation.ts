@@ -153,7 +153,7 @@ export function validateInstalledPackage(
   directory: string,
   input: ManagedMcpInstallInput,
 ): {executable: string; relativeBin: string} {
-  // npm's archive handling is followed by independent filesystem and executable validation.
+  // Sau bước giải nén của npm là bước xác thực độc lập về hệ thống tệp và tệp thực thi.
   verifyInstalledTree(join(directory, 'node_modules'));
   const packageDirectory = join(directory, 'node_modules', input.packageName);
   const metadataPath = join(packageDirectory, 'package.json');

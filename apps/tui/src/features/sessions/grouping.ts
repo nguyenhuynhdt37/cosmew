@@ -5,18 +5,18 @@ import {formatElapsed} from '../agents/logic';
 export type SessionGroupKind = 'current' | 'global' | 'project' | 'unknown';
 
 export interface SessionGroup {
-  /** Stable key: the canonical path, or `@global` / `@unknown`. */
+  /** Khóa ổn định: đường dẫn chuẩn hóa, hoặc `@global` / `@unknown`. */
   key: string;
   kind: SessionGroupKind;
-  /** Short heading, such as the project name or `General chats`. */
+  /** Tiêu đề ngắn, chẳng hạn tên dự án hoặc `General chats`. */
   title: string;
-  /** Path tail shown beside the title (`…/codes/project`); empty for non-project groups. */
+  /** Đuôi đường dẫn hiển thị cạnh tiêu đề (`…/codes/project`); rỗng với các nhóm không phải dự án. */
   subtitle: string;
   sessions: SessionSummary[];
 }
 
 function isOwnProject(session: SessionSummary, currentWorkspace: string): boolean {
-  // `local` is resolved by the host against its canonical path and wins over a raw string comparison.
+  // `local` được host phân giải theo đường dẫn chuẩn hóa và được ưu tiên hơn so sánh chuỗi thô.
   return session.local ?? (!session.workspace || session.workspace === currentWorkspace);
 }
 
@@ -37,10 +37,10 @@ export function projectName(path: string): string {
 }
 
 /**
- * Group sessions by project. Order: current project, General chats, other projects by their most recent
- * session (the input is newest first), then sessions whose owner is unknown. Within a group the input order
- * (recency) is kept. Empty groups are never produced; the current project and General chats headings only
- * exist when they have sessions.
+ * Gom nhóm session theo dự án. Thứ tự: dự án hiện tại, General chats, các dự án khác theo session gần nhất
+ * (đầu vào xếp mới nhất trước), sau đó là các session không rõ chủ sở hữu. Trong mỗi nhóm giữ nguyên thứ tự
+ * đầu vào (độ mới). Không bao giờ tạo nhóm rỗng; tiêu đề dự án hiện tại và General chats chỉ xuất hiện
+ * khi chúng có session.
  */
 export function groupSessionsByProject(sessions: readonly SessionSummary[], currentWorkspace: string): SessionGroup[] {
   const current: SessionSummary[] = [];
@@ -99,7 +99,7 @@ export function groupHeading(group: SessionGroup, language: UiLanguage = 'en'): 
       : base;
 }
 
-/** Whether this client can resume the session (its project or a General chat). */
+/** Liệu client này có thể tiếp tục session hay không (thuộc dự án của nó hoặc là General chat). */
 export function isResumable(session: SessionSummary, currentWorkspace: string): boolean {
   if (session.scope === 'global') return true;
   if (session.scope === 'unknown') return false;
@@ -115,7 +115,7 @@ export function sessionRunningState(
   return state;
 }
 
-/** A session belongs in the Running view while a turn executes or background work is still alive. */
+/** Một session thuộc chế độ xem Running khi đang chạy một turn hoặc còn tác vụ nền hoạt động. */
 export function isSessionRunning(session: SessionSummary, waitingSessionId?: string | null): boolean {
   const activity: SessionActivity | undefined = session.activity;
   if (!activity) return false;

@@ -1,6 +1,6 @@
 /**
- * Default bindings: one table for dispatch, `?`/`/help`, `/keybindings` and validation (docs/delivery/tui-v4/keys.md).
- * Contexts and action ids follow the Claude Code keybinding schema so a user file ports over.
+ * Phím tắt mặc định: một bảng chung cho điều phối, `?`/`/help`, `/keybindings` và kiểm định (docs/delivery/tui-v4/keys.md).
+ * Các context và action id tuân theo schema phím tắt Claude Code để tệp người dùng dễ mang sang.
  */
 export const KEY_CONTEXTS = [
   'AgentCompose',
@@ -25,7 +25,7 @@ export const KEY_CONTEXTS = [
 ] as const;
 export type KeyContext = (typeof KEY_CONTEXTS)[number];
 
-/** Dispatch order: the innermost (highest rank) context sees a key first; Global is last. */
+/** Thứ tự điều phối: context trong cùng (hạng cao nhất) nhận phím trước; Global nhận cuối cùng. */
 export const CONTEXT_RANK: Record<KeyContext, number> = {
   AgentCompose: 8,
   Global: 0,
@@ -60,7 +60,7 @@ const b = (context: KeyContext, action: string, keys: readonly string[], descrip
   keys,
   description,
 });
-/** The command grammar takes tokens after dispatch, so remaps work inside operators and counts. */
+/** Ngữ pháp lệnh nhận token sau khi điều phối, nên ánh xạ lại phím vẫn hoạt động trong toán tử và bộ đếm. */
 export const VIM_COMMANDS: readonly {token: string; keys: readonly string[]; description: string}[] = [
   {token: 'escape', keys: ['escape'], description: 'Leave Insert or Visual, or clear a pending command'},
   {token: 'enter', keys: ['enter'], description: 'Submit the prompt or extend Visual down'},
@@ -197,7 +197,7 @@ export const DEFAULT_BINDINGS: readonly DefaultBinding[] = [
   b('Tabs', 'tabs:focusContent', ['down'], 'Move focus from the tab row to the content'),
   b('Tabs', 'tabs:focusTabs', ['up'], 'Move focus from the content to the tab row'),
   // Claude Code 2.1.330 B1/B4: docs/delivery/tui-v4/reference/transcript-2.1.330/binary-evidence.txt.
-  // Search/match keys come from B4's controller; keep them remappable here too.
+  // Phím tìm kiếm/khớp đến từ controller của B4; giữ cho chúng có thể ánh xạ lại tại đây.
   b('Transcript', 'transcript:toggleShowAll', ['ctrl+e'], 'Show all / collapse'),
   b('Transcript', 'transcript:search', ['/'], 'search'),
   b('Transcript', 'transcript:nextMatch', ['n'], 'cycle matches'),
@@ -303,7 +303,7 @@ for (const entry of DEFAULT_BINDINGS) {
   if (!set) actionSets.set(entry.context, (set = new Set()));
   set.add(entry.action);
 }
-/** Action ids a context knows (for validation). `command:<name>` is valid everywhere. */
+/** Các action id mà một context biết (để kiểm định). `command:<name>` hợp lệ ở mọi nơi. */
 export function actionsOf(context: KeyContext): ReadonlySet<string> {
   return actionSets.get(context) ?? new Set();
 }

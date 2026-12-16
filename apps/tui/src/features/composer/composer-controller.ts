@@ -80,11 +80,11 @@ export function buildComposerController(deps: BuildComposerControllerInput): Com
     confirmExit: actions.confirmExit,
     pressEof: actions.pressEof,
     flash: notices.flash,
-    /** Right-aligned hint above the input: set after Ctrl+C / Esc Esc removed text. */
+    /** Gợi ý căn phải phía trên ô nhập: xuất hiện sau khi Ctrl+C / Esc Esc xóa văn bản. */
     get pasteDeletedHint() {
       return draftBuffer.deletedHint();
     },
-    /** Messages waiting behind the running turn, oldest first. */
+    /** Các tin nhắn đang chờ phía sau turn đang chạy, cũ nhất trước. */
     get queued() {
       return historySearch.queued();
     },
@@ -97,7 +97,7 @@ export function buildComposerController(deps: BuildComposerControllerInput): Com
     get agents() {
       return controls.runningTasks().filter(task => task.kind === 'agent').length;
     },
-    /** Running agents / plain shell commands / dev servers, for the header pill. */
+    /** Các agent / lệnh shell thường / máy chủ dev đang chạy, dùng cho thẻ ở phần đầu. */
     get taskBreakdown() {
       return taskBreakdown(controls.runningTasks());
     },

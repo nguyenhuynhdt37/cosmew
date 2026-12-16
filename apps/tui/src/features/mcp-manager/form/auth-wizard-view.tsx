@@ -6,7 +6,7 @@ import {useAuthWizard, type AuthWizardProps} from './use-auth-wizard';
 
 export type {AuthWizardProps} from './use-auth-wizard';
 
-/** Unified OpenCode sign-in flow: browser OAuth when supported with seamless masked API key / PAT fallback. */
+/** Luồng đăng nhập hợp nhất kiểu OpenCode: OAuth trình duyệt khi hỗ trợ, kèm fallback nhập API key / PAT có che. */
 export function AuthWizard(props: AuthWizardProps) {
   const s = useAuthWizard(props);
 

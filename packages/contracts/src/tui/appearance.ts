@@ -163,7 +163,7 @@ export const appearanceSchema = z.strictObject({
   })),
   syntaxHighlighting: z.boolean().default(true),
   sidebar: z.boolean().default(false),
-  /** Follow the terminal background with a light/dark theme pair (contract 1.72, ADR 0127). */
+  /** Theo màu nền terminal bằng một cặp giao diện sáng/tối (contract 1.72, ADR 0127). */
   syncWithSystem: z.boolean().default(false),
   lightTheme: themeIdSchema.default('github-light'),
   darkTheme: themeIdSchema.default('github-dark'),

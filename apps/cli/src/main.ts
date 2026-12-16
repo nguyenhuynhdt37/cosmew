@@ -25,7 +25,7 @@ import {runTuiWithBackendProcess, runTuiWithBackgroundMcp} from './commands/tui-
 import {CLI_HELP} from './help-text';
 import {installStdoutEpipeGuard, isBrokenPipeError, reportCliFailure} from './shared/startup-error';
 
-// Suppress third-party raw warning output; diagnostics are normalized by Cosmew.
+// Ẩn cảnh báo thô từ thư viện bên thứ ba; thông điệp chẩn đoán được Cosmew chuẩn hóa.
 (globalThis as typeof globalThis & {AI_SDK_LOG_WARNINGS: boolean}).AI_SDK_LOG_WARNINGS = false;
 
 async function main() {

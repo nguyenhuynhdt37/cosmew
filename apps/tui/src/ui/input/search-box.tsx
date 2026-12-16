@@ -5,20 +5,20 @@ import {useTheme} from '../../contexts/theme';
 import {useUiTheme} from '../tokens/ui-theme';
 import {safeText} from '../primitives/text-line';
 export interface SearchBoxProps {
-  /** Text typed so far; empty shows the muted placeholder. */
+  /** Văn bản đã gõ tới hiện tại; khi rỗng sẽ hiện chữ giữ chỗ mờ. */
   value?: string;
-  /** Shown after `⌕ ` while empty (`Search…`, `Search settings…`, `Filter history…`). */
+  /** Hiển thị sau `⌕ ` khi rỗng (`Search…`, `Search settings…`, `Filter history…`). */
   placeholder?: string;
-  /** Total width of the framed box; defaults to the terminal width minus the 2-column indent on both sides. */
+  /** Tổng độ rộng khung hộp; mặc định bằng độ rộng terminal trừ 2 cột thụt lề hai bên. */
   width?: number;
-  /** Show the caret (the box owns the keyboard). */
+  /** Hiển thị dấu nháy (hộp này giữ quyền bàn phím). */
   focused?: boolean;
-  /** Use a softer border when the search box is not active. */
+  /** Dùng đường viền dịu hơn khi hộp tìm kiếm không hoạt động. */
   mutedBorder?: boolean;
-  /** Handle pointer clicks on the search box. */
+  /** Xử lý nhấp chuột trên hộp tìm kiếm. */
   onClick?: () => void;
 }
-/** The bordered `⌕` search box of the command panels (spec 7): rounded frame in the selection colour. */
+/** Hộp tìm kiếm `⌕` có viền của các bảng lệnh (spec 7): khung bo góc theo màu vùng chọn. */
 export function SearchBox(props: SearchBoxProps) {
   const {color} = useTheme();
   const ui = useUiTheme();

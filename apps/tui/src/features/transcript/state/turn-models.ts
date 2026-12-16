@@ -1,6 +1,6 @@
 import type {Message, SessionRecord, ToolResult} from '@cosmew/contracts';
 
-/** Stored errors/denials and command exit codes survive replay. */
+/** Các lỗi/từ chối đã lưu và mã thoát lệnh vẫn được giữ nguyên khi phát lại. */
 export function storedResult(message: Message): ToolResult {
   const prefix = /^\[(denied|error)(?:: ([A-Z_]+))?\] /.exec(message.content);
   const content = prefix ? message.content.slice(prefix[0].length) : message.content;
@@ -19,7 +19,7 @@ export function storedResult(message: Message): ToolResult {
   };
 }
 
-/** Map each message index to the model that generated its turn, omitting user-shell turns. */
+/** Ánh xạ từng chỉ số tin nhắn tới model đã sinh ra turn đó, bỏ qua các turn shell người dùng. */
 export function turnModelsForMessages(
   messages: readonly Message[],
   record?: SessionRecord,
@@ -59,7 +59,7 @@ export function turnModelsForMessages(
       .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
     if (!descriptors.length) return models;
 
-    // Right-to-left latest possible start for each turn avoids confusing a delivered steer with the next turn's prompt.
+    // Tìm điểm bắt đầu muộn nhất từ phải sang trái cho mỗi turn để tránh nhầm lượt điều hướng đã gửi với prompt turn sau.
     const latestStart = Array<number>(descriptors.length).fill(messages.length);
     let reverseCursor = messages.length - 1;
     for (let t = descriptors.length - 1; t >= 0; t--) {

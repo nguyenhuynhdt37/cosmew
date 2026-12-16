@@ -19,8 +19,8 @@ import {heroWordmarkColors, permissionModeBadge} from './logic';
 export type {WelcomeHeroProps} from '../types';
 
 /**
- * Native terminal text-first workspace start surface shared across Inline and Fullscreen modes.
- * Uses horizontal hairline rules, aligned columns, and semantic text roles without web-style cards.
+ * Bề mặt khởi đầu workspace ưu tiên văn bản thuần terminal dùng chung cho chế độ Inline và Fullscreen.
+ * Dùng đường kẻ mảnh ngang, các cột thẳng hàng và vai trò chữ ngữ nghĩa thay vì thẻ kiểu web.
  */
 export function WelcomeHero(props: WelcomeHeroProps) {
   const theme = useTheme();

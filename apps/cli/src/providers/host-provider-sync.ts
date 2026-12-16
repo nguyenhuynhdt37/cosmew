@@ -25,7 +25,7 @@ function registerHostSecrets(provider: Provider, redactor: Redactor): void {
   }
 }
 
-/** Make the settings match the config file: its providers replace same-id entries; removed ones go unless accounts use them. */
+/** Đồng bộ settings khớp tệp cấu hình: provider trong tệp thay thế mục trùng id; mục bị xóa sẽ gỡ trừ khi tài khoản đang dùng. */
 function syncHostProvidersSnapshot(deps: HostProviderSyncDeps) {
   const loaded = deps.hostConfig.load();
   if (!loaded.usable) return loaded;
@@ -58,7 +58,7 @@ function syncHostProvidersSnapshot(deps: HostProviderSyncDeps) {
   return loaded;
 }
 
-/** The host config rules applied to a provider built elsewhere: render it, parse it back, report why not. */
+/** Áp quy tắc cấu hình host lên provider tạo từ nơi khác: kết xuất, phân tích ngược và báo lý do nếu không đạt. */
 function validateHostProvider(provider: Provider): string | null {
   try {
     const loaded = loadHostConfig(Bun.TOML.parse(renderProviderToml({provider})), reservedProviderIds);

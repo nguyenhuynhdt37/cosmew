@@ -12,7 +12,7 @@ import type {
 
 export type McpToolCallResult = string | {text: string; isError?: boolean; attachments?: Attachment[]};
 
-/** What `cosmew mcp` and `/mcp` may show. No command, arguments, environment, URL or headers. */
+/** Thông tin `cosmew mcp` và `/mcp` được phép hiển thị. Không lộ lệnh, đối số, biến môi trường, URL hay header. */
 export interface McpServerStatus {
   name: string;
   transport: 'stdio' | 'http';
@@ -33,7 +33,7 @@ export interface McpPromptRecord {
 
 export interface McpToolRecord {
   configurationOrigin?: McpServerSpec['configurationOrigin'];
-  /** `mcp__server__tool`, the permission-rule target and the model-facing tool name. */
+  /** `mcp__server__tool`, vừa là mục tiêu rule quyền vừa là tên tool hiển thị cho model. */
   name: string;
   server: string;
   tool: string;
@@ -78,7 +78,7 @@ export interface McpHubOptions {
   authProvider?(spec: Extract<McpServerSpec, {transport: 'http'}>): OAuthClientProvider | undefined;
   onDisconnect?(): void;
   onStatusChange?(): void;
-  /** Called when a server's tool catalog changes dynamically via `notifications/tools/list_changed`. */
+  /** Được gọi khi danh mục tool của server thay đổi động qua `notifications/tools/list_changed`. */
   onToolsChanged?(): void;
   roots?: () => readonly McpRoot[];
   onSampling?: (
@@ -172,7 +172,7 @@ export function createDebouncedRefresh(
           const ok = await run();
           shouldReschedule = ok && state.pending && isCurrent();
         } catch {
-          /* Keep the existing connected session intact when dynamic refresh fails. */
+          /* Giữ nguyên session đang kết nối khi làm mới động thất bại. */
         } finally {
           state.refreshing = false;
           state.pending = false;

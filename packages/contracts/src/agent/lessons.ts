@@ -56,7 +56,7 @@ export interface MistakeEvent {
   undo?: boolean;
 }
 
-/** Runtime-only mutation port. Observations are produced by the host from typed journal evidence. */
+/** Port thay đổi trạng thái chỉ dùng ở runtime. Các quan sát do host tạo ra từ bằng chứng journal có kiểu. */
 export interface LessonsPort {
   list(): Lesson[];
   detect(key: string, event: MistakeEvent): Lesson | undefined;
@@ -84,7 +84,7 @@ export function lessonExplanation(lesson: Pick<Lesson, 'kind' | 'checkCommand'>)
   }
 }
 
-/** Dispatcher-produced evidence. Tool/model text is never parsed as this metadata. */
+/** Bằng chứng do dispatcher tạo ra. Văn bản của tool/model không bao giờ được phân tích làm metadata này. */
 export const lessonToolEvidenceSchema = z.object({
   identity: z
     .string()

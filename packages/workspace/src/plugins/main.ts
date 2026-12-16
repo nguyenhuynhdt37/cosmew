@@ -187,10 +187,10 @@ function writeMergedOverlayManifest(
 }
 
 /**
- * Safely copy a validated local plugin directory into a destination directory using atomic staging.
- * Skips `.git` and `.DS_Store`, dereferences safe in-root file symlinks into real regular files,
- * rejects escaping/non-file symlinks, `node_modules`, and size/file-count limit violations before touching destination.
- * Optionally materializes a merged `.cosmew-plugin/plugin.json` when `overlayManifest` is provided and no manifest exists or `strict === false`.
+ * Sao chép an toàn thư mục plugin cục bộ đã xác thực vào thư mục đích bằng kỹ thuật dàn dựng (staging) nguyên tử.
+ * Bỏ qua `.git` và `.DS_Store`, giải tham chiếu symlink file an toàn trong gốc thành file thường thật,
+ * từ chối symlink thoát gốc/không phải file, `node_modules` và vi phạm trần dung lượng/số file trước khi chạm vào đích.
+ * Tuỳ chọn ghi nhận `.cosmew-plugin/plugin.json` đã gộp khi có `overlayManifest` và chưa có manifest hoặc `strict === false`.
  */
 export function copyPluginDirectorySafe(
   sourceDir: string,
@@ -254,7 +254,7 @@ export function copyPluginDirectorySafe(
       writeMergedOverlayManifest(canonicalStaging, stagingManifest, {...overlay, name: overlay.name.trim()});
     }
 
-    // Validate the materialized staging directory strictly (zero symlinks allowed) before touching destination.
+    // Xác thực chặt thư mục dàn dựng đã hiện thực hoá (không cho phép bất kỳ symlink nào) trước khi chạm vào đích.
     parsePluginDirectory(stagingDir, expectedFinalId, {rejectAllSymlinks: true});
 
     if (pathEntryExists(destinationDir)) {
@@ -269,7 +269,7 @@ export function copyPluginDirectorySafe(
       try {
         rmSync(backupDir, {recursive: true, force: true});
       } catch {
-        /* best effort cleanup of backup after verified swap */
+        /* dọn thư mục sao lưu theo cơ chế cố gắng hết sức sau khi tráo đổi thành công */
       }
     }
     return finalParsed;
@@ -278,20 +278,20 @@ export function copyPluginDirectorySafe(
       try {
         rmSync(destinationDir, {recursive: true, force: true});
       } catch {
-        /* best effort cleanup of failed destination */
+        /* dọn thư mục đích bị lỗi theo cơ chế cố gắng hết sức */
       }
     }
     if (movedOldToBackup && pathEntryExists(backupDir) && !pathEntryExists(destinationDir)) {
       try {
         renameSync(backupDir, destinationDir);
       } catch {
-        /* keep backupDir on disk if restore fails */
+        /* giữ backupDir trên đĩa nếu khôi phục thất bại */
       }
     }
     try {
       rmSync(stagingDir, {recursive: true, force: true});
     } catch {
-      /* best effort cleanup of staging directory */
+      /* dọn thư mục dàn dựng theo cơ chế cố gắng hết sức */
     }
     throw error;
   }

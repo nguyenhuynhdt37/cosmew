@@ -15,14 +15,14 @@ function prepareSelfTest(env: NativeSandboxEnvironment, probe: string) {
   mkdirSync(join(probe, '.cosmew'));
   writeFileSync(join(probe, '.cosmew', 'settings.json'), probeSettings);
   const outside = join(dirname(probe), 'fyn-probe-outside-' + randomUUID());
-  // A throwaway "home": its credential directory must be unreadable while the rest of it, like
-  // the rest of the system, stays readable (ADR 0061).
+  // Một "home" dùng một lần: thư mục xác thực của nó phải không đọc được, trong khi phần còn lại,
+  // giống như phần còn lại của hệ thống, vẫn đọc được (ADR 0061).
   const probeHome = realpathSync(mkdtempSync(join(tmpdir(), 'fyn-probe-home-')));
   mkdirSync(join(probeHome, '.ssh'));
   writeFileSync(join(probeHome, '.ssh', 'id_probe'), 'PROBE_KEY');
   writeFileSync(join(probeHome, 'visible.txt'), 'VISIBLE');
 
-  // The probe always enables the secret rule so a hide-secrets configuration is proven as well.
+  // Phép dò luôn bật quy tắc bí mật để chứng minh luôn cấu hình ẩn bí mật.
   const sandbox =
     env.sandbox!.name === 'macos-seatbelt'
       ? new SeatbeltSandbox({
@@ -110,7 +110,7 @@ export async function runSandboxSelfTestAsync(
       try {
         child.kill('SIGKILL');
       } catch {
-        /* already exited */
+        /* đã thoát */
       }
     };
     const timer = setTimeout(kill, 10_000);

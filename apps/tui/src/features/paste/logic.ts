@@ -22,7 +22,7 @@ export function pasteLabel(id: number, content: string): string {
     chars < 1000 ? String(chars) : chars < 10_000 ? `${(chars / 1000).toFixed(1)}k` : `${Math.round(chars / 1000)}k`;
   return `[Pasted text #${id} · ${size} chars]`;
 }
-/** Range metadata, rather than string replacement, keeps literal marker text literal. */
+/** Dùng metadata phạm vi thay vì thay thế chuỗi để giữ nguyên văn bản marker nguyên gốc. */
 export function expandPastes(state: PasteState): string {
   let text = state.value;
   for (const paste of [...state.pastes].reverse())

@@ -154,7 +154,7 @@ export function extractDartOutline(text: string): StaticSymbol[] {
         const kw = typeMatch[1]!;
         const name = typeMatch[2]!;
         if (kw === 'extension' && name === 'on') {
-          // unnamed extension `extension on Foo {}`
+          // extension không tên `extension on Foo {}`
         } else {
           const sym: StaticSymbol = {
             name,

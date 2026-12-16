@@ -1,9 +1,9 @@
 /**
- * Session-scoped grants a user gave with "Allow for session". Keys bind the capability and the
- * canonical target; nothing is persisted, and a revoke takes effect on the next check.
+ * Các grant phạm vi phiên người dùng cấp qua "Cho phép cả phiên". Khoá gắn chặt capability và
+ * đích chuẩn hoá; không lưu ra đĩa, và lệnh thu hồi có hiệu lực ngay ở lần kiểm tra kế tiếp.
  */
 export class SessionGrants {
-  /** Process-local authority identity; persisted handles cannot resurrect grants after restart. */
+  /** Định danh thẩm quyền nội bộ tiến trình; handle lưu trữ không thể phục hồi grant sau khi khởi động lại. */
   readonly scopeId = crypto.randomUUID();
   private readonly grants = new Set<string>();
   private revocationGeneration = 0;
@@ -12,7 +12,7 @@ export class SessionGrants {
   get generation(): number {
     return this.revocationGeneration;
   }
-  /** Unrelated capability revocations do not invalidate a pending approval. */
+  /** Thu hồi các capability không liên quan sẽ không làm vô hiệu yêu cầu duyệt đang chờ. */
   generationFor(capability: string): number {
     return this.capabilityGenerations.get(capability) ?? this.globalGeneration;
   }
@@ -57,9 +57,9 @@ export class SessionGrants {
   }
 
   /**
-   * Create a child grant scope for a subagent (Wave 2 S5a): inherits ONLY `fs.read` grants from
-   * this parent, never command, write, network or sandbox-escalation grants. Revoking or clearing
-   * the parent also revokes/clears the child.
+   * Tạo phạm vi grant con cho subagent (Wave 2 S5a): CHỈ kế thừa grant `fs.read` từ phiên cha,
+   * không bao giờ kế thừa grant lệnh, ghi, mạng hay vượt sandbox. Thu hồi hoặc xoá grant của cha
+   * cũng thu hồi/xoá tương ứng ở con.
    */
   createChild(): SessionGrants {
     const child = new ChildSessionGrants(this);

@@ -134,7 +134,7 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
     if (key.eventType === 'release') return false;
     if (shouldTriggerSpace(input, key)) return params.triggerSpace();
 
-    // Custom dialog keybinds (Ctrl+A, Ctrl+B, Ctrl+G, Ctrl+I, Ctrl+R, etc.) win over readline shortcuts.
+    // Phím tắt riêng của hộp thoại (Ctrl+A, Ctrl+B, Ctrl+G, Ctrl+I, Ctrl+R, v.v.) ưu tiên hơn phím tắt readline.
     const current = params.activeOption();
     for (const kb of params.keybinds() ?? []) {
       const hidden = typeof kb.hidden === 'function' ? kb.hidden(current) : Boolean(kb.hidden);
@@ -214,7 +214,7 @@ export function useOpenDialogSelectKeybindings<T>(params: OpenDialogSelectKeybin
       isActive: params.isActive,
       rawFirst: true,
       onKey: (input, key) => {
-        // Printable keys (and Space) win over outer single-letter bindings when search/toggle is active.
+        // Phím ký tự in được (và Space) ưu tiên hơn phím tắt một chữ cái bên ngoài khi đang tìm kiếm/bật tắt.
         if (shouldTriggerSpace(input, key)) return params.triggerSpace();
         if (params.filterable() && !key.ctrl && !key.meta && !key.super && input) {
           return applySearchEdit(input, key);

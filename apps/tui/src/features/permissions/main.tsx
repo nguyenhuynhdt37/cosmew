@@ -1,13 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import {Show, createEffect, createMemo} from 'solid-js';
-import {useClient as useFutrynClient, useClientState} from '../../contexts/client';
+import {useClient, useClientState} from '../../contexts/client';
 import {useOverlay} from '../../contexts/overlay';
 import {PermissionRequestDialog} from './request/main';
 import {PermissionRulesDialog} from './studio/main';
 import type {PermissionsDialogProps} from './types';
 
 export function PermissionsDialog(props: PermissionsDialogProps) {
-  const client = useFutrynClient();
+  const client = useClient();
   const state = useClientState();
   const router = useOverlay();
   const pending = createMemo(() => {

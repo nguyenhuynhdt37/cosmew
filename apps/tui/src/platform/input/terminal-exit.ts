@@ -5,14 +5,14 @@ export type TerminalInput = NodeJS.ReadableStream & {
 };
 type TerminalOutput = NodeJS.WritableStream & {isTTY?: boolean};
 
-// Safe terminal reset sequence sent on exit, including kitty keyboard pop (`\x1b[<u`).
-// `LEAVE_ALTERNATE_SCREEN` is sent as a fallback if the renderer did not close cleanly.
+// Chuỗi đặt lại terminal an toàn gửi khi thoát, gồm cả lệnh pop kitty keyboard (`\x1b[<u`).
+// `LEAVE_ALTERNATE_SCREEN` được gửi làm fallback nếu renderer không đóng sạch.
 export const RESET_TERMINAL =
   '\x1b[?2026l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1016l\x1b[?1004l\x1b[<u\x1b[?2004l\x1b[0m\x1b[?25h';
 export const LEAVE_ALTERNATE_SCREEN = '\x1b[?1049l';
 const REPLY_DRAIN_MS = 125;
 
-/** OpenTUI requests cooked mode after native close. Keep input quiet until our drain finishes. */
+/** OpenTUI yêu cầu chế độ cooked sau khi đóng native. Giữ im đầu vào đến khi bước xả của ta hoàn tất. */
 export function deferCookedMode(stdin: TerminalInput): () => void {
   const setRawMode = stdin.setRawMode;
   if (!setRawMode) return () => {};
@@ -24,7 +24,7 @@ export function deferCookedMode(stdin: TerminalInput): () => void {
   };
 }
 
-/** Drain queued and late replies while the line discipline cannot echo them to the shell. */
+/** Xả các phản hồi đang xếp hàng và đến muộn khi line discipline không thể dội ngược chúng ra shell. */
 export async function restoreTerminal(
   stdin: TerminalInput,
   stdout: TerminalOutput,
@@ -51,7 +51,7 @@ export async function restoreTerminal(
     try {
       stdin.setRawMode?.(false);
     } finally {
-      // A Bun TTY remains referenced after the readable listener is removed, even when paused.
+      // TTY của Bun vẫn còn giữ tham chiếu sau khi gỡ listener readable, ngay cả khi đã tạm dừng.
       stdin.pause();
       stdin.unref?.();
     }

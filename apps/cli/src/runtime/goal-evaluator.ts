@@ -27,7 +27,7 @@ function firstJsonObject(text: string): unknown {
   try {
     return JSON.parse(body);
   } catch {
-    // Accept a complete object embedded in explanatory text.
+    // Chấp nhận một đối tượng hoàn chỉnh được nhúng trong văn bản giải thích.
   }
   let start = body.indexOf('{');
   let depth = 0;

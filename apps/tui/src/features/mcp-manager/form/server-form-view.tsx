@@ -96,7 +96,7 @@ export function McpServerFormView(props: {
   );
 }
 
-/** Full-viewport OpenCode multi-field form dialog wrapping McpServerFormView with live validation and keyboard shortcuts. */
+/** Hộp thoại biểu mẫu nhiều trường kiểu OpenCode toàn viewport bọc McpServerFormView kèm xác thực trực tiếp và phím tắt. */
 export function OpenMcpFormDialog(props: {
   form: McpForm;
   width: number;

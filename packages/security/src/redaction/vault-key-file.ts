@@ -54,7 +54,7 @@ export function safeUnlink(path: string): void {
   try {
     unlinkSync(path);
   } catch {
-    /* best-effort cleanup of temp file */
+    /* dọn tệp tạm ở mức tốt nhất có thể */
   }
 }
 
@@ -91,8 +91,8 @@ function readBoundedUtf8FromFd(fd: number, maxBytes: number): string {
 }
 
 /**
- * Reads and validates an existing 0600 file-based master key.
- * Returns `null` when the file does not exist; throws fail-closed on symlink, open permissions, oversized, or corrupt content.
+ * Đọc và kiểm tra tệp khoá chính 0600 hiện có.
+ * Trả về `null` khi tệp không tồn tại; ném lỗi fail-closed nếu là symlink, quyền mở rộng, quá cỡ hoặc hỏng nội dung.
  */
 export function readValidatedKeyFile(keyPath: string): Buffer | null {
   if (NO_FOLLOW_FLAG === 0) {
@@ -163,8 +163,8 @@ function writeExclusiveDirectFallback(keyPath: string, payload: Buffer, key: Buf
 }
 
 /**
- * Atomically creates `vault.key` via a synced private temp file + `linkSync` (falling back to `O_CREAT | O_EXCL` + `fsync`).
- * If another Cosmew process raced to create the key first (`EEXIST`), reads and validates that key instead of overwriting.
+ * Tạo `vault.key` nguyên tử qua tệp tạm riêng đã fsync + `linkSync` (fallback sang `O_CREAT | O_EXCL` + `fsync`).
+ * Nếu tiến trình Cosmew khác chạy đua tạo khoá trước (`EEXIST`), đọc và xác thực khoá đó thay vì ghi đè.
  */
 export function writeExclusiveKeyFile(keyPath: string, key: Buffer): Buffer {
   if (key.length !== MASTER_KEY_BYTES) {
@@ -201,16 +201,16 @@ export function writeExclusiveKeyFile(keyPath: string, key: Buffer): Buffer {
 export interface ResolveFileMasterKeyOptions {
   keyPath: string;
   vaultPath: string;
-  /** Optional one-time reader for ADR 0198 Keychain master key when upgrading an existing `vault.v1.enc`. */
+  /** Hàm đọc tuỳ chọn một lần cho khoá chính Keychain ADR 0198 khi nâng cấp tệp `vault.v1.enc` hiện có. */
   readLegacyMasterKey?: () => Promise<string | null>;
 }
 
 /**
- * Resolves the 32-byte AES-256-GCM master key from `vault.key` (ADR 0199):
- * 1. Existing `vault.key`: validated and returned with zero Keychain calls.
- * 2. Missing `vault.key` + existing `vault.v1.enc`: attempts one-time upgrade from ADR 0198 Keychain master key,
- *    persists it into `vault.key` (`0600`), and fails closed if missing/denied so `vault.v1.enc` is never overwritten.
- * 3. Missing `vault.key` + missing `vault.v1.enc`: creates a fresh 32-byte key atomically with zero Keychain calls.
+ * Phân giải khoá chính AES-256-GCM 32 byte từ `vault.key` (ADR 0199):
+ * 1. Đã có `vault.key`: xác thực và trả về, không gọi Keychain.
+ * 2. Thiếu `vault.key` + đã có `vault.v1.enc`: thử nâng cấp một lần từ khoá chính Keychain ADR 0198,
+ *    lưu vào `vault.key` (`0600`), và đóng lỗi an toàn nếu thiếu/bị từ chối để không bao giờ ghi đè `vault.v1.enc`.
+ * 3. Thiếu `vault.key` + thiếu `vault.v1.enc`: tạo mới nguyên tử khoá 32 byte, không gọi Keychain.
  */
 export async function resolveFileMasterKey(options: ResolveFileMasterKeyOptions): Promise<Buffer> {
   const existing = readValidatedKeyFile(options.keyPath);

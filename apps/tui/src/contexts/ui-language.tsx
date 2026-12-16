@@ -48,7 +48,7 @@ export function useTranslateText(): (en: string, vi: string) => string {
   return (en, vi) => (language() === 'vi' ? vi : en);
 }
 
-/** Keep feature copy typed against its English equivalent, with the active language read reactively. */
+/** Giữ kiểu dữ liệu văn bản giao diện khớp với bản tiếng Anh, còn ngôn ngữ hiện hành được đọc reactive. */
 export function useUiText<T>(en: T, vi: NoInfer<T>): Accessor<T> {
   const {language} = useUiLanguage();
   return () => (language() === 'vi' ? vi : en);

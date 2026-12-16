@@ -10,7 +10,7 @@ import {
 const ARTIFACT_BYTES = 1024 * 1024;
 const SESSION_BYTES = 8 * ARTIFACT_BYTES;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-/** Auxiliary, disposable evidence table: no conversation schema/recovery migration. */
+/** Bảng bằng chứng phụ có thể xoá bỏ: không nằm trong migration schema/phục hồi hội thoại. */
 export class SqliteToolOutputArchive implements ToolOutputArchive {
   constructor(
     private readonly db: Database,
@@ -62,7 +62,7 @@ export class SqliteToolOutputArchive implements ToolOutputArchive {
           used += row.bytes;
           if (used > SESSION_BYTES) this.db.query('DELETE FROM tool_output_archive WHERE id=?').run(row.id);
         }
-        // A global cap prevents abandoned sessions growing this disposable cache without bound.
+        // Giới hạn toàn cục ngăn các session bị bỏ dở làm phình cache tạm này vô hạn.
         this.db.exec(
           'DELETE FROM tool_output_archive WHERE id IN (SELECT id FROM tool_output_archive ORDER BY created DESC,rowid DESC LIMIT -1 OFFSET 1024)',
         );

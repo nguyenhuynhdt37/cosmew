@@ -6,7 +6,7 @@ const input = z.strictObject({
   plan: z.string().trim().min(1).max(32000).optional(),
   title: z.string().trim().min(1).max(200).optional(),
 });
-/** Review is session state, never a filesystem or shell grant (ADR 0071, ADR 0166). */
+/** Bước duyệt chỉ là trạng thái session, không bao giờ là grant cho filesystem hay shell (ADR 0071, ADR 0166). */
 export function exitPlanHandler(options: ToolDispatcherOptions): ToolHandler {
   const available = () => !!options.agentState?.proposePlan && options.agentState.canProposePlan?.() === true;
   return {

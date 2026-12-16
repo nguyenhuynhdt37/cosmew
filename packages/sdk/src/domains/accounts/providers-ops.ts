@@ -59,7 +59,7 @@ export function updateProvider(host: AccountsAndModelsHost, previousId: string, 
   return updated;
 }
 
-/** Null when the host config would accept this custom provider; otherwise the reason (ADR 0046). */
+/** Trả về null khi cấu hình host chấp nhận provider tuỳ chỉnh này; ngược lại trả về lý do (ADR 0046). */
 export function validateCustomProvider(host: AccountsAndModelsHost, provider: Provider): string | null {
   return host.ports.validateHostProvider?.(provider) ?? null;
 }
@@ -69,7 +69,7 @@ export function removeProvider(host: AccountsAndModelsHost, id: string): void {
   host.notifyStateChange();
 }
 
-/** Remove a custom provider along with any connected accounts and OS keyring credentials (ADR 0135). */
+/** Gỡ provider tuỳ chỉnh cùng mọi tài khoản đã nối và thông tin xác thực trong keyring hệ điều hành (ADR 0135). */
 export async function removeCustomProvider(
   host: AccountsAndModelsHost,
   state: AccountsModelState,
@@ -86,7 +86,7 @@ export async function removeCustomProvider(
   host.notifyStateChange();
 }
 
-/** Non-billable `GET {base}/models` lookup for a custom provider endpoint (ADR 0135). */
+/** Tra cứu không tính phí `GET {base}/models` cho endpoint của provider tuỳ chỉnh (ADR 0135). */
 export async function fetchCustomModels(
   host: AccountsAndModelsHost,
   input: FetchCustomModelsInput,
@@ -138,7 +138,7 @@ export async function diagnoseConnection(
     const problems = host.ports.hostConfigDiagnostics?.() ?? [];
     if (problems.length) configProblems = `\nHost config problems (~/.cosmew/config.toml): ${problems.join('; ')}`;
   } catch {
-    /* diagnostics must never break /doctor */
+    /* chẩn đoán không được làm hỏng /doctor */
   }
   const appendDiagnostics = (base: string): string => {
     const lines: string[] = [];
@@ -148,7 +148,7 @@ export async function diagnoseConnection(
         if (sanitized) lines.push(sanitized);
       }
     } catch {
-      /* runtime diagnostics must never break /doctor */
+      /* chẩn đoán runtime không được làm hỏng /doctor */
     }
     try {
       const usage = host.usage();
@@ -166,7 +166,7 @@ export async function diagnoseConnection(
         );
       }
     } catch {
-      /* telemetry must never break /doctor */
+      /* đo lường không được làm hỏng /doctor */
     }
     try {
       const opt = host.contextTokenOptimization();
@@ -180,7 +180,7 @@ export async function diagnoseConnection(
         );
       }
     } catch {
-      /* token optimization diagnostics must never break /doctor */
+      /* chẩn đoán tối ưu token không được làm hỏng /doctor */
     }
     return lines.length ? `${base}\n${lines.join('\n')}` : base;
   };

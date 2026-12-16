@@ -10,7 +10,7 @@ export class CompactionHookBlocked extends FutrynError {
   }
 }
 
-/** Use a fresh hook lifecycle and per-request usage for every compaction target. */
+/** Dùng vòng đời hook mới và mức dùng theo từng request cho mỗi mục tiêu compaction. */
 export function compactionHookRunner(hooks: HookPort, baseInput: HookBasePayload, notices: ModelEvent[]) {
   return (input: SummarizeWithModelInput, providerId?: string) => {
     const signal = input.signal ?? new AbortController().signal;

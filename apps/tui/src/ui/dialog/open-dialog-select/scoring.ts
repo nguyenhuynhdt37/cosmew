@@ -17,7 +17,7 @@ function scoreField(haystack: string, token: string): number {
     const boundary = prev === ' ' || prev === '-' || prev === '_' || prev === '/' || prev === '.' || prev === ':';
     return boundary ? 45 : 28;
   }
-  // Ordered fuzzy subsequence match.
+  // Khớp chuỗi con mờ theo thứ tự.
   let h = 0;
   let gapPenalty = 0;
   let lastMatch = -1;

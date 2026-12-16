@@ -220,13 +220,13 @@ export async function runDirect(
           process.kill(-proc.pid, sig);
           return;
         } catch {
-          /* fall back to direct pid */
+          /* fallback sang pid trực tiếp */
         }
       }
       try {
         proc.kill(sig);
       } catch {
-        /* already exited */
+        /* đã thoát từ trước */
       }
     };
 
@@ -311,7 +311,7 @@ export async function runDirect(
       exitCode = code;
       maybeFinish();
       if (!settled && !drainTimer) {
-        // Bound orphan pipe inheritance after the shell leader exits.
+        // Giới hạn việc kế thừa pipe mồ côi sau khi tiến trình shell chính thoát.
         drainTimer = setTimeout(() => finish(), HOOK_OUTPUT_DRAIN_MS);
         drainTimer.unref?.();
       }
@@ -319,12 +319,12 @@ export async function runDirect(
 
     if (proc.stdin) {
       proc.stdin.on('error', () => {
-        /* hook closed stdin early */
+        /* hook đã đóng stdin sớm */
       });
       try {
         proc.stdin.end(payloadJson);
       } catch {
-        /* hook closed stdin early */
+        /* hook đã đóng stdin sớm */
       }
     }
   }).then(res => {

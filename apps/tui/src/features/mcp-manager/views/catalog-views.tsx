@@ -7,9 +7,9 @@ import {OpenDialogPrompt} from '../../../ui/dialog/open-dialog-prompt';
 import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select/types';
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
-import {catalogDetailLines, recipeSummary, recipeTransportTag} from './catalog-helpers';
+import {catalogDetailLines, recipeSummary, recipeTransportTag} from '../logic/catalog-helpers';
 
-/** Full-viewport picker when a catalog entry provides multiple installation recipes. */
+/** Bộ chọn toàn viewport khi một mục catalog cung cấp nhiều cách cài đặt. */
 export function McpCatalogRecipesView(props: {
   catalog: McpCatalogItem;
   installedServer?: McpManagedServer;
@@ -55,7 +55,7 @@ export function McpCatalogRecipesView(props: {
   );
 }
 
-/** Full-viewport install confirmation with inline display-name customization via OpenDialogPrompt. */
+/** Xác nhận cài đặt toàn viewport có tùy chỉnh tên hiển thị trực tiếp qua OpenDialogPrompt. */
 export function McpCatalogInstallView(props: {
   catalog: McpCatalogItem;
   recipe: Exclude<McpCatalogRecipe, {kind: 'manual'}>;

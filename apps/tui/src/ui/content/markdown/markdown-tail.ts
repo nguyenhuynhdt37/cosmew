@@ -10,7 +10,7 @@ import {decode, inlineRuns, markdownFenceOpen} from './markdown-logic';
 import {safeText, stringCells, wrapRuns} from '../../primitives/text-layout';
 import {wrapSource} from '../diff-logic';
 
-/** OpenTUI's shared TextBufferView owns both measurement and paint for this node. */
+/** TextBufferView dùng chung của OpenTUI đảm nhiệm cả đo kích thước lẫn vẽ cho node này. */
 export class MarkdownTailRenderable extends TextBufferRenderable {
   static override readonly nativeIntegration: NativeRenderableIntegration = {
     ...TextBufferRenderable.nativeIntegration,
@@ -54,7 +54,7 @@ export function openMarkdownBlock(tokens: Token[]): number {
   return index;
 }
 
-/** Project glyphs using the same inline rules as Markdown, without creating renderables. */
+/** Chiếu glyph bằng đúng quy tắc inline như Markdown mà không tạo các renderable. */
 export function markdownTailText(token: Token, width: number, depth = 0): string {
   if (depth > 24) return '…';
   const blocks = (tokens: Token[], columns: number) =>

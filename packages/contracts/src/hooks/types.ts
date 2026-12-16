@@ -15,17 +15,17 @@ export interface HookCommandDefinition {
   type: 'command';
   command: string;
   commandWindows?: string;
-  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  /** Hook này có chạy hay không (mặc định `true`; `false` giữ cấu hình mà không chạy). */
   enabled?: boolean;
-  /** Per-hook timeout in seconds (1..60, defaults to 10; SessionEnd/Interrupt clamped to 1..5, defaults to 3). */
+  /** Timeout cho từng hook theo giây (1..60, mặc định 10; SessionEnd/Interrupt kẹp 1..5, mặc định 3). */
   timeout?: number;
-  /** Run command in background without blocking the turn (incompatible with `onFailure: 'block'`). */
+  /** Chạy lệnh ở chế độ nền không chặn turn (không tương thích với `onFailure: 'block'`). */
   async?: boolean;
-  /** Short status message displayed when the hook triggers or runs asynchronously. */
+  /** Thông báo trạng thái ngắn hiển thị khi hook kích hoạt hoặc chạy bất đồng bộ. */
   statusMessage?: string;
-  /** Failure policy for synchronous blocking-capable hooks (`'continue'` by default). */
+  /** Policy xử lý lỗi cho hook đồng bộ có khả năng chặn (mặc định `'continue'`). */
   onFailure?: HookFailurePolicy;
-  /** Per-hook limit in bytes for injected `additionalContext` (64..16384). */
+  /** Giới hạn byte cho từng hook với `additionalContext` được chèn vào (64..16384). */
   additionalContextLimit?: number;
 }
 
@@ -34,9 +34,9 @@ export interface HookMcpToolDefinition {
   server: string;
   tool: string;
   input?: Record<string, unknown>;
-  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  /** Hook này có chạy hay không (mặc định `true`; `false` giữ cấu hình mà không chạy). */
   enabled?: boolean;
-  /** Per-hook timeout in seconds (1..60, defaults to 10). */
+  /** Timeout cho từng hook theo giây (1..60, mặc định 10). */
   timeout?: number;
   statusMessage?: string;
   onFailure?: HookFailurePolicy;
@@ -47,13 +47,13 @@ export interface HookHttpDefinition {
   type: 'http';
   url: string;
   headers?: Record<string, string>;
-  /** Environment variable names explicitly allowed for `$VAR` / `${VAR}` interpolation in headers. */
+  /** Tên các biến môi trường được phép tường minh để nội suy `$VAR` / `${VAR}` trong header. */
   allowedEnvVars?: string[];
-  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  /** Hook này có chạy hay không (mặc định `true`; `false` giữ cấu hình mà không chạy). */
   enabled?: boolean;
-  /** Per-hook timeout in seconds (1..60, defaults to 10; SessionEnd/Interrupt clamped to 1..5, defaults to 3). */
+  /** Timeout cho từng hook theo giây (1..60, mặc định 10; SessionEnd/Interrupt kẹp 1..5, mặc định 3). */
   timeout?: number;
-  /** Run webhook in background without blocking the turn (incompatible with `onFailure: 'block'`). */
+  /** Chạy webhook ở chế độ nền không chặn turn (không tương thích với `onFailure: 'block'`). */
   async?: boolean;
   statusMessage?: string;
   onFailure?: HookFailurePolicy;
@@ -64,9 +64,9 @@ export interface HookPromptDefinition {
   type: 'prompt';
   prompt: string;
   model?: string;
-  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  /** Hook này có chạy hay không (mặc định `true`; `false` giữ cấu hình mà không chạy). */
   enabled?: boolean;
-  /** Per-hook timeout in seconds (1..60, defaults to 30). */
+  /** Timeout cho từng hook theo giây (1..60, mặc định 30). */
   timeout?: number;
   statusMessage?: string;
   onFailure?: HookFailurePolicy;
@@ -77,9 +77,9 @@ export interface HookAgentDefinition {
   type: 'agent';
   prompt: string;
   model?: string;
-  /** Whether this hook runs (defaults to `true`; `false` keeps config without running). */
+  /** Hook này có chạy hay không (mặc định `true`; `false` giữ cấu hình mà không chạy). */
   enabled?: boolean;
-  /** Per-hook timeout in seconds (1..120, defaults to 60). */
+  /** Timeout cho từng hook theo giây (1..120, mặc định 60). */
   timeout?: number;
   statusMessage?: string;
   onFailure?: HookFailurePolicy;
@@ -103,7 +103,7 @@ export interface ConfiguredHook {
   event: HookEventName;
   matcher?: string;
   handlerType?: HookHandlerType;
-  /** Whether this hook executes when matched (`false` keeps config disabled). */
+  /** Hook này có thực thi khi khớp hay không (`false` giữ cấu hình ở trạng thái tắt). */
   enabled?: boolean;
   command: string;
   commandWindows?: string;

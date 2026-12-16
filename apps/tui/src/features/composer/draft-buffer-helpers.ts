@@ -42,7 +42,7 @@ export function createVimBindings(
     VIM_COMMANDS.map(({token}) => [
       `vim:${token === ' ' ? 'space' : token}`,
       (stroke: Keystroke) => {
-        // Find/replace consume the actual character even if that key has a remap.
+        // Tìm/thay thế tiêu thụ đúng ký tự thực tế ngay cả khi phím đó đã được gán lại.
         const pending = getVim().pending?.kind;
         if (
           (pending === 'replace' || pending === 'find') &&
@@ -78,6 +78,89 @@ export interface DraftEditActions {
   yankPop: () => void;
 }
 
+function handleModifiedDraftKey(current: PasteState, text: string, key: Key, actions: DraftEditActions): void {
+  const letter = text.toLowerCase();
+  if (key.backspace || (key.meta && key.delete)) {
+    actions.kill('deleteWordBack');
+    return;
+  }
+  if (key.leftArrow || key.rightArrow || (key.meta && (letter === 'b' || letter === 'f'))) {
+    const left = key.leftArrow || letter === 'b';
+    const cursor = left ? wordLeft(current.value, current.cursor) : wordRight(current.value, current.cursor);
+    actions.change(moveTo(current, cursor, key.shift), false);
+    return;
+  }
+  if (key.meta && letter === 'd') return actions.kill('killWordForward');
+  if (key.meta && letter === 'y') return actions.yankPop();
+  if (!key.ctrl) return;
+
+  switch (letter) {
+    case 'y':
+      actions.yankText();
+      return;
+    case 'a':
+      actions.change(edit(current, 'start'), false);
+      return;
+    case 'e':
+      actions.change(edit(current, 'end'), false);
+      return;
+    case 'k':
+      actions.kill('killEnd');
+      return;
+    case 'u':
+      actions.kill('killStart');
+      return;
+    case 'w':
+      actions.kill('killWord');
+      return;
+  }
+}
+
+function handleHorizontalDraftKey(
+  current: PasteState,
+  key: Key,
+  actions: DraftEditActions,
+  callbacks: DraftEditCallbacks,
+): void {
+  if (key.rightArrow && !key.shift && callbacks.acceptStartupSuggestion()) return;
+  const next = moveCursor(current, key.leftArrow ? -1 : 1, key.shift);
+  const cursorInsideWord = /^\S/.test(next.value.slice(next.cursor));
+  actions.change(next, !key.shift && cursorInsideWord);
+}
+
+function handleHomeEndDraftKey(
+  current: PasteState,
+  key: Key,
+  actions: DraftEditActions,
+  callbacks: DraftEditCallbacks,
+): void {
+  const edge = key.home ? 'start' : 'end';
+  if (key.shift) {
+    actions.change(moveTo(current, lineEdge(current, edge), true), false);
+    return;
+  }
+  if (!current.value) {
+    callbacks.onEmptyHomeEnd?.(edge);
+    return;
+  }
+  actions.change(edit(current, edge), false);
+}
+
+function handleDraftTextInsert(
+  current: PasteState,
+  text: string,
+  actions: DraftEditActions,
+  callbacks: DraftEditCallbacks,
+): void {
+  if (text.length > 1 && /[\r\n]/.test(text)) {
+    callbacks.onPasteText(text);
+    return;
+  }
+  const next = insertText(current, safeText(text));
+  const code = text === ':' ? emojiShortcode(next.value, next.cursor) : undefined;
+  actions.change(code ? replaceRange(next, code.from, next.cursor, code.emoji) : next);
+}
+
 export function handleDraftEditKey(
   current: PasteState,
   text: string,
@@ -87,47 +170,29 @@ export function handleDraftEditKey(
 ): boolean {
   if (key.shift && (key.upArrow || key.downArrow) && !key.ctrl && !key.meta) {
     if (callbacks.cycleEffort(key.upArrow)) return true;
-    // A model without effort levels: Shift+↑/↓ extends the selection by a line.
+    // Model không có mức effort: Shift+↑/↓ mở rộng vùng chọn thêm một dòng.
     const vertical = verticalMove(current, key.upArrow ? -1 : 1, actions.inputWidth());
     const target = vertical ? vertical.cursor : key.upArrow ? 0 : current.value.length;
     actions.change(moveTo(current, target, true), false);
     return true;
   }
   if (key.meta || key.ctrl) {
-    const letter = text.toLowerCase();
-    if (key.backspace || (key.meta && key.delete)) actions.kill('deleteWordBack');
-    else if (key.leftArrow || key.rightArrow || (key.meta && (letter === 'b' || letter === 'f'))) {
-      const left = key.leftArrow || letter === 'b';
-      const cursor = left ? wordLeft(current.value, current.cursor) : wordRight(current.value, current.cursor);
-      actions.change(moveTo(current, cursor, key.shift), false);
-    } else if (key.meta && letter === 'd') actions.kill('killWordForward');
-    else if (key.meta && letter === 'y') actions.yankPop();
-    else if (key.ctrl && letter === 'y') actions.yankText();
-    else if (key.ctrl && letter === 'a') actions.change(edit(current, 'start'), false);
-    else if (key.ctrl && letter === 'e') actions.change(edit(current, 'end'), false);
-    else if (key.ctrl && letter === 'k') actions.kill('killEnd');
-    else if (key.ctrl && letter === 'u') actions.kill('killStart');
-    else if (key.ctrl && letter === 'w') actions.kill('killWord');
+    handleModifiedDraftKey(current, text, key, actions);
     return true;
   }
   if (key.leftArrow || key.rightArrow) {
-    if (key.rightArrow && !key.shift && callbacks.acceptStartupSuggestion()) return true;
-    const next = moveCursor(current, key.leftArrow ? -1 : 1, key.shift);
-    const cursorInsideWord = /^\S/.test(next.value.slice(next.cursor));
-    actions.change(next, !key.shift && cursorInsideWord);
-  } else if (key.home || key.end) {
-    if (key.shift) actions.change(moveTo(current, lineEdge(current, key.home ? 'start' : 'end'), true), false);
-    else if (!current.value) callbacks.onEmptyHomeEnd?.(key.home ? 'start' : 'end');
-    else actions.change(edit(current, key.home ? 'start' : 'end'), false);
-  } else if (key.upArrow || key.downArrow || key.pageUp || key.pageDown) return true;
-  else if (key.backspace || key.delete) actions.change(edit(current, key.backspace ? 'backspace' : 'delete'));
-  else if (text) {
-    if (text.length > 1 && /[\r\n]/.test(text)) callbacks.onPasteText(text);
-    else {
-      const next = insertText(current, safeText(text));
-      const code = text === ':' ? emojiShortcode(next.value, next.cursor) : undefined;
-      actions.change(code ? replaceRange(next, code.from, next.cursor, code.emoji) : next);
-    }
+    handleHorizontalDraftKey(current, key, actions, callbacks);
+    return true;
   }
+  if (key.home || key.end) {
+    handleHomeEndDraftKey(current, key, actions, callbacks);
+    return true;
+  }
+  if (key.upArrow || key.downArrow || key.pageUp || key.pageDown) return true;
+  if (key.backspace || key.delete) {
+    actions.change(edit(current, key.backspace ? 'backspace' : 'delete'));
+    return true;
+  }
+  if (text) handleDraftTextInsert(current, text, actions, callbacks);
   return true;
 }

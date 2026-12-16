@@ -42,7 +42,7 @@ export function invalidMcpInput(): never {
   throw new FutrynError('INVALID_INPUT');
 }
 
-/** Read one bounded regular file without following a final-component symlink. */
+/** Đọc một tệp thường có giới hạn dung lượng mà không lần theo symlink ở thành phần cuối. */
 export function readMcpLockfile(path: string): unknown {
   return JSON.parse(readBoundedMcpFile(path, 512 * 1024));
 }
@@ -192,7 +192,7 @@ function resolveCommandAction(
   if (command === 'credentials') {
     permit('bearer-stdin', 'clear');
     if (!name || positionals.length !== 2 || (values.clear && values['bearer-stdin'])) invalidMcpInput();
-    // Secret acquisition happens only after all arguments have passed validation.
+    // Chỉ lấy giá trị bí mật sau khi mọi đối số đã vượt qua kiểm tra hợp lệ.
     return {};
   }
   if (SIMPLE_NAMED_ACTIONS.has(command)) {
@@ -204,7 +204,7 @@ function resolveCommandAction(
 
 export function parseMcpCli(argv: string[]): ParsedMcpCli {
   const {values, positionals, tokens} = parseRawMcpArgs(argv);
-  // Repeated flags are often a typo and must not silently replace an install identity.
+  // Các cờ lặp lại thường do gõ nhầm và không được âm thầm ghi đè định danh cài đặt.
   const flags = tokens.filter(token => token.kind === 'option').map(token => token.name);
   if (new Set(flags).size !== flags.length) invalidMcpInput();
   const command = positionals[0] ?? 'list';

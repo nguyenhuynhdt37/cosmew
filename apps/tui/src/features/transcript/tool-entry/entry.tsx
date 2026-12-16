@@ -35,7 +35,7 @@ export interface ToolEntryProps {
   searchQuery?: string;
 }
 
-/** One tool, as `⏺ Name(argument)` with `  ⎿  ` result lines (Update/Write with their diff). */
+/** Một tool dạng `⏺ Name(argument)` kèm các dòng kết quả `  ⎿  ` (Update/Write đi kèm diff). */
 export function ToolEntry(props: ToolEntryProps) {
   const ui = useUiTheme();
   const {language} = useUiLanguage();

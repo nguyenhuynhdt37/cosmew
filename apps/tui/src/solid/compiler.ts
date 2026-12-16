@@ -10,7 +10,7 @@ const options = {generate: 'universal', moduleName: '@opentui/solid'};
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 function compilerFingerprint(): string {
-  // Read metadata only; Babel itself is never loaded on a warm-cache launch.
+  // Chỉ đọc metadata; không bao giờ tải Babel khi khởi chạy với cache nóng.
   const versions = ['@babel/core', 'babel-preset-solid', '@babel/preset-typescript', '@opentui/solid'].map(name => [
     name,
     requireSolidDependency(`${name}/package.json`).version,
@@ -28,13 +28,13 @@ function compilerFingerprint(): string {
   });
 }
 
-/** Generated modules belong to the user cache, independently of workspace and state settings. */
+/** Các module sinh ra thuộc cache người dùng, độc lập với thiết lập workspace và state. */
 export function solidCacheDirectory(
   environment: Record<string, string | undefined> = process.env,
   home = homedir(),
 ): string {
   const cache = environment.XDG_CACHE_HOME;
-  // Reuse the built-in .cosmew write protection even when XDG points into a workspace.
+  // Tái sử dụng bảo vệ ghi .cosmew tích hợp ngay cả khi XDG trỏ vào trong workspace.
   return join(cache && isAbsolute(cache) ? cache : join(home, '.cache'), 'cosmew', 'solid', '.cosmew');
 }
 
@@ -55,7 +55,7 @@ export interface SolidCompilerStats {
   writeFailures: number;
 }
 
-/** Content-addressed generated JS, never Babel configuration or executable repository programs. */
+/** JS sinh ra định địa chỉ theo nội dung, không bao giờ là cấu hình Babel hay chương trình thực thi trong repository. */
 export class SolidCompiler {
   private readonly modules = new Map<string, Promise<string>>();
   private fingerprint?: string;
@@ -87,8 +87,8 @@ export class SolidCompiler {
     }
     const pending = this.load(source, filename, key);
     this.modules.set(key, pending);
-    // Runtime modules already live in Bun's registry. Keep only in-flight loads
-    // there, while standalone compiler callers may also memoize the output.
+    // Module runtime đã nằm trong registry của Bun. Chỉ giữ các lượt tải đang chạy
+    // tại đây, trong khi bên gọi compiler độc lập cũng có thể memoize kết quả.
     void pending.then(
       () => {
         if (!this.retain) this.modules.delete(key);
@@ -137,7 +137,7 @@ export class SolidCompiler {
         await writeFile(temporary, JSON.stringify({key, code, hash: digest(code)}), {mode: 0o600, flag: 'wx'});
         await rename(temporary, path);
       } catch {
-        // A read-only/full cache still runs the already compiled startup result.
+        // Cache chỉ đọc hoặc đầy vẫn chạy kết quả khởi động đã biên dịch sẵn.
         this.counters.writeFailures++;
       } finally {
         await rm(temporary, {force: true}).catch(() => {});

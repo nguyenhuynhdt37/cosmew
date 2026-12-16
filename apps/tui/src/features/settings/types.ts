@@ -4,10 +4,10 @@ import type {DialogProps} from '../../ui/dialog/picker-dialog';
 export interface SettingsDialogProps extends DialogProps {
   onNavigate?: (action: ConfigurationAction) => void;
   isStreaming?: boolean;
-  /** Kept for the host: every section is one searchable list now (spec 7). */
+  /** Giữ lại cho host: mọi mục hiện đã gom thành một danh sách có tìm kiếm (spec 7). */
   initialSection?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
-  /** Tab shown first: `/config` Config, `/status` Status, `/usage` Usage, `/cost` Stats. */
+  /** Tab hiển thị đầu tiên: `/config` Config, `/status` Status, `/usage` Usage, `/cost` Stats. */
   initialTab?: SettingsTab;
 }
 

@@ -136,7 +136,7 @@ export async function readBoundedStdout(
     try {
       child.kill();
     } catch {
-      /* Already exited. */
+      /* Đã thoát trước đó. */
     }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -192,7 +192,7 @@ async function writeProcessClipboard(text: string, launch: () => ClipboardProces
           try {
             child?.kill();
           } catch {
-            /* Process may already have exited. */
+            /* Tiến trình có thể đã thoát trước đó. */
           }
           resolve(false);
         }, timeoutMs);
@@ -202,7 +202,7 @@ async function writeProcessClipboard(text: string, launch: () => ClipboardProces
     try {
       child?.kill();
     } catch {
-      /* Process may already have exited. */
+      /* Tiến trình có thể đã thoát trước đó. */
     }
     return false;
   } finally {
@@ -210,12 +210,12 @@ async function writeProcessClipboard(text: string, launch: () => ClipboardProces
   }
 }
 
-/** Fixed native clipboard executable, never a shell or user-supplied command. */
+/** Tệp thực thi clipboard native cố định, không bao giờ dùng shell hay lệnh do người dùng cung cấp. */
 export async function writeMacClipboard(text: string, launch = launchMacClipboard, timeoutMs = 1500): Promise<boolean> {
   return writeProcessClipboard(text, launch, timeoutMs);
 }
 
-/** Fixed absolute Linux clipboard executables (`wl-copy`, `xclip`, `xsel`), never via a shell. */
+/** Các tệp thực thi clipboard Linux đường dẫn tuyệt đối cố định (`wl-copy`, `xclip`, `xsel`), không qua shell. */
 export async function writeLinuxClipboard(
   text: string,
   timeoutMs = 1500,
@@ -241,7 +241,7 @@ export async function writeLinuxClipboard(
   return false;
 }
 
-/** Fixed absolute Windows PowerShell writer reading UTF-8 text from stdin (no shell or argv injection). */
+/** Trình ghi PowerShell Windows đường dẫn tuyệt đối cố định đọc văn bản UTF-8 từ stdin (tránh chèn shell hay argv). */
 export async function writeWindowsClipboard(
   text: string,
   timeoutMs = 2000,

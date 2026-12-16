@@ -8,7 +8,7 @@ import {prepareExecSession} from './setup';
 import {runPromptTurnLoop} from './turn-loop';
 import type {ExecOptions} from './types';
 
-/** Runs the SDK agent loop; filesystem/process/network tools remain owned by ToolDispatcher. */
+/** Chạy vòng lặp agent SDK; các tool hệ thống tệp/tiến trình/mạng vẫn do ToolDispatcher quản lý. */
 export async function runExec(
   app: Application,
   options: ExecOptions,

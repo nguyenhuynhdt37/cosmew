@@ -42,7 +42,12 @@ partial report.
 
 For a Cosmew-only ablation, use the same tasks, repeats, route and account in both
 arms. Pass `--cosmew-disable output-folding`, `--cosmew-disable read-elision`, or
-`--cosmew-disable cache-aware-pruning` to the second arm. Each Cosmew launch starts
+`--cosmew-disable cache-aware-pruning` to the second arm. Also supported:
+`stable-prefix`, `tool-schema`, `provider-cache`, and `all` (sets
+`COSMEW_OPT_MODE=off`, the all-optimizations-off arm). To run Cosmew on another
+route set `COSMEW_BENCH_ACCOUNT` and `COSMEW_BENCH_MODEL` (the model override drops
+`--fast`); the run header records the resolved `cosmewTarget`. Use the same route in
+every arm. Each Cosmew launch starts
 from optimization defaults and removes inherited per-feature overrides. The chosen
 flag and launch overrides are recorded in the report. Run cache conditions and arm
 order should be recorded when interpreting the results.

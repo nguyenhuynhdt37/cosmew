@@ -140,7 +140,7 @@ export function deriveContinuationLedger(
           const call = calls.get(data.callId);
           const key = call && commandKey(call);
           if (!call || !key) break;
-          // An interrupted launch without a receipt has an unknown outcome.
+          // Lần khởi chạy bị gián đoạn không có biên nhận mang kết quả chưa xác định.
           const result = {callId: call.id, name: call.name, status: 'error' as const, content: ''};
           const check = checkFromResult(call, result, seq, at, commandText(call));
           if (turn.state === 'running' || turn.state === 'pending') check.status = 'running';
@@ -158,7 +158,7 @@ export function deriveContinuationLedger(
     }
   }
   for (const check of checks) check.stale = check.startedSeq < lastWrite;
-  // Legacy and fork copies already belong to the local durable conversation.
+  // Các bản sao kiểu cũ và bản fork đã thuộc về hội thoại bền vững cục bộ.
   const legacy = recovery.messages.flatMap((message, index): Requirement[] => {
     const source = inherited.get(index);
     if (sourced.has(message) || source?.kind === 'historical' || !userRequirementText(message)) return [];

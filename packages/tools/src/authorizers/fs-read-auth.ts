@@ -12,6 +12,27 @@ export const isLspTool = (name: string): boolean => name === 'lsp' || name === '
 type PreparedRead = Extract<PreparedTool, {kind: 'read'}>;
 type PreparedSearch = Extract<PreparedTool, {kind: 'search'}>;
 
+export interface AuthorizeReadParams {
+  options: ToolDispatcherOptions;
+  gateway: PermissionGateway;
+  tool: string;
+  file: ResolvedPath;
+  audit: Audit;
+  signal?: AbortSignal;
+  allowPrompt?: boolean;
+  skillRead?: boolean;
+}
+
+export interface RevalidateReadParams {
+  options: ToolDispatcherOptions;
+  file: ResolvedPath;
+  viaSession: boolean;
+  audit: Audit;
+  allowPrompt?: boolean;
+  resolve?: () => ResolvedPath;
+  authorizedDecision?: PermissionDecision;
+}
+
 function readDecisionExact(options: ToolDispatcherOptions, file: ResolvedPath, skillRead = false): PermissionDecision {
   const decision = readTargetDecision(options, file, skillRead);
   if (decision.effect === 'deny') return decision;
@@ -24,16 +45,8 @@ function readDecisionExact(options: ToolDispatcherOptions, file: ResolvedPath, s
   return decision;
 }
 
-export async function authorizeRead(
-  options: ToolDispatcherOptions,
-  gateway: PermissionGateway,
-  tool: string,
-  file: ResolvedPath,
-  audit: Audit,
-  signal?: AbortSignal,
-  allowPrompt = true,
-  skillRead = false,
-): Promise<Authorization> {
+export async function authorizeRead(params: AuthorizeReadParams): Promise<Authorization> {
+  const {options, gateway, tool, file, audit, signal, allowPrompt = true, skillRead = false} = params;
   const decision = readDecisionExact(options, file, skillRead);
   const requestTarget =
     file.kind === 'directory' && file.relative !== '/'
@@ -41,35 +54,28 @@ export async function authorizeRead(
         ? '**'
         : `${file.relative.replace(/\/+$/, '')}/**`
       : file.relative;
-  const result = await gateway.permission(
+  const result = await gateway.permission({
     decision,
-    {
+    request: {
       tool,
       capability: 'fs.read',
       target: requestTarget,
       reason: decision.reason,
       ...(decision.reason === 'outside-working-directories' ? {review: {outsideWorkspace: true}} : {}),
     },
-    file.absolute,
-    file.relative,
+    grant: file.absolute,
+    target: file.relative,
     audit,
-    readDenialMessage(decision.reason),
-    'The user denied reading this file.',
+    deniedByPolicy: readDenialMessage(decision.reason),
+    deniedByUser: 'The user denied reading this file.',
     signal,
     allowPrompt,
-  );
+  });
   return {...result, readDecision: decision};
 }
 
-export function revalidateRead(
-  options: ToolDispatcherOptions,
-  file: ResolvedPath,
-  viaSession: boolean,
-  audit: Audit,
-  allowPrompt = true,
-  resolve?: () => ResolvedPath,
-  authorizedDecision?: PermissionDecision,
-): ToolOutput | null {
+export function revalidateRead(params: RevalidateReadParams): ToolOutput | null {
+  const {options, file, viaSession, audit, allowPrompt = true, resolve, authorizedDecision} = params;
   const again = resolve ? resolve() : resolveWorkspacePath(options, file.relative);
   const current = readDecisionExact(options, again, !!resolve);
   if (
@@ -100,7 +106,7 @@ export async function authorizeLspRule(
 ): Promise<LspRuleAuthorization> {
   const initial = options.toolPolicy?.(tool);
   const generation = options.grants.generationFor('fs.read');
-  // The named approval is scoped separately from ordinary Read and the later rename patch.
+  // Chấp thuận định danh này có phạm vi tách biệt khỏi lệnh Read thường và bản vá đổi tên sau đó.
   const grant = `Tool(${tool}) ${file.absolute}`;
   let viaSession = false;
   const revalidate = (): ToolOutput | null => {
@@ -117,20 +123,20 @@ export async function authorizeLspRule(
   };
   if (initial !== 'ask' && initial !== 'deny') return {gate: null, revalidate};
   if (initial === 'ask' && readTargetDecision(options, file).effect === 'deny') {
-    const {gate} = await authorizeRead(options, gateway, tool, file, audit, signal);
+    const {gate} = await authorizeRead({options, gateway, tool, file, audit, signal});
     return {gate, revalidate};
   }
   const reason = 'lsp-tool-rule';
-  const result = await gateway.permission(
-    {effect: initial, reason},
-    {tool, capability: 'fs.read', target: file.relative, reason, scopeKey: grant},
+  const result = await gateway.permission({
+    decision: {effect: initial, reason},
+    request: {tool, capability: 'fs.read', target: file.relative, reason, scopeKey: grant},
     grant,
-    file.relative,
+    target: file.relative,
     audit,
-    'Language server access denied by policy.',
-    'The user denied language server access.',
+    deniedByPolicy: 'Language server access denied by policy.',
+    deniedByUser: 'The user denied language server access.',
     signal,
-  );
+  });
   viaSession = result.viaSession;
   return {gate: result.gate, revalidate};
 }
@@ -176,52 +182,52 @@ async function authorizeSearch(
           ? '/**'
           : `${prepared.file.relative.replace(/\/+$/, '')}/**`
         : prepared.file.relative;
-    const result = await gateway.permission(
+    const result = await gateway.permission({
       decision,
-      {
+      request: {
         tool,
         capability: 'fs.read',
         target: requestTarget,
         reason: decision.reason,
         ...(decision.reason === 'outside-working-directories' ? {review: {outsideWorkspace: true}} : {}),
       },
-      prepared.file.absolute,
-      prepared.file.relative,
+      grant: prepared.file.absolute,
+      target: prepared.file.relative,
       audit,
-      readDenialMessage(decision.reason),
-      'The user denied reading this file.',
+      deniedByPolicy: readDenialMessage(decision.reason),
+      deniedByUser: 'The user denied reading this file.',
       signal,
-    );
+    });
     return {...result, readDecision: decision};
   }
-  // Listing returns names; grep independently authorizes every content read and skips asks.
+  // Liệt kê chỉ trả về tên; grep tự kiểm quyền độc lập cho từng lượt đọc nội dung và bỏ qua mục cần hỏi.
   audit({target: prepared.file.relative, phase: 'decided', decision: 'allow', reason: prepared.reason});
   return {gate: null, viaSession: false, readDecision: decision};
 }
 
 export const readPolicyHandler: PolicyHandler<PreparedRead> = {
   authorize(runtime, state, prepared) {
-    return authorizeRead(
-      runtime.options,
-      runtime.gateway,
-      state.call.name,
-      prepared.file,
-      state.audit,
-      state.signal,
-      true,
-      !!prepared.revalidate,
-    );
+    return authorizeRead({
+      options: runtime.options,
+      gateway: runtime.gateway,
+      tool: state.call.name,
+      file: prepared.file,
+      audit: state.audit,
+      signal: state.signal,
+      allowPrompt: true,
+      skillRead: !!prepared.revalidate,
+    });
   },
   revalidate(runtime, state, prepared, authorization) {
-    const denied = revalidateRead(
-      runtime.options,
-      prepared.file,
-      authorization.viaSession,
-      state.audit,
-      true,
-      prepared.revalidate,
-      prepared.readDecision ?? authorization.readDecision,
-    );
+    const denied = revalidateRead({
+      options: runtime.options,
+      file: prepared.file,
+      viaSession: authorization.viaSession,
+      audit: state.audit,
+      allowPrompt: true,
+      resolve: prepared.revalidate,
+      authorizedDecision: prepared.readDecision ?? authorization.readDecision,
+    });
     return denied ? state.finish(denied) : null;
   },
   beforeExecute(_runtime, state) {
@@ -236,15 +242,14 @@ export const readPolicyHandler: PolicyHandler<PreparedRead> = {
     const lspDenied = state.lspRule?.revalidate();
     if (lspDenied) return state.finish(lspDenied);
     if (state.call.name === 'read' && output.readCursor) {
-      const denied = revalidateRead(
-        runtime.options,
-        prepared.file,
-        authorization.viaSession,
-        state.audit,
-        true,
-        undefined,
-        authorization.readDecision,
-      );
+      const denied = revalidateRead({
+        options: runtime.options,
+        file: prepared.file,
+        viaSession: authorization.viaSession,
+        audit: state.audit,
+        allowPrompt: true,
+        authorizedDecision: authorization.readDecision,
+      });
       if (denied) return state.finish(denied);
       return state.finish(output, extraHookContext);
     }

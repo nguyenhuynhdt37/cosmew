@@ -7,7 +7,7 @@ import {
 } from '@cosmew/contracts';
 import type {AccountVerificationFailure, DisplayMode, UiLanguage} from './client-types';
 
-/** Sanitized host management failure; arbitrary transport errors never become UI messages. */
+/** Lỗi quản lý host đã làm sạch; lỗi truyền tải tuỳ ý không bao giờ trở thành thông báo UI. */
 export class McpManagementError extends Error {
   constructor(
     readonly code: string,
@@ -17,7 +17,7 @@ export class McpManagementError extends Error {
   }
 }
 
-/** Provider errors that invalidate a previously verified account or model. */
+/** Các lỗi provider làm mất hiệu lực tài khoản hoặc mô hình đã xác minh trước đó. */
 export function accountVerificationFailure(error: unknown): AccountVerificationFailure | undefined {
   if (!(error instanceof CosmewError)) return;
   if (error.code === 'AUTH' || error.code === 'FORBIDDEN') return {ok: false, reason: 'auth'};
@@ -46,13 +46,13 @@ export const DEFAULT_USER_PREFERENCES = Object.freeze({
   displayMode: 'fullscreen' as DisplayMode,
 });
 
-/** Provider continuation is private model state; UI/session exports receive only visible messages. */
+/** Trạng thái tiếp nối của provider là dữ liệu riêng của mô hình; UI và bản xuất session chỉ nhận tin nhắn hiển thị. */
 export function visibleMessage<T extends Message>(message: T): Omit<T, 'providerReplay'> {
   const {providerReplay: _providerReplay, ...visible} = message;
   return visible;
 }
 
-/** The committed history of a stored session: the journal reconstruction when present. */
+/** Lịch sử đã commit của session lưu trữ: dùng bản tái dựng từ journal khi có. */
 export function committedSessionMessages(stored: SessionRecord): Message[] {
   if (stored.recovery?.messages) return stored.recovery.messages;
   return stored.messages
@@ -67,7 +67,7 @@ export function committedSessionMessages(stored: SessionRecord): Message[] {
     }));
 }
 
-/** Sync-with-system fields present in an appearance patch (contract 1.72, ADR 0127). */
+/** Các trường đồng bộ theo hệ thống có trong bản vá giao diện (hợp đồng 1.72, ADR 0127). */
 export function pickSync(patch: PartialAppearanceConfig): PartialAppearanceConfig {
   return {
     ...(patch.syncWithSystem !== undefined ? {syncWithSystem: patch.syncWithSystem} : {}),

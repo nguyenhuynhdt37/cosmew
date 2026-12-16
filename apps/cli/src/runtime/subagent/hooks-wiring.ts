@@ -45,7 +45,7 @@ export function createSubagentWorktreeRuntime(deps: HooksAndAutomationDeps) {
     try {
       gitWorktrees.pruneOrphanWorktrees({activeAgentIds: new Set(worktreeInfos.keys())});
     } catch {
-      /* best-effort orphan cleanup on shutdown */
+      /* dọn tiến trình mồ côi theo cơ chế best-effort khi tắt */
     }
   });
 

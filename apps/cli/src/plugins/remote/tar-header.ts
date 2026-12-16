@@ -37,7 +37,7 @@ export function parseTarNumberField(
 ): number | undefined {
   if (start + length > buf.length) return undefined;
   const firstByte = buf[start]!;
-  // GNU/POSIX base-256 binary encoding (high bit set). Reject negative values (0xff).
+  // Mã hóa nhị phân base-256 chuẩn GNU/POSIX (bật bit cao). Từ chối giá trị âm (0xff).
   if ((firstByte & 0x80) !== 0) {
     if ((firstByte & 0x40) !== 0) return undefined;
     let value = firstByte & 0x7f;

@@ -47,7 +47,7 @@ export function useConnectStack(params: {
     query: props.initialQuery ?? '',
   });
 
-  // Transient in-memory API key for the custom provider wizard; cleared on save, back, or unmount.
+  // API key tạm trong bộ nhớ cho wizard provider tùy chỉnh; xóa sạch khi lưu, quay lại hoặc unmount.
   const customKeyRef = {current: ''};
   const challengeRef: {current: ProviderAuthChallenge | null} = {current: null};
   const live = {current: true};
@@ -177,7 +177,7 @@ export function useConnectStack(params: {
     else closeDialog();
   };
 
-  // Own Esc at the dialog level so Esc steps back one step rather than immediately closing the entire dialog.
+  // Giữ phím Esc ở cấp hộp thoại để Esc lùi từng bước thay vì đóng ngay toàn bộ hộp thoại.
   createKeybindings(
     {
       Select: {
@@ -246,7 +246,7 @@ export function useConnectStack(params: {
           };
         });
       } catch {
-        /* Challenge may have been consumed. */
+        /* Thử thách xác thực có thể đã được tiêu thụ. */
       } finally {
         polling = false;
       }

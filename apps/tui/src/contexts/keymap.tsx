@@ -42,7 +42,7 @@ export interface KeybindingOptions {
   onKey?: Registration['onKey'];
   rawFirst?: boolean;
 }
-/** Register once; active/handler getters are read at dispatch, including immediately after a dialog opens. */
+/** Đăng ký một lần; getter active/handler được đọc khi điều phối, kể cả ngay sau khi mở hộp thoại. */
 export function createKeybindings(
   handlers: ContextHandlers | Accessor<ContextHandlers>,
   options: KeybindingOptions = {},

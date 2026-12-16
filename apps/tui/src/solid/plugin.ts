@@ -3,7 +3,7 @@ import {readFile, readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {SolidCompiler, requireSolidDependency} from './compiler';
 
-// Every TUI view now uses Solid; other applications retain their own JSX compiler.
+// Mọi view TUI hiện dùng Solid; các ứng dụng khác giữ trình biên dịch JSX riêng.
 export const solidSourceFilter = /[/\\]apps[/\\]tui[/\\].*\.tsx$/;
 const compiler = new SolidCompiler(undefined, '', false);
 const sourceRoot = join(import.meta.dir, '..');
@@ -14,7 +14,7 @@ export function transformSolidJsx(source: string, filename: string): Promise<str
 
 export const solidCompilerStats = () => compiler.stats();
 
-/** Build step for both eager and lazy production views. */
+/** Bước build cho cả view production tải sớm lẫn tải lười. */
 export async function precompileSolidSources(): Promise<void> {
   const visit = async (directory: string): Promise<void> => {
     for (const entry of await readdir(directory, {withFileTypes: true})) {
@@ -40,8 +40,8 @@ const clientModules = {
 export const solidPlugin: BunPlugin = {
   name: 'cosmew-solid',
   setup(build) {
-    // Resolve the module itself, rather than loading client code under the SSR
-    // filename. All consumers (including OpenTUI and store) share one identity.
+    // Phân giải chính module đó thay vì nạp mã client dưới tên file SSR.
+    // Mọi bên tiêu thụ (gồm OpenTUI và store) dùng chung một thực thể.
     const serverModule = /[/\\]solid-js[/\\](?:(?:store|web)[/\\])?dist[/\\]server\.js$/;
     const clientPath = (path: string) =>
       clientModules[path as keyof typeof clientModules] ??
@@ -52,9 +52,9 @@ export const solidPlugin: BunPlugin = {
       {filter: /^(?:solid-js(?:\/(?:store|web))?|.*[/\\]solid-js[/\\](?:(?:store|web)[/\\])?dist[/\\]server\.js)$/},
       ({path}) => ({path: clientPath(path)}),
     );
-    // Bun can resolve static package imports before runtime onResolve hooks.
-    // Forward that entry to the same client module; never execute SSR code or
-    // evaluate a second copy of the client implementation under server.js.
+    // Bun có thể phân giải import gói tĩnh trước hook onResolve ở runtime.
+    // Chuyển tiếp điểm vào đó tới cùng module client; không bao giờ chạy mã SSR hay
+    // đánh giá bản sao thứ hai của triển khai client dưới server.js.
     build.onLoad({filter: serverModule}, ({path}) => ({
       contents: `export * from ${JSON.stringify(clientPath(path))};`,
       loader: 'js',

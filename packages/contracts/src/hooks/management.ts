@@ -2,7 +2,7 @@ import type {PermissionSettingsScope} from '../permissions/types';
 import type {HookEventName} from './events';
 import type {ConfiguredHook, HookFailurePolicy, HookHandlerDefinition, HookHandlerType, HookInput} from './types';
 
-/** Host-owned lifecycle hook management operations (ADR 0184). Never exposed as model tool grants. */
+/** Các thao tác quản lý hook vòng đời do host sở hữu (ADR 0184). Không bao giờ cấp thành quyền tool cho model. */
 export type HookSettingsScope = PermissionSettingsScope;
 
 export type ManagedHookStatus =
@@ -16,14 +16,14 @@ export interface ManagedHookLocator {
   handlerIndex: number;
 }
 
-/** Complete view of a hook across user, project, local, and plugin sources for Hooks Studio and CLI. */
+/** Góc nhìn đầy đủ về một hook trên mọi nguồn user, project, local và plugin cho Hooks Studio và CLI. */
 export interface ManagedHookView {
-  /** Stable identifier used for edit/enable/disable/remove/test actions. */
+  /** Định danh ổn định dùng cho các thao tác sửa/bật/tắt/gỡ/kiểm thử. */
   id: string;
   scope: ConfiguredHook['scope'];
   status: ManagedHookStatus;
   enabled: boolean;
-  /** True for user/project/local settings entries that can be edited directly via Hooks Manager. */
+  /** Bằng true với các mục cài đặt user/project/local có thể chỉnh sửa trực tiếp qua Hooks Manager. */
   editable: boolean;
   pluginId?: string;
   filePath?: string;
@@ -31,9 +31,9 @@ export interface ManagedHookView {
   event: HookEventName;
   matcher?: string;
   handlerType: HookHandlerType;
-  /** Concise single-line command, URL, MCP tool, or prompt summary. */
+  /** Bản tóm tắt một dòng ngắn gọn về lệnh, URL, tool MCP hoặc prompt. */
   command: string;
-  /** Full editable handler definition for settings-owned hooks (redacted where applicable). */
+  /** Định nghĩa handler đầy đủ có thể chỉnh sửa cho các hook thuộc settings (đã redact khi cần). */
   definition?: HookHandlerDefinition;
   async?: boolean;
   statusMessage?: string;

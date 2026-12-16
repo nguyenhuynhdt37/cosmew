@@ -24,7 +24,7 @@ export const LESSON_HEADER = '[Lesson from past mistakes]';
 const MAX_HINTS = 3;
 const active = (lesson: Lesson) => lesson.level === 'reminder' || lesson.level === 'check';
 
-/** One turn's evidence cursor and advice. Storage failures cannot interrupt the tool/turn lifecycle. */
+/** Con trỏ bằng chứng và khuyến nghị của một turn; lỗi lưu trữ không được làm gián đoạn vòng đời tool/turn. */
 export class LessonTurn {
   private cursor = 0;
   private openedAt = Infinity;
@@ -156,7 +156,7 @@ export class LessonTurn {
     });
   }
 
-  /** The dispatcher has already authorized the observed call. The earliest next prompt is after its result. */
+  /** Dispatcher đã cấp quyền cho lời gọi đang quan sát; prompt tiếp theo sớm nhất là sau kết quả của nó. */
   hints(plannedPaths: readonly string[]): {text: string; ids: string[]} | undefined {
     for (const lesson of this.latest.values()) {
       const scope = lesson.scope;
@@ -174,7 +174,7 @@ export class LessonTurn {
       };
   }
 
-  /** Read-only signals for ranking checks. Lesson text and commands grant no authority. */
+  /** Tín hiệu chỉ đọc để xếp hạng bước kiểm tra; nội dung và lệnh bài học không cấp bất kỳ quyền nào. */
   verificationSignals(paths: readonly string[], commands: readonly string[]): Lesson['kind'][] {
     return [
       ...new Set(
@@ -297,7 +297,7 @@ export class LessonTurn {
       this.notice(promoted);
       return promoted;
     } catch {
-      // A counter write cannot override a check already loaded from private storage.
+      // Thao tác ghi bộ đếm không được ghi đè kiểm tra đã nạp sẵn từ kho lưu trữ riêng.
     }
   }
 
@@ -311,7 +311,7 @@ export class LessonTurn {
       const store = this.port();
       if (store) return run(store);
     } catch {
-      // Lessons are advisory user state. A corrupt or busy store cannot fail a completed operation.
+      // Bài học là trạng thái khuyến nghị của người dùng; kho lưu trữ hỏng hay bận không làm lỗi tác vụ đã xong.
     }
     this.latest.clear();
   }

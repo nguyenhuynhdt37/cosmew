@@ -24,9 +24,9 @@ import {
 export {applyMultiEdit, buildEditMissHint, replaceText};
 
 /**
- * `edit`, `multiedit` and `write` compile to a one-file patch plan (ADR 0038), so they
- * share apply_patch's path policy, approval with the full diff, revalidation and receipt. Existing
- * files may change only when the model read their current content first (ReadLedger).
+ * `edit`, `multiedit` và `write` đều biên dịch thành kế hoạch patch một tệp (ADR 0038), nên dùng
+ * chung policy đường dẫn, phê duyệt kèm full diff, kiểm tra lại và biên nhận của apply_patch.
+ * Tệp có sẵn chỉ được sửa sau khi model đã đọc nội dung hiện tại của nó (ReadLedger).
  */
 const path = z.string().min(1).max(1024);
 
@@ -97,7 +97,7 @@ const editInput = z.strictObject({path, ...editStepInput.shape});
 const multieditInput = z.strictObject({path, edits: z.array(editStepInput).min(1).max(32)});
 const writeInput = z.strictObject({path, content: z.string().max(MAX_CONTENT_BYTES)});
 
-/** Refuse a change to an existing file whose current content the model has not seen. */
+/** Từ chối thay đổi tệp hiện có khi model chưa đọc nội dung hiện tại của nó. */
 function requireCurrentRead(ledger: ReadLedger, filePath: string, before: string): void {
   const state = ledger.check(filePath, contentHash(before));
   if (state === 'unread')
@@ -141,7 +141,7 @@ abstract class FileChangeHandler implements ToolHandler {
   ) {
     this.runtime = new ApplyPatchRuntime(options);
   }
-  /** Ledger key for this path. A granted-directory file is keyed by its canonical absolute path. */
+  /** Khóa sổ cái cho đường dẫn này. Tệp thuộc thư mục được cấp quyền dùng khóa là đường dẫn tuyệt đối chuẩn hóa. */
   protected targetOf(input: string): WriteTarget | ToolOutput {
     try {
       return locateWorkspaceWriteTarget(this.options, input);
@@ -168,7 +168,7 @@ abstract class FileChangeHandler implements ToolHandler {
   }
   abstract prepare(args: unknown): PreparedTool | ToolOutput;
 
-  /** Plan the change; after a successful apply the written content counts as seen. */
+  /** Lập kế hoạch thay đổi; sau khi áp dụng thành công, nội dung đã ghi được tính là đã đọc. */
   protected planned(
     located: WriteTarget,
     previewDiff: string,

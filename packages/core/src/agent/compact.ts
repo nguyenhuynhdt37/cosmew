@@ -14,9 +14,9 @@ import {compactionHookRunner} from './compaction-hooks';
 import {SAFETY_LIMITS, type TurnHost} from './turn-types';
 
 /**
- * `/compact` (ADR 0054; Codex `Op::Compact` → `run_compact_task`): checkpoint an idle conversation.
- * The model writes the handoff; any non-cancellation failure falls back to the extractive checkpoint.
- * Durable history is never modified. Cancellation preserves billed usage without publishing a checkpoint.
+ * `/compact` (ADR 0054; Codex `Op::Compact` → `run_compact_task`): tạo checkpoint cho hội thoại rảnh.
+ * Model viết bản bàn giao; mọi lỗi không phải hủy bỏ sẽ fallback sang checkpoint trích xuất.
+ * Lịch sử bền vững không bị sửa. Hủy bỏ vẫn giữ mức dùng đã tính phí mà không xuất bản checkpoint.
  */
 export async function compactConversation(
   host: TurnHost,
@@ -132,7 +132,7 @@ export async function compactConversation(
     failure = error instanceof FutrynError ? error.code : 'ERROR';
   }
 
-  // Fallback (never worse than before this feature): the deterministic excerpt checkpoint.
+  // Fallback (không bao giờ tệ hơn trước tính năng này): checkpoint trích đoạn tất định.
   const snapshot = await compactHistory(
     normalized,
     state.task,

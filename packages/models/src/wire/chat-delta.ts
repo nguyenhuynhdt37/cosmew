@@ -38,9 +38,9 @@ function isChatDelta(value: unknown): boolean {
 }
 
 /**
- * The pinned Chat adapter passes its instance schema to the SSE parser.
- * Keep the SDK's JSON/SSE decoder, tool tracker and complete schema for all
- * other frames. If the SDK version or slot changes, use its stock validator.
+ * Chat adapter đã ghim phiên bản truyền schema của thể hiện sang bộ phân tích SSE.
+ * Giữ nguyên bộ giải mã JSON/SSE, trình theo dõi tool và schema đầy đủ của SDK cho mọi
+ * frame khác. Nếu phiên bản SDK hoặc slot thay đổi, dùng bộ kiểm tra gốc của nó.
  */
 export function enableChatDeltaValidation<T>(model: T): T {
   if (VERSION !== '3.0.92' || !(model instanceof OpenAICompatibleChatLanguageModel)) return model;

@@ -8,9 +8,9 @@ export class CosmewText extends TextRenderable {
     if (!this.composingFrame) super.requestRender();
   }
 
-  // OpenTUI flushes the changes from these synchronous hooks before the
-  // current native paint finishes. A second renderer request only re-paints
-  // the same cells. Requests from input and asynchronous work still schedule.
+  // OpenTUI xả thay đổi từ các hook đồng bộ này trước khi
+  // lượt vẽ gốc hiện tại kết thúc. Yêu cầu renderer thứ hai chỉ vẽ lại
+  // cùng các ô đó. Yêu cầu từ nhập liệu và tác vụ bất đồng bộ vẫn được lập lịch.
   override _runLifecyclePass() {
     this.composingFrame = true;
     try {

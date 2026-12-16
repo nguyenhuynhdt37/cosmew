@@ -68,9 +68,9 @@ export function Spinner(props: SpinnerProps) {
     hasEffort() ? baseActivityCells() + 3 + stringCells(fullEffort()) : baseActivityCells(),
   );
 
-  // Allocate activity width dynamically from natural content length so tokens and
-  // thinking details are never clipped prematurely on wide terminals; drop or
-  // trim the tip only when space after the activity drops below 18 columns.
+  // Cấp phát độ rộng vùng hoạt động linh hoạt theo độ dài nội dung tự nhiên để token và
+  // chi tiết suy luận không bị cắt sớm trên terminal rộng; chỉ ẩn hoặc
+  // cắt bớt gợi ý khi khoảng trống sau hoạt động giảm xuống dưới 18 cột.
   const MIN_TIP_COLUMNS = 18;
   const MIN_TERMINAL_WIDTH_FOR_TIP = 60;
   const layout = createMemo(() => {
@@ -139,8 +139,8 @@ export function Spinner(props: SpinnerProps) {
         wrapMode="none"
         truncate
         ref={node => {
-          // OpenTUI's JSX content setter coerces to string. The native
-          // setter accepts styled spans and keeps this tick in one effect.
+          // Setter nội dung JSX của OpenTUI ép về chuỗi. Setter gốc
+          // nhận các span có kiểu và giữ nhịp tick này trong một effect duy nhất.
           createRenderEffect(() => {
             node.content = paintLabel();
           });

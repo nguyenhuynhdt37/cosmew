@@ -8,8 +8,8 @@ const WORKTREE_HANDOFF_PREFIX = 'Review handoff (base ';
 const WORKTREE_HANDOFF_FOOTER = 'Do not remove the worktree while any changes remain unresolved.';
 
 /**
- * Truncate `text` to at most `maxChars` while preserving both the opening context (head)
- * and final conclusion (tail), inserting `\n\n[... truncated N chars ...]\n\n` in between.
+ * Cắt ngắn `text` còn tối đa `maxChars` trong khi vẫn giữ ngữ cảnh mở đầu (head)
+ * và kết luận cuối (tail), chèn `\n\n[... truncated N chars ...]\n\n` ở giữa.
  */
 export function truncateBalanced(text: string, maxChars: number): string {
   const limit = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 0;
@@ -55,7 +55,7 @@ export function truncateBalanced(text: string, maxChars: number): string {
   let head = text.slice(0, headLen);
   let tail = tailLen > 0 ? text.slice(text.length - tailLen) : '';
 
-  // Avoid splitting UTF-16 surrogate pairs at truncation boundaries.
+  // Tránh tách đôi cặp surrogate UTF-16 tại ranh giới cắt ngắn.
   if (head.length > 0 && /[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
   if (tail.length > 0 && /^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
 
@@ -85,7 +85,7 @@ export function cloneTranscriptSteps(steps: readonly SubagentTranscriptStep[]): 
   return steps.map(step => ({...step}));
 }
 
-/** Redacted, bounded notification the parent receives when a background child finishes (S5b). */
+/** Thông báo đã redact và giới hạn kích thước mà cha nhận được khi tác vụ con chạy nền hoàn tất (S5b). */
 export function formatSubagentNotification(options: {
   agentId: string;
   agentType: string;

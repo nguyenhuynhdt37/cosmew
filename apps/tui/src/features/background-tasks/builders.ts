@@ -3,16 +3,8 @@ import {detectServerEndpoint, formatTaskBreakdown, taskCategory, taskIcon, type 
 import type {FooterActionItem} from '../../ui/layout/action-bar';
 import type {InspectorActionItem} from '../../ui/layout/master-detail';
 import type {StudioOverviewSegment, StudioTabItem} from '../../ui/layout/studio-chrome';
-import {
-  buildTaskMetaRows,
-  TASK_MARKS,
-  taskKindText,
-  taskStateText,
-  taskTone,
-  type TaskListItem,
-  type TaskStudioTab,
-  type TaskTranslate,
-} from './types';
+import {buildTaskMetaRows, taskKindText, taskStateText, taskTone} from './logic';
+import {TASK_MARKS, type TaskListItem, type TaskStudioTab, type TaskTranslate} from './types';
 
 export interface TaskCounts {
   running: number;

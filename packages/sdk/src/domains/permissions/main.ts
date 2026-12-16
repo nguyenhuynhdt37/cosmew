@@ -56,8 +56,8 @@ import type {EnqueuePermissionInput, PermissionGateHost, PermissionGateState, Re
 export type {EnqueuePermissionInput, PermissionGateHost, RequestPermissionInput};
 
 /**
- * Owns session permission mode, rule persistence, OS sandbox settings,
- * repository settings SHA-256 trust prompts, tool grants, and the network domain gate.
+ * Quản lý chế độ quyền của session, lưu trữ rule, cấu hình sandbox hệ điều hành,
+ * hộp thoại tin cậy SHA-256 cho settings repo, grant của tool và cổng kiểm soát tên miền mạng.
  */
 export class PermissionGateController {
   private readonly state: PermissionGateState;
@@ -95,7 +95,7 @@ export class PermissionGateController {
     return this.state.permissionModeValue;
   }
 
-  /** Restore mode in place when history rollback preserves the prior mode. */
+  /** Khôi phục chế độ tại chỗ khi quay lui lịch sử giữ nguyên chế độ trước đó. */
   restorePermissionMode(mode: PermissionMode): void {
     this.state.permissionModeValue = mode;
   }
@@ -250,7 +250,7 @@ export class PermissionGateController {
     this.state.promptsAvailable = available;
   }
 
-  /** Headless runs never ask about repository settings; they stay untrusted (loosening ignored). */
+  /** Phiên chạy không giao diện không bao giờ hỏi về settings repo; chúng giữ trạng thái không tin cậy (bỏ qua phần nới quyền). */
   setSettingsTrustPrompts(enabled: boolean): void {
     this.state.trustPromptsEnabled = enabled;
   }

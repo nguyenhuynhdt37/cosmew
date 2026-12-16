@@ -4,7 +4,7 @@ const OPEN = '<oai-mem-citation>';
 const CLOSE = '</oai-mem-citation>';
 type CitationResult = ReturnType<typeof parseMemoryCitations>;
 
-/** Scan newly completed lines once; the SDK only parses complete citation blocks. */
+/** Quét mỗi dòng vừa hoàn tất đúng một lần; SDK chỉ phân tích các khối trích dẫn trọn vẹn. */
 export function createMemoryCitationParser(parseComplete = parseMemoryCitations) {
   let previous = '';
   let cursor = 0;
@@ -16,8 +16,8 @@ export function createMemoryCitationParser(parseComplete = parseMemoryCitations)
   let partialCitation = '';
   let partialFiles: string[] = [];
   const collect = (block: string) => {
-    // A closing tag need not have a newline yet. Reuse it when the next
-    // delta supplies that newline instead of parsing the same citation twice.
+    // Thẻ đóng chưa nhất thiết phải có ký tự xuống dòng. Tái sử dụng nó khi delta tiếp theo
+    // bổ sung xuống dòng thay vì phân tích cùng một trích dẫn hai lần.
     if (block.trimEnd() !== partialCitation) {
       partialCitation = block.trimEnd();
       partialFiles = parseComplete(block).files;
@@ -37,8 +37,8 @@ export function createMemoryCitationParser(parseComplete = parseMemoryCitations)
       partialFiles = [];
       previous = '';
     }
-    // The previous incomplete line has already been searched for newlines.
-    // Start in the appended suffix, even for an unbroken growing paragraph.
+    // Dòng chưa hoàn chỉnh trước đó đã được tìm ký tự xuống dòng rồi.
+    // Bắt đầu tìm từ phần đuôi mới nối thêm, kể cả với đoạn văn đang dài ra không ngắt dòng.
     const scanFrom = Math.max(cursor, previous.length);
     previous = text;
     for (let end = text.indexOf('\n', scanFrom); end >= 0; end = text.indexOf('\n', cursor)) {
@@ -65,8 +65,8 @@ export function createMemoryCitationParser(parseComplete = parseMemoryCitations)
         }
         continue;
       } else if (!fence && line.trim() && OPEN.startsWith(line.trim())) {
-        // The SDK hides even a malformed opening tag ending at a newline
-        // during streaming. Restore it when completion switches that rule off.
+        // SDK ẩn ngay cả thẻ mở sai định dạng kết thúc tại dấu xuống dòng
+        // trong lúc streaming. Khôi phục lại khi hoàn tất tắt quy tắc đó đi.
         restoredPrefixes = (restoredPrefixes ?? kept) + line + '\n';
         continue;
       }
@@ -90,7 +90,7 @@ export function createMemoryCitationParser(parseComplete = parseMemoryCitations)
   };
 }
 
-/** The changing last text part shares scanner state with completed text parts. */
+/** Phần văn bản cuối đang thay đổi dùng chung trạng thái bộ quét với các phần văn bản đã hoàn tất. */
 export function createMemoryCitationPresentation() {
   const parse = createMemoryCitationParser();
   let sources: string[] = [];
@@ -105,14 +105,14 @@ export function createMemoryCitationPresentation() {
     });
     sources = texts;
     prefixes = next;
-    // Completed blocks have already been parsed. On completion only the
-    // provisional final line changes its visibility rules.
+    // Các khối đã hoàn tất đã được phân tích sẵn. Khi kết thúc chỉ có
+    // dòng cuối tạm thời thay đổi quy tắc hiển thị.
     const final = !streaming ? parse(prefix, false) : next.at(-1);
     return {prefixes: next, files: final?.files ?? []};
   };
 }
 
-/** Bound retained parser state across sessions, including cumulative part prefixes. */
+/** Giới hạn trạng thái bộ phân tích giữ lại qua các session, bao gồm cả tiền tố cộng dồn của các phần. */
 export function createMemoryCitationCache() {
   const entries = new Map<string, {project: ReturnType<typeof createMemoryCitationPresentation>; weight: number}>();
   let retained = 0;
@@ -120,7 +120,7 @@ export function createMemoryCitationCache() {
     const entry = entries.get(id) ?? {project: createMemoryCitationPresentation(), weight: 0};
     if (entries.delete(id)) retained -= entry.weight;
     const result = entry.project(texts, streaming);
-    // Source, kept text and previous inputs plus cumulative presentation strings.
+    // Nguồn, văn bản giữ lại và đầu vào trước đó cùng các chuỗi trình bày cộng dồn.
     entry.weight =
       texts.reduce((sum, text) => sum + text.length * 6, 0) +
       result.prefixes.reduce((sum, prefix) => sum + prefix.content.length * 2, 0);

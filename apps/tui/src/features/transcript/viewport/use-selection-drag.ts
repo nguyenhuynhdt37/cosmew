@@ -11,8 +11,8 @@ export function useSelectionDrag(renderer: ReturnType<typeof useRenderer>) {
       ),
     );
   };
-  // OpenTUI emits selection only when a drag finishes. Observe its selection
-  // mutations as they happen so native and programmatic clears need no frame polling.
+  // OpenTUI chỉ phát sự kiện chọn khi thao tác kéo kết thúc. Theo dõi trực tiếp thay đổi vùng chọn
+  // ngay khi xảy ra để xóa chọn native lẫn bằng code không cần poll theo khung hình.
   const {startSelection, updateSelection, clearSelection} = renderer;
   renderer.startSelection = (...args) => {
     startSelection.call(renderer, ...args);

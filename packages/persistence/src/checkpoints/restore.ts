@@ -37,7 +37,7 @@ function clearSnapshotRows(db: Database, workspace: string): void {
   db.query('DELETE FROM redo_snapshots WHERE workspace=?').run(workspace);
 }
 
-/** A fork inherits only checkpoints before the turn that created it. */
+/** Nhánh fork chỉ kế thừa các checkpoint trước turn đã tạo ra nó. */
 export function findUndoTarget(
   db: Database,
   sessionId: string,
@@ -94,7 +94,7 @@ export function acceptsRedoChanges(ctx: CheckpointContext, changes: CheckpointFi
   );
 }
 
-/** Binaries sharing this private workspace database must wait for in-flight restores. */
+/** Các tiến trình dùng chung cơ sở dữ liệu workspace riêng tư này phải chờ quá trình khôi phục đang chạy xong. */
 export function assertNoLiveRestore(db: Database, workspace: string): void {
   const head = redoHead(db, workspace);
   if (
@@ -138,7 +138,7 @@ export function readRedoSnapshot(db: Database, workspace: string, sessionId: str
   return {...data, targetRevision: data.targetRevision!, id: row.id, targetSessionId: sessionId};
 }
 
-/** Persist inverse preimages before any file is restored. Incomplete intents are never replayable. */
+/** Lưu bền vững các preimage nghịch đảo trước khi khôi phục bất kỳ tệp nào. Ý định dở dang không bao giờ được phát lại. */
 export function stageUndoSnapshot(ctx: CheckpointContext, workspace: string, payload: RedoPayload): string {
   if (!acceptsRedoChanges(ctx, payload.changes)) throw new FutrynError('STORAGE');
   const data = JSON.stringify({...payload, ownerPid: process.pid});
@@ -207,7 +207,7 @@ export function releaseRedoSnapshot(db: Database, id: string): void {
   ).run(id);
 }
 
-/** Undo this checkpoint and every later turn of the same session, comparing the latest poststate. */
+/** Hoàn tác checkpoint này và mọi turn sau đó của cùng session, đối chiếu với trạng thái hậu mới nhất. */
 export function buildRestoration(db: Database, id: string, sessionId: string, workspace: string): CheckpointRecord {
   const records = listCheckpointRecords(db, sessionId, workspace);
   const index = records.findIndex(r => r.id === id);

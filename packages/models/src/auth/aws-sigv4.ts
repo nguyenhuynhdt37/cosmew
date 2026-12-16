@@ -32,14 +32,14 @@ const EXCLUDED_SIGNED_HEADERS = new Set([
   'x-amzn-trace-id',
 ]);
 
-/** RFC 3986 percent-encoding with uppercase hex digits (AWS SigV4 specification). */
+/** Mã hóa phần trăm theo RFC 3986 dùng chữ số hex in hoa (đặc tả AWS SigV4). */
 export function awsUriEncode(value: string): string {
   return encodeURIComponent(value).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
 }
 
 /**
- * Build the SigV4 canonical URI. Non-S3 services (including Amazon Bedrock, whose model IDs
- * commonly contain `:` encoded as `%3A`) require double URI-encoding of each path segment.
+ * Tạo URI chuẩn tắc cho SigV4. Các dịch vụ không phải S3 (gồm Amazon Bedrock, nơi model ID
+ * thường chứa `:` mã hóa thành `%3A`) yêu cầu mã hóa URI hai lần cho từng đoạn đường dẫn.
  */
 export function canonicalAwsUri(pathname: string, service: string): string {
   const normalized = pathname || '/';
@@ -50,7 +50,7 @@ export function canonicalAwsUri(pathname: string, service: string): string {
     try {
       decoded = decodeURIComponent(segment);
     } catch {
-      /* Preserve non-UTF8 / raw percent sequences verbatim. */
+      /* Giữ nguyên chuỗi không phải UTF-8 hoặc chuỗi phần trăm thô. */
     }
     const once = awsUriEncode(decoded);
     return doubleEncode ? awsUriEncode(once) : once;
@@ -58,7 +58,7 @@ export function canonicalAwsUri(pathname: string, service: string): string {
   return segments.join('/') || '/';
 }
 
-/** Build the sorted SigV4 canonical query string. */
+/** Tạo chuỗi truy vấn chuẩn tắc đã sắp xếp cho SigV4. */
 export function canonicalAwsQuery(searchParams: URLSearchParams): string {
   const pairs: [string, string][] = [];
   for (const [key, value] of searchParams.entries()) {
@@ -88,9 +88,9 @@ function hostHeaderValue(url: URL): string {
 }
 
 /**
- * Sign an HTTP request with AWS Signature Version 4 (`AWS4-HMAC-SHA256`) and apply the
- * resulting `host`, `x-amz-date`, `x-amz-content-sha256`, optional `x-amz-security-token`,
- * and `authorization` headers in-place.
+ * Ký yêu cầu HTTP bằng AWS Signature Version 4 (`AWS4-HMAC-SHA256`) và ghi trực tiếp
+ * các header `host`, `x-amz-date`, `x-amz-content-sha256`, tùy chọn `x-amz-security-token`
+ * và `authorization`.
  */
 export function signAwsSigV4(input: AwsSigV4SignInput): {
   canonicalRequest: string;

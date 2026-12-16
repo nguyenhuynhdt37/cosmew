@@ -28,7 +28,7 @@ export interface NativeSandboxEnvironment {
   readonly canonicalStateDirectory: string | undefined;
   readonly rustupHome: string | undefined;
   readonly cargoHome: string | undefined;
-  /** Registry credentials and cargo config: never readable, whatever else a toolchain directory exposes. */
+  /** Thông tin xác thực registry và cấu hình cargo: không bao giờ đọc được dù thư mục toolchain lộ gì. */
   readonly deniedFiles: string[];
   readonly invalidWorkspaceReason: string | undefined;
   readonly sandbox: NativeSandbox | undefined;
@@ -39,8 +39,8 @@ export interface NativeSandboxEnvironment {
 }
 
 /**
- * Toolchains installed under home (bun, nvm…): each PATH directory below home and its parent. The
- * Rust homes are handled by `rustToolchainDirectories`, which never exposes all of `~/.cargo`.
+ * Các toolchain cài dưới home (bun, nvm…): từng thư mục PATH dưới home và thư mục cha của nó.
+ * Thư mục Rust do `rustToolchainDirectories` xử lý, không bao giờ lộ toàn bộ `~/.cargo`.
  */
 function toolchainDirectories(pathDirectories: string[], home: string): string[] {
   const rustHomes = new Set([realPath(join(home, '.cargo')), realPath(join(home, '.rustup'))]);
@@ -49,9 +49,9 @@ function toolchainDirectories(pathDirectories: string[], home: string): string[]
 }
 
 /**
- * rustup shims need only the toolchains and `settings.toml` of `~/.rustup` plus `~/.cargo/bin` and
- * `~/.cargo/registry`, all read-only. `CARGO_HOME` points at a private scratch directory that links
- * just `bin` and `registry`, so `~/.cargo/credentials*` and `~/.cargo/config*` never exist for the command.
+ * Các shim của rustup chỉ cần thư mục toolchains và `settings.toml` của `~/.rustup` cùng `~/.cargo/bin`
+ * và `~/.cargo/registry`, đều chỉ đọc. `CARGO_HOME` trỏ tới thư mục tạm riêng chỉ liên kết `bin` và
+ * `registry`, để `~/.cargo/credentials*` và `~/.cargo/config*` không bao giờ tồn tại với lệnh.
  */
 function rustToolchainDirectories(
   pathDirectories: string[],
@@ -90,7 +90,7 @@ function rustToolchainDirectories(
   return {rustupHome, cargoHome, readable};
 }
 
-/** Cargo registry tokens and config, for `~/.cargo`, `$CARGO_HOME` and any PATH directory that holds cargo, wherever it lives. */
+/** Token registry và cấu hình Cargo cho `~/.cargo`, `$CARGO_HOME` và mọi thư mục PATH chứa cargo ở bất kỳ đâu. */
 function cargoSecretFiles(directories: string[], home: string): string[] {
   const roots = new Set([join(home, '.cargo'), realPath(join(home, '.cargo'))]);
   if (process.env.CARGO_HOME) roots.add(realPath(process.env.CARGO_HOME));
@@ -108,7 +108,7 @@ function unavailableReason(os: NodeJS.Platform): string {
   return `No native command sandbox for ${os}.`;
 }
 
-/** Initialize scratch directories, toolchain exceptions, and OS sandbox adapters for NativeCommandRuntime. */
+/** Khởi tạo thư mục tạm, ngoại lệ toolchain và các adapter OS sandbox cho NativeCommandRuntime. */
 export function initNativeSandboxEnvironment(options: NativeRuntimeOptions): NativeSandboxEnvironment {
   const os = options.platform ?? process.platform;
   const home = realPath(options.home ?? homedir());
@@ -122,7 +122,7 @@ export function initNativeSandboxEnvironment(options: NativeRuntimeOptions): Nat
   }
   const canonicalStateDirectory = options.stateDirectory ? realPath(resolve(options.stateDirectory)) : undefined;
 
-  // Canonical: Seatbelt matches real paths, and macOS temp directories live behind the /var symlink.
+  // Chuẩn hóa: Seatbelt so khớp đường dẫn thật, còn thư mục tạm macOS nằm sau symlink /var.
   const defaultTmp = tmpdir();
   const scratchBase = selectScratchBaseDir(os, defaultTmp, process.env.XDG_RUNTIME_DIR);
   let scratchDir: string;
@@ -217,7 +217,7 @@ export function initNativeSandboxEnvironment(options: NativeRuntimeOptions): Nat
       : sandbox?.name === 'linux-bubblewrap'
         ? 'Linux bubblewrap'
         : 'no sandbox';
-  // Approvals are bound to this id, so any change of the effective policy invalidates them.
+  // Các lượt duyệt được gắn với id này, nên mọi thay đổi ở policy hiệu lực sẽ làm mất hiệu lực chúng.
   const policy = [
     canonicalWorkspaceRoot,
     canonicalStateDirectory,
@@ -262,9 +262,9 @@ export function workspaceRetargeted(env: NativeSandboxEnvironment): boolean {
 }
 
 /**
- * Tool caches and config live in the session's private scratch directory, which the profile makes
- * writable (Codex lets commands write TMPDIR). The real home is hidden, so npm, yarn, pnpm, pip
- * and XDG-aware tools would otherwise fail with EPERM. No secret and no real path is exposed.
+ * Cache và cấu hình công cụ nằm trong thư mục tạm riêng của session, được profile cho phép ghi
+ * (Codex cho lệnh ghi vào TMPDIR). Home thật bị ẩn, nếu không npm, yarn, pnpm, pip và công cụ
+ * hỗ trợ XDG sẽ lỗi EPERM. Không có bí mật hay đường dẫn thật nào bị lộ.
  */
 function cacheEnv(scratch: string): Record<string, string> {
   const tmp = join(scratch, 'tmp');
@@ -272,11 +272,11 @@ function cacheEnv(scratch: string): Record<string, string> {
   return {
     BUN_INSTALL_CACHE_DIR: join(tmp, 'bun-cache'),
     npm_config_cache: join(tmp, 'npm-cache'),
-    // No pnpm store variable on purpose: `npm_config_store_dir` is unknown to npm itself and made it
-    // warn `Unknown env config "store-dir"` on every run. pnpm's default store (XDG_DATA_HOME/pnpm/store
-    // on Linux, $HOME/Library/pnpm/store on macOS, or a `.pnpm-store` beside the project when the
-    // project is on another volume) already lands in the writable scratch HOME / workspace.
-    // Not verified against a live pnpm run.
+    // Cố tình không đặt biến store cho pnpm: chính npm không hiểu `npm_config_store_dir` và sẽ cảnh báo
+    // `Unknown env config "store-dir"` ở mọi lần chạy. Store mặc định của pnpm (XDG_DATA_HOME/pnpm/store
+    // trên Linux, $HOME/Library/pnpm/store trên macOS, hoặc `.pnpm-store` cạnh dự án khi dự án ở phân
+    // vùng khác) đã nằm sẵn trong scratch HOME / workspace có quyền ghi.
+    // Chưa xác minh với lần chạy pnpm trực tiếp.
     YARN_CACHE_FOLDER: join(tmp, 'yarn-cache'),
     PIP_CACHE_DIR: join(tmp, 'pip-cache'),
     GOCACHE: join(tmp, 'go-build'),

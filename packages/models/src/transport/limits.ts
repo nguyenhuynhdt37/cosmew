@@ -1,12 +1,12 @@
 import {FutrynError, type Usage} from '@cosmew/contracts';
 
-/** One spending or quota limit as reported by a provider API (never estimated locally). */
+/** Một hạn mức chi tiêu hoặc quota do API provider báo cáo (không bao giờ ước lượng cục bộ). */
 export interface ProviderLimitItem {
   label: string;
   kind: 'api-credits';
-  /** Amount consumed, in `unit`. */
+  /** Mức đã tiêu thụ, theo đơn vị `unit`. */
   used: number | null;
-  /** Cap, in `unit`; null when the provider reports no cap. */
+  /** Trần giới hạn theo `unit`; null khi provider báo không giới hạn. */
   limit: number | null;
   remaining: number | null;
   unit: 'USD';
@@ -18,8 +18,8 @@ const num = (value: unknown): number | null =>
 
 /**
  * OpenRouter `GET /api/v1/key`: `{ data: { usage, limit, limit_remaining, is_free_tier } }`.
- * `usage` and `limit` are credits in USD; `limit: null` means the key has no spending cap.
- * Field meanings follow OpenRouter's public API reference (live behavior: Needs verification).
+ * `usage` và `limit` là tín dụng tính bằng USD; `limit: null` nghĩa là khóa không có trần chi tiêu.
+ * Ý nghĩa trường tuân theo tài liệu API công khai của OpenRouter (hành vi live: Needs verification).
  */
 export function parseOpenRouterKeyLimits(body: unknown): {items: ProviderLimitItem[]; freeTier: boolean} {
   const data = body && typeof body === 'object' && 'data' in body ? (body as {data: unknown}).data : null;
@@ -50,7 +50,7 @@ export function parseOpenRouterKeyLimits(body: unknown): {items: ProviderLimitIt
 
 type Quota = NonNullable<Usage['quota']>;
 
-/** OpenAI reset values are Go-style durations such as `20ms`, `1s`, `6m0s`, `1h2m3.5s`. */
+/** Giá trị reset của OpenAI là khoảng thời gian kiểu Go như `20ms`, `1s`, `6m0s`, `1h2m3.5s`. */
 export function parseDurationMs(value: string): number | null {
   const parts = [...value.trim().matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)];
   if (!parts.length || parts.map(p => p[0]).join('') !== value.trim()) return null;
@@ -60,9 +60,9 @@ export function parseDurationMs(value: string): number | null {
 }
 
 /**
- * Rate-limit headers that OpenAI-style (`x-ratelimit-{limit,remaining,reset}-{requests,tokens}`) and
+ * Các header giới hạn tốc độ kiểu OpenAI (`x-ratelimit-{limit,remaining,reset}-{requests,tokens}`) và
  * Anthropic (`anthropic-ratelimit-{requests,tokens,input-tokens,output-tokens}-{limit,remaining,reset}`)
- * APIs attach to responses, as quota entries. Missing or inconsistent headers are skipped, never guessed.
+ * gắn trên phản hồi dưới dạng mục quota. Header thiếu hoặc không nhất quán sẽ bị bỏ qua, không suy đoán.
  */
 export function parseRateLimitHeaders(headers: Headers, now = new Date()): Quota {
   const quota: Quota = [];
@@ -110,9 +110,9 @@ export function parseRateLimitHeaders(headers: Headers, now = new Date()): Quota
       at && !Number.isNaN(at.getTime()) ? at.toISOString() : null,
     );
   }
-  // Observed upstream 2026-11-22: openai/codex@586bd4b891fab95ad3abf9ff57e38746c63d7499,
-  // codex-rs/codex-api/src/rate_limits.rs. Reset is Unix seconds; windows are provider-reported.
-  // Parse only response headers; this does not assume an OAuth account has a subscription snapshot.
+  // Quan sát upstream 2026-11-22: openai/codex@586bd4b891fab95ad3abf9ff57e38746c63d7499,
+  // codex-rs/codex-api/src/rate_limits.rs. Reset là giây Unix; khung cửa sổ do provider báo cáo.
+  // Chỉ phân tích header phản hồi; không mặc định tài khoản OAuth luôn có snapshot gói đăng ký.
   for (const window of ['primary', 'secondary']) {
     const prefix = `x-codex-${window}`;
     const usedRaw = headers.get(`${prefix}-used-percent`);
@@ -125,7 +125,7 @@ export function parseRateLimitHeaders(headers: Headers, now = new Date()): Quota
     const seconds = resetRaw?.trim() ? Number(resetRaw) : NaN;
     const reset = Number.isSafeInteger(seconds) && seconds >= 0 ? new Date(seconds * 1000) : null;
     const resetAt = reset && Number.isFinite(reset.getTime()) ? reset.toISOString() : null;
-    // Upstream treats a lone zero without a window/reset as an absent snapshot.
+    // Upstream coi số 0 đứng lẻ không kèm window/reset là không có snapshot.
     if (usedPercent === 0 && windowMinutes === undefined && resetAt === null) continue;
     quota.push({
       kind: 'subscription-quota',

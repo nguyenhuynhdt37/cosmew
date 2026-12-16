@@ -28,7 +28,7 @@ import {
   type SharedDbRevisions,
 } from './revisions';
 
-/** SQLite owns ordered execution evidence. Reading it never invokes a tool or restores a grant. */
+/** SQLite nắm giữ bằng chứng thực thi theo thứ tự. Việc đọc không bao giờ gọi tool hay khôi phục grant. */
 export class ExecutionJournal {
   private readonly cache = new Map<string, JournalCacheEntry>();
   private readonly shared: SharedDbRevisions;
@@ -38,7 +38,7 @@ export class ExecutionJournal {
     private readonly redact: (value: string) => string,
   ) {
     this.shared = getSharedDbRevisions(db);
-    // One SQLite statement owns the lock, owner check, sequence and insert.
+    // Một câu lệnh SQLite duy nhất đảm nhiệm khóa, kiểm tra chủ sở hữu, số thứ tự và chèn bản ghi.
     this.insertText = db.query(`INSERT INTO conversation_events (conversation,seq,turn_id,at,data)
       SELECT ?1, (SELECT COALESCE(MAX(seq),0)+1 FROM conversation_events WHERE conversation=?1), ?2, ?3, ?4
       WHERE EXISTS (SELECT 1 FROM execution_turns
@@ -74,12 +74,12 @@ export class ExecutionJournal {
       .run(id, seq, turnId, new Date().toISOString(), JSON.stringify(data));
     return seq;
   }
-  /** A live owner cannot be stolen, even by another client in the same process. */
+  /** Không thể chiếm quyền của chủ sở hữu đang sống, kể cả bởi một client khác trong cùng tiến trình. */
   claim(id: string, turnId: string, revision: number, user: Message, carried: string[] = []): void {
     this.abandonDead(id);
     if (this.db.query("SELECT 1 FROM execution_turns WHERE conversation=? AND state IN ('pending','running')").get(id))
       throw new FutrynError('POLICY');
-    // Carried input must still be pending; a stale or duplicate id would deliver an instruction twice.
+    // Đầu vào chuyển tiếp phải vẫn đang chờ; ID cũ hoặc trùng sẽ khiến cùng một chỉ thị được gửi hai lần.
     if (carried.length) {
       const pending = new Set((this.recover(id, []).pendingInput ?? []).map(p => p.steerId));
       if (new Set(carried).size !== carried.length || carried.some(c => !pending.has(c)))
@@ -132,7 +132,7 @@ export class ExecutionJournal {
     }
   }
   supersede(id: string, requirementId: string, byId: string): void {
-    // An explicit idle host operation attaches to the last turn for ordering only.
+    // Thao tác host nhàn rỗi tường minh chỉ gắn vào turn cuối để duy trì thứ tự.
     this.db
       .transaction(() => {
         this.abandonDead(id);
@@ -165,7 +165,7 @@ export class ExecutionJournal {
     const row = this.db
       .query('SELECT * FROM execution_turns WHERE conversation=? AND user_revision=?')
       .get(id, revision) as TurnRow | null;
-    if (!row) return; // v1-v3 and custom legacy stores remain readable.
+    if (!row) return; // Các store cũ v1-v3 và tùy chỉnh vẫn đọc được.
     if (
       !['pending', 'running'].includes(row.state) ||
       !['completed', 'failed', 'cancelled', 'interrupted'].includes(state)
@@ -216,9 +216,9 @@ export class ExecutionJournal {
     setJournalCache(this.cache, id, entry);
   }
   /**
-   * Read-only recovery pass intended to run inside the caller's deferred read transaction.
-   * Never acquires a write lock; returns `{needsAbandon: true}` if a dead foreign owner must be
-   * cleaned up in a separate immediate write transaction first.
+   * Lượt khôi phục chỉ đọc thiết kế để chạy trong deferred read transaction của caller.
+   * Không bao giờ lấy write lock; trả về `{needsAbandon: true}` nếu cần dọn chủ sở hữu ngoài
+   * đã chết trong một immediate write transaction riêng trước.
    */
   recoverInCurrentTransaction(id: string, legacy: StoredMessage[]): JournalInTransactionRecovery {
     return recoverInCurrentTransaction(this.db, this.shared, this.cache, id, legacy);
@@ -242,9 +242,9 @@ export class ExecutionJournal {
     this.bumpRevision(id);
   }
   /**
-   * Rebuild the conversation from durable evidence: legacy messages plus every journaled turn,
-   * validated and reconstructed (see reconstruction.ts). A corrupt journal fails with
-   * STORAGE instead of guessing. Reading never invokes a tool or restores a grant.
+   * Tái dựng hội thoại từ bằng chứng bền vững: tin nhắn cũ cộng mọi turn đã ghi nhật ký,
+   * được kiểm tra và tái tạo (xem reconstruction.ts). Nhật ký hỏng sẽ thất bại với lỗi
+   * STORAGE thay vì suy đoán. Việc đọc không bao giờ gọi tool hay khôi phục grant.
    */
   recover(id: string, legacy: StoredMessage[]): RecoveredConversation {
     return recoverJournal({

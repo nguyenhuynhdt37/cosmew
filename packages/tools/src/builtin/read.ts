@@ -28,7 +28,7 @@ export {decodeUtf16Bom, detectUtf16Head, hasUtf16Bom, suggestReadPath, type Read
 
 export const readInput = z.strictObject({
   path: z.string().min(1).max(1024),
-  /** 1-based first line/entry; negative reads the last N lines (OpenCode). */
+  /** Dòng/mục đầu tiên đánh số từ 1; số âm đọc N dòng cuối (OpenCode). */
   offset: z
     .number()
     .int()
@@ -76,8 +76,8 @@ export function runRead(
     if (head.size > MAX_ATTACHMENT_BYTES)
       return {ok: false, code: 'FILE_TOO_LARGE', message: `${file.relative} is larger than 20 MiB and was not read.`};
     const {bytes} = workspace.readBytes(file, MAX_ATTACHMENT_BYTES);
-    // The file may have changed between the two reads; the attachment is what was actually read.
-    // A file that only starts like media is binary; media holding a registered secret is refused.
+    // Tệp có thể đã đổi giữa hai lần đọc; tệp đính kèm phản ánh đúng nội dung vừa đọc.
+    // Tệp chỉ có phần đầu giống media là tệp nhị phân; media chứa bí mật đã đăng ký sẽ bị từ chối.
     if (sniffMedia(bytes) !== media || !validMedia(bytes, media)) return {ok: false, code: 'BINARY_FILE'};
     if (containsRegisteredSecret(bytes, redact))
       return {
@@ -97,7 +97,7 @@ export function runRead(
   const notebookFile = extname(file.relative).toLowerCase() === '.ipynb';
   if (!notebookFile && head.size > LIMITS.readFileBytes) return readLargeText(workspace, file, input);
   const {bytes, size} = workspace.readBytes(file, LIMITS.readFileBytes);
-  // The size can change between the media sniff and the full read.
+  // Kích thước tệp có thể thay đổi giữa bước nhận diện media và lần đọc đầy đủ.
   if (size > LIMITS.readFileBytes)
     return notebookFile ? {ok: false, code: 'FILE_TOO_LARGE'} : readLargeText(workspace, file, input);
   const utf16Bom = hasUtf16Bom(bytes);
@@ -126,7 +126,7 @@ function pageLines(
   const lines = text.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
   const limit = input.limit ?? LIMITS.readLines;
-  // Negative offset: the last N lines (OpenCode); N also caps the page.
+  // Offset âm: đọc N dòng cuối (OpenCode); N đồng thời giới hạn số dòng của trang.
   const start =
     input.offset !== undefined && input.offset < 0 ? Math.max(0, lines.length + input.offset) : (input.offset ?? 1) - 1;
   const count = input.offset !== undefined && input.offset < 0 ? Math.min(limit, -input.offset) : limit;
@@ -138,8 +138,8 @@ function pageLines(
     lineClipped ||= text !== line;
     return `${String(start + i + 1).padStart(width)}\t${text}`;
   });
-  // Page on whole numbered lines: a partial last line cannot be resumed by a line offset.
-  // Individual lines are already bounded above, including their explicit truncation marker.
+  // Phân trang theo trọn dòng đã đánh số: dòng cuối bị cắt dở không thể đọc tiếp theo chỉ số dòng.
+  // Từng dòng đã được giới hạn độ dài từ trước, kèm dấu cắt ngắn tường minh.
   const page: string[] = [];
   let bytes = 0;
   for (const line of shown) {

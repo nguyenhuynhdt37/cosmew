@@ -1,6 +1,6 @@
 import {homedir} from 'node:os';
 import {
-  FutrynError,
+  CosmewError,
   type HookConfigChangeSource,
   type HookPort,
   type PlanState,
@@ -27,7 +27,7 @@ export function createSubagentWorkspaceGuard(
     if (!record) return;
     const seen = new Set<string>();
     while (record) {
-      if (seen.has(record.id) || seen.size >= 64) throw new FutrynError('POLICY');
+      if (seen.has(record.id) || seen.size >= 64) throw new CosmewError('POLICY');
       seen.add(record.id);
       const parent = conversations.getSubagentSession(record.parentConversationId);
       if (!parent) {

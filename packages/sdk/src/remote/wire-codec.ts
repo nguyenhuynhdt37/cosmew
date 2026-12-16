@@ -35,8 +35,8 @@ function isAbortSignal(value: unknown): value is AbortSignal {
 }
 
 /**
- * Encodes any SDK argument/result into a structured-clone and JSON-safe wire value.
- * Preserves Date, Map, Set, Uint8Array/Buffer, BigInt, undefined, Errors, AbortSignals and callbacks.
+ * Mã hoá mọi đối số/kết quả SDK thành giá trị truyền tải an toàn cho structured-clone và JSON.
+ * Giữ nguyên Date, Map, Set, Uint8Array/Buffer, BigInt, undefined, Error, AbortSignal và callback.
  */
 export function encodeWireValue(value: unknown, hooks?: WireEncodeHooks, seen = new WeakSet<object>()): WireValue {
   if (value === undefined) return {__cosmewWire: 'undefined'};

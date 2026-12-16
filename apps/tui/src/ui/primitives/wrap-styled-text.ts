@@ -1,14 +1,14 @@
 import type {TextChunk} from '@opentui/core';
 import {graphemes, stringCells, wrapTextPreservingSpaces} from './text-layout';
 
-/** Keep inline colours/attributes when inserting cell-accurate soft line breaks. */
+/** Giữ nguyên màu sắc/thuộc tính inline khi chèn dấu ngắt dòng mềm chuẩn theo ô. */
 export function wrapStyledText(chunks: readonly TextChunk[], width: number): TextChunk[] {
   const source = chunks.map(chunk => chunk.text).join('');
-  // Leave already fitting text untouched, including its original Unicode spelling.
+  // Giữ nguyên văn bản đã vừa khung, bao gồm cả cách mã hoá Unicode gốc của nó.
   if (source.split('\n').every(line => stringCells(line) <= width)) return chunks.map(chunk => ({...chunk}));
   const normalized = source.normalize();
-  // NFC can consume multiple source code units. Keep the style cursor aligned
-  // with the normalized text; a composed grapheme takes its base character's style.
+  // NFC có thể gộp nhiều đơn vị mã nguồn. Giữ con trỏ kiểu căn khớp với
+  // văn bản đã chuẩn hoá; grapheme ghép nhận kiểu của ký tự gốc.
   const input: readonly TextChunk[] = normalized === source ? chunks : normalizedChunks(chunks, source);
   const wrapped = wrapTextPreservingSpaces(normalized, width);
   const output: TextChunk[] = [];
@@ -25,7 +25,7 @@ export function wrapStyledText(chunks: readonly TextChunk[], width: number): Tex
     if (previous && previousStyle === style) previous.text += character;
     else output.push({...style, __isChunk: true, text: character});
     previousStyle = style;
-    // Soft breaks were inserted by the wrapper, while source line breaks consume input.
+    // Dấu ngắt mềm do bộ ngắt dòng chèn thêm, còn dấu xuống dòng nguồn tiêu thụ đầu vào.
     if (character !== '\n' || style?.text[offset] === '\n') offset += character.length;
   }
   return output;

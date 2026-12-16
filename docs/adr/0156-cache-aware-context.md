@@ -1,7 +1,7 @@
 # ADR 0156 - Cache-aware context and verification schemas
 
 Date 2026-12-03. Status accepted. Follows ADR 0155 and the F02, F04, F05 and F06 findings in
-[P01_TOKEN_RUNTIME_AUDIT.md](../../P01_TOKEN_RUNTIME_AUDIT.md).
+[P01_TOKEN_RUNTIME_AUDIT.md](../audits/P01_TOKEN_RUNTIME_AUDIT.md).
 
 ## Adaptive pruning
 

@@ -31,7 +31,7 @@ export function formatFileChangeLines(
 }
 
 export interface ToolDetailSections {
-  /** Shown as a dedicated command block/line when expanded metadata or multiline command is present. */
+  /** Hiển thị thành khối/dòng lệnh riêng khi có metadata mở rộng hoặc lệnh nhiều dòng. */
   command?: string;
   cwd?: string;
   exitLabel?: string;
@@ -45,6 +45,14 @@ export interface ToolDetailSections {
 export function formatToolDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+}
+
+export interface ParsedShellEnvelope {
+  isEnvelope: boolean;
+  marker: number;
+  head: string[];
+  outputHeading?: string;
+  outputLines: string[];
 }
 
 export function isShellEnvelopeLine(line: string): boolean {
@@ -63,7 +71,26 @@ export function isShellEnvelopeLine(line: string): boolean {
   );
 }
 
-/** Structured sections for expanded / Ctrl+O tool views without altering compact `toolDisplay` contracts. */
+/** Bộ phân tích thuần dùng chung để chế độ shell gọn và mở rộng bóc cùng một khung bao của dispatcher. */
+export function parseShellEnvelope(raw: readonly string[]): ParsedShellEnvelope {
+  const marker = raw.findIndex(line => /^Output(?: \(.*\))?:$/.test(line));
+  const head = marker > 0 ? raw.slice(0, marker) : [];
+  const isEnvelope =
+    marker > 0 &&
+    head.every(isShellEnvelopeLine) &&
+    head.some(
+      line => line.startsWith('Wall time: ') || line.startsWith('Output capture: ') || line.startsWith('Exit code: '),
+    );
+  return {
+    isEnvelope,
+    marker,
+    head: isEnvelope ? head : [],
+    outputHeading: isEnvelope ? raw[marker] : undefined,
+    outputLines: isEnvelope ? raw.slice(marker + 1) : [...raw],
+  };
+}
+
+/** Các phần có cấu trúc cho chế độ xem tool mở rộng / Ctrl+O mà không đổi hợp đồng `toolDisplay` rút gọn. */
 export function buildToolDetailSections(
   call: ToolCall,
   result: ToolResult | undefined,
@@ -91,15 +118,8 @@ export function buildToolDetailSections(
         : undefined;
   const content = (result?.content ?? streamed).slice(0, 262144);
   const raw = content ? content.replace(/\n$/, '').split('\n') : [];
-  const marker = raw.findIndex(line => /^Output(?: \(.*\))?:$/.test(line));
-  const head = marker > 0 ? raw.slice(0, marker) : [];
-  const envelope =
-    marker > 0 &&
-    head.every(isShellEnvelopeLine) &&
-    head.some(
-      line => line.startsWith('Wall time: ') || line.startsWith('Output capture: ') || line.startsWith('Exit code: '),
-    );
-  const outputLines = envelope ? raw.slice(marker + 1) : raw;
+  const parsed = parseShellEnvelope(raw);
+  const {isEnvelope: envelope, head, outputLines} = parsed;
   const exitMatch = head.find(line => /^Exit code: (-?\d+)$/.test(line));
   const parsedExit = exitMatch ? Number(/^Exit code: (-?\d+)$/.exec(exitMatch)![1]) : undefined;
   const exitCode = result?.exitCode !== undefined ? result.exitCode : parsedExit;
@@ -143,12 +163,12 @@ export function buildToolDetailSections(
   }
   const hasMeta = Boolean(rawCwd || exitLabel || duration || notes.length || envelope);
   const outputHeading =
-    envelope && raw[marker]
+    envelope && parsed.outputHeading
       ? vi
-        ? raw[marker] === 'Output:'
+        ? parsed.outputHeading === 'Output:'
           ? 'Đầu ra:'
           : 'Đầu ra (một phần):'
-        : raw[marker]
+        : parsed.outputHeading
       : hasMeta && outputLines.length > 0
         ? result?.truncated
           ? vi

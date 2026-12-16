@@ -5,7 +5,7 @@ import {type CredentialVault} from '@cosmew/contracts';
 import {resolveMcpValues} from '@cosmew/mcp';
 import {FileMcpSettings} from '@cosmew/persistence';
 import {Redactor} from '@cosmew/security';
-import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
+import {McpManager} from '../../apps/cli/src/mcp/main';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

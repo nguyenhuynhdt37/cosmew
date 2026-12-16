@@ -10,14 +10,14 @@ import {
   itemAt,
 } from '../viewport-logic';
 
-/** Logical row offsets start from deterministic estimates; native measured heights replace them after layout. */
+/** Offset dòng logic khởi đầu từ ước lượng tất định; chiều cao đo native sẽ thay thế sau khi layout. */
 export function useTranscriptViewport(input: {
   items: Accessor<readonly TranscriptItem[]>;
   width: Accessor<number>;
   detailed: Accessor<boolean>;
   verbose?: Accessor<boolean>;
   rows: Accessor<number | undefined>;
-  /** First visible transcript row, or undefined while following the tail. */
+  /** Dòng bản ghi đầu tiên đang hiển thị, hoặc undefined khi đang bám đuôi. */
   scrollTop: Accessor<number | undefined>;
   anchors: ReadonlyMap<string, Renderable>;
   highlightedId?: Accessor<string | undefined>;
@@ -72,8 +72,8 @@ export function useTranscriptViewport(input: {
     const values = offsets();
     const total = values.at(-1) ?? 0;
     const rows = input.rows() ?? 0;
-    // Away from the sticky tail, scrollTop is the native viewport anchor. The
-    // measured scroll height can change as estimated placeholders are replaced.
+    // Khi rời khỏi đuôi bám dính, scrollTop là neo viewport native. Chiều cao
+    // cuộn đo được có thể đổi khi các placeholder ước lượng được thay thế.
     const top = input.scrollTop();
     const bottom = top === undefined ? total : top + rows;
     const first = enabled() ? itemAt(values, Math.max(0, bottom - rows - OVERSCAN_ROWS)) : 0;
@@ -85,8 +85,8 @@ export function useTranscriptViewport(input: {
       after: total - (values[end] ?? 0),
     };
   });
-  // Scrolling within the same logical item range must not remount its native
-  // anchors. Match reveals and prompt jumps read those nodes after layout.
+  // Cuộn trong cùng phạm vi mục logic không được mount lại các neo native
+  // của nó. Thao tác hiện kết quả khớp và nhảy prompt đọc các node đó sau layout.
   const shown = createMemo(() => input.items().slice(range().first, range().end), undefined, {
     equals: (left, right) => left.length === right.length && left.every((item, at) => item === right[at]),
   });

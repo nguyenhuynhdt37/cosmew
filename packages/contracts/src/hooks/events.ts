@@ -1,4 +1,4 @@
-/** Supported lifecycle hook events (ADR 0120, ADR 0164, ADR 0165). Hooks never carry permission grants. */
+/** Các sự kiện hook vòng đời được hỗ trợ (ADR 0120, ADR 0164, ADR 0165). Hook không bao giờ mang theo sự cấp quyền. */
 export const HOOK_EVENTS = [
   'PreToolUse',
   'PostToolUse',
@@ -23,7 +23,7 @@ export const HOOK_EVENTS = [
 ] as const;
 export type HookEventName = (typeof HOOK_EVENTS)[number];
 
-/** Concise human-readable description for each built-in lifecycle hook event. */
+/** Mô tả ngắn gọn dễ đọc cho từng sự kiện hook vòng đời tích hợp sẵn. */
 export const HOOK_EVENT_DESCRIPTIONS: Readonly<Record<HookEventName, string>> = {
   PreToolUse: 'Before tool execution',
   PostToolUse: 'After tool execution',
@@ -47,7 +47,7 @@ export const HOOK_EVENT_DESCRIPTIONS: Readonly<Record<HookEventName, string>> = 
   PostModelRequest: 'After a model request, including failures',
 };
 
-/** Event name aliases used by other coding harnesses (e.g. DeepSeek Harness `dsh`). */
+/** Bí danh tên sự kiện được các harness lập trình khác sử dụng (vd DeepSeek Harness `dsh`). */
 export const HOOK_EVENT_ALIASES: Readonly<Record<string, HookEventName>> = {
   PreToolExecution: 'PreToolUse',
   PostToolExecution: 'PostToolUse',
@@ -56,13 +56,13 @@ export const HOOK_EVENT_ALIASES: Readonly<Record<string, HookEventName>> = {
   SessionStop: 'SessionEnd',
 };
 
-/** Normalizes canonical hook event names and known cross-harness aliases (e.g. `dsh`). */
+/** Chuẩn hóa tên sự kiện hook chính thức và các bí danh đã biết từ harness khác (vd `dsh`). */
 export function normalizeHookEventName(name: string): HookEventName | undefined {
   if ((HOOK_EVENTS as readonly string[]).includes(name)) return name as HookEventName;
   return HOOK_EVENT_ALIASES[name];
 }
 
-/** Events whose `matcher` field filters targets during hook dispatch. */
+/** Các sự kiện có trường `matcher` dùng để lọc mục tiêu trong quá trình điều phối hook. */
 export const HOOK_EVENTS_WITH_MATCHERS = [
   'PreToolUse',
   'PostToolUse',

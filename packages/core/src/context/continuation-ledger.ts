@@ -37,8 +37,8 @@ export {
 };
 
 /**
- * Assemble the snapshot-scoped ledger items covering folded requirements and open checks whose
- * receipts were folded into `snapshot`.
+ * Tổng hợp các mục sổ cái thuộc phạm vi snapshot bao gồm yêu cầu đã gộp và các bước kiểm tra
+ * còn mở mà biên nhận đã được gộp vào `snapshot`.
  */
 export function snapshotLedger(
   recovery: RecoveredConversation,

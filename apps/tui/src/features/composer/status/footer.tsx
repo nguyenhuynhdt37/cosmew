@@ -124,7 +124,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
     props.onAction(action);
   };
 
-  // Single-Text hit-tested status row keeps the hot streaming path at two Yoga nodes total.
+  // Dòng trạng thái bắt click bằng một thẻ Text duy nhất giữ nhánh streaming nóng chỉ tốn tổng cộng hai nút Yoga.
   const statusLine = () => (
     <Box width={props.width} height={1} paddingLeft={inset()} flexShrink={0} minWidth={0}>
       <Text

@@ -15,7 +15,7 @@ interface ReplLimits {
 }
 
 function parseReplLimits(options: CliOptions): ReplLimits {
-  // Absent: the model's own output limit (Codex sends no cap).
+  // Bỏ trống: dùng giới hạn đầu ra gốc của model (Codex không gửi giới hạn).
   const maxOutput =
     str(options, 'max-output-tokens') === undefined ? undefined : numberOption(options, 'max-output-tokens', 0);
   if (maxOutput !== undefined && maxOutput < 1) fail();
@@ -146,7 +146,7 @@ async function sendReplMessage(
         text += event.text;
         if (!options.json) writeStdout(terminalText(streamRedactor.push(event.text)));
       }
-      // Printed text cannot be unprinted: mark it void so it is never read as part of the answer (ADR 0033).
+      // Văn bản đã in không thể thu hồi: đánh dấu vô hiệu để không bao giờ bị đọc như một phần câu trả lời (ADR 0033).
       if (event.type === 'responseDiscarded') {
         text = text.slice(0, responseStart);
         if (!options.json) {
@@ -200,7 +200,7 @@ export async function runChatRepl(
       if (signal.aborted) throw new FutrynError('CANCELLED');
       if (line === undefined) break;
       const parsedCommand = isSlashCommandInput(line) ? parseSlashCommand(line) : null;
-      // Legacy scripted /connect provider alias ENV model remains supported.
+      // Vẫn duy trì hỗ trợ cú pháp script cũ /connect provider alias ENV model.
       const legacyConnect = line.trim().startsWith('/connect ');
       if (parsedCommand?.error && !legacyConnect) {
         output(app, parsedCommand.error);

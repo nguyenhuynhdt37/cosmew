@@ -13,7 +13,7 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {CredentialVault} from '@cosmew/contracts';
-import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
+import {McpManager} from '../../apps/cli/src/mcp/main';
 import type {ManagedMcpInstallRunner} from '../../apps/cli/src/mcp/install';
 import {parseMcpCli} from '../../apps/cli/src/mcp/cli/parse';
 

@@ -25,7 +25,7 @@ export interface HookTestViewProps {
   onBack: () => void;
 }
 
-/** Full-viewport scrollable Hook Test viewer built on OpenDialogErrorDetails (Dry-run + Sandboxed Live Test). */
+/** Trình xem Hook Test toàn viewport cuộn được dựng trên OpenDialogErrorDetails (Dry-run + Sandboxed Live Test). */
 export function HookTestView(props: HookTestViewProps) {
   const t = useTranslateText();
   const meta = () => summarizeTarget(props.target, t);
@@ -177,7 +177,7 @@ export interface HookValidateViewProps {
   onClose: () => void;
 }
 
-/** Full-viewport scrollable validation report built on OpenDialogErrorDetails. */
+/** Báo cáo kiểm tra hợp lệ toàn viewport cuộn được dựng trên OpenDialogErrorDetails. */
 export function HookValidateView(props: HookValidateViewProps) {
   const t = useTranslateText();
   const lines = createMemo<OpenDialogErrorLine[]>(() => {

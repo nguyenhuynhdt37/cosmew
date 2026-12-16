@@ -66,7 +66,7 @@ export async function runGenerateSessionTitle(
       if (routedTitle.trim()) return routedTitle;
     } catch (error) {
       if (isCancellationError(error, signal)) throw error;
-      // Routed title model failed or returned empty; fall back cleanly to the session's primary model.
+      // Model sinh tiêu đề được định tuyến gặp lỗi hoặc trả về rỗng; fallback gọn về model chính của session.
     }
   }
 

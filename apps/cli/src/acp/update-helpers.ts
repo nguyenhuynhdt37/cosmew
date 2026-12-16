@@ -69,8 +69,8 @@ function diffBlockFromChange(workspace: string, value: unknown) {
   const change = object(value);
   if (typeof change?.path !== 'string' || typeof change.diff !== 'string') return [];
   const path = resolve(workspace, change.path);
-  // The receipt has a unified hunk, not full file snapshots. Include the actual affected
-  // lines as a diff block and retain the canonical hunk in the accompanying result text.
+  // Biên nhận chỉ chứa unified hunk chứ không có snapshot toàn bộ file. Đưa các dòng thực sự bị ảnh hưởng
+  // vào khối diff và giữ nguyên hunk chuẩn hóa trong phần văn bản kết quả đi kèm.
   const lines = change.diff.split('\n');
   if (!lines[2]?.startsWith('@@ ')) return [];
   const body = lines.slice(3);

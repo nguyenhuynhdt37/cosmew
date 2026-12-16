@@ -53,7 +53,7 @@ export interface RemoteGitOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   fetcher?: typeof fetch;
-  /** Test-only seam allowing local repository paths / bare repos without network. Disabled by default. */
+  /** Điểm móc chỉ dùng cho test cho phép dùng đường dẫn repo cục bộ / bare repo không cần mạng. Mặc định tắt. */
   allowLocalGitPaths?: boolean;
 }
 
@@ -104,19 +104,19 @@ export interface LoadedPluginEntry {
 }
 
 export interface PluginManagerOptions {
-  /** User state directory (normally `~/.cosmew`). Repository directories are never loaded here. */
+  /** Thư mục state của người dùng (thường là `~/.cosmew`). Không bao giờ nạp thư mục của repository tại đây. */
   directory: string;
   redact?: (text: string) => string;
   onChange?: () => void;
-  /** Invoked when plugin configuration or trust state mutates so `ConfigChange(plugin_settings)` hooks can run. */
+  /** Được gọi khi cấu hình hoặc trạng thái tin cậy plugin thay đổi để chạy các hook `ConfigChange(plugin_settings)`. */
   onConfigChange?: (event: {source: 'plugin_settings'; filePath: string}) => void;
-  /** Test-only seam allowing local bare Git repositories without network. */
+  /** Điểm móc chỉ dùng cho test cho phép dùng kho Git bare cục bộ không cần mạng. */
   allowLocalGitPaths?: boolean;
-  /** Optional custom fetch implementation (used for HTTP catalog, redirect pre-flight, npm, and GitHub search). */
+  /** Hàm fetch tùy chỉnh tùy chọn (dùng cho danh mục HTTP, kiểm tra chuyển hướng trước, npm và tìm kiếm GitHub). */
   fetch?: typeof fetch;
-  /** Current workspace root used to prevent importing untrusted workspace plugins. */
+  /** Thư mục gốc workspace hiện tại dùng để ngăn nhập các plugin không tin cậy từ workspace. */
   workspace?: string;
-  /** Optional live MCP server status provider used by `doctor` checks. */
+  /** Nguồn cung cấp trạng thái MCP server trực tiếp tùy chọn dùng cho các kiểm tra `doctor`. */
   mcpServers?: () => Promise<readonly McpManagedServer[]> | readonly McpManagedServer[];
 }
 

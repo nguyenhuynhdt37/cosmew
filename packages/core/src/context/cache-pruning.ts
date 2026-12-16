@@ -21,7 +21,7 @@ export interface CachePrunePolicy {
   archiveId: (message: Message) => string | undefined;
 }
 
-/** Plan the mutation first. The caller only installs projections when this policy approves them. */
+/** Lập kế hoạch biến đổi trước; caller chỉ gắn bản chiếu khi policy này chấp thuận. */
 export function planCachePrune(
   messages: readonly Message[],
   policy?: CachePrunePolicy,
@@ -65,8 +65,8 @@ export function planCachePrune(
     isPinned,
   });
   if (!candidate.pruned.size) return;
-  // Treat the previously sampled suffix as warm. Omitting saved tokens from the penalty would
-  // assume they all came from that sampled suffix, which need not hold across turns.
+  // Coi hậu tố vừa lấy mẫu trước đó là đang nóng. Bỏ token tiết kiệm khỏi phần phạt đồng nghĩa
+  // giả định toàn bộ chúng nằm trong hậu tố đó, điều không chắc đúng qua nhiều turn.
   const firstChanged = [...candidate.pruned.keys()].at(-1)!;
   const affectedTokens = Math.max(0, policy.previousInputTokens - policy.unchangedPrefixTokens(firstChanged));
   const penalty = affectedTokens * (writeRate - readRate);

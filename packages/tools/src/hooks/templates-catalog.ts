@@ -101,7 +101,7 @@ const TOOL_AUDIT_LOG_COMMAND =
   `elif command -v python3 >/dev/null 2>&1; then python3 -c 'import datetime,json,sys;d=json.loads(sys.stdin.read() or "{}");open(sys.argv[1],"a",encoding="utf-8").write(json.dumps({"timestamp":datetime.datetime.now(datetime.timezone.utc).isoformat(),"event":d.get("hook_event_name","PostToolUse"),"toolName":d.get("tool_name","unknown"),"sessionId":d.get("session_id")})+"\\n")' "$out"; ` +
   `else cat >/dev/null; printf '{"timestamp":"%s","event":"PostToolUse","toolName":"unknown"}\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$out"; fi`;
 
-/** Curated, production-ready hook templates validated against `parseHookHandlerDefinition` (ADR 0184). */
+/** Các mẫu hook chọn lọc sẵn sàng dùng ngay, đã xác thực theo `parseHookHandlerDefinition` (ADR 0184). */
 export const CURATED_HOOK_TEMPLATES: readonly HookTemplate[] = [
   {
     id: 'prettier-format',
@@ -353,7 +353,7 @@ export const CURATED_HOOK_TEMPLATES: readonly HookTemplate[] = [
   },
 ];
 
-/** Searches curated hook templates by optional query string, category, and/or lifecycle event. */
+/** Tìm kiếm mẫu hook chọn lọc theo chuỗi truy vấn, danh mục và/hoặc sự kiện vòng đời tuỳ chọn. */
 export function searchHookTemplates(filters?: {
   query?: string;
   category?: HookTemplateCategory;

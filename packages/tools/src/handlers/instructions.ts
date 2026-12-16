@@ -1,6 +1,6 @@
 import {homedir} from 'node:os';
 import {join, posix, win32} from 'node:path';
-import {FutrynError, type ProjectInstructionKind, type ProjectInstructionReadResult} from '@cosmew/contracts';
+import {CosmewError, type ProjectInstructionKind, type ProjectInstructionReadResult} from '@cosmew/contracts';
 import {SENSITIVE_HOME_PATHS} from '@cosmew/security';
 import {MAX_PROJECT_RULE_DEPTH, WorkspaceDenied} from '@cosmew/workspace';
 import {readDecision, type ToolAuditRecord, type ToolDispatcherOptions} from '../context/main';
@@ -50,14 +50,14 @@ function insideSensitiveHome(absolute: string): boolean {
   });
 }
 
-/** Automatic project context is not a model-exposed tool. It shares read authorization. */
+/** Ngữ cảnh dự án tự động không phải tool lộ cho model. Nó dùng chung cơ chế cấp quyền đọc. */
 export class InstructionReader {
   constructor(
     private readonly options: ToolDispatcherOptions,
     private readonly orchestrator: ToolOrchestrator,
     private readonly filesystem: FileSystemRuntime,
   ) {}
-  /** Automatic instruction reads share policy/audit but never prompt for newly required access. */
+  /** Các lần đọc chỉ dẫn tự động dùng chung policy/audit nhưng không bao giờ hiện hộp thoại xin quyền mới. */
   async readInstruction(
     path: string,
     maxBytes: number,
@@ -140,7 +140,13 @@ export class InstructionReader {
         if (decision.effect !== 'allow')
           return deny(decision.reason, decision.effect === 'ask' ? 'APPROVAL_REQUIRED' : 'DENIED');
       }
-      const authorization = await this.orchestrator.authorizeRead('read', file, audit, signal, false);
+      const authorization = await this.orchestrator.authorizeRead({
+        tool: 'read',
+        file,
+        audit,
+        signal,
+        allowPrompt: false,
+      });
       if (authorization.gate) return finish({status: 'denied', code: authorization.gate.code ?? 'DENIED'});
       const instructionGrant = kind === 'instruction' && authorization.viaSession;
       if (!instructionGrant && authorization.readDecision?.effect !== 'allow')
@@ -148,14 +154,13 @@ export class InstructionReader {
       const again = workspace.resolve(path);
       if (again.absolute !== file.absolute || again.kind !== file.kind) return deny('revalidation');
       if (path !== file.relative && lexicalDecision().effect !== 'allow') return deny('revalidation');
-      const gate = this.orchestrator.revalidateRead(
+      const gate = this.orchestrator.revalidateRead({
         file,
-        authorization.viaSession,
+        viaSession: authorization.viaSession,
         audit,
-        false,
-        undefined,
-        authorization.readDecision,
-      );
+        allowPrompt: false,
+        authorizedDecision: authorization.readDecision,
+      });
       if (gate) return finish({status: 'denied', code: gate.code ?? 'DENIED'});
       signal?.throwIfAborted();
       const {bytes, size} = this.filesystem.instruction(file, maxBytes);
@@ -179,8 +184,8 @@ export class InstructionReader {
         truncated: truncated || Buffer.byteLength(safe) > maxBytes,
       });
     } catch (error) {
-      if (signal?.aborted || (error instanceof FutrynError && error.code === 'CANCELLED'))
-        throw new FutrynError('CANCELLED');
+      if (signal?.aborted || (error instanceof CosmewError && error.code === 'CANCELLED'))
+        throw new CosmewError('CANCELLED');
       if (error instanceof WorkspaceDenied && error.reason === 'not-found' && !requested)
         return {status: 'missing', code: 'NOT_FOUND'};
       start();

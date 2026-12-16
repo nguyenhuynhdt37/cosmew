@@ -13,20 +13,20 @@ import {basename, dirname, isAbsolute, join, parse, relative, resolve, sep} from
 import {FutrynError} from '@cosmew/contracts';
 
 export interface ResolvedPath {
-  /** Canonical absolute path (symlinks resolved), inside the project or a granted directory. */
+  /** Đường dẫn tuyệt đối chuẩn hoá (đã giải symlink), nằm trong dự án hoặc thư mục đã cấp phép. */
   absolute: string;
   /**
-   * Project files: path relative to the project with `/` separators (`.` for the root).
-   * Files in a granted directory: the canonical absolute path with `/` separators, so the read
-   * ledger and a later resolve round-trip.
+   * File thuộc dự án: đường dẫn tương đối theo dự án dùng dấu `/` (`.` cho thư mục gốc).
+   * File trong thư mục đã cấp phép: đường dẫn tuyệt đối chuẩn hoá dùng dấu `/`, để sổ cái đọc
+   * và lượt phân giải sau khứ hồi khớp nhau.
    */
   relative: string;
   kind: 'file' | 'directory';
-  /** Canonical directory this path belongs to. The project root for project files. */
+  /** Thư mục chuẩn hoá mà đường dẫn này thuộc về. Là gốc dự án với các file trong dự án. */
   root: string;
 }
 
-/** A denial the dispatcher reports to the model without revealing paths outside working directories. */
+/** Thông báo từ chối mà dispatcher báo cho model mà không làm lộ đường dẫn ngoài thư mục làm việc. */
 export class WorkspaceDenied extends FutrynError {
   constructor(readonly reason: 'outside-workspace' | 'not-found' | 'invalid-path' | 'inaccessible') {
     super(reason === 'not-found' ? 'NOT_FOUND' : reason === 'invalid-path' ? 'INVALID_INPUT' : 'POLICY');
@@ -39,12 +39,12 @@ const inside = (root: string, candidate: string): boolean => {
 };
 
 interface WorkingRoot {
-  /** Path as given, before symlink resolution, so `/var` and `/private/var` both match. */
+  /** Đường dẫn nguyên trạng trước khi giải symlink, để cả `/var` và `/private/var` đều khớp. */
   lexical: string;
   canonical: string;
 }
 
-/** Project first, then canonical granted directories. Missing directories and the project itself are dropped. */
+/** Dự án đứng trước, tiếp đến các thư mục cấp phép đã chuẩn hoá. Bỏ qua thư mục không tồn tại và chính dự án. */
 function workingRoots(project: string, additional: readonly string[]): WorkingRoot[] {
   const roots: WorkingRoot[] = [{lexical: project, canonical: project}];
   const seen = new Set<string>([project]);
@@ -64,7 +64,7 @@ function workingRoots(project: string, additional: readonly string[]): WorkingRo
   return roots;
 }
 
-/** Project wins when a path sits in both; otherwise the longest granted directory. */
+/** Dự án được ưu tiên khi đường dẫn nằm ở cả hai; nếu không, chọn thư mục cấp phép dài nhất. */
 function owningRoot(roots: readonly WorkingRoot[], absolute: string): WorkingRoot | null {
   const project = roots[0]!;
   if (inside(project.canonical, absolute)) return project;
@@ -76,16 +76,16 @@ function owningRoot(roots: readonly WorkingRoot[], absolute: string): WorkingRoo
   return best;
 }
 
-/** A real path may be walked through when it is inside a working directory or is an ancestor of one. */
+/** Một đường dẫn thực chỉ được duyệt qua khi nó nằm trong thư mục làm việc hoặc là thư mục cha của nó. */
 function ancestorOrInside(roots: readonly WorkingRoot[], real: string): boolean {
   if (owningRoot(roots, real)) return true;
   return roots.some(root => inside(real, root.canonical));
 }
 
 /**
- * Follow the lexical path one component at a time. An intermediate symlink may enter another
- * working directory. A symlink that leaves every working directory, or a path that was never inside
- * one, is rejected. The final component may be missing (a file to create).
+ * Đi theo đường dẫn từ vựng từng thành phần một. Symlink trung gian có thể đi vào thư mục
+ * làm việc khác. Symlink thoát khỏi mọi thư mục làm việc, hoặc đường dẫn chưa từng nằm trong
+ * thư mục nào, sẽ bị từ chối. Thành phần cuối có thể chưa tồn tại (file sắp tạo).
  */
 function seal(roots: readonly WorkingRoot[], lexical: string): string | null {
   let current = parse(lexical).root;
@@ -111,7 +111,7 @@ function seal(roots: readonly WorkingRoot[], lexical: string): string | null {
 
 const WRITE_PATH_UNSAFE = /[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/;
 
-/** Same shape `writePath` accepts, so a project-relative create does not need the file to exist. */
+/** Cùng định dạng mà `writePath` chấp nhận, để thao tác tạo tương đối theo dự án không cần file tồn tại sẵn. */
 function projectWritePath(path: string): boolean {
   return Boolean(
     path &&
@@ -127,20 +127,20 @@ function projectWritePath(path: string): boolean {
 const posix = (absolute: string): string => absolute.split(sep).join('/');
 
 export interface WriteTarget {
-  /** Directory `SecureFiles` opens (`openat` root). */
+  /** Thư mục mà `SecureFiles` mở làm gốc (`openat` root). */
   base: string;
-  /** `writePath`-safe path relative to `base`. */
+  /** Đường dẫn tương đối theo `base`, an toàn cho `writePath`. */
   relative: string;
-  /** Read-ledger and resolve key. Project-relative, or the canonical absolute path. */
+  /** Khoá cho sổ cái đọc và phân giải. Tương đối theo dự án, hoặc đường dẫn tuyệt đối chuẩn hoá. */
   key: string;
   absolute: string;
 }
 
 /**
- * Canonicalize the existing on-disk casing of project-relative segments (macOS/Windows
- * case-insensitive volumes) so `Edit(...)` rules cannot be bypassed by alternate casing such as
- * `SECRETS/new.txt` or `src/Config.ts`. Symlinks are refused immediately (matching `SecureFiles`
- * `O_NOFOLLOW`) rather than falling through to external-target normalization.
+ * Chuẩn hoá chữ hoa/thường thực tế trên đĩa của các phân đoạn tương đối theo dự án (phân vùng
+ * không phân biệt hoa/thường trên macOS/Windows) để rule `Edit(...)` không bị vượt qua bằng kiểu chữ khác
+ * như `SECRETS/new.txt` hay `src/Config.ts`. Từ chối symlink ngay lập tức (khớp `O_NOFOLLOW`
+ * của `SecureFiles`) thay vì rơi xuống nhánh chuẩn hoá đích ngoài.
  */
 function canonicalizeProjectRelative(root: string, input: string): string {
   const parts = input.split('/');
@@ -177,10 +177,10 @@ function canonicalizeProjectRelative(root: string, input: string): string {
 }
 
 /**
- * Where a write lands. A plain project-relative path (no leading `/`, no `.` or `..`) stays a
- * create-under-the-project while canonicalizing the on-disk casing of existing prefix/file entries
- * so case-insensitive volumes cannot bypass path rules. Absolute paths and `..` must land in the
- * project or a granted directory.
+ * Nơi đích ghi hạ cánh. Đường dẫn tương đối thuần theo dự án (không bắt đầu bằng `/`, không `.` hay `..`) giữ là
+ * thao tác tạo dưới dự án đồng thời chuẩn hoá chữ hoa/thường trên đĩa của tiền tố/file hiện hữu
+ * để phân vùng không phân biệt hoa/thường không lách được rule đường dẫn. Đường dẫn tuyệt đối và `..` phải
+ * hạ cánh trong dự án hoặc thư mục được cấp phép.
  */
 export function locateWriteTarget(
   workspace: WorkspaceRoot,
@@ -208,9 +208,9 @@ export function locateWriteTarget(
 }
 
 /**
- * The approved workspace. Every model-supplied path is resolved here: containment in the project
- * or a granted directory, then symlink-aware containment of the real path, then a recheck after
- * the file is opened. Granted directories are an argument, never stored on the shared root.
+ * Workspace đã phê duyệt. Mọi đường dẫn do model cung cấp đều phân giải tại đây: kiểm tra nằm gọn trong dự án
+ * hoặc thư mục cấp phép, rồi kiểm tra đường dẫn thực có nhận biết symlink, sau đó kiểm tra lại sau khi
+ * mở file. Các thư mục cấp phép chỉ truyền qua tham số, không bao giờ lưu trên gốc dùng chung.
  */
 export class WorkspaceRoot {
   readonly root: string;
@@ -223,10 +223,10 @@ export class WorkspaceRoot {
     if (!input || input.length > 1024 || input.includes('\0')) throw new WorkspaceDenied('invalid-path');
     const roots = workingRoots(this.root, additional);
     const lexical = isAbsolute(input) ? resolve(input) : resolve(this.root, input);
-    // `/outside/symlink-into-a-root` is refused: the spelled path must itself walk through a root.
+    // Từ chối `/outside/symlink-into-a-root`: bản thân đường dẫn viết ra phải đi qua một thư mục gốc.
     if (!roots.some(root => inside(root.lexical, lexical) || inside(root.canonical, lexical))) {
-      // `/var/...` and `/private/var/...` name the same tree. `seal` accepts that spelling and
-      // still rejects a path that only enters a root by an unrelated symlink.
+      // `/var/...` và `/private/var/...` trỏ cùng một cây thư mục. `seal` chấp nhận cách viết đó và
+      // vẫn từ chối đường dẫn chỉ đi vào thư mục gốc qua một symlink không liên quan.
       if (!seal(roots, lexical)) throw new WorkspaceDenied('outside-workspace');
     }
     let absolute: string;
@@ -256,9 +256,9 @@ export class WorkspaceRoot {
   }
 
   /**
-   * Lend a verified file descriptor for the duration of a synchronous read. The final component
-   * cannot be a symlink, and the path must still resolve to the opened inode inside its working
-   * directory.
+   * Cho mượn file descriptor đã xác minh trong suốt lượt đọc đồng bộ. Thành phần cuối
+   * không được là symlink, và đường dẫn vẫn phải phân giải về đúng inode đã mở bên trong thư mục
+   * làm việc của nó.
    */
   openReadVerified<T>(file: ResolvedPath, fn: (fd: number, stat: Stats) => T): T {
     let fd: number;
@@ -293,7 +293,7 @@ export class WorkspaceRoot {
     }
   }
 
-  /** Read at most `maxBytes` of a resolved file. */
+  /** Đọc tối đa `maxBytes` của một file đã phân giải. */
   readBytes(file: ResolvedPath, maxBytes: number): {bytes: Uint8Array; size: number} {
     return this.openReadVerified(file, (fd, opened) => {
       const length = Math.min(opened.size, maxBytes);
@@ -309,7 +309,7 @@ export class WorkspaceRoot {
   }
 }
 
-/** Heuristic used by every reader: a NUL byte in the first 8 KiB means binary. */
+/** Quy tắc kinh nghiệm chung cho mọi trình đọc: có byte NUL trong 8 KiB đầu nghĩa là file nhị phân. */
 export function looksBinary(bytes: Uint8Array): boolean {
   return bytes.subarray(0, 8192).includes(0);
 }

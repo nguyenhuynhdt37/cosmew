@@ -1,8 +1,15 @@
 import type {ToolCall, ToolResult} from '@cosmew/contracts';
 import type {UiLanguage} from '@cosmew/sdk';
-import {buildToolDetailSections, formatFileChangeLines, type ToolDetailSections} from './tool-detail';
+import {
+  buildToolDetailSections,
+  formatFileChangeLines,
+  parseShellEnvelope,
+  type ParsedShellEnvelope,
+  type ToolDetailSections,
+} from './tool-detail';
 
-export type {ToolDetailSections};
+export {parseShellEnvelope};
+export type {ParsedShellEnvelope, ToolDetailSections};
 
 export function toolArgument(call: ToolCall): string {
   const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
@@ -58,7 +65,7 @@ function firstLine(text: string): string {
   return rest.length ? `${head}…` : head;
 }
 
-/** `· Which color? → Red` lines of an answered `request_user_input`; undefined when the result is not an answer. */
+/** Các dòng `· Which color? → Red` của `request_user_input` đã trả lời; undefined nếu kết quả không phải câu trả lời. */
 export function answeredQuestions(call: ToolCall, result?: ToolResult): string[] | undefined {
   if (call.name !== 'request_user_input' || result?.status !== 'ok') return undefined;
   try {
@@ -79,7 +86,113 @@ export function formatMcpToolName(name: string): string | undefined {
   return match ? `MCP(${match[1]} · ${match[2]})` : undefined;
 }
 
-/** Presentation only: summaries come from results, never from proposed edits. */
+export function resolveToolStatus(result: ToolResult | undefined, live: boolean): ToolDisplay['status'] {
+  if (!result) return live ? 'running' : 'stopped';
+  if (result.status === 'denied') return 'denied';
+  if (
+    result.status === 'error' ||
+    (typeof result.exitCode === 'number' && result.exitCode !== 0) ||
+    result.exitCode === null
+  )
+    return 'error';
+  return result.sessionId ? 'running' : 'ok';
+}
+
+function inputArg(input: Record<string, unknown>, key: string, fallback = ''): string {
+  return String(input[key] ?? fallback);
+}
+
+function resolveToolHeading(
+  call: ToolCall,
+  input: Record<string, unknown>,
+  vi: boolean,
+): {title: string; deniedLabel: string} {
+  const tr = (en: string, vn: string) => (vi ? vn : en);
+  switch (call.name) {
+    case 'read': {
+      const label = tr('Read', 'Đọc');
+      return {title: `${label}(${toolArgument(call)})`, deniedLabel: label};
+    }
+    case 'glob': {
+      const label = tr('Search', 'Tìm');
+      return {
+        title: `${label}(${tr('pattern', 'mẫu')}: ${JSON.stringify(inputArg(input, 'pattern', '**/*'))}, ${tr('path', 'đường dẫn')}: ${JSON.stringify(inputArg(input, 'path', '.'))})`,
+        deniedLabel: label,
+      };
+    }
+    case 'grep': {
+      const label = tr('Search', 'Tìm');
+      return {
+        title: `${label}(${tr('pattern', 'mẫu')}: ${JSON.stringify(inputArg(input, 'pattern'))}, ${tr('path', 'đường dẫn')}: ${JSON.stringify(inputArg(input, 'path', '.'))})`,
+        deniedLabel: label,
+      };
+    }
+    case 'edit':
+    case 'multiedit':
+    case 'apply_patch': {
+      const label = tr('Update', 'Sửa');
+      return {title: `${label}(${toolArgument(call)})`, deniedLabel: label};
+    }
+    case 'write': {
+      const label = tr('Write', 'Ghi');
+      return {title: `${label}(${toolArgument(call)})`, deniedLabel: label};
+    }
+    case 'generate_image': {
+      const label = tr('Generate Image', 'Tạo ảnh');
+      return {title: `${label}(${toolArgument(call)})`, deniedLabel: label};
+    }
+    case 'exec_command':
+      return {title: `Bash(${firstLine(inputArg(input, 'cmd'))})`, deniedLabel: 'Bash'};
+    case 'write_stdin':
+      return {title: 'Bash(stdin)', deniedLabel: 'Bash'};
+    case 'web_fetch': {
+      const label = tr('Fetch', 'Tải');
+      return {title: `${label}(${inputArg(input, 'url')})`, deniedLabel: label};
+    }
+    case 'web_search': {
+      const label = tr('Web Search', 'Tìm trên web');
+      return {title: `${label}(${JSON.stringify(inputArg(input, 'query'))})`, deniedLabel: label};
+    }
+    case 'agent': {
+      const label = tr('Task', 'Tác vụ');
+      return {
+        title: `${label}(${inputArg(input, 'description', inputArg(input, 'agent_type'))})`,
+        deniedLabel: label,
+      };
+    }
+    case 'update_plan': {
+      const label = tr('Update Todos', 'Cập nhật việc cần làm');
+      return {title: label, deniedLabel: label};
+    }
+    case 'enter_plan_mode': {
+      const label = tr('Enter Plan Mode', 'Bật chế độ lập kế hoạch');
+      return {title: label, deniedLabel: label};
+    }
+    case 'write_plan': {
+      const label = tr('Write Plan', 'Ghi kế hoạch');
+      return {title: label, deniedLabel: label};
+    }
+    case 'exit_plan_mode': {
+      const label = tr('Propose Plan', 'Đề xuất kế hoạch');
+      return {title: label, deniedLabel: label};
+    }
+    case 'lsp':
+      return {title: `LSP(${inputArg(input, 'operation', inputArg(input, 'op'))})`, deniedLabel: 'LSP'};
+    case 'skill':
+      return {title: `Skill(${inputArg(input, 'name')})`, deniedLabel: 'Skill'};
+    case 'request_user_input': {
+      const label = tr('Questions', 'Câu hỏi');
+      return {title: label, deniedLabel: label};
+    }
+    default: {
+      const mcpTitle = formatMcpToolName(call.name);
+      if (mcpTitle) return {title: mcpTitle, deniedLabel: mcpTitle};
+      return {title: `${call.name}(${toolArgument(call)})`, deniedLabel: call.name};
+    }
+  }
+}
+
+/** Chỉ dùng cho hiển thị: tóm tắt lấy từ kết quả thực tế, không bao giờ từ bản sửa đề xuất. */
 export function toolDisplay(
   call: ToolCall,
   result?: ToolResult,
@@ -98,71 +211,32 @@ export function toolDisplay(
         ? tr('Stopped without a result', 'Đã dừng khi chưa có kết quả')
         : tr('Done', 'Hoàn tất');
   const input = call.input && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
-  const arg = (key: string, fallback = '') => String(input[key] ?? fallback);
-  const path = toolArgument(call);
-  const titles: Record<string, string> = {
-    read: `${tr('Read', 'Đọc')}(${path})`,
-    glob: `${tr('Search', 'Tìm')}(${tr('pattern', 'mẫu')}: ${JSON.stringify(arg('pattern', '**/*'))}, ${tr('path', 'đường dẫn')}: ${JSON.stringify(arg('path', '.'))})`,
-    grep: `${tr('Search', 'Tìm')}(${tr('pattern', 'mẫu')}: ${JSON.stringify(arg('pattern'))}, ${tr('path', 'đường dẫn')}: ${JSON.stringify(arg('path', '.'))})`,
-    edit: `${tr('Update', 'Sửa')}(${path})`,
-    multiedit: `${tr('Update', 'Sửa')}(${path})`,
-    apply_patch: `${tr('Update', 'Sửa')}(${path})`,
-    write: `${tr('Write', 'Ghi')}(${path})`,
-    generate_image: `${tr('Generate Image', 'Tạo ảnh')}(${path})`,
-    exec_command: `Bash(${firstLine(arg('cmd'))})`,
-    write_stdin: 'Bash(stdin)',
-    web_fetch: `${tr('Fetch', 'Tải')}(${arg('url')})`,
-    web_search: `${tr('Web Search', 'Tìm trên web')}(${JSON.stringify(arg('query'))})`,
-    agent: `${tr('Task', 'Tác vụ')}(${arg('description', arg('agent_type'))})`,
-    update_plan: tr('Update Todos', 'Cập nhật việc cần làm'),
-    enter_plan_mode: tr('Enter Plan Mode', 'Bật chế độ lập kế hoạch'),
-    write_plan: tr('Write Plan', 'Ghi kế hoạch'),
-    exit_plan_mode: tr('Propose Plan', 'Đề xuất kế hoạch'),
-    lsp: `LSP(${arg('operation', arg('op'))})`,
-    skill: `Skill(${arg('name')})`,
-    request_user_input: tr('Questions', 'Câu hỏi'),
-  };
   const answered = answeredQuestions(call, result);
-  const mcpTitle = formatMcpToolName(call.name);
-  const title = answered
-    ? tr("Answered Cosmew's questions:", 'Đã trả lời câu hỏi của Cosmew:')
-    : (titles[call.name] ?? mcpTitle ?? `${call.name}(${path})`);
-  const state = toolState(result, live);
-  const status: ToolDisplay['status'] = state.startsWith('denied')
-    ? 'denied'
-    : state.startsWith('error')
-      ? 'error'
-      : state.startsWith('running')
-        ? 'running'
-        : result
-          ? 'ok'
-          : 'stopped';
+  const status = resolveToolStatus(result, live);
+  if (answered) {
+    return {title: tr("Answered Cosmew's questions:", 'Đã trả lời câu hỏi của Cosmew:'), status, lines: answered};
+  }
+  const {title, deniedLabel} = resolveToolHeading(call, input, vi);
   const content = (result?.content ?? streamed).slice(0, 262144);
-  if (answered) return {title, status, lines: answered};
   if (status === 'denied') {
-    const label = titles[call.name]?.split('(')[0] ?? mcpTitle ?? call.name;
     const reason =
       result?.code === 'APPROVAL_REVOKED'
         ? tr('needs a new approval', 'cần cấp quyền lại')
         : tr('denied', 'bị từ chối');
-    return {title, status, lines: [`${label} ${reason}`, ...(content ? [content] : [])]};
+    return {title, status, lines: [`${deniedLabel} ${reason}`, ...(content ? [content] : [])]};
   }
   if (call.name === 'exec_command' || call.name === 'write_stdin') {
     const raw = content ? content.replace(/\n$/, '').split('\n') : [];
     if (expanded) return {title, status, lines: raw};
-    // Only strip the known dispatcher envelope, never metadata-like program output.
-    const marker = raw.findIndex(line => /^Output(?: \(.*\))?:$/.test(line));
-    const envelope =
-      marker > 0 &&
-      raw.slice(0, marker).some(line => line.startsWith('Wall time: ')) &&
-      raw.slice(0, marker).some(line => line.startsWith('Output capture: '));
-    const output = envelope ? raw.slice(marker + 1) : raw;
+    // Chỉ bóc khung bao dispatcher đã biết, không bao giờ cắt đầu ra chương trình trông giống metadata.
+    const parsed = parseShellEnvelope(raw);
+    const output = parsed.outputLines;
     const preview = output.length > 4 ? [...output.slice(0, 4), more(output.length - 4)] : output;
     const error =
       status === 'error'
         ? typeof result?.exitCode === 'number' && result.exitCode !== 0
           ? `${tr('Error: Exit code', 'Lỗi: Mã thoát')} ${result.exitCode}`
-          : `${tr('Error', 'Lỗi')}: ${envelope ? raw[0] : (result?.code ?? tr('Tool failed', 'Công cụ thất bại'))}`
+          : `${tr('Error', 'Lỗi')}: ${parsed.isEnvelope ? parsed.head[0] : (result?.code ?? tr('Tool failed', 'Công cụ thất bại'))}`
         : undefined;
     return {
       title,

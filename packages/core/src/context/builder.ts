@@ -20,18 +20,18 @@ import {
 export const contextHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /**
- * Durable message fingerprint for ContextSnapshot validation. User attachments are ephemeral and
- * `tool_attachments` may be evicted past `MAX_SESSION_ATTACHMENT_BYTES`, so neither can invalidate
- * a persisted snapshot.
+ * Dấu vân tay tin nhắn bền vững để xác thực ContextSnapshot. Tệp đính kèm của user chỉ tạm thời
+ * và `tool_attachments` có thể bị đẩy ra khi vượt `MAX_SESSION_ATTACHMENT_BYTES`, nên cả hai
+ * không làm vô hiệu snapshot đã lưu.
  */
 export function snapshotSourceHash(messages: readonly Message[]): string {
   return contextHash(messages.map(({attachments: _attachments, ...durable}) => durable));
 }
-/** Conservative UTF-8 estimate; provider metadata supplies the actual window and measured usage. */
+/** Ước lượng UTF-8 an toàn; metadata từ provider cung cấp cửa sổ thực tế và mức dùng đo được. */
 /**
- * Conservative token estimate (about 3 bytes per token). Attachments (ADR 0041) are not counted by
- * their base64 size: an image is about 1 600 tokens (Anthropic's documented cap for a resized
- * image); a PDF about one token per 30 bytes, at least 1 600.
+ * Ước lượng token an toàn (khoảng 3 byte mỗi token). Tệp đính kèm (ADR 0041) không tính theo
+ * kích thước base64: một ảnh khoảng 1 600 token (mức trần tài liệu Anthropic cho ảnh đã thu nhỏ);
+ * một PDF khoảng 1 token mỗi 30 byte, tối thiểu 1 600.
  */
 export function contextSize(value: unknown, replay?: PromptReplayProfile): {bytes: number; media: number} {
   let media = 0;
@@ -65,7 +65,7 @@ export const estimateContextTokens = (value: unknown, replay?: PromptReplayProfi
   return estimateUtf8Tokens(bytes) + media;
 };
 
-/** Exact byte/media delta when appending one message to an already-measured message array. */
+/** Chênh lệch byte/media chính xác khi nối thêm một message vào mảng message đã đo. */
 export function appendMessageContextSize(
   base: {bytes: number; media: number},
   baseCount: number,
@@ -74,11 +74,11 @@ export function appendMessageContextSize(
 ): {bytes: number; media: number} {
   const delta = contextSize([appended], replay);
   if (baseCount === 0) return delta;
-  // JSON array layout: `[m0,...,mk]` + `,` + `appended` drops `[` and `]` around `appended` (-2) and adds `,` (+1).
+  // Bố cục mảng JSON: `[m0,...,mk]` + `,` + `appended` bỏ cặp `[` và `]` quanh `appended` (-2) và thêm `,` (+1).
   return {bytes: base.bytes + delta.bytes - 1, media: base.media + delta.media};
 }
 
-/** Repair only the protocol envelope, never execution. Missing results explicitly mean unknown. */
+/** Chỉ sửa vỏ giao thức, không sửa thực thi. Kết quả bị thiếu mang nghĩa rõ ràng là chưa xác định. */
 export function normalizeHistory(messages: readonly Message[], preserveIdentity?: ReadonlySet<Message>): Message[] {
   const out: Message[] = [];
   for (let start = 0; start < messages.length;) {
@@ -120,7 +120,7 @@ export function normalizeHistory(messages: readonly Message[], preserveIdentity?
 const TOOL_OUTPUT_REFERENCE_RE =
   /\[tool_output output_id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}); use tool_output to retrieve archived evidence\]/gi;
 
-/** Actual bounded archive references only; never fabricate a handle from a digest or call id. */
+/** Chỉ dùng tham chiếu archive hữu hạn thực tế; không bao giờ tự chế handle từ digest hay call id. */
 export function toolOutputReferences(messages: readonly Message[], max = 32): string[] {
   const references = new Set<string>();
   for (const message of messages) {
@@ -155,27 +155,27 @@ const TOOL_TRUNCATION_MARKER = '\n[Cosmew context truncation: sha256 ';
 const NESTED_INSTRUCTIONS_MARKER = '\n\n[Nested and path-scoped project instructions for files under these directories';
 
 export interface PruneToolOutputsOptions {
-  /** Recent tool-output tokens to keep verbatim (default 40,000). */
+  /** Số token output tool gần đây giữ nguyên văn (mặc định 40,000). */
   protectTokens?: number;
-  /** Minimum total token savings required to trigger a new prune pass (default 20,000). */
+  /** Tổng số token tiết kiệm tối thiểu để kích hoạt một lượt tỉa mới (mặc định 20,000). */
   minimumSavingsTokens?: number;
-  /** Minimum character length of an individual tool output to be eligible for pruning (default 512). */
+  /** Độ dài ký tự tối thiểu của từng output tool để đủ điều kiện tỉa (mặc định 512). */
   minMessageChars?: number;
-  /** Tool names that must never be pruned (defaults to stateful/guidance tools). */
+  /** Tên các tool không bao giờ được tỉa (mặc định là tool giữ trạng thái/hướng dẫn). */
   protectedTools?: ReadonlySet<string>;
-  /** Adaptive pruning requires a session-bound, host-issued archive ID for this exact result. */
+  /** Tỉa thích ứng yêu cầu archive ID gắn session do host cấp cho đúng kết quả này. */
   archiveId?: (message: Message) => string | undefined;
   isPinned?: (message: Message) => boolean;
 }
 
 export interface PruneToolOutputsResult {
   messages: Message[];
-  /** Entries newly pruned in this pass: index in `messages` -> replacement string. */
+  /** Các mục mới bị tỉa trong lượt này: chỉ số trong `messages` -> chuỗi thay thế. */
   pruned: Map<number, string>;
   savedTokens: number;
 }
 
-/** Replace older model-visible tool output only when the combined savings justify changing the prefix. */
+/** Chỉ thay thế output tool cũ hiển thị cho model khi lượng tiết kiệm tổng đủ bù chi phí đổi tiền tố. */
 export function pruneOldToolOutputs(
   messages: readonly Message[],
   {
@@ -194,7 +194,7 @@ export function pruneOldToolOutputs(
     const message = messages[index]!;
     if (message.role === 'assistant' && message.toolCalls?.length) {
       rounds++;
-      // Older current-turn rounds become eligible once two newer rounds can stay verbatim.
+      // Các vòng cũ hơn trong turn hiện tại đủ điều kiện tỉa khi hai vòng mới hơn có thể giữ nguyên văn.
       if (rounds === 2 || index < pruneBefore) pruneBefore = index;
     }
   }
@@ -263,7 +263,7 @@ export {
   compactTaskNotificationForModel,
 };
 
-/** Shrink only model-visible read output. Durable receipts and the original transcript stay intact. */
+/** Chỉ thu gọn output đọc hiển thị cho model; biên nhận bền vững và transcript gốc giữ nguyên. */
 export function truncateToolResults(
   messages: readonly Message[],
   maxBytes: number,

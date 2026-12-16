@@ -16,7 +16,7 @@ function isMcpCallDenied(options: ToolDispatcherOptions, tool: string, target: s
   );
 }
 
-/** MCP tools can change remote state. Plan mode and a read-only agent never call them. */
+/** Tool MCP có thể thay đổi trạng thái từ xa. Chế độ plan và agent chỉ đọc không bao giờ gọi chúng. */
 export async function authorizeMcp(
   runtime: AuthRuntime,
   tool: string,
@@ -40,11 +40,11 @@ export async function authorizeMcp(
       viaSession: false,
     };
   }
-  return gateway.permission(
-    isMcpCallDenied(options, tool, target)
+  return gateway.permission({
+    decision: isMcpCallDenied(options, tool, target)
       ? {effect: 'deny', reason: 'mcp-policy'}
       : {effect: 'ask', reason: 'mcp-call'},
-    {
+    request: {
       tool,
       capability: 'mcp.call',
       target,
@@ -52,13 +52,13 @@ export async function authorizeMcp(
       scopeKey: `mcp:${target}:${identity ?? 'legacy'}`,
       ...(reviewArguments === undefined ? {} : {review: {arguments: reviewArguments}}),
     },
-    identity ? `${target}:${identity}` : target,
+    grant: identity ? `${target}:${identity}` : target,
     target,
     audit,
-    'MCP call denied by policy.',
-    'The user denied this MCP tool.',
+    deniedByPolicy: 'MCP call denied by policy.',
+    deniedByUser: 'The user denied this MCP tool.',
     signal,
-  );
+  });
 }
 
 function revalidateMcp(

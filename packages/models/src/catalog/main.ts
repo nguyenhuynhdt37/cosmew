@@ -11,7 +11,7 @@ export class ModelCatalog {
     private readonly transport: ProviderTransport,
     private readonly loadMetadata?: (signal?: AbortSignal) => Promise<unknown>,
   ) {}
-  /** One resolution boundary for discovery, cache and manual IDs; user config wins. */
+  /** Một ranh giới phân giải thống nhất cho khám phá, cache và ID thủ công; cấu hình người dùng luôn ưu tiên cao nhất. */
   private resolve(model: ModelInfo): ModelInfo {
     const config = this.transport.provider.reasoning;
     const local = config?.models?.[model.id];
@@ -51,8 +51,8 @@ export class ModelCatalog {
     const accountId = this.transport.account.id;
     const fingerprint = providerFingerprint(this.transport);
     this.store.update(s => {
-      // One account can legitimately have several providers/endpoints. Replacing the whole
-      // account catalog made rediscovering one provider silently erase the others.
+      // Một tài khoản có thể hợp lệ sở hữu nhiều provider/endpoint. Thay thế toàn bộ
+      // danh mục tài khoản sẽ khiến việc khám phá lại một provider âm thầm xóa mất các provider khác.
       s.catalogs = s.catalogs.filter(c => !(c.accountId === accountId && c.providerFingerprint === fingerprint));
       s.catalogs.push({
         accountId,
@@ -62,12 +62,12 @@ export class ModelCatalog {
       });
     });
   }
-  /** Seed a newly connected account with the catalog used to choose and verify its model. */
+  /** Khởi tạo sẵn cho tài khoản mới kết nối bằng danh mục đã dùng để chọn và xác minh model. */
   async seedVerifiedCatalog(models: readonly ModelInfo[], selected: ModelInfo, signal?: AbortSignal) {
     this.save(models.some(model => model.id === selected.id) ? [...models] : [...models, selected]);
     return this.refreshMetadata(signal);
   }
-  /** Remember that the provider rejected tool use for this model (ADR 0017); rediscovery resets it. */
+  /** Ghi nhớ việc provider đã từ chối dùng tool cho model này (ADR 0017); khám phá lại sẽ đặt lại trạng thái. */
   markToolsUnsupported(id: string): void {
     this.save(
       this.rawCache().map(model =>
@@ -105,7 +105,7 @@ export class ModelCatalog {
       })),
     ];
   }
-  /** Models listed in the host config (`models = [...]`) join the catalog as manual entries. */
+  /** Các model liệt kê trong cấu hình host (`models = [...]`) được gộp vào danh mục dưới dạng mục thủ công. */
   cacheConfiguredModels(): ModelInfo[] {
     const cached = this.rawCache();
     const merged = this.withConfiguredModels(cached);
@@ -118,11 +118,11 @@ export class ModelCatalog {
       this.enrichModelsDev(await this.loadMetadata(signal));
       return this.cached();
     } catch {
-      // Advisory metadata failure must never prevent using the provider or its cache.
+      // Lỗi metadata tham khảo không bao giờ được cản trở việc dùng provider hoặc cache của nó.
       return models;
     }
   }
-  /** Refresh advisory metadata on existing catalogs without rediscovering provider models. */
+  /** Làm mới metadata tham khảo trên các danh mục hiện có mà không khám phá lại model từ provider. */
   async refreshMetadata(signal?: AbortSignal): Promise<ModelInfo[]> {
     return this.enriched(this.cached(), signal);
   }
@@ -187,7 +187,7 @@ export class ModelCatalog {
             false,
           );
         } catch (error) {
-          // Gracefully degrade when IAM lacks bedrock:ListInferenceProfiles or a gateway omits this endpoint.
+          // Hạ cấp êm ái khi IAM thiếu quyền bedrock:ListInferenceProfiles hoặc gateway không có endpoint này.
           if (signal?.aborted) throw error;
           return [];
         }
@@ -215,8 +215,8 @@ export class ModelCatalog {
         }
       }
       const merged = new Map(
-        // ChatGPT's account catalog supersedes configured preset fallbacks. Keep explicit
-        // user IDs, including legacy manual IDs that are not configured fallbacks.
+        // Danh mục tài khoản của ChatGPT ghi đè các preset fallback cấu hình sẵn. Giữ lại ID người dùng
+        // tường minh, bao gồm các ID thủ công cũ không thuộc danh sách fallback.
         (chatgpt
           ? this.rawCache().filter(
               m =>
@@ -266,7 +266,7 @@ export class ModelCatalog {
     const q = query.toLowerCase();
     return models.filter(m => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
   }
-  // Advisory metadata never elevates a capability to verified support.
+  // Metadata tham khảo không bao giờ nâng một khả năng lên mức đã xác minh.
   enrichModelsDev(data: unknown): void {
     this.save(enrichModelsDevCatalog(this.transport.provider, this.rawCache(), data));
   }

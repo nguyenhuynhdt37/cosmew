@@ -1,7 +1,7 @@
 import {batch, createMemo, createSignal} from 'solid-js';
 import type {PermissionMode, PermissionRuleEffect, PermissionSettingsScope} from '@cosmew/contracts';
 import {callClient} from '../../../platform/client-call';
-import {useClient as useFutrynClient, useClientState} from '../../../contexts/client';
+import {useClient, useClientState} from '../../../contexts/client';
 import {createKeybindings as useKeybindings} from '../../../contexts/keymap';
 import {useOverlay} from '../../../contexts/overlay';
 import {useTerminalSize} from '../../../contexts/terminal-size';
@@ -26,7 +26,7 @@ import {
 import {buildInspectorActions, buildStudioFooterItems} from './rules-studio-actions';
 
 export function useRulesStudio(props: PermissionRulesDialogProps) {
-  const client = useFutrynClient();
+  const client = useClient();
   const tr = useTranslateText();
   const state = useClientState();
   const router = useOverlay();

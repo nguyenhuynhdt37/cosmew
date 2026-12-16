@@ -12,7 +12,7 @@ export type SubmitAcceptance = void | boolean;
 
 export interface SearchState {
   query: string;
-  /** Position in the newest-first list of matches. */
+  /** Vị trí trong danh sách kết quả khớp xếp mới nhất trước. */
   selected: number;
   draft: PasteState;
   scope: PromptHistoryScope;
@@ -20,22 +20,22 @@ export interface SearchState {
 }
 
 export interface ComposerOptions {
-  /** Host checks startup gates, routes transcript, starts/owns the SDK iterator and returns at acceptance. */
+  /** Host kiểm tra cổng khởi động, định tuyến bản ghi, khởi chạy/sở hữu iterator SDK và trả về khi tiếp nhận. */
   onSubmit: (content: string) => SubmitAcceptance | Promise<SubmitAcceptance>;
   onCommand?: (command: string) => SubmitAcceptance | Promise<SubmitAcceptance>;
-  /** Optional until the SDK exposes a mediated memory-write API. Never writes files in the TUI. */
+  /** Tùy chọn cho tới khi SDK cung cấp API ghi memory qua trung gian. Tuyệt đối không ghi tệp trong TUI. */
   onRemember?: (content: string) => SubmitAcceptance | Promise<SubmitAcceptance>;
   onShellStart?: (command: string) => string | void;
   onShellError?: (code: string) => void;
   onShellResult?: (result: Awaited<ReturnType<SdkClient['runShellCommand']>>) => void;
   onShellOutput?: NonNullable<Parameters<SdkClient['runShellCommand']>[1]>['onOutput'];
   onToggleTasks?: () => void;
-  /** Esc Esc on an empty input: the host opens the rewind list. Without it the key reports "Not implemented". */
+  /** Esc Esc trên ô nhập rỗng: host mở danh sách rewind. Nếu không có, phím báo "Not implemented". */
   onRewind?: () => void;
-  /** Ctrl+G, Ctrl+Z and Ctrl+V need a host bridge; without one they report "Not implemented" and change nothing. */
+  /** Ctrl+G, Ctrl+Z và Ctrl+V cần cầu nối host; nếu thiếu chúng báo "Not implemented" và không đổi gì. */
   onEditor?: () => void;
   onSuspend?: () => void;
-  /** A visible sibling panel can yield focus to the draft on bracketed paste. */
+  /** Bảng anh em đang hiển thị có thể nhường focus về bản nháp khi nhận bracketed paste. */
   onPasteFocus?: () => boolean;
   onPasteImage?: () => void;
   onReadClipboardImage?: () => Promise<Parameters<SdkClient['attachImage']>[0] | undefined>;
@@ -45,22 +45,22 @@ export interface ComposerOptions {
     rejected?: string;
   } | null>;
   onOpenBackgroundTasks?: (taskId?: string) => void;
-  /** Ctrl+X Ctrl+S: the host transfers/interrupts the turn through SDK sendQueuedNow and drains the inbox. */
+  /** Ctrl+X Ctrl+S: host chuyển/ngắt turn qua SDK sendQueuedNow và xả toàn bộ hộp thư chờ. */
   onSendQueuedNow?: () => void;
-  /** Ctrl+L: repaint the whole screen. */
+  /** Ctrl+L: vẽ lại toàn bộ màn hình. */
   onRedraw?: () => void;
-  /** Footer: Enter / ↓ on the selected agent opens the agents panel. */
+  /** Chân trang: nhấn Enter / ↓ trên agent đang chọn để mở bảng agents. */
   onOpenAgents?: (taskId?: string) => void;
-  /** Optional extra shells owned by a legacy host; SDK backgroundTasks supplies the normal count. */
+  /** Các shell bổ sung tùy chọn thuộc host cũ; SDK backgroundTasks cung cấp số lượng chuẩn. */
   backgroundShells?: number;
   onNotice?: (message: string) => void;
   busy?: boolean;
   isActive?: boolean;
-  /** Set only after folder consent; the SDK list API does not enforce this UI gate. */
+  /** Chỉ đặt sau khi đã cấp quyền thư mục; API liệt kê của SDK không tự áp cổng UI này. */
   workspaceAccess?: boolean;
   transcriptItems?: boolean;
   initialValue?: string;
-  /** Override the default startup example; false disables it for custom prompts. */
+  /** Ghi đè ví dụ khởi động mặc định; đặt false để tắt với các prompt tùy chỉnh. */
   startupSuggestion?: string | false;
   initialHistory?: readonly string[];
   inputWidth?: number;
@@ -124,17 +124,17 @@ export interface ComposerViewProps {
   maxRows?: number;
   placeholder?: string;
   isActive?: boolean;
-  /** Show shortcuts that apply to the current input state. */
+  /** Hiển thị các phím tắt áp dụng cho trạng thái ô nhập hiện tại. */
   showHints?: boolean;
-  /** Use the fullscreen bottom block. */
+  /** Dùng khối chân trang của chế độ toàn màn hình. */
   fullscreen?: boolean;
-  /** Centered home stage card presentation (OpenCode/Codex style focused composer). */
+  /** Kiểu hiển thị thẻ trang chủ căn giữa (composer tập trung theo phong cách OpenCode/Codex). */
   heroStage?: boolean;
-  /** Active display mode shown as an interactive status chip when room allows. */
+  /** Chế độ hiển thị hiện tại dạng thẻ trạng thái tương tác khi đủ bề rộng. */
   displayMode?: DisplayMode;
-  /** Activity row directly above the composer. */
+  /** Dòng hoạt động nằm ngay phía trên composer. */
   activity?: JSX.Element;
-  /** Warning line between the lower rule and the footer. */
+  /** Dòng cảnh báo nằm giữa đường kẻ dưới và chân trang. */
   warning?: string;
   transcriptHint?: string;
   goalChip?: {label: string; active: boolean};

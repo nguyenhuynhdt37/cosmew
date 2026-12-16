@@ -18,7 +18,7 @@ import {useTerminalSize} from '../contexts/terminal-size';
 import {Box} from '../ui/primitives/primitives';
 import {LiveDialog} from '../ui/dialog/dialog-layout';
 
-/** Public slot composition seam: natural height and no SDK task lifecycle. */
+/** Điểm ghép slot công khai: chiều cao tự nhiên và không có vòng đời tác vụ SDK. */
 export function SolidSlotShell(props: SolidShellProps & {width?: number}) {
   const overlay = useOverlay();
   const terminal = useTerminalSize();

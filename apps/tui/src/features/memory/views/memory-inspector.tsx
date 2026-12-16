@@ -12,13 +12,8 @@ import {
   type StudioOverviewSegment,
 } from '../../../ui/layout/studio-chrome';
 import {safeText, TextLine, wrapText} from '../../../ui/primitives/text-line';
-import {
-  formatLessonScope,
-  formatLessonTitle,
-  formatMemoryTimestamp,
-  formatMemoryUsage,
-  type MemoryPreviewOptions,
-} from '../types';
+import {formatLessonScope, formatLessonTitle, formatMemoryTimestamp, formatMemoryUsage} from '../logic';
+import type {MemoryPreviewOptions} from '../types';
 
 export function DetailBackKey(props: {onBack: () => void}) {
   useKeymap({

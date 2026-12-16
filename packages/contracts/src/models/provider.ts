@@ -16,7 +16,7 @@ export const protocolSchema = z.enum([
 
 const ANTHROPIC_FAST_MODE_MODEL = /^claude-(?:opus|sonnet|haiku)-(?:[4-9]|[1-9]\d)(?:[.-]\d+)?(?:[-@].+)?$/i;
 
-/** Whether a direct provider accepts its Fast Mode wire option for this model. */
+/** Provider trực tiếp có chấp nhận tùy chọn wire Fast Mode cho model này hay không. */
 export function supportsFastMode(
   provider: {id: string; protocol: string} | null | undefined,
   modelId: string | null | undefined,
@@ -26,7 +26,7 @@ export function supportsFastMode(
     return ANTHROPIC_FAST_MODE_MODEL.test(modelId);
   }
   if (provider.id !== 'openai' && provider.id !== 'chatgpt-api') return false;
-  // The provider registry stores the short names for the OpenAI wire protocols.
+  // Registry của provider lưu tên rút gọn cho các giao thức wire của OpenAI.
   if (
     provider.protocol !== 'responses' &&
     provider.protocol !== 'chat' &&
@@ -41,9 +41,9 @@ export function supportsFastMode(
 }
 
 export const envNameSchema = z.string().regex(/^[A-Z_][A-Z0-9_]{0,99}$/);
-/** HTTP header name (RFC 9110 token); credentials never travel in static headers (ADR 0046). */
+/** Tên HTTP header (RFC 9110 token); thông tin xác thực không bao giờ đi trong header tĩnh (ADR 0046). */
 export const headerNameSchema = z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/);
-/** User-only reasoning declarations; absence means unknown. Contract 1.40, ADR 0078. */
+/** Khai báo suy luận chỉ từ phía người dùng; vắng mặt nghĩa là chưa rõ. Contract 1.40, ADR 0078. */
 export const reasoningEffortsSchema = z
   .array(
     z
@@ -90,57 +90,57 @@ export const providerSchema = z.strictObject({
   protocol: protocolSchema,
   baseURL: z.string().url().max(2048),
   /**
-   * `command`: a bearer token printed by a user-configured command (host config only, ADR 0046).
-   * `oauth`: an access token the sign-in flow refreshes (ADR 0047).
-   * `aws-sigv4`: AWS IAM credentials signed per request with SigV4 (ADR 0122).
-   * `google-adc`: Google Cloud ADC / service-account JSON exchanged for OAuth2 Bearer tokens (ADR 0122).
+   * `command`: bearer token do lệnh người dùng cấu hình in ra (chỉ cấu hình host, ADR 0046).
+   * `oauth`: access token do luồng đăng nhập tự làm mới (ADR 0047).
+   * `aws-sigv4`: thông tin xác thực AWS IAM ký từng request bằng SigV4 (ADR 0122).
+   * `google-adc`: JSON Google Cloud ADC / service-account đổi lấy OAuth2 Bearer token (ADR 0122).
    */
   auth: z.enum(['api-key', 'none', 'command', 'oauth', 'aws-sigv4', 'google-adc']),
   catalog: z.enum(['openai', 'anthropic', 'gemini', 'ollama', 'bedrock', 'manual']),
   metadataVersion: z.literal(1),
-  /** Metadata requests. Model streams use `streamIdleTimeoutMs`. */
+  /** Các request lấy metadata. Luồng streaming của model dùng `streamIdleTimeoutMs`. */
   timeoutMs: z.number().int().min(100).max(300000).default(60000),
-  /** Silence allowed in a model stream (Codex stream_idle_timeout_ms); default GENERATION_LIMITS. Contract 1.17. */
+  /** Thời gian im lặng cho phép trong luồng model (Codex stream_idle_timeout_ms); mặc định GENERATION_LIMITS. Contract 1.17. */
   streamIdleTimeoutMs: z.number().int().min(100).max(3_600_000).optional(),
   streamUsage: z.boolean().optional(),
   family: idSchema.optional(),
-  /** Declared in the user-level host config (~/.cosmew/config.toml; legacy roots remain readable), the source of truth for it. Contract 1.20. */
+  /** Khai báo trong cấu hình host cấp người dùng (~/.cosmew/config.toml; gốc cũ vẫn đọc được), nguồn chân lý cho mục này. Contract 1.20. */
   source: z.literal('config').optional(),
-  /** Environment variable that conventionally holds the API key (Codex `env_key`). */
+  /** Biến môi trường theo quy ước chứa khóa API (Codex `env_key`). */
   envKey: envNameSchema.optional(),
   envKeyInstructions: z
     .string()
     .max(500)
     .regex(/^[^\x00-\x08\x0b-\x1f\x7f]*$/)
     .optional(),
-  /** Appended to every request URL (Codex `query_params`); never credentials. */
+  /** Gắn thêm vào mọi URL request (Codex `query_params`); tuyệt đối không chứa thông tin xác thực. */
   queryParams: z
     .record(z.string().min(1).max(100), z.string().max(500))
     .refine(v => Object.keys(v).length <= 20)
     .optional(),
-  /** Static request headers (Codex `http_headers`); never credentials. */
+  /** Header tĩnh cho request (Codex `http_headers`); tuyệt đối không chứa thông tin xác thực. */
   httpHeaders: z
     .record(headerNameSchema, z.string().max(500))
     .refine(v => Object.keys(v).length <= 20)
     .optional(),
-  /** Header name -> environment variable holding its value (Codex `env_http_headers`); skipped when unset. */
+  /** Tên header -> biến môi trường giữ giá trị (Codex `env_http_headers`); bỏ qua nếu chưa đặt. */
   envHttpHeaders: z
     .record(headerNameSchema, envNameSchema)
     .refine(v => Object.keys(v).length <= 20)
     .optional(),
-  /** Codex `request_max_retries` / `stream_max_retries` (hard cap 100). */
+  /** Tương ứng `request_max_retries` / `stream_max_retries` của Codex (trần cứng 100). */
   requestMaxRetries: z.number().int().min(0).max(100).optional(),
   streamMaxRetries: z.number().int().min(0).max(100).optional(),
-  /** Same-origin catalog URL under the base URL (Codex `model_catalog_url`). */
+  /** URL danh mục cùng nguồn nằm dưới base URL (Codex `model_catalog_url`). */
   modelCatalogURL: z.string().url().max(2048).optional(),
-  /** Hand-written model list for gateways that do not serve /models. */
+  /** Danh sách model khai báo thủ công cho các gateway không phục vụ /models. */
   models: z.array(modelIdSchema).max(500).optional(),
-  /** Compress large request bodies with zstd (ChatGPT sign-in rejects uncompressed bodies over ~1 MiB, ADR 0047). */
+  /** Nén phần thân request lớn bằng zstd (đăng nhập ChatGPT từ chối body không nén trên ~1 MiB, ADR 0047). */
   requestEncoding: z.literal('zstd').optional(),
-  /** Send the assistant's earlier reasoning back as `reasoning_content` (DeepSeek, ADR 0048). */
+  /** Gửi lại phần suy luận trước đó của assistant dưới dạng `reasoning_content` (DeepSeek, ADR 0048). */
   replayReasoning: z.boolean().optional(),
   reasoning: providerReasoningSchema.optional(),
-  /** AWS Bedrock non-secret settings (user-level host config only, ADR 0122). Contract 1.67. */
+  /** Cấu hình không nhạy cảm của AWS Bedrock (chỉ cấu hình host cấp người dùng, ADR 0122). Contract 1.67. */
   aws: z
     .strictObject({
       region: z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/),
@@ -152,7 +152,7 @@ export const providerSchema = z.strictObject({
         .optional(),
     })
     .optional(),
-  /** Google Vertex AI non-secret settings (user-level host config only, ADR 0122). Contract 1.67. */
+  /** Cấu hình không nhạy cảm của Google Vertex AI (chỉ cấu hình host cấp người dùng, ADR 0122). Contract 1.67. */
   vertex: z
     .strictObject({
       projectId: z.string().regex(/^[a-z0-9][a-z0-9.:-]{2,99}$/),
@@ -165,7 +165,7 @@ export const providerSchema = z.strictObject({
         .optional(),
     })
     .optional(),
-  /** Azure OpenAI / AI Foundry non-secret settings (user-level host config only, ADR 0122). Contract 1.67. */
+  /** Cấu hình không nhạy cảm của Azure OpenAI / AI Foundry (chỉ cấu hình host cấp người dùng, ADR 0122). Contract 1.67. */
   azure: z
     .strictObject({
       apiVersion: z
@@ -179,7 +179,7 @@ export const providerSchema = z.strictObject({
 });
 export type Provider = z.infer<typeof providerSchema>;
 
-/** Registry metadata is introduced in contract 1.1; no credential bytes cross this boundary. */
+/** Metadata của registry được giới thiệu ở contract 1.1; không byte thông tin xác thực nào vượt qua ranh giới này. */
 export interface AuthMethod {
   id: 'api-key' | 'env' | 'none' | 'openrouter-oauth' | 'oauth-browser';
   name: string;
@@ -209,7 +209,7 @@ export interface Integration {
   providerIds?: string[];
   methods: AuthMethod[];
   notice: string;
-  /** Display metadata from the reviewed models.dev provider snapshot. */
+  /** Metadata hiển thị từ snapshot provider models.dev đã được rà soát. */
   modelsDev?: {modelCount: number; env: readonly string[]};
 }
 
@@ -235,7 +235,7 @@ export const accountSchema = z.strictObject({
   verifiedModels: z.array(modelIdSchema).max(200).optional(),
 });
 export type Account = z.infer<typeof accountSchema>;
-/** Content-free identity for a successful account/model generation probe. */
+/** Định danh không chứa nội dung cho một lần thăm dò sinh phản hồi thành công của tài khoản/model. */
 export interface AccountVerificationKey {
   accountId: string;
   authGeneration: number;
@@ -255,10 +255,10 @@ export const modelSchema = z.strictObject({
   id: modelIdSchema,
   name: z.string().min(1).max(300),
   capabilities: capabilitiesSchema,
-  /** Advisory models.dev evidence used only for listing, never capability claims (ADR 0078, contract 1.40). */
+  /** Dữ liệu tham khảo từ models.dev chỉ dùng để liệt kê, không khẳng định năng lực (ADR 0078, contract 1.40). */
   codingEvidence: z.strictObject({text: capability, tools: capability}).optional(),
   reasoningEfforts: z.array(z.string().min(1).max(40)).max(20).optional(),
-  /** Advisory models.dev wire controls. Budget minimum applies to enabled thinking. */
+  /** Tham số điều khiển wire tham khảo từ models.dev. Ngân sách tối thiểu áp dụng khi bật thinking. */
   reasoningOptions: z
     .strictObject({
       efforts: reasoningEffortsSchema.optional(),
@@ -279,14 +279,14 @@ export const modelSchema = z.strictObject({
     })
     .nullable(),
   source: z.enum(['provider', 'manual']),
-  /** Manual model provenance; omitted on legacy cache entries for backwards compatibility. */
+  /** Nguồn gốc model khai báo thủ công; bỏ trống ở các mục cache cũ để tương thích ngược. */
   manualOrigin: z.enum(['user', 'provider-config']).optional(),
   fetchedAt: z.string().datetime(),
   metadataSource: z.string().max(2048).nullable(),
   metadataFetchedAt: z.string().datetime().nullable(),
 });
 export type ModelInfo = z.infer<typeof modelSchema>;
-/** Metadata-only coding suitability; unknown, manual and current selections remain available. */
+/** Độ phù hợp lập trình chỉ dựa trên metadata; các lựa chọn chưa rõ, thủ công và hiện tại vẫn dùng được. */
 export function isCodingModel(model: ModelInfo, selectedModelId?: string): boolean {
   return (
     model.source === 'manual' ||

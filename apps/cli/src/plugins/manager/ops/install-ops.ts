@@ -71,7 +71,7 @@ async function installFromAtSelector(
     return installMarketplaceEntry(ctx, registered.name, registered.origin, entry, signal);
   }
 
-  // Built-in one-step resolution for `<name>@claude-plugins-official` without requiring manual `marketplace add`.
+  // Phân giải một bước tích hợp sẵn cho `<name>@claude-plugins-official` mà không cần chạy `marketplace add` thủ công.
   if (targetLower === OFFICIAL_CLAUDE_MARKETPLACE_NAME) {
     const officialOrigin: StoredMarketplaceOrigin = {
       kind: 'git',
@@ -81,7 +81,7 @@ async function installFromAtSelector(
     return fetchAndInstallFromOrigin(ctx, officialOrigin, OFFICIAL_CLAUDE_MARKETPLACE_REPO, spec.pluginName, signal);
   }
 
-  // Ad-hoc `plugin@owner/repo` or `plugin@https://...` or `plugin@/repo.git`
+  // Cài trực tiếp `plugin@owner/repo`, `plugin@https://...` hoặc `plugin@/repo.git`
   const mktSpec = parseMarketplaceSourceSpec(spec.target, {
     ref: spec.ref,
     allowLocalGitPaths: ctx.options.allowLocalGitPaths,

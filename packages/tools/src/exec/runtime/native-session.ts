@@ -11,13 +11,13 @@ export const NATIVE_LIMITS = {
   maxStdinChars: 8000,
 } as const;
 
-/** After the leader exits, wait at most this long for pipes held open by descendants. */
+/** Sau khi leader thoát, chờ tối đa khoảng thời gian này cho các pipe còn bị tiến trình con giữ mở. */
 export const OUTPUT_DRAIN_MS = 1000;
-/** A PTY master keeps delivering output briefly after the leader exits. */
+/** Đầu PTY master vẫn tiếp tục trả thêm output trong chốc lát sau khi leader thoát. */
 export const PTY_DRAIN_MS = 100;
-/** SIGTERM first, then SIGKILL after this grace period. */
+/** Gửi SIGTERM trước, rồi gửi SIGKILL sau khoảng thời gian ân hạn này. */
 export const KILL_GRACE_MS = 2000;
-/** Give up waiting for a stopped process after this long and report the outcome as unconfirmed. */
+/** Ngừng chờ tiến trình đã dừng sau thời gian này và báo kết quả là chưa xác nhận. */
 export const STOP_TIMEOUT_MS = 4000;
 
 export type Stream = 'stdout' | 'stderr';
@@ -56,16 +56,16 @@ export interface NativeSession {
   tty: boolean;
   guarded?: boolean;
   start: number;
-  /** Resolves when the session has ended (leader exited and output settled, or it was stopped). */
+  /** Hoàn tất khi session đã kết thúc (leader đã thoát và output đã ổn định, hoặc session đã bị dừng). */
   done: Promise<void>;
   markDone: () => void;
   ended: boolean;
   exitCode: number | null;
   signal: string | null;
-  /** True while a run/writeStdin call owns the session; concurrent calls are refused. */
+  /** Đúng khi một lần gọi run/writeStdin đang giữ session; các lần gọi đồng thời sẽ bị từ chối. */
   busy: boolean;
   observer?: (chunk: CommandOutputChunk) => void;
-  /** Output since the previous call, bounded per stream. */
+  /** Output kể từ lần gọi trước, có giới hạn riêng cho từng stream. */
   buffers: Record<Stream, HeadTailBuffer>;
   decoders: Record<Stream, TextDecoder>;
   tailDecoders: Record<Stream, TextDecoder>;
@@ -77,13 +77,13 @@ export interface NativeSession {
   outputClosed: boolean;
   exitObserved?: boolean;
   spawnFailed?: boolean;
-  /** The process did not end within STOP_TIMEOUT_MS after SIGKILL. */
+  /** Tiến trình không kết thúc trong vòng STOP_TIMEOUT_MS sau khi gửi SIGKILL. */
   unconfirmed?: boolean;
   stop?: 'cancelled' | 'timeout' | 'signalled';
   lease?: ReturnType<typeof setTimeout>;
   releaseAbort?: () => void;
   background?: boolean;
-  /** True while writeStdin owns the session and will return any terminal outcome inline. */
+  /** Đúng khi writeStdin đang giữ session và sẽ trả trực tiếp mọi kết quả kết thúc. */
   consumingForeground?: boolean;
   yieldForeground?: () => void;
   taskTail: string;
@@ -97,7 +97,7 @@ export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, 
 
 export function createSession(request: CommandRequest, sandbox: CommandSandbox): NativeSession {
   const tty = request.tty === true;
-  // A PTY merges stdout and stderr, so it gets the whole budget.
+  // PTY gộp cả stdout và stderr, nên được hưởng toàn bộ hạn mức.
   const stdoutBudget = tty ? request.maxOutputBytes : Math.max(1, Math.ceil(request.maxOutputBytes / 2));
   const stderrBudget = Math.max(1, Math.floor(request.maxOutputBytes / 2));
   let markDone!: () => void;
@@ -141,14 +141,14 @@ function appendTaskTail(current: string, text: string): string {
   return /^[\uDC00-\uDFFF]/.test(sliced) ? sliced.slice(1) : sliced;
 }
 
-/** Keep bounded output for the result and stream a bounded prefix live to the observer. */
+/** Giữ output có giới hạn cho kết quả và stream trực tiếp phần tiền tố có giới hạn tới observer. */
 export function recordOutput(session: NativeSession, stream: Stream, bytes: Buffer): void {
   session.buffers[stream].push(bytes);
   session.capture?.push(bytes, stream);
   (session.recentLogs ??= new RecentCommandLogs()).push(bytes);
   let tailStart = Math.max(0, bytes.length - 8192);
   if (tailStart > 0) {
-    // Skipped earlier bytes in this chunk invalidate any incomplete multibyte sequence buffered before.
+    // Việc bỏ qua các byte đầu trong chunk này làm mất hiệu lực chuỗi đa byte chưa hoàn chỉnh đã đệm trước đó.
     session.tailDecoders[stream] = new TextDecoder('utf-8', {fatal: false});
     while (tailStart < bytes.length && (bytes[tailStart]! & 0xc0) === 0x80) tailStart++;
   }
@@ -177,7 +177,7 @@ export function recordOutput(session: NativeSession, stream: Stream, bytes: Buff
   }
 }
 
-/** Codex: each call reports only the output produced since the previous call on this session. */
+/** Codex: mỗi lần gọi chỉ báo cáo phần output sinh ra kể từ lần gọi trước trên session này. */
 export function resetOutputWindow(session: NativeSession): void {
   session.buffers = {
     stdout: new HeadTailBuffer(session.budgets.stdout),
@@ -187,12 +187,12 @@ export function resetOutputWindow(session: NativeSession): void {
   session.streamed = {stdout: 0, stderr: 0};
 }
 
-/** Output held open by a descendant must not hold the result forever. */
+/** Output bị tiến trình con giữ mở không được giữ chân kết quả vô hạn. */
 export function onLeaderExit(session: NativeSession, code: number | null, signal: string | null): void {
   if (session.exitObserved) return;
-  // Complete requested group cleanup at the owned leader's first exit notification. Otherwise
-  // EOF can finish the session and cancel escalation while a TERM-ignoring child remains alive.
-  // Never retry a saved group ID after recording this observation (macOS still permits setsid escapes).
+  // Hoàn tất dọn dẹp nhóm theo yêu cầu ngay khi nhận thông báo thoát đầu tiên của leader sở hữu. Nếu không,
+  // EOF có thể kết thúc session và hủy nâng cấp tín hiệu trong khi tiến trình con phớt lờ TERM vẫn sống.
+  // Không bao giờ thử lại group ID đã lưu sau khi ghi nhận trạng thái này (macOS vẫn cho phép thoát bằng setsid).
   if (session.stop) signalGroup(session, 'SIGKILL');
   session.exitObserved = true;
   session.exitCode = code;
@@ -224,14 +224,14 @@ export function finishSession(session: NativeSession): void {
     const terminal = session.ptyChild?.terminal;
     if (terminal && !terminal.closed) terminal.close();
   } catch {
-    /* already closed */
+    /* đã đóng */
   }
   try {
     if (session.pipeChild?.stdin && !session.pipeChild.stdin.destroyed) {
       session.pipeChild.stdin.destroy();
     }
   } catch {
-    /* already closed */
+    /* đã đóng */
   }
   session.markDone();
 }
@@ -241,7 +241,7 @@ export function outcomeKind(session: NativeSession): CommandOutcome['kind'] {
   if (session.spawnFailed) return 'spawn-failed';
   if (session.unconfirmed) return 'unconfirmed';
   if (session.stop === 'timeout') return 'timeout';
-  // A model-requested SIGTERM is a normal, completed request: report how the process ended.
+  // SIGTERM do model yêu cầu là yêu cầu bình thường đã hoàn tất: báo cáo cách tiến trình kết thúc.
   if (session.stop === 'signalled') return 'exited';
   if (session.stop === 'cancelled') return 'cancelled';
   return 'exited';
@@ -255,7 +255,7 @@ export function signalGroup(session: NativeSession, signal: NodeJS.Signals): voi
         session.ptyChild.kill(signal);
         return;
       } catch {
-        /* fall through to taskkill */
+        /* chuyển tiếp xuống taskkill */
       }
     }
     if (session.pid) {
@@ -263,14 +263,14 @@ export function signalGroup(session: NativeSession, signal: NodeJS.Signals): voi
         spawnSync('taskkill', ['/T', '/F', '/PID', String(session.pid)], {stdio: 'ignore', windowsHide: true});
         return;
       } catch {
-        /* fall through to direct child kill */
+        /* chuyển tiếp xuống diệt trực tiếp tiến trình con */
       }
     }
     try {
       session.pipeChild?.kill();
       session.ptyChild?.kill();
     } catch {
-      /* already gone */
+      /* đã kết thúc */
     }
     return;
   }
@@ -281,7 +281,7 @@ export function signalGroup(session: NativeSession, signal: NodeJS.Signals): voi
       session.pipeChild?.kill(signal);
       session.ptyChild?.kill(signal);
     } catch {
-      /* already gone */
+      /* đã kết thúc */
     }
   }
 }
@@ -298,11 +298,20 @@ export function interruptForeground(session: NativeSession): void {
   try {
     process.kill(-session.pid!, 'SIGINT');
   } catch {
-    /* already gone */
+    /* đã kết thúc */
   }
 }
 
 export function sendInput(session: NativeSession, chars: string): void {
   if (session.tty) session.ptyChild?.terminal?.write(chars);
   else session.pipeChild?.stdin?.write(chars);
+}
+
+/** Thu hồi các session nền đã kết thúc khi cần thêm chỗ trống mà không làm mất output trực tiếp. */
+export function reclaimCompletedSessionSlots(sessions: Map<string, NativeSession>): void {
+  if (sessions.size < NATIVE_LIMITS.maxSessions) return;
+  for (const [id, session] of sessions) {
+    if (sessions.size < NATIVE_LIMITS.maxSessions) break;
+    if (session.background && session.ended && !session.busy) sessions.delete(id);
+  }
 }

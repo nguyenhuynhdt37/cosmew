@@ -3,11 +3,11 @@ import type {CosmewClient, UiLanguage} from '@cosmew/sdk';
 import {count, field, short} from './usage-report';
 
 export function contextDisplay(context: ReturnType<CosmewClient['context']>) {
-  // Current local estimate and last runtime snapshot are different measurements.
+  // Ước lượng cục bộ hiện tại và snapshot runtime gần nhất là hai phép đo khác nhau.
   return {used: context.estimateTokens, total: context.limitTokens, measured: false, ratio: context.estimatedPercent};
 }
 
-/** Tokens as `3.1k` / `931.3k` / `33k` / `669` (spec 7, `/context`). */
+/** Số token định dạng `3.1k` / `931.3k` / `33k` / `669` (spec 7, `/context`). */
 export function contextTokens(value: number): string {
   if (value >= 1_000_000) return `${+(value / 1_000_000).toFixed(1)}m`;
   if (value >= 1000) return `${+(value / 1000).toFixed(1)}k`;
@@ -156,7 +156,7 @@ export function detailedContextRows(
   ];
 }
 
-/** Glyph kinds of the `/context` grid: used category, free space, autocompact buffer. */
+/** Các loại ký hiệu của lưới `/context`: hạng mục đã dùng, vùng trống, buffer autocompact. */
 export type ContextCellKind = 'messages' | 'instructions' | 'free' | 'buffer';
 
 export interface ContextCategory {
@@ -173,7 +173,7 @@ export interface ContextBlock {
   limitTokens: number | null;
   skills: number;
   agents: number;
-  /** One line under "MCP tools · /mcp". Empty config stays "User mcp.json". */
+  /** Một dòng dưới mục "MCP tools · /mcp". Cấu hình rỗng giữ nguyên "User mcp.json". */
   mcpNote: string;
   note: string;
   tokenOptimization?: TokenOptimizationAudit;
@@ -197,7 +197,7 @@ function mcpContextNote(client: CosmewClient): string {
   return `└ ${servers} · ${tools} ${tools === 1 ? 'tool' : 'tools'}`;
 }
 
-/** `/context` numbers from the SDK's real context estimate; categories the SDK cannot measure are not drawn. */
+/** Số liệu `/context` lấy từ ước lượng ngữ cảnh thực của SDK; hạng mục SDK không đo được sẽ không vẽ. */
 export function contextBlock(client: CosmewClient, draft = ''): ContextBlock {
   const context = client.context(draft);
   const limit = context.limitTokens;
@@ -259,7 +259,7 @@ export function contextBlock(client: CosmewClient, draft = ''): ContextBlock {
   };
 }
 
-/** Plain lines of the block (transcript output, tests): grid left, legend right. */
+/** Các dòng văn bản thuần của khối (đầu ra bản ghi, test): lưới bên trái, chú giải bên phải. */
 export function contextText(block: ContextBlock): string[] {
   const legend = [
     'Estimated usage by category',

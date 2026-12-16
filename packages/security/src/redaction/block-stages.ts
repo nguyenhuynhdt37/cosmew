@@ -200,7 +200,7 @@ export function streamRedaction(secrets: ReadonlySet<string>, preserveLineBreaks
     stages.reduce((text, stage) => stage.push(text), chunk);
   const push = (chunk: string) => {
     if (secrets.size !== knownSecrets) {
-      // A downstream stage holds text older than its upstream stage's pending prefix.
+      // Tầng hạ nguồn giữ đoạn văn bản cũ hơn tiền tố đang chờ của tầng thượng nguồn.
       const pending = literals
         .map(stage => stage.finish())
         .reverse()
@@ -211,7 +211,7 @@ export function streamRedaction(secrets: ReadonlySet<string>, preserveLineBreaks
       knownSecrets = secrets.size;
       chunk = pending + chunk;
     }
-    // Follow the same literal, Bearer and key substitution order as Redactor.text().
+    // Giữ đúng thứ tự thay thế literal, Bearer và khoá như Redactor.text().
     return run(dynamic, run(literals, chunk));
   };
   return {

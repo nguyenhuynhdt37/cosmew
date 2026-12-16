@@ -1,94 +1,14 @@
-import type {
-  OAuthClientProvider,
-  OAuthDiscoveryState,
-  UnauthorizedError,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import {
-  OAuthTokensSchema,
-  type OAuthClientInformationMixed,
-  type OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+import type {OAuthClientProvider, OAuthDiscoveryState} from '@modelcontextprotocol/sdk/client/auth.js';
+import {OAuthTokensSchema, type OAuthTokens} from '@modelcontextprotocol/sdk/shared/auth.js';
 import type {McpOAuthIssue} from '@cosmew/contracts';
-
-export interface AuthRecord {
-  _storeEpoch?: string;
-  _storeRevision?: string;
-  endpoint: string;
-  discovery?: OAuthDiscoveryState;
-  client?: OAuthClientInformationMixed;
-  tokens?: OAuthTokens;
-  tokenVersion?: number;
-  expiresAt?: number;
-  bearer?: string;
-}
-
-export interface Login {
-  redirect: string;
-  state: string;
-  verifier?: string;
-  consumed: boolean;
-  abort: AbortController;
-  expiresAt: number;
-  stage: McpOAuthIssue;
-  tokenAuthMethod: string;
-  registrationEndpoint?: string;
-  registrationStatus?: number;
-  reachedOrigin: boolean;
-  originTransportError?: unknown;
-}
-
-export interface TokenBaseline {
-  tokens: OAuthTokens;
-  tokenVersion?: number;
-}
-
-export interface TokenContext {
-  hasBaseline: boolean;
-  baseline?: TokenBaseline;
-}
-
-export interface McpBoundProviderHost {
-  current(endpoint: string, generation: number): void;
-  active(endpoint: string): Login | undefined;
-  read(endpoint: string): Promise<AuthRecord>;
-  update(endpoint: string, generation: number, change: (record: AuthRecord) => boolean | void): Promise<void>;
-  registerSecret(secret: string): void;
-  openURL(url: string, endpoint: string, signal?: AbortSignal): Promise<void>;
-  reportIssue(endpoint: string, issue: McpOAuthIssue, registrationStatus?: number): UnauthorizedError;
-  currentTokenContext(): TokenContext | undefined;
-}
-
-export interface McpRefreshHost {
-  waitPending(): Promise<void>;
-  current(endpoint: string, generation: number): void;
-  read(endpoint: string): Promise<AuthRecord>;
-  update(endpoint: string, generation: number, change: (record: AuthRecord) => boolean | void): Promise<void>;
-  registerTokenSecrets(tokens: OAuthTokens): void;
-}
-
-export interface McpAuthProviderOwner {
-  runInTokenContext<T>(fn: () => Promise<T>): Promise<T>;
-  singleFlightRefresh(
-    serverKey: string,
-    generation: number,
-    callerSignal: AbortSignal | undefined,
-    execute: (sharedSignal: AbortSignal) => Promise<Response>,
-    submittedRefreshToken?: string,
-  ): Promise<Response>;
-}
-
-interface RefreshResponseSnapshot {
-  status: number;
-  statusText: string;
-  headers: [string, string][];
-  body: ArrayBuffer;
-}
-
-interface RefreshFlight {
-  generation: number;
-  abort: AbortController;
-  promise: Promise<RefreshResponseSnapshot>;
-}
+import type {
+  AuthRecord,
+  McpAuthProviderOwner,
+  McpRefreshHost,
+  RefreshFlight,
+  RefreshResponseSnapshot,
+  TokenBaseline,
+} from './types';
 
 export const UNREACHABLE_SERVER_MESSAGE =
   'Could not reach the MCP server to start browser sign-in. Check your network connection or server URL and try again.';
@@ -181,7 +101,7 @@ async function awaitRefreshWithAbort<T>(promise: Promise<T>, signal?: AbortSigna
   });
 }
 
-/** Return the refresh token from a POST `grant_type=refresh_token` body, or undefined for non-refresh requests. */
+/** Trả về refresh token từ body POST `grant_type=refresh_token`, hoặc undefined với yêu cầu không phải làm mới. */
 export function extractOAuthRefreshToken(init?: RequestInit): string | undefined {
   if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return undefined;
   let params: URLSearchParams | undefined;
@@ -194,7 +114,7 @@ export function extractOAuthRefreshToken(init?: RequestInit): string | undefined
   return params.get('refresh_token') ?? '';
 }
 
-/** Isolate concurrent request token baselines when callers share a BoundProvider. */
+/** Cô lập mốc token gốc giữa các yêu cầu đồng thời khi nhiều caller dùng chung một BoundProvider. */
 export function runWithMcpAuthContext<T>(
   authProvider: OAuthClientProvider | undefined,
   fn: () => Promise<T>,
@@ -204,7 +124,7 @@ export function runWithMcpAuthContext<T>(
   return owner.service.runInTokenContext(fn);
 }
 
-/** Deduplicate concurrent network token refreshes per server key without binding a single caller's abort signal. */
+/** Gộp trùng các lượt làm mới token mạng đồng thời theo khóa server mà không ràng buộc vào abort signal của một caller đơn lẻ. */
 export async function coordinateMcpRefresh(
   authProvider: OAuthClientProvider | undefined,
   callerSignal: AbortSignal | undefined,
@@ -227,7 +147,7 @@ export async function coordinateMcpRefresh(
   );
 }
 
-/** Exact canonical identity; HTTP is supported only for loopback development servers. */
+/** Định danh chuẩn tắc chính xác; HTTP chỉ được hỗ trợ cho server phát triển loopback. */
 export function canonicalMcpEndpoint(input: string | URL): string {
   try {
     const url = new URL(input);
@@ -355,7 +275,7 @@ export class McpRefreshCoordinator {
                   .catch(() => {});
               }
             } catch {
-              /* Let the caller's SDK parse step handle malformed JSON bodies. */
+              /* Để bước phân tích SDK của caller tự xử lý body JSON sai định dạng. */
             }
           }
           return snapshot;

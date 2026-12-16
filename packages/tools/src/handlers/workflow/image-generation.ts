@@ -188,7 +188,7 @@ async function executeImageGeneration(
     const activePort = options.web?.imageGeneration;
     if (!activePort || activePort.listCandidates().length === 0) return UNAVAILABLE_OUTPUT;
 
-    // Authorized already: fail fast via workspace boundary checks before spending provider quota.
+    // Đã được cấp quyền: báo lỗi sớm qua kiểm tra ranh giới workspace trước khi tiêu tốn hạn mức provider.
     assertBinaryWriteTargetAvailable({baseRoot: located.base, targetPath: located.absolute, overwrite});
 
     const generated = await activePort.generate(request, signal);
@@ -204,7 +204,7 @@ async function executeImageGeneration(
       };
     }
 
-    // Re-check mode, policy rules, and grants after waiting on the remote provider before touching disk.
+    // Kiểm tra lại chế độ, rule policy và grant sau khi chờ provider từ xa, trước khi ghi lên đĩa.
     const postDenied = prepared.revalidateBeforeWrite?.();
     if (postDenied) return postDenied;
 

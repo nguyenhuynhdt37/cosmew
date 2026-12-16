@@ -45,8 +45,8 @@ export function Panel(props: PanelProps) {
   const ruleAccent = () => props.accent ?? ui.readableRule();
   const fillViewport = () => Boolean(fullScreen() && rows());
   const sections = createMemo(() => {
-    // React Children.toArray omits empty conditional children; they cannot
-    // become the fallback control section or displace the real footer.
+    // React Children.toArray bỏ qua các phần tử con điều kiện rỗng; chúng không thể
+    // trở thành vùng điều khiển fallback hay đẩy lùi footer thật.
     const resolved = nodes.toArray().filter(node => node != null && typeof node !== 'boolean');
     const firstControl = resolved.findIndex(isPanelControl);
     const split =

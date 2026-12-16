@@ -3,8 +3,9 @@ import {addCandidate, candidateFields, setupNameError, type CandidateDraft} from
 import {useClient} from '../../../contexts/client';
 import {useTranslateText} from '../../../contexts/ui-language';
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
-import {setupError, useSetupTask} from '../views/setup-ui';
+import {useSetupTask} from './use-setup-task';
 import type {ReviewGroup, SetupProps} from '../types';
+import {executeCandidateBatchSave} from '../logic/candidate-batch-save';
 import {
   buildReviewConfirmLines,
   buildReviewConfirmNotice,
@@ -13,10 +14,8 @@ import {
   buildReviewPreviewDetailLines,
   buildReviewPreviewOptions,
   buildReviewResultOptions,
-  formatReviewAbortedOutcome,
-  formatReviewSavedStatus,
   type ReviewOutcome,
-} from '../views/review-helpers';
+} from '../logic/review-helpers';
 
 export interface CandidateReviewProps extends SetupProps {
   mode: 'paste' | 'import';
@@ -203,53 +202,24 @@ export function useCandidateReview(props: CandidateReviewProps) {
     const actions = chosen().map(draft => addCandidate(draft, {connectImmediately}));
     setIssue('');
     task.run(async (signal, owner) => {
-      const outcomes: ReviewOutcome[] = [];
-      let latest = props.snapshot;
-      for (const action of actions) {
-        if (owner.aborted) return;
-        if (signal.aborted) {
-          outcomes.push({name: action.name, error: tr('Skipped after cancellation.', 'Đã bỏ qua sau khi hủy.')});
-          continue;
-        }
-        try {
-          const result = await client.manageMcp(action, signal);
-          if (owner.aborted) return;
-          latest = result.snapshot;
-          props.onSnapshot(latest);
-          const added = latest.servers.find(server => server.name === action.name);
-          outcomes.push({name: action.name, statusText: formatReviewSavedStatus(added, connectImmediately, tr)});
-        } catch (error) {
-          if (owner.aborted) return;
-          if (signal.aborted) {
-            const current = await client.mcpManager().catch(() => undefined);
-            if (owner.aborted) return;
-            if (current) {
-              latest = current;
-              props.onSnapshot(current);
-            }
-            outcomes.push(
-              formatReviewAbortedOutcome(
-                action.name,
-                Boolean(current?.servers.some(server => server.name === action.name)),
-                tr,
-              ),
-            );
-          } else {
-            outcomes.push({
-              name: action.name,
-              error: setupError(error, tr('Could not add this MCP.', 'Không thêm được máy chủ MCP này.')),
-            });
-          }
-        }
-      }
-      if (owner.aborted) return;
+      const {abortedByOwner, outcomes, latestSnapshot} = await executeCandidateBatchSave({
+        actions,
+        client,
+        initialSnapshot: props.snapshot,
+        connectImmediately,
+        tr,
+        signal,
+        owner,
+        onSnapshot: props.onSnapshot,
+      });
+      if (abortedByOwner) return;
       if (outcomes.length === 1) {
         const outcome = outcomes[0]!;
         if (outcome.error) {
           setIssue(outcome.error);
           return;
         }
-        const added = latest?.servers.find(server => server.name === outcome.name);
+        const added = latestSnapshot?.servers.find(server => server.name === outcome.name);
         if (added) {
           props.onAdded(added, {connectAttempted: connectImmediately});
           return;

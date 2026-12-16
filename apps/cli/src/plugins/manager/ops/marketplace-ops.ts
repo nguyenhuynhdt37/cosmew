@@ -46,7 +46,7 @@ export async function fetchMarketplaceFromOrigin(
     return {record: buildMarketplaceRecord(catalog, displaySource, origin)};
   }
 
-  // Fast path for public GitHub repositories: fetch `marketplace.json` over HTTPS without running `git clone`.
+  // Đường nhanh cho kho GitHub công khai: tải `marketplace.json` qua HTTPS mà không cần chạy `git clone`.
   if (!ctx.options.allowLocalGitPaths) {
     const fast = await fetchMarketplaceManifestFast(origin.url, {
       ref: origin.ref,

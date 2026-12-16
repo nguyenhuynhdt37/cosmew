@@ -83,8 +83,8 @@ export function beginCheckpoint(
     restorable: true,
   };
   let data = JSON.stringify(record);
-  // Only signatures/ciphertext bypass text redaction. Do not mutate them or let a plaintext
-  // duplicate in the replay envelope bypass the existing secret-bearing checkpoint guard.
+  // Chỉ chữ ký/bản mã mới đi qua ngoài bước redact văn bản. Không biến đổi chúng hay để bản sao
+  // plaintext trong phong bì phát lại lách qua cơ chế bảo vệ checkpoint chứa bí mật.
   const visible = record.messages.map(({providerReplay: _replay, ...message}) => message);
   const plainData = !record.messages.some(message => message.providerReplay)
     ? data
@@ -92,7 +92,7 @@ export function beginCheckpoint(
   const replayHasSecret = record.messages.some(message =>
     message.providerReplay?.parts.some(part => part.type !== 'tool-call' && ctx.redact(part.text) !== part.text),
   );
-  // Never keep secret-bearing checkpoint contents. Large histories are not copied unboundedly.
+  // Không bao giờ lưu nội dung checkpoint chứa bí mật. Lịch sử lớn không được sao chép không giới hạn.
   if (
     hasCheckpointSecret(ctx.redact, visible) ||
     ctx.redact(plainData) !== plainData ||
@@ -128,7 +128,7 @@ export function recordRewindEvent(
 }
 
 export function listCheckpointViews(db: Database, sessionId: string, workspace: string): CheckpointView[] {
-  // SQLite projects the existing JSON rows, keeping private preimages and transcripts out of JS.
+  // SQLite chiếu trực tiếp các hàng JSON hiện có, giữ preimage riêng tư và bản ghi ngoài JS.
   const rows = db
     .query(
       `
@@ -145,7 +145,7 @@ export function listCheckpointViews(db: Database, sessionId: string, workspace: 
   return rows.map(row => JSON.parse(row.view) as CheckpointView);
 }
 
-/** Earliest retained preimages; omitted checkpoints fail closed rather than silently changing the base. */
+/** Các preimage sớm nhất còn giữ; checkpoint bị bỏ sót sẽ fail closed thay vì âm thầm đổi gốc. */
 export function computeSessionDiffBaseline(
   db: Database,
   sessionId: string,
@@ -214,7 +214,7 @@ export function saveWorkspaceDiffSnapshot(
   );
 }
 
-/** Persist the expected post-state before the patch writes anything. A crash never loses the preimage. */
+/** Lưu bền vững trạng thái hậu kỳ vọng trước khi bản vá ghi xuống đĩa. Sự cố đột ngột không làm mất preimage. */
 export function captureCheckpointChanges(ctx: CheckpointContext, id: string, changes: CheckpointFile[]): void {
   const record = getCheckpointRecord(ctx.db, id);
   if (!record) throw new FutrynError('STORAGE');
@@ -245,8 +245,8 @@ export function captureCheckpointChanges(ctx: CheckpointContext, id: string, cha
   if (saved.workspaceDiffSnapshot && hasCheckpointSecret(ctx.redact, saved.workspaceDiffSnapshot))
     saved.workspaceDiffSnapshot = {files: [], reason: 'Workspace baseline is unavailable or redacted.'};
   let data = JSON.stringify(record);
-  // Only signatures/ciphertext bypass text redaction. Do not mutate them or let a plaintext
-  // duplicate in the replay envelope bypass the existing secret-bearing checkpoint guard.
+  // Chỉ chữ ký/bản mã mới đi qua ngoài bước redact văn bản. Không biến đổi chúng hay để bản sao
+  // plaintext trong phong bì phát lại lách qua cơ chế bảo vệ checkpoint chứa bí mật.
   const visible = record.messages.map(({providerReplay: _replay, ...message}) => message);
   const plainData = !record.messages.some(message => message.providerReplay)
     ? data

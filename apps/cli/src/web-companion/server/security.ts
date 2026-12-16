@@ -12,7 +12,7 @@ export function canonicalDirectory(input: string): string {
     const resolved = realpathSync.native(resolve(input));
     if (resolved.length <= 4096 && statSync(resolved).isDirectory()) return resolved;
   } catch {
-    // Fall through to typed error without leaking host path details.
+    // Rơi xuống lỗi có kiểu rõ ràng mà không làm lộ chi tiết đường dẫn trên host.
   }
   throw new FutrynError('INVALID_INPUT');
 }

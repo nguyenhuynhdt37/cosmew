@@ -11,7 +11,6 @@ import {callClient} from '../../platform/client-call';
 import {safeText} from '../../ui/primitives/text-line';
 import {useFeatureDialogs} from '../dialogs/dialog-router';
 import type {
-  ShellChromeActions,
   ShellCore,
   ShellDiffController,
   ShellGoalChip,
@@ -20,6 +19,7 @@ import type {
   UpdateBannerController,
 } from '../types';
 import {useInlineShell} from './use-inline-shell';
+import type {ShellSurfaceControls} from './use-shell-surface-controls';
 import {useShellCommands} from './use-shell-commands';
 
 export interface ShellSessionOptions {
@@ -30,7 +30,7 @@ export interface ShellSessionOptions {
   transcript: ReturnType<typeof useTranscript>;
   shellDiff: ShellDiffController;
   updateBanner: UpdateBannerController;
-  chrome: ShellChromeActions;
+  surface: ShellSurfaceControls;
   hostReady: boolean;
   setReady: Setter<boolean>;
   showHero: Accessor<boolean>;
@@ -43,7 +43,7 @@ export interface ShellSessionOptions {
 }
 
 export function useShellSession(options: ShellSessionOptions) {
-  const {core, props, renderer, notifications, transcript, shellDiff, updateBanner, chrome, setReady, flags} = options;
+  const {core, props, renderer, notifications, transcript, shellDiff, updateBanner, surface, setReady, flags} = options;
   const {client, theme, overlay, display, terminal, detail, notices, plan, ready} = core;
 
   const [session, setSession] = createSignal(client.status().activeSessionId ?? undefined);
@@ -97,7 +97,7 @@ export function useShellSession(options: ShellSessionOptions) {
     showHero: options.showHero,
     terminalColumns: () => terminal().columns,
     displayMode: display.displayMode,
-    setDisplayMode: mode => chrome.applyDisplayMode(mode, true),
+    setDisplayMode: mode => surface.applyDisplayMode(mode, true),
     inlineActive: display.inlineActive,
     diffOpen: shellDiff.diffOpen,
     setDiffOpen: shellDiff.setDiffOpen,
@@ -105,9 +105,9 @@ export function useShellSession(options: ShellSessionOptions) {
     reset,
     submit: submission.submit,
     requestExit: options.requestExit,
-    editPlan: chrome.editPlan,
-    externalEditor: chrome.externalEditor,
-    runSuspended: chrome.runSuspended,
+    editPlan: surface.editPlan,
+    externalEditor: surface.externalEditor,
+    runSuspended: surface.runSuspended,
     onEdit: props.onEdit,
     writeTerminal: props.writeTerminal,
     checkForUpdate: props.checkForUpdate,
@@ -142,7 +142,7 @@ export function useShellSession(options: ShellSessionOptions) {
     restoreDraft: text => composer.setDraft(createPasteState(safeText(text)), false),
     cancelTurn: submission.cancel,
     closePanel: shellCommands.closeOverlay,
-    edit: chrome.editPlan,
+    edit: surface.editPlan,
     editorLabel: props.planEditorLabel ?? editorName({...process.env, EDITOR: process.env.EDITOR || 'vi'}),
     opened: shellCommands.recordOpened,
   });
@@ -169,8 +169,8 @@ export function useShellSession(options: ShellSessionOptions) {
     },
     onToggleTasks: plan.toggleTodos,
     onRewind: () => shellCommands.open('rewind'),
-    onEditor: () => void chrome.editDraft(),
-    onSuspend: chrome.handleSuspend,
+    onEditor: () => void surface.editComposerDraft(composer),
+    onSuspend: surface.handleSuspend,
     onSendQueuedNow: () => {
       void submission.sendQueuedNow().catch(() => notices.addNotice('Could not send queued input.'));
     },
@@ -182,9 +182,9 @@ export function useShellSession(options: ShellSessionOptions) {
       shellDiff.setDiffFocused(false);
       return true;
     },
-    onReadClipboardImage: chrome.readClipboardImage,
-    onReadDroppedImages: chrome.readDroppedImages,
-    onRemember: chrome.remember,
+    onReadClipboardImage: surface.readClipboardImage,
+    onReadDroppedImages: surface.readDroppedImages,
+    onRemember: surface.remember,
     onShellStart: inlineShell.onShellStart,
     onShellError: inlineShell.onShellError,
     onShellOutput: inlineShell.onShellOutput,

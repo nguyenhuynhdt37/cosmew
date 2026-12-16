@@ -4,7 +4,7 @@ export const TOKEN_SHARING_SCOPE = 'chatgpt.tokens.use.direct';
 export const DEFAULT_ISSUER = 'https://auth.openai.com';
 export const RESOURCE = 'https://api.openai.com/v1';
 
-// Provider text is untrusted. Only standard OAuth error names may reach the callback page.
+// Văn bản từ provider là không tin cậy. Chỉ các tên lỗi OAuth chuẩn mới được hiển thị lên trang callback.
 export const GRANT_ERRORS = new Set([
   'invalid_request',
   'invalid_client',
@@ -30,9 +30,9 @@ export interface ChatGPTOAuthOptions {
   openURL?: (url: string) => Promise<void>;
   now?: () => number;
   hostID?: string;
-  /** Optional directory for atomic cross-process refresh lockfiles. */
+  /** Thư mục tùy chọn chứa các tệp khóa làm mới liên tiến trình nguyên tử. */
   lockDir?: string;
-  /** Stale threshold (ms) for recovering crashed cross-process refresh locks (default 35_000). */
+  /** Ngưỡng cũ (ms) để thu hồi các khóa làm mới liên tiến trình bị treo sau sự cố (mặc định 35_000). */
   lockStaleMs?: number;
 }
 

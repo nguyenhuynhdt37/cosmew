@@ -17,7 +17,7 @@ export interface ExecOptions {
   goal?: string;
   maxTimeMs?: number;
   workspace?: string;
-  /** Claude Code launch flags (`--permission-mode`, `--dangerously-skip-permissions`, `--allowedTools`, `--disallowedTools`). */
+  /** Các cờ khởi chạy chuẩn Claude Code (`--permission-mode`, `--dangerously-skip-permissions`, `--allowedTools`, `--disallowedTools`). */
   permissions?: LaunchPermissionFlags;
   json: boolean;
   verifyAccount?: boolean;
@@ -25,24 +25,24 @@ export interface ExecOptions {
   model?: string;
   effort?: string;
   fast?: boolean;
-  /** Optional fallback model ID used once if the primary model fails with RATE_LIMIT/TRANSPORT before any tool executes. */
+  /** ID model fallback tùy chọn dùng một lần nếu model chính lỗi RATE_LIMIT/TRANSPORT trước khi có tool nào thực thi. */
   fallbackModel?: string;
   outputLastMessage?: string;
-  /** Raw JSON Schema string (or `@path/to/schema.json` resolved by CLI) enforced on the final answer (ADR 0124). */
+  /** Chuỗi JSON Schema thô (hoặc `@path/to/schema.json` do CLI phân giải) áp dụng bắt buộc lên câu trả lời cuối (ADR 0124). */
   jsonSchema?: string;
-  /** Maximum model/tool steps (`TurnBudget.maxSteps`). */
+  /** Số bước gọi model/tool tối đa (`TurnBudget.maxSteps`). */
   maxTurns?: number;
-  /** Maximum estimated/reported spend in USD (`TurnBudget.maxCostUSD` & pre-flight cap). */
+  /** Chi phí ước tính/báo cáo tối đa theo USD (`TurnBudget.maxCostUSD` & ngưỡng chặn trước khi chạy). */
   maxBudgetUsd?: number;
-  /** Additional task-specific system guidance for CI/CD runs (stays below host/security rules). */
+  /** Hướng dẫn hệ thống bổ sung theo tác vụ cho các lần chạy CI/CD (ưu tiên thấp hơn quy tắc host/bảo mật). */
   systemPrompt?: string;
-  /** Appended task-specific system guidance for CI/CD runs (stays below host/security rules). */
+  /** Hướng dẫn hệ thống nối thêm theo tác vụ cho các lần chạy CI/CD (ưu tiên thấp hơn quy tắc host/bảo mật). */
   appendSystemPrompt?: string;
-  /** Additional working directories granted for this headless session. */
+  /** Các thư mục làm việc bổ sung được cấp cho session headless này. */
   addDirs?: string[];
-  /** Resume a specific workspace session ID before sending the prompt. */
+  /** Tiếp tục một session ID cụ thể của workspace trước khi gửi prompt. */
   resume?: string;
-  /** Resume the most recent workspace session before sending the prompt. */
+  /** Tiếp tục session gần nhất của workspace trước khi gửi prompt. */
   continueLatest?: boolean;
 }
 

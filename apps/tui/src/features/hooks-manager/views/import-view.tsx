@@ -35,7 +35,7 @@ export interface ImportHooksViewProps<TTab extends string = string> {
   onClose: () => void;
 }
 
-/** 1-column full-viewport Import Hooks browser discovering hooks from Claude Code / Codex / Cursor. */
+/** Trình duyệt Import Hooks 1 cột toàn viewport giúp phát hiện hook từ Claude Code / Codex / Cursor. */
 export function ImportHooksView<TTab extends string = string>(props: ImportHooksViewProps<TTab>) {
   const t = useTranslateText();
   const flatRows = createMemo<readonly ImportCandidateRow[]>(() =>

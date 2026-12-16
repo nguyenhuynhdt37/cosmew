@@ -52,9 +52,9 @@ const DESCRIPTOR: ToolDescriptor = {
 };
 
 /**
- * MCP Resources & Resource Templates tool (ADR 0119). Routes every server access through
- * `kind: 'mcp'` so ToolDispatcher enforces plan/readOnly denial, permission rules, approval
- * prompts, identity invalidation, audit logging, redaction and output archiving.
+ * Tool MCP Resources & Resource Templates (ADR 0119). Định tuyến mọi truy cập server qua
+ * `kind: 'mcp'` để ToolDispatcher cưỡng chế từ chối ở plan/readOnly, quy tắc quyền, hộp thoại
+ * phê duyệt, hủy hiệu lực danh tính, ghi audit, redact và lưu trữ output.
  */
 export function mcpResourceHandler(options: ToolDispatcherOptions): ToolHandler {
   const isPermittedMode = () => {

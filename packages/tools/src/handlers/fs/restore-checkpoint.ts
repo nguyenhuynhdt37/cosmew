@@ -5,7 +5,7 @@ import type {ToolDispatcherOptions, ToolOutput} from '../../context/types';
 import {PatchError} from '../../patch/parser';
 import {ApplyPatchRuntime} from '../../runtimes/apply-patch';
 
-/** Host-only discovery; invoking still uses the complete normal fs.write dispatcher lifecycle. */
+/** Chỉ khám phá ở phía host; lời gọi thực thi vẫn đi trọn vòng đời dispatcher fs.write thông thường. */
 export function restoreCheckpointHandler(options: ToolDispatcherOptions): ToolHandler {
   const runtime = new ApplyPatchRuntime(options);
   return {

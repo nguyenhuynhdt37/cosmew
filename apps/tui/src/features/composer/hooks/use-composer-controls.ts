@@ -24,7 +24,7 @@ export function useComposerControls(options: ComposerControlOptions) {
   const tr = useTranslateText();
   let killAt: number | null = null;
   let lastNonNoneEffort: string | undefined;
-  /** Selected running agent of the footer (`← 1 agent · ↓ to manage`), or null when the input has focus. */
+  /** Agent đang chạy được chọn ở chân trang (`← 1 agent · ↓ to manage`), hoặc null khi ô nhập đang focus. */
   const [footer, setFooter] = createSignal<number | null>(null);
 
   const bridge = (handler: (() => void) | undefined, feature: string) => {
@@ -32,7 +32,7 @@ export function useComposerControls(options: ComposerControlOptions) {
     else options.report(`Not implemented: ${feature}.`);
   };
 
-  /** Ctrl+X Ctrl+K: stop every running background subagent; the first press asks, a second within 3 s stops them. */
+  /** Ctrl+X Ctrl+K: dừng mọi subagent nền đang chạy; nhấn lần đầu để hỏi xác nhận, lần thứ hai trong 3 giây sẽ dừng. */
   const killAgents = () => {
     const running = client.subagents().filter(agent => agent.status === 'running' && agent.background);
     if (!running.length) {
@@ -182,7 +182,7 @@ export function useComposerControls(options: ComposerControlOptions) {
     },
     [],
     {
-      // Output chunks can change the remote task snapshot without changing any composer row.
+      // Các chunk đầu ra có thể đổi snapshot tác vụ từ xa mà không làm đổi hàng nào của composer.
       equals: (previous, next) =>
         previous.length === next.length &&
         previous.every((task, index) => {
@@ -202,7 +202,7 @@ export function useComposerControls(options: ComposerControlOptions) {
     const at = footer();
     return at === null || !list.length ? undefined : list[Math.min(at, list.length - 1)];
   };
-  /** Footer keys apply only while an agent is selected; otherwise the key falls through to the input. */
+  /** Phím chân trang chỉ áp dụng khi đang chọn một agent; nếu không phím sẽ truyền xuống ô nhập. */
   const inFooter = (fn: () => void) => () => {
     if (footer() === null || options.isSearchOpen()) return false;
     if (!runningTasks().length) {

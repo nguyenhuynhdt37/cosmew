@@ -12,7 +12,7 @@ import {McpConfigValues} from './manager/values';
 
 export type {McpManagerOptions};
 
-/** One user-managed lifecycle for manual/catalog servers; never exposed as a model tool. */
+/** Một vòng đời do người dùng quản lý cho các server thủ công/danh mục; không bao giờ lộ ra làm tool của model. */
 export class McpManager {
   readonly hub: McpHub;
   readonly auth: McpOAuthService;
@@ -104,12 +104,12 @@ export class McpManager {
     return this.hub.notifyRootsChanged();
   }
 
-  /** Change argv only. Compare the selected user spec and atomically update its revision. */
+  /** Chỉ thay đổi argv. So sánh spec người dùng đã chọn và cập nhật revision một cách nguyên tử. */
   async updateUserStdioArgs(expected: Extract<McpServerSpec, {transport: 'stdio'}>, args: string[]): Promise<boolean> {
     return updateUserStdioArgs(this.ctx, expected, args);
   }
 
-  /** Removes stored keyring/override values for a plugin MCP server when its plugin is uninstalled. */
+  /** Xóa các giá trị keyring/ghi đè đã lưu của một plugin MCP server khi plugin tương ứng bị gỡ cài đặt. */
   async clearPluginServerValues(serverName: string): Promise<void> {
     return clearPluginServerValues(this.ctx, serverName);
   }
@@ -129,7 +129,7 @@ export class McpManager {
     return buildMcpSnapshot(this.ctx, includeAuth);
   }
 
-  /** Model-facing projection. Reads local metadata without authenticating, starting or contacting a server. */
+  /** Góc nhìn dành cho model. Chỉ đọc metadata cục bộ mà không xác thực, khởi chạy hay liên hệ server. */
   settingsView() {
     return buildMcpSettingsView(this.ctx);
   }

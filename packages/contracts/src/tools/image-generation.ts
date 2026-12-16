@@ -1,7 +1,8 @@
 import {z} from 'zod';
+import {sniffMedia} from '../core/media';
 import {MAX_ATTACHMENT_BYTES, idSchema, modelIdSchema, type Selection} from '../core/primitives';
 
-/** Hard upper bound (20 MiB) on decoded image bytes accepted from providers and written to disk. */
+/** Giới hạn trần cứng (20 MiB) cho dữ liệu ảnh giải mã nhận từ provider và ghi xuống đĩa. */
 export const MAX_IMAGE_GENERATION_BYTES = MAX_ATTACHMENT_BYTES;
 
 export const IMAGE_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] as const;
@@ -21,33 +22,13 @@ export type ImageSelectionSource = (typeof IMAGE_SELECTION_SOURCES)[number];
 export const IMAGE_WIRE_KINDS = ['gemini-native', 'gemini-imagen', 'openai-images', 'chat-modalities'] as const;
 export type ImageWireKind = (typeof IMAGE_WIRE_KINDS)[number];
 
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
-const JPEG_SIGNATURE = [0xff, 0xd8, 0xff] as const;
-const RIFF_SIGNATURE = [0x52, 0x49, 0x46, 0x46] as const;
-const WEBP_SIGNATURE = [0x57, 0x45, 0x42, 0x50] as const;
-const GIF87_SIGNATURE = [0x47, 0x49, 0x46, 0x38, 0x37, 0x61] as const;
-const GIF89_SIGNATURE = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61] as const;
-
-function hasSignature(bytes: Uint8Array, offset: number, signature: readonly number[]): boolean {
-  if (bytes.length < offset + signature.length) return false;
-  for (let i = 0; i < signature.length; i++) {
-    if (bytes[offset + i] !== signature[i]) return false;
-  }
-  return true;
-}
-
-/** Verify real image magic bytes (PNG, JPEG, WebP, GIF); returns `null` for non-image or truncated payloads. */
+/** Kiểm tra magic byte ảnh thật (PNG, JPEG, WebP, GIF); trả `null` nếu không phải ảnh hoặc payload bị cắt. */
 export function sniffImageMimeType(bytes: Uint8Array): ImageMimeType | null {
-  if (hasSignature(bytes, 0, PNG_SIGNATURE)) return 'image/png';
-  if (hasSignature(bytes, 0, JPEG_SIGNATURE)) return 'image/jpeg';
-  if (bytes.length >= 12 && hasSignature(bytes, 0, RIFF_SIGNATURE) && hasSignature(bytes, 8, WEBP_SIGNATURE)) {
-    return 'image/webp';
-  }
-  if (hasSignature(bytes, 0, GIF87_SIGNATURE) || hasSignature(bytes, 0, GIF89_SIGNATURE)) return 'image/gif';
-  return null;
+  const mime = sniffMedia(bytes);
+  return mime && mime !== 'application/pdf' ? mime : null;
 }
 
-/** Validated candidate row representing one signed-in account and image-capable model. */
+/** Bản ghi ứng viên đã xác thực đại diện cho một tài khoản đã đăng nhập và model hỗ trợ tạo ảnh. */
 export const imageModelCandidateSchema = z.strictObject({
   accountId: z.string().uuid(),
   accountAlias: z.string().min(1).max(100),
@@ -66,7 +47,7 @@ export const imageModelCandidateSchema = z.strictObject({
 });
 export type ImageModelCandidate = z.infer<typeof imageModelCandidateSchema>;
 
-/** Snapshot of pinned, configured, resolved, and ranked image generation models across signed-in accounts. */
+/** Snapshot các model tạo ảnh đã ghim, cấu hình, phân giải và xếp hạng trên các tài khoản đã đăng nhập. */
 export interface ImageModelStatus {
   pinned: Selection | null;
   configuredModel: string | null;
@@ -78,7 +59,7 @@ export interface ImageModelStatus {
   candidates: readonly ImageModelCandidate[];
 }
 
-/** Empty baseline `ImageModelStatus` used when no image generation service or snapshot is initialized yet. */
+/** `ImageModelStatus` nền rỗng dùng khi dịch vụ tạo ảnh hoặc snapshot chưa được khởi tạo. */
 export function emptyImageModelStatus(): ImageModelStatus {
   return {
     pinned: null,
@@ -89,19 +70,19 @@ export function emptyImageModelStatus(): ImageModelStatus {
   };
 }
 
-/** Input payload for generating a single image through the multi-account router. */
+/** Payload đầu vào để tạo một ảnh thông qua bộ định tuyến đa tài khoản. */
 export interface ImageGenerationRequest {
   prompt: string;
   aspectRatio?: ImageAspectRatio;
   size?: string;
   quality?: ImageQuality;
-  /** Optional explicit override (`modelId` or `providerOrAlias:modelId`). */
+  /** Ghi đè tường minh tùy chọn (`modelId` hoặc `providerOrAlias:modelId`). */
   model?: string;
-  /** Optional explicit account ID or alias override. */
+  /** Ghi đè tường minh tùy chọn cho ID tài khoản hoặc bí danh. */
   account?: string;
 }
 
-/** Verified binary image bytes returned from a provider wire adapter along with routing attribution. */
+/** Byte ảnh nhị phân đã xác thực trả về từ wire adapter của provider kèm thông tin định tuyến. */
 export interface ImageGenerationResult {
   bytes: Uint8Array;
   mimeType: ImageMimeType;
@@ -110,14 +91,14 @@ export interface ImageGenerationResult {
   revisedPrompt?: string;
 }
 
-/** Port implemented by the multi-account image generation router and consumed by `ToolDispatcher`. */
+/** Port do bộ định tuyến tạo ảnh đa tài khoản triển khai và được `ToolDispatcher` sử dụng. */
 export interface ImageGenerationPort {
-  /** Synchronous preview of the resolved account/model for tool descriptors and permission prompts. */
+  /** Xem trước đồng bộ tài khoản/model đã phân giải cho mô tả tool và hộp thoại xin quyền. */
   preview?(request?: Pick<ImageGenerationRequest, 'model' | 'account'>): {
     candidate: ImageModelCandidate;
     source: ImageSelectionSource;
   } | null;
-  /** Optional live status reader exposing `fallbackEnabled` for approval prompt transparency. */
+  /** Trình đọc trạng thái trực tiếp tùy chọn lộ `fallbackEnabled` để hiển thị minh bạch trên hộp thoại duyệt. */
   status?(): Pick<ImageModelStatus, 'fallbackEnabled' | 'candidates'>;
   listCandidates(): readonly ImageModelCandidate[];
   generate(request: ImageGenerationRequest, signal?: AbortSignal): Promise<ImageGenerationResult>;

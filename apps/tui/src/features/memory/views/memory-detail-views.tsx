@@ -9,7 +9,7 @@ import {ListPicker} from '../../../ui/input/list-picker';
 import {MasterDetailPane} from '../../../ui/layout/master-detail';
 import {safeText, TextLine} from '../../../ui/primitives/text-line';
 import {Detail, Dialog, PickerDialog} from '../../../ui/dialog/picker-dialog';
-import {formatMemoryUsage} from '../types';
+import {formatMemoryUsage} from '../logic';
 import type {MemoryState} from '../use-memory';
 import {DetailBackKey, MemoryInspectorBody} from './memory-inspector';
 

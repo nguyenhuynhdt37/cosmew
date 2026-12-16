@@ -1,7 +1,7 @@
 import type {RemoteCosmewClient} from '@cosmew/sdk';
 import type {CosmewClient} from '@cosmew/sdk';
 
-/** Sync SDK mutations live in the backend; await its snapshot before reading their results. */
+/** Các thao tác ghi đồng bộ của SDK nằm trong backend; chờ snapshot của nó trước khi đọc kết quả. */
 export function callClient<K extends keyof CosmewClient>(
   client: CosmewClient,
   method: K,
@@ -12,7 +12,7 @@ export function callClient<K extends keyof CosmewClient>(
     const intercepted = interceptors.get(client)?.(method, args);
     return intercepted ? (intercepted as Promise<Awaited<ReturnType<CosmewClient[K]>>>) : remote.call(method, ...args);
   }
-  // Invoke immediately in process, preserving local SDK side effects and receiver binding.
+  // Gọi ngay trong tiến trình, giữ nguyên hiệu ứng phụ cục bộ của SDK và ngữ cảnh receiver.
   try {
     return Promise.resolve(Reflect.apply(client[method], client, args));
   } catch (error) {
@@ -30,7 +30,7 @@ export type ClientCallInterceptor = (
 ) => Promise<unknown> | undefined;
 const interceptors = new WeakMap<CosmewClient, ClientCallInterceptor>();
 
-/** A remote UI bridge may complete a registered reverse prompt instead of sending a second decision RPC. */
+/** Cầu nối UI từ xa có thể hoàn tất prompt đảo đã đăng ký thay vì gửi RPC quyết định thứ hai. */
 export function interceptClientCalls(client: CosmewClient, handler: ClientCallInterceptor): () => void {
   if (interceptors.has(client)) throw new Error('A remote prompt bridge is already installed for this client.');
   interceptors.set(client, handler);

@@ -7,7 +7,7 @@ import {parseMcpCli} from './parse';
 
 export {MCP_HELP};
 
-/** Redact strings before serialization so quotes/backslashes in credentials cannot corrupt JSON. */
+/** Redact các chuỗi trước khi tuần tự hóa để dấu ngoặc kép/gạch chéo ngược trong thông tin xác thực không làm hỏng JSON. */
 export function safeMcpOutput(value: unknown, redact: (text: string) => string): unknown {
   if (typeof value === 'string') return terminalText(redact(value));
   if (Array.isArray(value)) return value.map(item => safeMcpOutput(item, redact));

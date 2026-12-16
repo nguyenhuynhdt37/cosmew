@@ -1,6 +1,6 @@
 import type {ModelPort, Usage} from '@cosmew/contracts';
 
-/** Account one stream's final reported snapshot even when its consumer rejects the result. */
+/** Hạch toán snapshot báo cáo cuối cùng của một stream ngay cả khi consumer từ chối kết quả. */
 export function accountModelUsage(model: ModelPort, record: (usage: Usage) => void): ModelPort {
   return {
     generate: (request, signal) => model.generate(request, signal),

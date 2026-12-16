@@ -49,7 +49,7 @@ async function runDeferredDiscoverySteps(
     try {
       fn();
     } catch {
-      /* discovery warm-up is best-effort */
+      /* khởi động trước phần khám phá theo cơ chế best-effort */
     }
   };
   await yieldTick(20);

@@ -8,7 +8,7 @@ import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
 import {hookScopeLabel} from '../copy';
 import type {HookActionId} from '../types';
-import {buildHookDetailLines, formatHookScope, isHookReadOnly, isHookUntrusted} from './configured-helpers';
+import {buildHookDetailLines, formatHookScope, isHookReadOnly, isHookUntrusted} from '../configured-helpers';
 
 export interface HookActionsViewProps {
   hook: ManagedHookView;
@@ -29,7 +29,7 @@ export interface HookActionsViewProps {
   onBack: () => void;
 }
 
-/** Concise full-viewport action menu opened when pressing Enter on a configured hook. */
+/** Trình đơn hành động gọn toàn viewport mở ra khi nhấn Enter trên một hook đã cấu hình. */
 export function HookActionsView(props: HookActionsViewProps) {
   const t = useTranslateText();
   const readOnly = () => isHookReadOnly(props.hook);

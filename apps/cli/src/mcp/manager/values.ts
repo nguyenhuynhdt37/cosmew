@@ -28,7 +28,7 @@ export function mcpValueView(values: Record<string, string>, redact: (text: stri
     if (value.startsWith(MCP_KEYRING_PREFIX)) return {key, kind: mcpKeyringId(value) ? 'keyring' : 'missing'};
     if (value.startsWith(MCP_IMPORT_PREFIX) || mcpValueNeedsInput(value, key)) return {key, kind: 'missing'};
     if (hasMcpHostReference(value)) {
-      // Expose variable names only. Literal parts, defaults and resolved values stay on the host.
+      // Chỉ lộ tên biến. Phần chuỗi hằng, giá trị mặc định và giá trị đã phân giải giữ lại phía host.
       const names = [
         ...new Set([...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g)].map(match => match[1])),
       ];
@@ -173,7 +173,7 @@ export class McpConfigValues {
     }
   }
 
-  /** Stage fresh immutable references before publishing. Delete them if the config CAS fails. */
+  /** Chuẩn bị sẵn các tham chiếu bất biến mới trước khi xuất bản. Xóa chúng nếu bước CAS cấu hình thất bại. */
   async publish(
     name: string,
     field: Field,

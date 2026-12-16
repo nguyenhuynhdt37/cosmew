@@ -27,12 +27,11 @@ import type {NativeSandbox} from './native-sandbox';
 export {BWRAP_PROXY_PORT, BWRAP_PROXY_PORT_HEX, BWRAP_PROXY_SOCKET_GUEST, BWRAP_PROXY_URL, type BubblewrapOptions};
 
 /**
- * Linux bubblewrap sandbox (ADR 0035, ADR 0189), modelled on Codex `sandboxing/src/bwrap.rs`:
- * read-only root, isolated `/tmp` tmpfs (remounted read-only after required submounts), writable
- * workspace bind (workspace-write) plus `additionalDirectories`, read-only `.git` with an empty
- * config, default sensitive home directories hidden, read-only masked Cosmew state and
- * `$XDG_RUNTIME_DIR`, private TMPDIR, a PID namespace that dies with the command, and no network
- * (except an explicitly bridged host proxy socket when `socat` is available).
+ * Sandbox bubblewrap trên Linux (ADR 0035, ADR 0189), mô phỏng `sandboxing/src/bwrap.rs` của Codex:
+ * gốc chỉ đọc, `/tmp` tmpfs cô lập (gắn lại chỉ đọc sau các điểm gắn cần thiết), gắn workspace
+ * cho phép ghi (workspace-write) cùng `additionalDirectories`, `.git` chỉ đọc với config rỗng,
+ * ẩn thư mục home nhạy cảm mặc định, che chỉ đọc state Cosmew và `$XDG_RUNTIME_DIR`, TMPDIR riêng,
+ * PID namespace tự hủy theo lệnh và không mạng (trừ proxy socket host bắc cầu tường minh khi có `socat`).
  */
 export class BubblewrapSandbox implements NativeSandbox {
   readonly name = 'linux-bubblewrap' as const;
@@ -56,7 +55,7 @@ export class BubblewrapSandbox implements NativeSandbox {
           seenRoots.add(extra.root);
           extraRoots.push(extra);
         } catch {
-          /* ignore missing or inaccessible roots */
+          /* bỏ qua gốc bị thiếu hoặc không truy cập được */
         }
       }
     }
@@ -157,9 +156,9 @@ export class BubblewrapSandbox implements NativeSandbox {
       '--new-session',
       '--unshare-pid',
       '--unshare-ipc',
-      // Always unshare the network namespace. When the host proxy Unix socket and socat are both
-      // available (ADR 0123), the socket is bind-mounted read-write and bridged to 127.0.0.1:3128
-      // inside this isolated namespace; otherwise the sandbox stays completely offline.
+      // Luôn tách riêng network namespace. Khi có cả Unix socket proxy của host lẫn socat
+      // (ADR 0123), socket được bind-mount đọc-ghi và bắc cầu sang 127.0.0.1:3128
+      // bên trong namespace cô lập này; nếu không, sandbox hoàn toàn ngoại tuyến.
       '--unshare-net',
       '--ro-bind',
       '/',
@@ -168,9 +167,9 @@ export class BubblewrapSandbox implements NativeSandbox {
       '/dev',
       '--proc',
       '/proc',
-      // Isolate host `/tmp` completely so host AF_UNIX sockets (including `/tmp/cosmew-run-<uid>`)
-      // disappear from the sandbox mount namespace (ADR 0189). Required submounts under `/tmp` are
-      // bound below, and `/tmp` itself is remounted read-only afterward unless a root is `/tmp`.
+      // Cô lập hoàn toàn `/tmp` của host để các AF_UNIX socket của host (gồm `/tmp/cosmew-run-<uid>`)
+      // biến mất khỏi mount namespace của sandbox (ADR 0189). Các submount cần thiết dưới `/tmp` được
+      // gắn phía dưới, và chính `/tmp` được gắn lại chỉ đọc sau đó trừ khi một thư mục gốc là `/tmp`.
       '--tmpfs',
       configuredTmp,
       ...homeUnderTmpBind,
@@ -187,12 +186,12 @@ export class BubblewrapSandbox implements NativeSandbox {
       workspace.root,
       ...extraRoots.flatMap(root => ['--bind', root.root, root.root]),
       ...(rootExposesTmp ? proxyBindArgs : []),
-      // Mount sensitive home paths AFTER workspace/extraRoots binds so workspace === home or an
-      // extraRoot containing home can never expose ~/.ssh, ~/.aws, ~/.gnupg, ~/.cosmew, etc.
+      // Gắn các đường dẫn home nhạy cảm SAU khi bind workspace/extraRoots để workspace === home hoặc
+      // extraRoot chứa home không bao giờ lộ ~/.ssh, ~/.aws, ~/.gnupg, ~/.cosmew, v.v.
       ...sensitiveHomeArgs,
       ...denyWriteTargets.flatMap(target => ['--ro-bind', target.path, target.path]),
       ...readOnly.flatMap(abs => ['--ro-bind', abs, abs]),
-      // Git works with an empty repository config; credentials stay hidden.
+      // Git hoạt động với config repository rỗng; thông tin xác thực vẫn được ẩn.
       ...readOnlyGitConfigs.flatMap(abs => ['--ro-bind', '/dev/null', abs]),
       ...hiddenFiles.flatMap(abs => ['--ro-bind', '/dev/null', abs]),
       ...hiddenDirectories.flatMap(abs => ['--tmpfs', abs, '--remount-ro', abs]),
@@ -205,8 +204,8 @@ export class BubblewrapSandbox implements NativeSandbox {
           ? ['--tmpfs', target.path, '--remount-ro', target.path]
           : ['--ro-bind', '/dev/null', target.path],
       ),
-      // Keep `/tmp` itself read-only after submounts are in place (non-recursive remount) so
-      // commands can write only to their private `$TMPDIR` and workspace roots (ADR 0061, ADR 0189).
+      // Giữ chính `/tmp` chỉ đọc sau khi gắn xong các submount (remount không đệ quy) để lệnh
+      // chỉ ghi được vào `$TMPDIR` riêng và các thư mục gốc workspace (ADR 0061, ADR 0189).
       ...(!rootExposesTmp ? ['--remount-ro', configuredTmp] : []),
       '--chdir',
       cwd,
@@ -215,7 +214,7 @@ export class BubblewrapSandbox implements NativeSandbox {
     ];
   }
 
-  /** Credential directories and direct secret files under the real home are hidden (ADR 0061). */
+  /** Các thư mục xác thực và tệp bí mật trực tiếp dưới home thật đều bị ẩn (ADR 0061). */
   private sensitiveHome(
     canonicalHome: string,
     roots: readonly WorkspaceRoot[],
@@ -260,7 +259,7 @@ export class BubblewrapSandbox implements NativeSandbox {
           out.push('--ro-bind', '/dev/null', path);
         }
       } catch {
-        /* skip vanishing path */
+        /* bỏ qua đường dẫn biến mất */
       }
     }
     return out;

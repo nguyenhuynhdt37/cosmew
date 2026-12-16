@@ -45,7 +45,7 @@ export {
   type PolicyHandler,
 };
 
-/** Exhaustive kind-indexed dispatch table replacing branching policy checks in ToolOrchestrator. */
+/** Bảng điều phối đầy đủ theo loại, thay thế các nhánh kiểm tra policy trong ToolOrchestrator. */
 export const POLICY_HANDLERS = {
   output: outputPolicyHandler,
   patch: patchPolicyHandler,

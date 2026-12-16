@@ -40,12 +40,12 @@ function tryParseJsonObject(slice: string): Record<string, unknown> | undefined 
       return parsed as Record<string, unknown>;
     }
   } catch {
-    /* ignore non-JSON slice */
+    /* bỏ qua đoạn không phải JSON */
   }
   return undefined;
 }
 
-/** Extracts the last valid JSON object in `text` (useful when an agent adds explanatory preamble). */
+/** Trích xuất đối tượng JSON hợp lệ cuối cùng trong `text` (hữu ích khi agent thêm đoạn mở đầu giải thích). */
 export function parseHookVerdictObject(
   text: string,
   redact: (input: string) => string,
@@ -132,7 +132,7 @@ async function runVerdictStreamAttempt(
   return {text, sawToolCall, completed, reportedUsage};
 }
 
-/** Single-turn LLM evaluator for `type: "prompt"` hooks (ADR 0165). */
+/** Bộ đánh giá LLM một lượt cho các hook `type: "prompt"` (ADR 0165). */
 export class ProviderHookPromptEvaluator implements HookPromptPort {
   constructor(private readonly options: HookPromptEvaluatorOptions) {}
 
@@ -152,7 +152,7 @@ export class ProviderHookPromptEvaluator implements HookPromptPort {
           ? PROMPT_INSTRUCTIONS
           : PROMPT_INSTRUCTIONS +
             ' Previous output was invalid JSON. Reply ONLY with {"ok":true} or {"ok":false,"reason":"..."}.';
-      // Use the streaming wire path so SSE-only providers (e.g. ChatGPT OAuth / Responses) work reliably.
+      // Dùng đường truyền streaming để các provider chỉ hỗ trợ SSE (vd ChatGPT OAuth / Responses) hoạt động ổn định.
       const result = await runVerdictStreamAttempt(model, modelId, content, instructions, signal);
       if (result.reportedUsage) recordUsage(result.reportedUsage);
       signal?.throwIfAborted();
@@ -164,7 +164,7 @@ export class ProviderHookPromptEvaluator implements HookPromptPort {
   }
 }
 
-/** Bounded read-only diagnostic subagent evaluator for `type: "agent"` hooks (ADR 0165). */
+/** Bộ đánh giá subagent chẩn đoán chỉ đọc có giới hạn cho các hook `type: "agent"` (ADR 0165). */
 export class SubagentHookAgentEvaluator implements HookAgentPort {
   constructor(private readonly options: HookAgentEvaluatorOptions) {}
 
@@ -182,7 +182,7 @@ export class SubagentHookAgentEvaluator implements HookAgentPort {
     signal?.throwIfAborted();
     const direct = parseHookVerdictObject(summaryText, this.options.redact);
     if (direct) return direct;
-    // Normalize natural-language investigation report into a strict {ok, reason} decision via single-turn LLM call.
+    // Chuẩn hóa báo cáo điều tra ngôn ngữ tự nhiên thành quyết định {ok, reason} chặt chẽ qua một lượt gọi LLM.
     return await this.options.fallbackPromptEvaluator.evaluate(
       {
         prompt: `Convert the read-only hook verification report below into {"ok": true} or {"ok": false, "reason": "..."}.\n\nHook request:\n${request.prompt.slice(0, 2000)}\n\nInvestigation report:\n${summaryText.slice(0, 8000)}`,

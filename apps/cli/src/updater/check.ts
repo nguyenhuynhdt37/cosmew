@@ -140,7 +140,7 @@ export async function checkForUpdate(options: CheckForUpdateOptions = {}): Promi
   try {
     writeUpdateCache(stateDir, {checkedAt, channel, latestVersion, registry});
   } catch {
-    /* Non-fatal: cache write errors must never break an update check. */
+    /* Lỗi không nghiêm trọng: lỗi ghi cache không được làm gián đoạn việc kiểm tra cập nhật. */
   }
 
   return {
@@ -176,9 +176,9 @@ function resolveAutoCheckEligibility(options: CheckForUpdateOptions): {
 }
 
 /**
- * Synchronously inspect the local update cache without making any network requests.
- * Returns a result only in production builds (when `autoCheck` is enabled) and only
- * when a newer version is already recorded in cache.
+ * Kiểm tra đồng bộ cache cập nhật cục bộ mà không gửi yêu cầu mạng nào.
+ * Chỉ trả về kết quả ở bản build production (khi bật `autoCheck`) và chỉ
+ * khi phiên bản mới hơn đã được ghi nhận sẵn trong cache.
  */
 export function peekCachedUpdate(options: CheckForUpdateOptions = {}): UpdateCheckResult | null {
   try {
@@ -217,7 +217,7 @@ export function peekCachedUpdate(options: CheckForUpdateOptions = {}): UpdateChe
   }
 }
 
-/** Background startup check: production-only unless forced, respects `autoCheck`, and never throws. */
+/** Kiểm tra nền khi khởi động: chỉ chạy ở bản production trừ khi bị ép, tôn trọng `autoCheck` và không ném lỗi. */
 export async function checkForUpdateQuietly(options: CheckForUpdateOptions = {}): Promise<UpdateCheckResult | null> {
   const {env, stateDir, eligible} = resolveAutoCheckEligibility(options);
   if (!options.force && !eligible) return null;

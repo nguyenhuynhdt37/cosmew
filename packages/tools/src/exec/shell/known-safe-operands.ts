@@ -11,7 +11,7 @@ export interface ExtractedOperands {
 }
 
 function parseGitPathOperand(arg: string, out: ExtractedOperands): void {
-  // Pathspec magic `:(magic,...)path`
+  // Cú pháp pathspec magic `:(magic,...)path`
   if (arg.startsWith(':(')) {
     const match = /^:\(([^)]*)\)(.*)$/.exec(arg);
     if (!match) {
@@ -36,7 +36,7 @@ function parseGitPathOperand(arg: string, out: ExtractedOperands): void {
     return;
   }
 
-  // Stage revspec `:0:path`, `:1:sub/.env`, `:2:path`, `:3:path`
+  // Revspec chỉ định stage `:0:path`, `:1:sub/.env`, `:2:path`, `:3:path`
   const stageMatch = /^:[0-3]:(.*)$/.exec(arg);
   if (stageMatch) {
     const rest = stageMatch[1]!;
@@ -49,7 +49,7 @@ function parseGitPathOperand(arg: string, out: ExtractedOperands): void {
     return;
   }
 
-  // Shorthand magic (`:/path`, `:!path`, `:^path`) or index revspec (`:.env`, `:sub/.env`)
+  // Magic rút gọn (`:/path`, `:!path`, `:^path`) hoặc index revspec (`:.env`, `:sub/.env`)
   if (arg.startsWith(':')) {
     const shorthandMatch = /^:([/!^]+)(.*)$/.exec(arg);
     if (shorthandMatch) {
@@ -84,7 +84,7 @@ function parseGitPathOperand(arg: string, out: ExtractedOperands): void {
     return;
   }
 
-  // Tree-ish revspec `HEAD:.env`, `refs/heads/main:.env`, `origin/main:.env`, `HEAD@{12:00}:.env`
+  // Revspec dạng tree-ish `HEAD:.env`, `refs/heads/main:.env`, `origin/main:.env`, `HEAD@{12:00}:.env`
   const lastColon = arg.lastIndexOf(':');
   if (lastColon !== -1) {
     const afterLast = arg.slice(lastColon + 1);
@@ -108,7 +108,7 @@ function parseGitPathOperand(arg: string, out: ExtractedOperands): void {
   out.paths.push(arg);
 }
 
-/** Options with attached operands that name input files on the supported POSIX tools. */
+/** Các tùy chọn đi kèm toán hạng chỉ tên tệp đầu vào trên các công cụ POSIX được hỗ trợ. */
 export function fileOperands([name, ...args]: string[]): ExtractedOperands {
   const out: ExtractedOperands = {paths: [], repoRelativePaths: [], ambiguous: false};
   if (!name || NO_FILE_OPERANDS.has(name)) return out;
@@ -123,14 +123,14 @@ export function fileOperands([name, ...args]: string[]): ExtractedOperands {
       continue;
     }
     if (!positional && name === 'git' && GIT_VALUE_OPTIONS.has(arg)) {
-      // A separate `--` is consumed as the option value. Every other following token is still
-      // checked as an operand: `git show --pretty HEAD:.env` treats `--pretty` as a flag and reads
-      // the revspec, so skipping it would let a secret-file read bypass evaluateRead.
+      // Dấu `--` tách riêng được tiêu thụ làm giá trị tùy chọn. Mọi token theo sau khác vẫn được kiểm tra
+      // như toán hạng: `git show --pretty HEAD:.env` coi `--pretty` là cờ và đọc revspec, nên bỏ qua nó
+      // sẽ khiến thao tác đọc tệp bí mật lách qua evaluateRead.
       if (args[i + 1] === '--') i++;
       continue;
     }
     if (positional || !arg.startsWith('-')) rawPaths.push(arg);
-    // A preceding option that takes a value can consume an apparent `--`.
+    // Tùy chọn đứng trước nhận giá trị có thể tiêu thụ cả dấu `--` trông như phân tách.
     if (arg.startsWith('--')) {
       const equal = arg.indexOf('=');
       if (equal !== -1 && !/^--(?:format|pretty|sort)=/.test(arg)) rawPaths.push(arg.slice(equal + 1));
@@ -147,7 +147,7 @@ export function fileOperands([name, ...args]: string[]): ExtractedOperands {
     out.paths.push(...rawPaths);
     return out;
   }
-  // `git branch` only accepts ref patterns, never file/revspec paths.
+  // `git branch` chỉ nhận mẫu ref, không bao giờ nhận đường dẫn tệp hay revspec.
   if (gitSubcommand === 'branch') return out;
   let skippedSubcommand = false;
   for (const arg of rawPaths) {
@@ -160,7 +160,7 @@ export function fileOperands([name, ...args]: string[]): ExtractedOperands {
   return out;
 }
 
-/** True when `rg` asks to inspect hidden/ignored files (e.g. `--hidden`, `--no-ignore`, `-.`, `-u`). */
+/** Đúng khi `rg` yêu cầu kiểm tra tệp ẩn/bị bỏ qua (vd: `--hidden`, `--no-ignore`, `-.`, `-u`). */
 export function hasUnsafeRipgrepFlags(args: readonly string[]): boolean {
   for (const arg of args) {
     if (arg === '--') break;
@@ -200,7 +200,7 @@ export function isGitDiffNoIndex(args: readonly string[]): boolean {
   return false;
 }
 
-/** Identify ripgrep's search roots. An ambiguous option grammar cannot prove a file-only search. */
+/** Xác định các gốc tìm kiếm của ripgrep. Ngữ pháp tùy chọn mơ hồ không thể chứng minh chỉ tìm trên tệp. */
 export function ripgrepSearchPaths(args: readonly string[]): string[] {
   const operands: string[] = [];
   let explicitPattern = false;
@@ -222,7 +222,7 @@ export function ripgrepSearchPaths(args: readonly string[]): string[] {
 }
 
 export function implicitlyTraverses([name, ...args]: string[]): boolean {
-  // Git's tree and worktree queries may include paths absent from the command line.
+  // Truy vấn cây và worktree của Git có thể bao gồm các đường dẫn không xuất hiện trên dòng lệnh.
   if (name === 'git')
     return args.find(arg => !(SAFE_GIT_GLOBAL_OPTIONS as readonly string[]).includes(arg)) !== 'branch';
   if (name === 'find') return true;

@@ -161,8 +161,8 @@ export function useMarkdownProjection(props: MarkdownProps & {tailSource?: TailS
     return untrack(() => project(next, offset, true, columns(), foreground(), props.tone));
   });
   if (stop) onCleanup(stop);
-  // Token identities from the incremental parser retain their source keys.
-  // Locate only the replaced suffix instead of rebuilding a full Map per delta.
+  // Định danh token từ trình phân tích tăng dần giữ nguyên khoá nguồn.
+  // Chỉ xác định phần hậu tố bị thay thế thay vì dựng lại toàn bộ Map mỗi delta.
   let keyed: Token[] = [];
   let ends: number[] = [];
   let keyOffset: number | undefined;

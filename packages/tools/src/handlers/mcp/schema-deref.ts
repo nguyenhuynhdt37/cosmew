@@ -7,7 +7,7 @@ const MAX_FORMAT_LENGTH = 64;
 
 const FORBIDDEN_KEYWORDS = new Set(['$dynamicRef', '$recursiveRef', '$async', 'patternProperties', 'contains']);
 const LOCAL_REF_RE = /^#\/(\$defs|definitions)\/((?:[A-Za-z0-9_.-]|~[01])+)$/;
-/** Vendor extension annotation keywords (e.g. GitHub MCP `x-mcp-header`) stripped at schema keyword positions only. */
+/** Các từ khóa chú thích mở rộng của hãng (vd: GitHub MCP `x-mcp-header`) chỉ bị lược bỏ tại vị trí từ khóa schema. */
 const VENDOR_EXTENSION_KEY = /^x-[A-Za-z0-9._-]{1,64}$/;
 const REF_SIBLING_ANNOTATIONS = new Set([
   'title',
@@ -75,7 +75,7 @@ function parseLocalRef(
   return {key: `${section}:${name}`, target};
 }
 
-/** Visit every child schema position (never argument names or annotation/enum data). */
+/** Duyệt mọi vị trí schema con (không bao giờ duyệt tên đối số hay dữ liệu chú thích/enum). */
 export function forEachChildSchema(schema: SchemaMap, visit: (child: unknown) => void): void {
   for (const [key, item] of Object.entries(schema)) {
     if (SCHEMA_MAP_KEYS.has(key)) {
@@ -103,7 +103,7 @@ export function checkSchema(
 ): void {
   if (!isPlainObject(value)) return;
   for (const [key, item] of Object.entries(value)) {
-    // Only schema positions contain keywords. Argument names and annotation/enum data do not.
+    // Chỉ các vị trí schema mới chứa từ khóa. Tên đối số và dữ liệu chú thích/enum thì không.
     if (FORBIDDEN_KEYWORDS.has(key)) throw new Error('unsupported schema feature');
     if (key === '$ref') {
       if (!context.allowLocalRef || !parseLocalRef(item, context.defs, context.definitions)) {

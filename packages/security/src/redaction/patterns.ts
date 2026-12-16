@@ -118,14 +118,14 @@ const BEARER_ENGLISH_STOPWORDS = new Set([
   'your',
 ]);
 
-/** True when a token after `Bearer ` looks like a credential rather than ordinary English prose. */
+/** Đúng khi token đứng sau `Bearer ` giống chuỗi xác thực hơn là văn bản tiếng Anh thông thường. */
 export function isBearerSecretToken(token: string): boolean {
   if (!token) return false;
   if (token.length < 3 && /^[a-z]+$/i.test(token)) return false;
   return !BEARER_ENGLISH_STOPWORDS.has(token.toLowerCase());
 }
 
-/** Applies all built-in dynamic secret redaction rules in the exact same order as `streamRedaction()`. */
+/** Áp dụng toàn bộ quy tắc redact bí mật động tích hợp theo đúng thứ tự như `streamRedaction()`. */
 export function redactDynamicSecrets(value: string): string {
   return value
     .replace(/\b(Bearer\s+)([^\s"']+)/gi, (match, prefix: string, token: string) =>

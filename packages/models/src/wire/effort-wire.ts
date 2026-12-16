@@ -2,10 +2,17 @@ import type {AnthropicLanguageModelOptions} from '@ai-sdk/anthropic';
 import {anthropicModelCatalog, getAnthropicLanguageModelEntry} from '@ai-sdk/anthropic/internal';
 import type {GoogleLanguageModelOptions} from '@ai-sdk/google';
 import {getGoogleLanguageModelEntry} from '@ai-sdk/google/internal';
-import {FutrynError, budgetEfforts, type ModelInfo, type Provider} from '@cosmew/contracts';
+import {CosmewError, budgetEfforts, type ModelInfo, type Provider} from '@cosmew/contracts';
 
 type BudgetEffort = (typeof budgetEfforts)[number];
 type ThinkingProtocol = 'anthropic' | 'gemini';
+type UnsupportedReason = NonNullable<ConstructorParameters<typeof CosmewError>[4]>;
+type AnthropicLevelEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+type GoogleLevelEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
+type AnthropicModelEntry = ReturnType<typeof getAnthropicLanguageModelEntry>;
+type GoogleModelEntry = ReturnType<typeof getGoogleLanguageModelEntry>;
+type ModelReasoningDeclaration = NonNullable<NonNullable<Provider['reasoning']>['models']>[string];
 
 export function thinkingProtocolFor(protocol: Provider['protocol']): ThinkingProtocol | undefined {
   if (protocol === 'anthropic' || protocol === 'vertex-anthropic') return 'anthropic';
@@ -22,8 +29,26 @@ const budgetFractions: Record<BudgetEffort, number> = {
   max: 0.9,
 };
 
+const LEGACY_GEMINI_RE = /(?:^|[/\.])gemini-(?:1\.\d|2\.0)(?:-|$)/i;
+const ORIGINAL_GEMINI_3_PRO_RE = /(?:^|[/\.])gemini-3-pro(?:-|$)/i;
+const GEMINI_4_OR_NEWER_RE = /(?:^|[/\.])gemini-(?:4|[5-9]|\d{2,})(?:[.-]|$)/i;
+
 function isBudgetEffort(effort: string): effort is BudgetEffort {
   return budgetEfforts.some(level => level === effort);
+}
+
+function isAnthropicLevelEffort(effort: string, supportsXhigh: boolean | undefined): effort is AnthropicLevelEffort {
+  return (
+    effort === 'low' ||
+    effort === 'medium' ||
+    effort === 'high' ||
+    effort === 'max' ||
+    (effort === 'xhigh' && Boolean(supportsXhigh))
+  );
+}
+
+function isGoogleLevelEffort(effort: string): effort is GoogleLevelEffort {
+  return effort === 'minimal' || effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh';
 }
 
 type WireOptions =
@@ -32,103 +57,107 @@ type WireOptions =
 
 type Wire = {providerOptions: WireOptions; maxOutputTokens?: number; thinkingBudget?: number};
 
-/** Resolve a provider control once for both the catalog's selectable levels and actual requests. */
-export function resolveThinkingWire(
-  provider: Provider,
-  protocol: ThinkingProtocol,
-  info: ModelInfo | undefined,
-  effort: string,
-  requestedCap?: number,
-  budgetMode: 'configured' | 'minimum' = 'configured',
-): Wire {
-  const fail = (reason: NonNullable<ConstructorParameters<typeof FutrynError>[4]>) =>
-    new FutrynError('UNSUPPORTED', false, null, protocol, reason);
-  if (!info || info.capabilities.reasoning === 'unknown') throw fail('unknown');
-  if (info.capabilities.reasoning === 'unsupported') throw fail('unsupported');
+interface ThinkingWireContext {
+  provider: Provider;
+  info: ModelInfo;
+  effort: string;
+  requestedCap?: number;
+  budgetMode: 'configured' | 'minimum';
+  evidence: ModelInfo['reasoningOptions'];
+  advertised: boolean;
+  modelDeclaration: ModelReasoningDeclaration | undefined;
+  declaredLevels: readonly string[] | undefined;
+  canRequestNone: boolean;
+  anthropic: AnthropicModelEntry | undefined;
+  google: GoogleModelEntry | undefined;
+  claude: NonNullable<AnthropicModelEntry>['capabilities']['language']['reasoning'] | undefined;
+  gemini: NonNullable<GoogleModelEntry>['capabilities']['language']['reasoning'] | undefined;
+  geminiUsesLevel: boolean;
+  fail: (reason: UnsupportedReason) => CosmewError;
+}
 
-  const evidence = info.reasoningOptions;
-  const levels = info.reasoningEfforts ?? evidence?.efforts;
-  const budgetMin = evidence?.efforts ? undefined : evidence?.budgetMin;
-  const advertised = levels?.includes(effort) ?? false;
-  const modelDeclaration = provider.reasoning?.models?.[info.id];
-  const declaredLevels = modelDeclaration?.efforts ?? provider.reasoning?.efforts;
-  const canRequestNone = advertised || evidence?.toggle || (budgetMin !== undefined && !declaredLevels);
+function resolveDisableThinking(ctx: ThinkingWireContext): Wire {
+  if (ctx.claude && !ctx.claude.canDisable) throw ctx.fail('disable');
+  if (ctx.gemini && (ctx.geminiUsesLevel || ctx.gemini.minBudget !== 0)) throw ctx.fail('disable');
+  if (!ctx.canRequestNone) throw ctx.fail('mapping');
+  return {
+    providerOptions: ctx.claude
+      ? {anthropic: {thinking: {type: 'disabled'}}}
+      : {google: {thinkingConfig: {thinkingBudget: 0, includeThoughts: false}}},
+  };
+}
 
-  const anthropic = protocol === 'anthropic' ? getAnthropicLanguageModelEntry(info.id) : undefined;
-  const google = protocol === 'gemini' ? getGoogleLanguageModelEntry(info.id) : undefined;
-  const claude = anthropic?.capabilities.language.reasoning;
-  const gemini = google?.capabilities.language.reasoning;
-  const geminiUsesLevel = google?.requestConfig.language.thinkingFormat === 'level';
-  // The SDK's fallback format is "budget" even for older Gemini IDs that lack thinking.
-  if (google && /(?:^|[/\.])gemini-(?:1\.\d|2\.0)(?:-|$)/i.test(info.id)) throw fail('mapping');
-
-  if (effort === 'none') {
-    if (claude && !claude.canDisable) throw fail('disable');
-    if (gemini && (geminiUsesLevel || gemini.minBudget !== 0)) throw fail('disable');
-    if (!canRequestNone) throw fail('mapping');
-    return {
-      providerOptions: claude
-        ? {anthropic: {thinking: {type: 'disabled'}}}
-        : {google: {thinkingConfig: {thinkingBudget: 0, includeThoughts: false}}},
-    };
+function resolveAnthropicLevelThinking(ctx: ThinkingWireContext): Wire {
+  const {info, effort, evidence, claude, fail} = ctx;
+  // Các họ model có tài liệu trong SDK cũng có thể xuất hiện kèm hậu tố ngày phát hành trong danh mục.
+  const family = Object.keys(anthropicModelCatalog)
+    .filter(id => info.id === id || info.id.startsWith(id + '-'))
+    .sort((a, b) => b.length - a.length)[0];
+  const native = family ? anthropicModelCatalog[family]?.providerOptions.language.effort : undefined;
+  if (
+    native === false ||
+    (native !== true && !evidence?.efforts) ||
+    !isAnthropicLevelEffort(effort, claude?.supportsXhighEffort)
+  ) {
+    throw fail('mapping');
   }
+  return {
+    providerOptions: {
+      anthropic: {
+        effort,
+        ...(claude?.adaptive ? {thinking: {type: 'adaptive', display: 'summarized'}} : {}),
+      },
+    },
+  };
+}
 
-  if (budgetMin === undefined) {
-    if (!advertised) throw fail('mapping');
-    if (anthropic && claude) {
-      // SDK documented families may also appear with a dated revision in the catalog.
-      const family = Object.keys(anthropicModelCatalog)
-        .filter(id => info.id === id || info.id.startsWith(id + '-'))
-        .sort((a, b) => b.length - a.length)[0];
-      const native = family ? anthropicModelCatalog[family]?.providerOptions.language.effort : undefined;
-      if (
-        native === false ||
-        (native !== true && !evidence?.efforts) ||
-        !(
-          effort === 'low' ||
-          effort === 'medium' ||
-          effort === 'high' ||
-          effort === 'max' ||
-          (effort === 'xhigh' && claude.supportsXhighEffort)
-        )
-      )
-        throw fail('mapping');
-      return {
-        providerOptions: {
-          anthropic: {
-            effort,
-            ...(claude.adaptive ? {thinking: {type: 'adaptive', display: 'summarized'}} : {}),
-          },
-        },
-      };
-    }
+function resolveLevelThinking(ctx: ThinkingWireContext): Wire {
+  const {info, effort, advertised, anthropic, claude, gemini, geminiUsesLevel, fail} = ctx;
+  if (!advertised) throw fail('mapping');
+  if (anthropic && claude) return resolveAnthropicLevelThinking(ctx);
 
-    // The bundled docs restrict the original Gemini 3 Pro to low/high. The SDK's
-    // generic level catalog also lists medium for that family, while newer Gemini 4+
-    // models (e.g. gemini-4-neon) may advertise xhigh ahead of the SDK's static table.
-    const originalPro = /(?:^|[/\.])gemini-3-pro(?:-|$)/i.test(info.id);
-    const gemini4OrNewer = /(?:^|[/\.])gemini-(?:4|[5-9]|\d{2,})(?:[.-]|$)/i.test(info.id);
-    const validGoogleLevel =
-      effort === 'minimal' || effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh';
-    const geminiSupportsEffort =
-      Boolean(gemini?.efforts?.some(level => level === effort)) || (gemini4OrNewer && validGoogleLevel);
-    if (
-      !geminiUsesLevel ||
-      !geminiSupportsEffort ||
-      (originalPro && effort !== 'low' && effort !== 'high') ||
-      !validGoogleLevel
-    )
-      throw fail('mapping');
-    return {providerOptions: {google: {thinkingConfig: {thinkingLevel: effort, includeThoughts: true}}}};
+  // Tài liệu đi kèm giới hạn Gemini 3 Pro gốc ở mức low/high. Danh mục mức tổng quát
+  // của SDK cũng liệt kê medium cho họ đó, còn các model Gemini 4+ mới hơn
+  // (vd gemini-4-neon) có thể quảng bá xhigh trước bảng tĩnh của SDK.
+  const originalPro = ORIGINAL_GEMINI_3_PRO_RE.test(info.id);
+  const gemini4OrNewer = GEMINI_4_OR_NEWER_RE.test(info.id);
+  const validGoogleLevel = isGoogleLevelEffort(effort);
+  const geminiSupportsEffort =
+    Boolean(gemini?.efforts?.some(level => level === effort)) || (gemini4OrNewer && validGoogleLevel);
+  if (
+    !geminiUsesLevel ||
+    !geminiSupportsEffort ||
+    (originalPro && effort !== 'low' && effort !== 'high') ||
+    !validGoogleLevel
+  ) {
+    throw fail('mapping');
   }
+  return {providerOptions: {google: {thinkingConfig: {thinkingLevel: effort, includeThoughts: true}}}};
+}
 
+function resolveBudgetThinking(ctx: ThinkingWireContext, budgetMin: number): Wire {
+  const {
+    provider,
+    info,
+    effort,
+    requestedCap,
+    budgetMode,
+    modelDeclaration,
+    declaredLevels,
+    anthropic,
+    claude,
+    gemini,
+    geminiUsesLevel,
+    fail,
+  } = ctx;
   if (
     !isBudgetEffort(effort) ||
     (declaredLevels && !declaredLevels.includes(effort)) ||
     (claude && !claude.budget) ||
     geminiUsesLevel
-  )
+  ) {
     throw fail('mapping');
+  }
 
   const sdkAnthropicCap = anthropic?.requestConfig.language;
   const modelCap = Math.min(
@@ -153,6 +182,56 @@ export function resolveThinkingWire(
     : {providerOptions: {google: {thinkingConfig: {thinkingBudget: budget, includeThoughts: true}}}, maxOutputTokens};
 }
 
+/** Phân giải điều khiển provider một lần cho cả các mức chọn được trong danh mục lẫn yêu cầu thực tế. */
+export function resolveThinkingWire(
+  provider: Provider,
+  protocol: ThinkingProtocol,
+  info: ModelInfo | undefined,
+  effort: string,
+  requestedCap?: number,
+  budgetMode: 'configured' | 'minimum' = 'configured',
+): Wire {
+  const fail = (reason: UnsupportedReason) => new CosmewError('UNSUPPORTED', false, null, protocol, reason);
+  if (!info || info.capabilities.reasoning === 'unknown') throw fail('unknown');
+  if (info.capabilities.reasoning === 'unsupported') throw fail('unsupported');
+
+  const evidence = info.reasoningOptions;
+  const levels = info.reasoningEfforts ?? evidence?.efforts;
+  const budgetMin = evidence?.efforts ? undefined : evidence?.budgetMin;
+  const advertised = levels?.includes(effort) ?? false;
+  const modelDeclaration = provider.reasoning?.models?.[info.id];
+  const declaredLevels = modelDeclaration?.efforts ?? provider.reasoning?.efforts;
+  const canRequestNone = advertised || Boolean(evidence?.toggle) || (budgetMin !== undefined && !declaredLevels);
+
+  const anthropic = protocol === 'anthropic' ? getAnthropicLanguageModelEntry(info.id) : undefined;
+  const google = protocol === 'gemini' ? getGoogleLanguageModelEntry(info.id) : undefined;
+  // Định dạng fallback của SDK là "budget" ngay cả với các ID Gemini cũ không có thinking.
+  if (google && LEGACY_GEMINI_RE.test(info.id)) throw fail('mapping');
+
+  const ctx: ThinkingWireContext = {
+    provider,
+    info,
+    effort,
+    requestedCap,
+    budgetMode,
+    evidence,
+    advertised,
+    modelDeclaration,
+    declaredLevels,
+    canRequestNone,
+    anthropic,
+    google,
+    claude: anthropic?.capabilities.language.reasoning,
+    gemini: google?.capabilities.language.reasoning,
+    geminiUsesLevel: google?.requestConfig.language.thinkingFormat === 'level',
+    fail,
+  };
+
+  if (effort === 'none') return resolveDisableThinking(ctx);
+  if (budgetMin === undefined) return resolveLevelThinking(ctx);
+  return resolveBudgetThinking(ctx, budgetMin);
+}
+
 export function selectableReasoningEfforts(provider: Provider, info: ModelInfo): ModelInfo {
   const protocol = thinkingProtocolFor(provider.protocol);
   if (!protocol) return info;
@@ -168,7 +247,7 @@ export function selectableReasoningEfforts(provider: Provider, info: ModelInfo):
       resolveThinkingWire(provider, protocol, info, effort);
       return true;
     } catch (error) {
-      if (error instanceof FutrynError && error.code === 'UNSUPPORTED') return false;
+      if (error instanceof CosmewError && error.code === 'UNSUPPORTED') return false;
       throw error;
     }
   });

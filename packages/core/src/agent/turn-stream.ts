@@ -1,5 +1,5 @@
 import {
-  FutrynError,
+  CosmewError,
   SAMPLED_PROMPT,
   attributeUsage,
   isCommentaryOnlyReplay,
@@ -25,35 +25,35 @@ import type {
   TurnToolHeader,
 } from './turn-types';
 
-/** Pending steering entries marked non-preemptive (e.g. background task notifications) wait for the current stream to finish. */
+/** Các mục steering đang chờ đánh dấu không ngắt ngang (vd thông báo tác vụ nền) sẽ đợi stream hiện tại kết thúc. */
 const nonPreemptivePending = new WeakSet<object>();
 
 export function markNonPreemptivePending(entry: object): void {
   nonPreemptivePending.add(entry);
 }
 
-/** True when a pending steering entry should preempt active model sampling. */
+/** Bằng true khi có mục steering đang chờ cần ngắt ngang phiên sampling model. */
 export function isPreemptivePending(entry: object): boolean {
   return !nonPreemptivePending.has(entry);
 }
 
-/** Normalize an unknown failure to the public error surfaced by a turn. */
-export function publicTurnError(error: unknown, signal: AbortSignal): FutrynError {
-  // A cancelled turn reports cancellation, not whichever provider error raced with it.
-  if (signal.aborted) return new FutrynError('CANCELLED');
-  if (error instanceof FutrynError) return error;
-  return new FutrynError('PROTOCOL');
+/** Chuẩn hoá lỗi chưa rõ kiểu thành lỗi công khai mà turn trả ra. */
+export function publicTurnError(error: unknown, signal: AbortSignal): CosmewError {
+  // Turn đã huỷ phải báo huỷ bỏ, không báo lỗi provider nào tình cờ xảy ra đồng thời.
+  if (signal.aborted) return new CosmewError('CANCELLED');
+  if (error instanceof CosmewError) return error;
+  return new CosmewError('PROTOCOL');
 }
 
 export const defaultRetrySleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new FutrynError('CANCELLED'));
+      reject(new CosmewError('CANCELLED'));
       return;
     }
     const abort = () => {
       clearTimeout(timer);
-      reject(new FutrynError('CANCELLED'));
+      reject(new CosmewError('CANCELLED'));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', abort);
@@ -79,21 +79,33 @@ export interface TurnSamplerContext extends TurnSharedContext {
   onLessonNoticeShown(notice: NonNullable<PreparedRequest['lessonNotice']>): void;
 }
 
-/** Read events until the stream ends or is preempted; validate each event and act on it. */
-export async function* readModelStream(
-  ctx: TurnSamplerContext,
-  iterator: AsyncIterator<ModelEvent>,
-  requestAbort: AbortController,
-  preemptable: boolean,
-  prepared: PreparedRequest,
-  result: SampleResult,
-  flights: InFlight[],
-  usageBefore: Usage | null,
-): AsyncGenerator<ModelEvent> {
+export interface ReadModelStreamParams {
+  ctx: TurnSamplerContext;
+  iterator: AsyncIterator<ModelEvent>;
+  requestAbort: AbortController;
+  preemptable: boolean;
+  prepared: PreparedRequest;
+  result: SampleResult;
+  flights: InFlight[];
+  usageBefore: Usage | null;
+}
+
+export interface HandleModelEventParams {
+  ctx: TurnSamplerContext;
+  event: ModelEvent;
+  prepared: PreparedRequest;
+  result: SampleResult;
+  flights: InFlight[];
+  usageBefore: Usage | null;
+}
+
+/** Đọc các event tới khi stream kết thúc hoặc bị ngắt ngang; kiểm tra và xử lý từng event. */
+export async function* readModelStream(params: ReadModelStreamParams): AsyncGenerator<ModelEvent> {
+  const {ctx, iterator, requestAbort, preemptable, prepared, result, flights, usageBefore} = params;
   const {turn, progress, textBuffer} = ctx;
   let next: Promise<IteratorResult<ModelEvent>> | undefined;
   let failed = false;
-  // Code after a `yield` never runs when the caller closes the generator there; only `finally` does.
+  // Mã sau `yield` sẽ không chạy nếu caller đóng generator ngay đó; chỉ khối `finally` chạy.
   let suspended = false;
   try {
     for (;;) {
@@ -124,12 +136,12 @@ export async function* readModelStream(
         result.preempted = true;
         break;
       }
-      if (!step) continue; // progress arrived
+      if (!step) continue; // đã có tiến triển
       next = undefined;
       if ('e' in step) throw step.e;
       if (step.r.done) break;
 
-      const forward = handleModelEvent(ctx, step.r.value, prepared, result, flights, usageBefore);
+      const forward = handleModelEvent({ctx, event: step.r.value, prepared, result, flights, usageBefore});
       if (forward) {
         suspended = true;
         yield forward;
@@ -148,28 +160,22 @@ export async function* readModelStream(
       requestAbort.abort();
       await next.catch(() => undefined);
     }
-    // Same as `for await`: closing errors surface unless the body is already failing.
+    // Giống `for await`: lỗi khi đóng được nổi lên trừ khi thân vòng lặp đã có lỗi.
     if (failed) await iterator.return?.()?.catch(() => undefined);
     else await iterator.return?.();
   }
 }
 
-/** Validate and apply one model event. Returns the event to forward to the caller, if any. */
-export function handleModelEvent(
-  ctx: TurnSamplerContext,
-  event: ModelEvent,
-  prepared: PreparedRequest,
-  result: SampleResult,
-  flights: InFlight[],
-  usageBefore: Usage | null,
-): ModelEvent | undefined {
+/** Kiểm tra và áp dụng một event model; trả về event cần chuyển tiếp cho caller nếu có. */
+export function handleModelEvent(params: HandleModelEventParams): ModelEvent | undefined {
+  const {ctx, event, prepared, result, flights, usageBefore} = params;
   const {host, tools, receipt, signal, flags, textBuffer} = ctx;
-  if (result.terminal) throw new FutrynError('PROTOCOL');
+  if (result.terminal) throw new CosmewError('PROTOCOL');
   let usageChanged = false;
   if (event.type === 'usage' || event.type === 'completed') {
     const usage = attributeUsage(event.usage, {sessionId: host.id});
-    // Providers usually repeat the final usage on completed. Persist changes
-    // immediately (including cancelled turns), and skip identical observations.
+    // Provider thường lặp lại mức dùng cuối ở event completed. Lưu thay đổi
+    // ngay lập tức (kể cả turn đã huỷ) và bỏ qua bản ghi trùng lặp.
     if (!Bun.deepEquals(usage, result.usage)) {
       usageChanged = true;
       result.usage = usage;
@@ -186,12 +192,12 @@ export function handleModelEvent(
       ctx.observeTurn();
     }
   }
-  if (signal.aborted) throw new FutrynError('CANCELLED');
-  // toolOutputDelta and subagent.* are Cosmew's own events: a provider stream cannot fabricate them.
-  if (event.type === 'toolOutputDelta' || event.type.startsWith('subagent.')) throw new FutrynError('PROTOCOL');
+  if (signal.aborted) throw new CosmewError('CANCELLED');
+  // toolOutputDelta và subagent.* là event nội bộ của Cosmew: stream provider không thể tự tạo chúng.
+  if (event.type === 'toolOutputDelta' || event.type.startsWith('subagent.')) throw new CosmewError('PROTOCOL');
 
   if (event.type === 'providerReplay') {
-    if (result.providerReplay) throw new FutrynError('PROTOCOL');
+    if (result.providerReplay) throw new CosmewError('PROTOCOL');
     result.providerReplay = providerReplaySchema.parse(event.replay);
     return undefined;
   }
@@ -209,20 +215,20 @@ export function handleModelEvent(
   }
 
   if (event.type === 'toolCallComplete') {
-    // A complete call (adapters emit it only once its arguments parsed) is dispatched now, while
-    // the rest of the response streams. Incomplete argument deltas never reach here.
+    // Lời gọi hoàn chỉnh (adapter chỉ phát sau khi parse xong tham số) được chạy ngay trong khi
+    // phần phản hồi còn lại tiếp tục stream. Delta tham số chưa đủ không đi tới đây.
     if (!prepared.offerTools || !prepared.available.length || prepared.toolChoice === 'none')
-      throw new FutrynError('UNSUPPORTED');
+      throw new CosmewError('UNSUPPORTED');
     const repeated = result.calls.some(c => c.id === event.call.id) || tools.journalCalls.has(event.call.id);
-    if (repeated) throw new FutrynError('PROTOCOL');
+    if (repeated) throw new CosmewError('PROTOCOL');
     tools.recordCall(event.call);
     result.calls.push(event.call);
     flights.push(
       tools.dispatch(event.call, event.call.name === 'read' ? prepared.readInvocation?.(event.call.id) : undefined),
     );
   }
-  // Only Cosmew runs tools: a provider stream can never report a tool result.
-  if (event.type === 'toolResult') throw new FutrynError('PROTOCOL');
+  // Chỉ Cosmew mới chạy tool: stream từ provider không bao giờ được báo kết quả tool.
+  if (event.type === 'toolResult') throw new CosmewError('PROTOCOL');
 
   if (event.type === 'completed') {
     result.terminal = event;
@@ -248,7 +254,7 @@ export function handleModelEvent(
   return event;
 }
 
-/** Drain queued steering items into `steps`, load any referenced skills, and refresh task state. */
+/** Đẩy các mục steering đang chờ vào `steps`, nạp skill được tham chiếu và làm mới trạng thái tác vụ. */
 export async function* deliverTurnSteering(deps: {
   host: TurnHost;
   turn: ActiveTurn;

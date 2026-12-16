@@ -62,7 +62,7 @@ export class WindowsFiles {
     const text = Buffer.from(name + '\0', 'utf16le');
     const {attributesSize, unicodeSize} = abi.windowsLayouts[this.arch];
     const textOffset = attributesSize + unicodeSize;
-    // Keep every nested pointee in the same allocation passed to FFI.
+    // Giữ mọi vùng trỏ lồng nhau trong cùng một khối cấp phát truyền sang FFI.
     const attributes = Buffer.alloc(textOffset + text.length);
     const address = BigInt(ptr(attributes));
     abi.objectAttributes(this.arch, parent ?? 0n, address + BigInt(attributesSize)).copy(attributes);
@@ -73,12 +73,12 @@ export class WindowsFiles {
       output,
       access | abi.READ_ATTRIBUTES | abi.SYNCHRONIZE,
       attributes,
-      Buffer.alloc(16), // IO_STATUS_BLOCK
+      Buffer.alloc(16), // Cấu trúc IO_STATUS_BLOCK
       null,
       directory ? 0 : 0x80, // FILE_ATTRIBUTE_NORMAL
       share,
       disposition,
-      0x00200000 | 0x20 | (directory ? 0x1 : 0x40), // OPEN_REPARSE_POINT | SYNCHRONOUS_IO_NONALERT | type
+      0x00200000 | 0x20 | (directory ? 0x1 : 0x40), // Cờ mở OPEN_REPARSE_POINT | SYNCHRONOUS_IO_NONALERT | type
       null,
       0,
     );
@@ -111,7 +111,7 @@ export class WindowsFiles {
     return handle;
   }
 
-  /** Walk from a drive root and keep each ancestor pinned until the caller closes the chain. */
+  /** Duyệt từ gốc ổ đĩa và giữ ghim từng thư mục cha cho đến khi bên gọi đóng chuỗi. */
   openPath(
     path: string,
     suffix: readonly string[] = [],
@@ -199,9 +199,9 @@ export class WindowsFiles {
     return result;
   }
 
-  /** Resolve the opened entry's name to reject DOS short-name aliases at policy boundaries. */
+  /** Phân giải tên của mục đã mở để từ chối alias tên ngắn DOS tại ranh giới policy. */
   entryName(handle: WindowsHandle): string {
-    const normalizedWithoutVolume = 4; // FILE_NAME_NORMALIZED | VOLUME_NAME_NONE
+    const normalizedWithoutVolume = 4; // Cờ chuẩn hoá FILE_NAME_NORMALIZED | VOLUME_NAME_NONE
     let text = Buffer.alloc(1024);
     let length = this.kernel.GetFinalPathNameByHandleW(handle, text, text.length / 2, normalizedWithoutVolume);
     if (length >= text.length / 2 && length <= 32768) {
@@ -239,7 +239,7 @@ export class WindowsFiles {
     while (offset < bytes.length) {
       const rest = bytes.subarray(offset);
       if (!this.kernel.ReadFile(handle, rest, rest.length, done, null)) {
-        if (this.kernel.GetLastError() === 38) break; // ERROR_HANDLE_EOF
+        if (this.kernel.GetLastError() === 38) break; // Mã ERROR_HANDLE_EOF (cuối file)
         throw new abi.WindowsFileError();
       }
       const count = done.readUInt32LE();
@@ -270,8 +270,8 @@ export class WindowsFiles {
   rename(handle: WindowsHandle, parent: WindowsHandle, name: string, replace: boolean): void {
     if (!abi.validWindowsName(name)) throw new abi.WindowsFileError('unsafe');
     const ioStatus = Buffer.alloc(16);
-    const info = abi.fileRenameInfo(this.arch, parent, name, replace ? 3 : 0); // REPLACE_IF_EXISTS | POSIX_SEMANTICS
-    // NtSetInformationFile accepts the pinned parent handle in RootDirectory.
+    const info = abi.fileRenameInfo(this.arch, parent, name, replace ? 3 : 0); // Cờ ghi đè REPLACE_IF_EXISTS | POSIX_SEMANTICS
+    // NtSetInformationFile chấp nhận handle thư mục cha đã ghim trong RootDirectory.
     let status = this.nt.NtSetInformationFile(
       handle,
       ioStatus,
@@ -280,7 +280,7 @@ export class WindowsFiles {
       replace ? abi.FileRenameInformationEx : abi.FileRenameInformation,
     );
     if (replace && abi.unsupportedNtRenameInfoClass(status)) {
-      info.writeUInt32LE(1); // ReplaceIfExists in the classic structure.
+      info.writeUInt32LE(1); // Trường ReplaceIfExists trong cấu trúc cổ điển.
       status = this.nt.NtSetInformationFile(handle, ioStatus, info, info.length, abi.FileRenameInformation);
     }
     const result = abi.classifyNtStatus(status);
@@ -299,13 +299,13 @@ export class WindowsFiles {
     let kind: number = abi.FileInfo.FullDirectoryRestart;
     for (;;) {
       if (!this.kernel.GetFileInformationByHandleEx(handle, kind, bytes, bytes.length)) {
-        if (this.kernel.GetLastError() === 18) return; // ERROR_NO_MORE_FILES
+        if (this.kernel.GetLastError() === 18) return; // Mã ERROR_NO_MORE_FILES (hết file)
         throw new abi.WindowsFileError();
       }
       kind = abi.FileInfo.FullDirectory;
       let offset = 0;
       for (;;) {
-        // FILE_FULL_DIR_INFO with its inline UTF-16 name at byte 68.
+        // FILE_FULL_DIR_INFO với tên UTF-16 nội tuyến tại byte 68.
         if (offset + 68 > bytes.length) throw new abi.WindowsFileError();
         const next = bytes.readUInt32LE(offset);
         const length = bytes.readUInt32LE(offset + 60);
@@ -321,7 +321,7 @@ export class WindowsFiles {
   }
 
   tryLock(handle: WindowsHandle): boolean {
-    if (this.kernel.LockFileEx(handle, 3, 0, 1, 0, Buffer.alloc(32))) return true; // EXCLUSIVE | FAIL_IMMEDIATELY
+    if (this.kernel.LockFileEx(handle, 3, 0, 1, 0, Buffer.alloc(32))) return true; // Cờ khoá EXCLUSIVE | FAIL_IMMEDIATELY
     if (this.kernel.GetLastError() === 33) return false; // ERROR_LOCK_VIOLATION
     throw new abi.WindowsFileError();
   }

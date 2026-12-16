@@ -8,7 +8,7 @@ import {useHookFormView, type HookFormViewProps} from './use-hook-form-view';
 
 export type {HookFormViewProps} from './use-hook-form-view';
 
-/** 1-column OpenCode Quick Hook Builder built entirely on OpenDialogSelect + OpenDialogPrompt. */
+/** Trình tạo nhanh Quick Hook Builder 1 cột kiểu OpenCode, dựng hoàn toàn bằng OpenDialogSelect + OpenDialogPrompt. */
 export function HookFormView(props: HookFormViewProps) {
   const f = useHookFormView(props);
 

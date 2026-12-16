@@ -4,11 +4,11 @@ import type {ToolDispatcherOptions, ToolOutput} from '../../context/types';
 import type {ToolHandler} from '../types';
 
 /**
- * `update_plan` (ADR 0042). Schema and "Plan updated" result after Codex
- * `core/src/tools/handlers/plan_spec.rs` + `plan.rs` (openai/codex 090be4df, read 2026-11-17):
- * `{explanation?, plan: [{step, status}]}`, at most one `in_progress`. Additions: `cancelled`
- * (OpenCode `tool/plugin/todo.ts`), `activeForm` (Claude Code TodoWrite) and a count summary
- * (OpenCode). The plan is the agent's own session state: no workspace effect, no approval.
+ * `update_plan` (ADR 0042). Schema và kết quả "Plan updated" dựa theo Codex
+ * `core/src/tools/handlers/plan_spec.rs` + `plan.rs` (openai/codex 090be4df, đọc ngày 2026-11-17):
+ * `{explanation?, plan: [{step, status}]}`, tối đa một mục `in_progress`. Bổ sung thêm: `cancelled`
+ * (OpenCode `tool/plugin/todo.ts`), `activeForm` (Claude Code TodoWrite) và bộ đếm tóm tắt
+ * (OpenCode). Kế hoạch là trạng thái session riêng của agent: không tác động workspace, không cần duyệt.
  */
 export const planInput = z.strictObject({
   explanation: z.string().max(2000).optional(),
@@ -40,11 +40,11 @@ export const planDescriptor: ToolDescriptor = {
     required: ['plan'],
     additionalProperties: false,
   },
-  // A plan is ordered session state: updates never run concurrently.
+  // Kế hoạch là trạng thái session có thứ tự: các lần cập nhật không bao giờ chạy đồng thời.
   parallel: false,
 };
 
-/** "Plan updated: 2/5 completed, 1 in progress, 2 pending." */
+/** Định dạng kết quả: "Plan updated: 2/5 completed, 1 in progress, 2 pending." */
 export function planSummary(plan: PlanState): string {
   const count = (status: string) => plan.items.filter(item => item.status === status).length;
   const parts = [`${count('completed')}/${plan.items.length} completed`];

@@ -22,7 +22,7 @@ function normalizedEndpoint(url: string): string | undefined {
   }
 }
 
-/** Find an existing configured server that matches a catalog entry so Browse shows "Installed". */
+/** Tìm máy chủ đã cấu hình khớp với một mục danh mục để tab Browse hiển thị "Installed". */
 export function catalogInstalledServer(
   entry: McpCatalogItem,
   servers: readonly McpManagedServer[],

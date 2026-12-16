@@ -36,14 +36,14 @@ function parseStoredSettings(row: {data: string} | null): Settings {
   } catch {
     throw invalidStoredSettings([]);
   }
-  // Strip removed sessionVerificationModes from historical SQLite settings rows (ADR 0186).
+  // Loại bỏ khoá sessionVerificationModes đã gỡ khỏi các dòng settings SQLite lịch sử (ADR 0186).
   if (data && typeof data === 'object' && !Array.isArray(data) && 'sessionVerificationModes' in data) {
     const {sessionVerificationModes: _legacy, ...rest} = data as Record<string, unknown>;
     data = rest;
   }
   const result = settingsSchema.safeParse(data);
   if (result.success) return result.data;
-  // Zod reports unknown keys on the containing object. Include only the first key.
+  // Zod báo các khoá lạ trên đối tượng chứa chúng. Chỉ lấy khoá đầu tiên.
   const issue = result.error.issues[0]!;
   const path = [...issue.path];
   if (issue.code === 'unrecognized_keys' && issue.keys[0] !== undefined) path.push(issue.keys[0]);
@@ -57,14 +57,14 @@ export class SqliteSettings implements SettingsStore {
     if (databasesWithSettingsRevision.has(db))
       this.revision = db.query('SELECT revision FROM settings_revision WHERE id=1');
   }
-  /** Changes on settings writes, including commits from another connection. */
+  /** Thay đổi mỗi khi settings được ghi, kể cả các commit từ kết nối khác. */
   cacheKey(): string {
     if (this.revision && !this.db.inTransaction) {
       const row = this.revision.get();
       if (!row) throw new FutrynError('STORAGE');
       return String(row.revision);
     }
-    // Support application-supplied databases with the legacy settings table.
+    // Hỗ trợ cơ sở dữ liệu do ứng dụng cung cấp có bảng settings cũ.
     const dataVersion = (this.db.query('PRAGMA data_version').get() as {data_version: number}).data_version;
     const totalChanges = (this.db.query('SELECT total_changes() AS n').get() as {n: number}).n;
     return `${dataVersion}:${totalChanges}`;
@@ -108,7 +108,7 @@ export class SqliteSettings implements SettingsStore {
   }
 }
 
-/** Read-only compatibility import. SQLite appearance/project rows are left in place. */
+/** Nhập tương thích chỉ đọc. Các dòng giao diện/dự án trong SQLite được giữ nguyên. */
 export function importLegacyAppearance(store: SettingsStore): PartialAppearanceConfig {
   return structuredClone(store.read().appearance ?? {});
 }

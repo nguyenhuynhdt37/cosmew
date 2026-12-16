@@ -1,5 +1,5 @@
 import type {PermissionMode, PermissionPromptRequest, PermissionResolutionScope} from '@cosmew/contracts';
-/** `acceptEdits` is Claude Code's "switch to accept edits for this session": allow once, then change the mode. */
+/** `acceptEdits` tương ứng "chuyển sang tự duyệt chỉnh sửa cho phiên này" của Claude Code: duyệt một lần rồi đổi chế độ. */
 export type PermissionChoiceId = PermissionResolutionScope | 'acceptEdits';
 export interface PermissionChoice {
   id: PermissionChoiceId;
@@ -9,14 +9,14 @@ export interface PermissionChoice {
 }
 export const ACCEPT_EDITS_LABEL =
   'Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)';
-/** Edit/Write prompts (not apply-only escalations) may offer the mode switch from `default`. */
+/** Hộp thoại Edit/Write (không phải nâng quyền chỉ áp dụng một lần) có thể gợi ý chuyển chế độ từ `default`. */
 export function offersAcceptEdits(request: PermissionPromptRequest, mode?: PermissionMode): boolean {
   return mode === 'default' && request.capability === 'fs.write' && request.decisions.includes('once');
 }
 export function isNoSandboxCommand(request: PermissionPromptRequest): boolean {
   return request.commandSandbox === 'escape' || request.commandSandbox === 'excluded';
 }
-/** Number only decisions actually offered by the SDK; labels never widen their scope. */
+/** Chỉ đánh số các quyết định mà SDK thực sự cung cấp; nhãn không bao giờ mở rộng phạm vi của chúng. */
 export function permissionChoices(request: PermissionPromptRequest, mode?: PermissionMode) {
   const choices: PermissionChoice[] = [];
   const trust = request.capability === 'settings.trust';
@@ -58,7 +58,7 @@ export function permissionChoices(request: PermissionPromptRequest, mode?: Permi
 }
 export function isEscalation(request: PermissionPromptRequest): boolean {
   if (request.commandSandbox !== undefined) return isNoSandboxCommand(request);
-  // Older callers and terminal-input prompts may still use the display strings.
+  // Các caller cũ và prompt nhập liệu terminal có thể vẫn dùng chuỗi hiển thị.
   return /NO SANDBOX|dangerouslyDisableSandbox|WITHOUT (?:the )?sandbox/i.test(`${request.action} ${request.reason}`);
 }
 export function permissionChoiceLabel(
@@ -73,7 +73,7 @@ export function permissionChoiceLabel(
   if (choice.id === 'session' && isNoSandboxCommand(request)) return 'Yes, this session (NO SANDBOX)';
   return COMPACT_LABELS[choice.id] ?? choice.label;
 }
-/** A write whose diff starts from `/dev/null` creates the file. */
+/** Thao tác ghi có diff bắt đầu từ `/dev/null` sẽ tạo tệp mới. */
 export function createsFile(request: PermissionPromptRequest): boolean {
   return /^--- \/dev\/null$/m.test(request.diffPreview ?? '');
 }
@@ -97,7 +97,7 @@ export function permissionTitle(request: PermissionPromptRequest, toolName = req
   if (request.capability === 'settings.trust') return 'Trust settings';
   return toolName;
 }
-/** The question line under the body: `Do you want to make this edit to a.txt?` / `Do you want to proceed?`. */
+/** Dòng câu hỏi dưới phần nội dung: `Do you want to make this edit to a.txt?` / `Do you want to proceed?`. */
 export function permissionQuestion(request: PermissionPromptRequest, title: string): string {
   if (title === 'Generate image') return `Do you want to generate this image to ${request.target}?`;
   if (title === 'Create file') return `Do you want to create ${request.target}?`;
@@ -111,7 +111,7 @@ export function previewTarget(target: string, maxLines: number): string {
   if (lines.length <= room) return target;
   return `${lines.slice(0, room).join('\n')}\n… ${lines.length - room} more lines`;
 }
-/** One-line wording for short terminals: every offered choice keeps its scope and stays on screen. */
+/** Cách diễn đạt một dòng cho terminal thấp: mọi lựa chọn vẫn giữ đúng phạm vi và nằm gọn trên màn hình. */
 export const COMPACT_LABELS: Partial<Record<PermissionChoiceId, string>> = {
   acceptEdits: 'Yes, auto-approve edits (session)',
   session: 'Yes, for this session',

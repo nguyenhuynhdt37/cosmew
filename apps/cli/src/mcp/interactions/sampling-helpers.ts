@@ -111,7 +111,7 @@ export function buildSamplingApprovalInput(
     ruleTool: 'Mcp',
     ruleTarget: safeAlways ? plan.samplingTarget : null,
     requiresApproval: true,
-    // An `always` rule for `mcp__<server>__sampling` must not let a server silently switch to a different model via `modelHints`.
+    // Rule `always` cho `mcp__<server>__sampling` không được phép để server âm thầm chuyển sang model khác qua `modelHints`.
     ...(plan.modelOverridden ? {ignoreAllowRules: true} : {}),
     scopeKey: `mcp-sampling:${req.serverName}:${plan.info.id}`,
     decisions: safeAlways ? ['once', 'session', 'always'] : ['once', 'session'],

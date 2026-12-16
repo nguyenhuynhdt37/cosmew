@@ -11,17 +11,17 @@ import type {RemoteEventChannel, RemoteStateSnapshot} from '../protocol';
 import type {CosmewClientMethodName} from '../surface';
 
 export interface RemoteUiHandlers {
-  /** Reverse-RPC handler for backend permission prompts; return a decision or `'dismiss'`. */
+  /** Handler reverse-RPC cho prompt xin quyền từ backend; trả về quyết định hoặc `'dismiss'`. */
   onPermissionPrompt?: (
     request: PermissionPromptRequest,
   ) => Promise<PermissionResolutionScope | 'dismiss'> | PermissionResolutionScope | 'dismiss';
-  /** Reverse-RPC handler for backend `askUser` prompts; return answers or `null` to dismiss. */
+  /** Handler reverse-RPC cho prompt `askUser` từ backend; trả về câu trả lời hoặc `null` để bỏ qua. */
   onQuestionPrompt?: (request: PendingQuestion) => Promise<UserAnswers | null> | UserAnswers | null;
-  /** Reverse-RPC handler for backend `proposePlan` prompts. */
+  /** Handler reverse-RPC cho prompt `proposePlan` từ backend. */
   onPlanApproval?: (proposal: PlanProposal) => Promise<PlanApprovalResolution> | PlanApprovalResolution;
 }
 
-/** Local subscription controls. Only `signal` can cancel the backend turn. */
+/** Điều khiển đăng ký cục bộ. Chỉ `signal` mới có thể huỷ turn trên backend. */
 export interface RemoteStreamOptions {
   signal?: AbortSignal;
   detachSignal?: AbortSignal;
@@ -31,8 +31,7 @@ export interface RemoteStreamOptions {
 export interface RemoteCosmewClientOptions {
   restartWhenIdle?: boolean;
   handshakeTimeoutMs?: number;
-  /** UI-only immutable reads reuse a decoded snapshot until the backend replaces it.
-   * Default getters retain defensive-copy semantics for other SDK consumers. */
+  /** Đọc bất biến UI tái dùng snapshot đã giải mã tới khi đổi; getter mặc định vẫn sao chép phòng vệ. */
   immutableSnapshotReads?: boolean;
 }
 

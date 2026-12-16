@@ -60,27 +60,27 @@ export interface AgentProfile {
   aliases: readonly string[];
   description: string;
   developerInstructions: string;
-  /** True when the role may only inspect and never mutate workspace files. */
+  /** True khi vai trò chỉ được kiểm tra và không bao giờ thay đổi file trong workspace. */
   readOnly: boolean;
-  /** Upper bound on the sandbox mode this role may run under (can only narrow the parent's sandbox). */
+  /** Giới hạn trên của chế độ sandbox mà vai trò này được chạy (chỉ được thu hẹp sandbox của cha). */
   maxSandboxMode: SandboxModeSetting;
-  /** Whether commands may escalate out of the sandbox (`dangerouslyDisableSandbox`) when parent policy allows. */
+  /** Liệu lệnh có được thoát khỏi sandbox (`dangerouslyDisableSandbox`) khi policy của cha cho phép không. */
   allowEscalation: boolean;
-  /** Whether commands may use the domain-filtering sandbox proxy. */
+  /** Liệu lệnh có được dùng proxy sandbox lọc theo tên miền hay không. */
   allowNetworkInSandbox: boolean;
-  /** Explicit allowlist of tools; undefined means all parent tools except `forbiddenTools`. */
+  /** Allowlist tool tường minh; undefined nghĩa là mọi tool của cha trừ `forbiddenTools`. */
   allowedTools?: readonly string[];
-  /** Tools always withheld from this role regardless of parent tools. */
+  /** Các tool luôn bị giữ lại khỏi vai trò này bất kể cha có tool nào. */
   forbiddenTools: readonly string[];
   model?: string;
   reasoningEffort?: string;
-  /** Default per-turn step/tool-call ceilings for bounded built-in roles like explore and plan. */
+  /** Trần số bước/tool call mặc định mỗi turn cho các vai trò tích hợp có giới hạn như explore và plan. */
   defaultBudget?: {maxSteps?: number; maxToolCalls?: number};
-  /** S5b: set for custom agents. Their text is untrusted data and never becomes host instructions. */
+  /** S5b: đặt cho agent tuỳ chỉnh. Nội dung của chúng là dữ liệu không tin cậy, không bao giờ thành chỉ dẫn host. */
   custom?: {source: 'project' | 'user'; shortPath: string; guidance: string};
 }
 
-/** The parts of the session sandbox configuration a subagent role can narrow (ADR 0061). */
+/** Các phần cấu hình sandbox của phiên mà vai trò subagent có thể thu hẹp (ADR 0061). */
 export interface NarrowableSandbox {
   enabled: boolean;
   readOnly?: boolean;

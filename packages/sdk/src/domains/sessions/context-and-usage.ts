@@ -11,7 +11,7 @@ import {
 import {summarizeUsage} from '../../telemetry';
 import type {SessionTurnState, SessionTurnsHost} from './types';
 
-/** Remember a context window the runtime actually reported, for this exact account and model only. */
+/** Ghi nhớ kích thước cửa sổ ngữ cảnh mà runtime thực sự báo cáo, chỉ cho đúng tài khoản và mô hình này. */
 export function rememberObservedContext(
   host: SessionTurnsHost,
   selection: Selection,
@@ -24,7 +24,7 @@ export function rememberObservedContext(
     const model = settings.catalogs
       .find(cache => cache.accountId === selection.accountId)
       ?.models.find(m => m.id === selection.modelId);
-    // Never override a limit the provider's catalog reported; only refresh earlier observations.
+    // Không bao giờ ghi đè giới hạn do danh mục provider công bố; chỉ làm mới các quan sát trước đó.
     if (model && (model.contextLimit == null || model.metadataSource?.endsWith(':observed-context'))) {
       model.contextLimit = context.limitTokens;
       model.metadataSource = `${context.source}:observed-context`;
@@ -40,7 +40,7 @@ export function usage(host: SessionTurnsHost, state: SessionTurnState) {
 function usageFromRecord(record?: SessionRecord) {
   const turns = record?.turns ?? [];
   const completed = turns.filter(t => t.outcome === 'completed').length;
-  // Steering delivered inside a turn is a user message of that turn, not another turn.
+  // Steering gửi vào giữa turn là tin nhắn người dùng của chính turn đó, không phải một turn mới.
   const steered =
     record?.recovery?.turns.reduce(
       (n, turn) => n + turn.events.filter(e => e.data.type === 'user.steered').length,
@@ -96,7 +96,7 @@ export function computeContext(host: SessionTurnsHost, state: SessionTurnState, 
     ...(pending && state.streamingText ? [{role: 'assistant' as const, content: state.streamingText}] : []),
     ...(requestDraft ? [{role: 'user' as const, content: requestDraft}] : []),
   ];
-  // For a JSON array, UTF-8 byte counts are additive across its serialized entries and commas.
+  // Với mảng JSON, số byte UTF-8 là tổng cộng dồn của các phần tử đã tuần tự hoá và dấu phẩy.
   const count = history.length + tail.length;
   let bytes = 2 + Math.max(0, count - 1);
   for (const message of preview ? [] : [...history, ...tail]) {

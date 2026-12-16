@@ -36,8 +36,8 @@ export function resolveChildModel(
       availableModelIds: accountId => state.deps.availableModelIds(accountId),
     });
   const result = resolve(profile);
-  // A custom definition's `model:` is a hint (Claude aliases like `sonnet` are not Cosmew models): when it does
-  // not resolve, fall back to the parent's model instead of making the agent unusable.
+  // Trường `model:` của định nghĩa tuỳ chỉnh chỉ là gợi ý (bí danh Claude như `sonnet` không phải model Cosmew):
+  // khi không phân giải được, fallback về model của cha thay vì làm agent mất tác dụng.
   if (!result.ok && profile.custom && profile.model && !requestedModel) {
     const {model: _model, ...unpinned} = profile;
     return resolve(unpinned);
@@ -296,7 +296,7 @@ export function prepareChildSetup(
   };
 }
 
-/** Agent types offered to the model/UI: built-ins first, then custom definitions in precedence order. */
+/** Các loại agent cho model/UI: tích hợp trước, rồi định nghĩa tuỳ chỉnh theo thứ tự ưu tiên. */
 export function buildAgentTypesReport(state: SubagentRuntimeState): AgentTypesReport {
   const cfg = state.config();
   const types: AgentTypeView[] = listBuiltinAgentProfiles(cfg.roles).map(profile => ({
@@ -326,7 +326,7 @@ export function buildAgentTypesReport(state: SubagentRuntimeState): AgentTypesRe
   return {types, errors: custom.errors, warnings};
 }
 
-/** Model-facing catalog of custom agents; delivered as untrusted project context, never instructions. */
+/** Danh mục agent tuỳ chỉnh cho model; truyền dạng ngữ cảnh dự án không tin cậy, không là chỉ dẫn. */
 export function buildCatalogInstructions(state: SubagentRuntimeState): string {
   if (!isSubagentsAvailable(state)) return '';
   const report = state.deps.customAgents?.report();

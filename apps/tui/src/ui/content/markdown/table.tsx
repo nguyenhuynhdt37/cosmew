@@ -54,8 +54,8 @@ function distributeExtra(widths: number[], targets: readonly number[], extra: nu
 }
 
 /**
- * Allocate horizontal table column widths proportionally from measured cell
- * content (header + first 50 rows) so narrow columns do not starve wide ones.
+ * Phân bổ độ rộng ngang các cột bảng theo tỷ lệ từ nội dung ô đo được
+ * (tiêu đề + 50 hàng đầu) để cột hẹp không chèn ép cột rộng.
  */
 export function computeTableColumnWidths(
   header: readonly Tokens.TableCell[],

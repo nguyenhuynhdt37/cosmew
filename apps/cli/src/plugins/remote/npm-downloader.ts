@@ -146,10 +146,10 @@ async function fetchPublicHttps(
 }
 
 /**
- * Downloads an npm plugin package directly from `https://registry.npmjs.org` without invoking `npm`
- * or executing any lifecycle scripts, requires and verifies SRI integrity (SHA-512/SHA-256 fail-closed),
- * parses and validates every tar header in TypeScript (rejecting symlinks/hardlinks/traversal), and
- * extracts safely into a private temporary directory.
+ * Tải trực tiếp gói plugin npm từ `https://registry.npmjs.org` mà không gọi `npm`
+ * hoặc chạy bất kỳ lifecycle script nào, bắt buộc kiểm tra toàn vẹn SRI (SHA-512/SHA-256 fail-closed),
+ * phân tích và kiểm tra mọi header tar bằng TypeScript (từ chối symlink/hardlink/traversal), và
+ * giải nén an toàn vào một thư mục tạm riêng tư.
  */
 export async function downloadNpmPluginHardened(
   rawPackageName: string,
@@ -266,13 +266,13 @@ export async function downloadNpmPluginHardened(
   try {
     chmodSync(tempRoot, 0o700);
   } catch {
-    /* platform best effort */
+    /* cố gắng hết mức theo nền tảng */
   }
   const cleanup = () => {
     try {
       rmSync(tempRoot, {recursive: true, force: true});
     } catch {
-      /* best effort cleanup */
+      /* dọn dẹp hết mức có thể */
     }
   };
 

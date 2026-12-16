@@ -3,10 +3,10 @@ import type {TranscriptItem} from './model';
 
 const MAX_RETAINED_WEIGHT = 4 * 1024 * 1024;
 
-/** Count all retained item payloads, including tool arguments and hook/part text. */
+/** Đếm toàn bộ payload mục được giữ lại, bao gồm tham số tool và văn bản hook/part. */
 export function createPresentationCache<Value>() {
-  // Transcript snapshots and their nested payloads are immutable. Reused tool
-  // inputs therefore cost one bounded traversal, not a stringify on each delta.
+  // Snapshot bản ghi và các payload lồng nhau là bất biến. Do đó đầu vào tool tái sử dụng
+  // chỉ tốn một lần duyệt có giới hạn, không phải stringify lại ở mỗi delta.
   const weights = new WeakMap<object, number>();
   const weightOf = (value: unknown, depth = 0): number => {
     if (depth > 64) return MAX_RETAINED_WEIGHT + 1;
@@ -14,7 +14,7 @@ export function createPresentationCache<Value>() {
     if (value === null || typeof value !== 'object') return 8;
     const known = weights.get(value);
     if (known !== undefined) return known;
-    // Cycles are not valid model JSON; conservatively bypass rather than recurse.
+    // Vòng lặp tham chiếu không phải JSON model hợp lệ; bỏ qua an toàn thay vì đệ quy.
     weights.set(value, MAX_RETAINED_WEIGHT + 1);
     let weight = 32;
     for (const key in value) {

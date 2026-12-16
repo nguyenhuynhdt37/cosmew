@@ -1,5 +1,5 @@
-// Native Windows pseudoconsole (ConPTY) session manager, ADR 0153. Pure `bun:ffi` to System32\kernel32.dll:
-// no PowerShell, no helper binaries and no third-party native addons.
+// Trình quản lý session pseudoconsole Windows gốc (ConPTY), ADR 0153. Thuần `bun:ffi` tới System32\kernel32.dll:
+// không PowerShell, không binary phụ trợ và không native addon bên thứ ba.
 import {
   canLoadWindowsConPty,
   encodeWindowsEnvBlock,
@@ -68,7 +68,7 @@ class ConPtyProcess implements WindowsConPtyProcess {
   private finished = false;
   private exitSeenAt: number | undefined;
   private lastActivity = performance.now();
-  // Out-parameters owned by this object, so FFI never writes into a collected temporary.
+  // Các tham số đầu ra thuộc sở hữu đối tượng này, nên FFI không bao giờ ghi vào vùng tạm đã bị thu gom.
   private readonly count = new Uint32Array(1);
   private readonly available = new Uint32Array(1);
 
@@ -103,7 +103,7 @@ class ConPtyProcess implements WindowsConPtyProcess {
   kill(signal?: string | number): void {
     if (this.finished) return;
     if (this.exitSeenAt === undefined && this.resources.running()) this.signal = signalName(signal);
-    // The job first, so the leader cannot start a descendant while it is being terminated.
+    // Đóng job trước để leader không thể khởi chạy tiến trình con trong lúc đang bị chấm dứt.
     if (this.resources.job !== 0n) this.kernel.TerminateJobObject(this.resources.job, 1);
     if (this.resources.running()) this.kernel.TerminateProcess(this.resources.process, 1);
     this.drain();
@@ -119,8 +119,8 @@ class ConPtyProcess implements WindowsConPtyProcess {
   private closeByUser(): void {
     if (this.terminalClosed) return;
     this.drain();
-    // ClosePseudoConsole sends CTRL_CLOSE_EVENT and terminates the attached clients; the pump then
-    // observes the exit and releases the remaining handles.
+    // ClosePseudoConsole gửi CTRL_CLOSE_EVENT và chấm dứt các client gắn kèm; vòng đọc sau đó
+    // ghi nhận thoát và giải phóng các handle còn lại.
     this.closeTerminal();
     this.schedule(0);
   }
@@ -129,7 +129,7 @@ class ConPtyProcess implements WindowsConPtyProcess {
     if (this.terminalClosed) return 0;
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
     if (!bytes.length) return 0;
-    // Copy: the caller may reuse its buffer before a queued remainder is flushed.
+    // Sao chép: bên gọi có thể tái dùng buffer trước khi phần dư trong hàng đợi được đẩy hết.
     this.pending.push(new Uint8Array(bytes));
     this.lastActivity = performance.now();
     this.flushInput();
@@ -143,7 +143,7 @@ class ConPtyProcess implements WindowsConPtyProcess {
       const size = Math.min(chunk.length, WRITE_CHUNK_BYTES);
       if (!this.kernel.WriteFile(this.resources.inputWrite, chunk, size, this.count, null)) {
         const error = this.kernel.GetLastError();
-        // The pseudoconsole closed its input side: nothing will ever read the rest.
+        // Pseudoconsole đã đóng đầu input: sẽ không còn gì đọc phần còn lại.
         if (error === ERROR_NO_DATA || error === ERROR_BROKEN_PIPE || error === ERROR_PIPE_NOT_CONNECTED) {
           this.pending = [];
           this.resources.close('inputWrite');
@@ -151,22 +151,22 @@ class ConPtyProcess implements WindowsConPtyProcess {
         return;
       }
       const written = this.count[0]!;
-      if (written === 0) return; // The non-blocking pipe is full: retry on the next tick.
+      if (written === 0) return; // Pipe không chặn đã đầy: thử lại ở tick kế tiếp.
       if (written >= chunk.length) this.pending.shift();
       else this.pending[0] = chunk.subarray(written);
-      // A blocking input pipe is only written safely while ConPTY's output keeps moving.
+      // Chỉ ghi an toàn vào input pipe dạng chặn khi output của ConPTY vẫn đang được xả.
       if (!this.nonBlockingInput) this.drain();
     }
   }
 
-  /** Reads only what PeekNamedPipe reports available, so ReadFile never blocks the event loop. */
+  /** Chỉ đọc lượng dữ liệu PeekNamedPipe báo sẵn có để ReadFile không bao giờ chặn event loop. */
   private drain(): number {
     let total = 0;
     for (let reads = 0; reads < MAX_READS_PER_TICK && this.resources.outputRead !== 0n; reads++) {
       const handle = this.resources.outputRead;
       if (!this.kernel.PeekNamedPipe(handle, null, 0, null, this.available, null)) {
-        // ERROR_BROKEN_PIPE / ERROR_PIPE_NOT_CONNECTED end the stream. Any other failure is treated the
-        // same, so the pump can never spin on a broken handle.
+        // ERROR_BROKEN_PIPE / ERROR_PIPE_NOT_CONNECTED kết thúc stream. Mọi lỗi khác xử lý tương tự
+        // để vòng đọc không bao giờ lặp vô hạn trên handle hỏng.
         this.endOutput();
         break;
       }
@@ -183,7 +183,7 @@ class ConPtyProcess implements WindowsConPtyProcess {
       try {
         this.onData(chunk.subarray(0, read));
       } catch {
-        // A consumer error must not wedge the process lifecycle or leak native handles.
+        // Lỗi từ consumer không được làm treo vòng đời tiến trình hay rò rỉ native handle.
       }
     }
     if (total) this.lastActivity = performance.now();
@@ -215,11 +215,11 @@ class ConPtyProcess implements WindowsConPtyProcess {
     const received = this.drain();
     this.flushInput();
     const now = performance.now();
-    // A 0 ms wait is a non-blocking exit poll. WAIT_FAILED counts as exited so the pump always ends.
+    // Chờ 0 ms là dò thoát không chặn. WAIT_FAILED được tính là đã thoát để vòng đọc luôn kết thúc.
     if (this.exitSeenAt === undefined && !this.resources.running()) this.exitSeenAt = now;
     if (this.exitSeenAt !== undefined) {
       const elapsed = now - this.exitSeenAt;
-      // ConPTY keeps its output pipe open after the client exits: drain until quiet, then close.
+      // ConPTY giữ output pipe mở sau khi client thoát: rút hết đến khi im hẳn rồi mới đóng.
       const quiet = received === 0 && elapsed >= EXIT_QUIET_MS;
       if (this.outputEnded || quiet || elapsed >= EXIT_DRAIN_MAX_MS) return this.finish();
     }

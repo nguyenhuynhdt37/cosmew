@@ -25,8 +25,8 @@ function allReadsById(messages: readonly Message[]) {
 }
 
 /**
- * Only recent reads within the attention recency window can anchor a new elision; older ones are
- * returned in full on an explicit reread so the model sees exact surrounding context before editing.
+ * Chỉ các lần đọc gần đây trong cửa sổ chú ý mới neo được lược đọc mới; lần đọc cũ hơn được trả
+ * đầy đủ khi đọc lại tường minh để model thấy chính xác ngữ cảnh xung quanh trước khi sửa.
  */
 function recentReadsById(messages: readonly Message[]) {
   const all = allReadsById(messages);
@@ -60,7 +60,7 @@ export interface ReadInvocation {
   complete(result: ToolResult): void;
 }
 
-/** Ephemeral projections for one live conversation. Durable results always carry the full page. */
+/** Bản chiếu tạm cho một hội thoại đang chạy; kết quả bền vững luôn giữ đủ toàn bộ trang. */
 export class ReadVisibility {
   private readonly projections = new Map<string, Projection>();
 
@@ -79,7 +79,7 @@ export class ReadVisibility {
             const producer = visible.get(id);
             if (id === callId || !producer || !matchesBody(producer.content, bodyHash)) return;
             matched.set(id, bodyHash);
-            // Archive availability and authorization can change between requests.
+            // Khả năng truy xuất archive và quyền hạn có thể thay đổi giữa các request.
             return {};
           },
           retain,
@@ -100,7 +100,7 @@ export class ReadVisibility {
           const suffix = result.content.match(ARCHIVE_SUFFIX);
           if (!suffix || suffix[1] !== result.evidenceOutputId) return;
           const body = result.content.slice(0, suffix.index);
-          // Adapters may append project context or clip the result. Keep their full response.
+          // Adapter có thể nối thêm ngữ cảnh dự án hoặc cắt kết quả; giữ nguyên toàn bộ phản hồi của chúng.
           if (hash(body) !== staged.sourceHash) return;
           const content = staged.content + suffix[0];
           this.projections.set(callId, {...staged, sourceHash: hash(result.content), content});

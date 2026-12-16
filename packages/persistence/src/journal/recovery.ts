@@ -173,9 +173,9 @@ export function readOnlyRecover(
 }
 
 /**
- * Read-only recovery pass intended to run inside the caller's deferred read transaction.
- * Never acquires a write lock; returns `{needsAbandon: true}` if a dead foreign owner must be
- * cleaned up in a separate immediate write transaction first.
+ * Lượt khôi phục chỉ đọc thiết kế để chạy trong deferred read transaction của caller.
+ * Không bao giờ lấy write lock; trả về `{needsAbandon: true}` nếu cần dọn chủ sở hữu ngoài
+ * đã chết trong một immediate write transaction riêng trước.
  */
 export function recoverInCurrentTransaction(
   db: Database,
@@ -240,12 +240,12 @@ export function recoverJournal(params: {
       return cloneRecovered(pass.result.recovered);
     }
 
-    // Read-first: deferred read transaction takes no write lock when no dead foreign owner exists.
+    // Đọc trước: deferred read transaction không lấy write lock khi không có chủ sở hữu ngoài đã chết.
     const readPass = db.transaction(() => readOnlyRecover(db, shared, id, legacy, cached))();
     const result = readPass.needsAbandon
       ? db
           .transaction(() => {
-            // Re-verify inside the write transaction before abandoning any foreign turn.
+            // Kiểm tra lại bên trong write transaction trước khi hủy bỏ bất kỳ turn ngoài nào.
             abandonDead(id);
             const after = readOnlyRecover(db, shared, id, legacy, undefined);
             if (after.needsAbandon) throw new FutrynError('STORAGE');

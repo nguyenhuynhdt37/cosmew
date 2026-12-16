@@ -1,7 +1,7 @@
 /**
- * Bounded capture of a command's combined output (ADR 0022). Keeps the first and the last bytes,
- * counts what was dropped in the middle, and never holds more than `maxBytes` in memory however
- * much the process writes. The same buffer is meant to back a future `write_stdin` session.
+ * Ghi nhận có giới hạn output gộp của lệnh (ADR 0022). Giữ các byte đầu và cuối, đếm số byte
+ * bị bỏ ở giữa và không bao giờ chiếm quá `maxBytes` bộ nhớ dù tiến trình ghi nhiều đến đâu.
+ * Cùng buffer này được thiết kế để dùng cho session `write_stdin` về sau.
  */
 export class HeadTailBuffer {
   private readonly headLimit: number;
@@ -27,7 +27,7 @@ export class HeadTailBuffer {
       chunk = chunk.subarray(take);
       if (!chunk.byteLength) return;
     }
-    // Copy only bytes that can survive; subarray references could pin an arbitrarily large input.
+    // Chỉ sao chép các byte giữ lại; tham chiếu subarray có thể giữ chân mảng input lớn tùy ý trong bộ nhớ.
     if (chunk.byteLength > this.tailLimit) {
       this.dropped += this.tailBytes + chunk.byteLength - this.tailLimit;
       this.tail = this.tailLimit ? [Buffer.from(chunk.subarray(chunk.byteLength - this.tailLimit))] : [];
@@ -51,7 +51,7 @@ export class HeadTailBuffer {
     }
   }
 
-  /** Bytes dropped from the middle. */
+  /** Số byte bị cắt bỏ ở đoạn giữa. */
   get omittedBytes(): number {
     return this.dropped;
   }
@@ -66,7 +66,7 @@ export class HeadTailBuffer {
   }
 }
 
-/** Bounded per-call archive capture. The live head/tail buffer keeps its own smaller budget. */
+/** Lưu trữ có giới hạn theo từng lần gọi. Buffer đầu/cuối trực tiếp giữ hạn mức riêng nhỏ hơn. */
 export class CommandOutputCapture {
   private static readonly limit = 1024 * 1024;
   private readonly streams = {
@@ -102,17 +102,17 @@ export class CommandOutputCapture {
 }
 
 /**
- * Terminal output to plain text: CSI/OSC/other escape sequences removed, CR/CRLF normalised, and
- * every remaining control byte except newline and tab dropped, so neither the model nor the TUI
- * receives sequences that could drive a terminal.
+ * Chuyển output terminal sang văn bản thuần: bỏ chuỗi escape CSI/OSC/khác, chuẩn hóa CR/CRLF,
+ * và loại mọi byte điều khiển còn lại trừ ký tự xuống dòng và tab, để cả model lẫn TUI đều
+ * không nhận phải chuỗi có thể điều khiển terminal.
  */
-/** Userinfo in URLs (`https://user:token@host`) is credentials; it never reaches the model or the TUI. */
+/** Phần userinfo trong URL (`https://user:token@host`) là thông tin xác thực; không bao giờ gửi tới model hay TUI. */
 export function redactUrlCredentials(text: string): string {
   return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"<>]+@/gi, '$1***@');
 }
 
 export function plainTerminalText(text: string, preserveRewrites = false): string {
-  // Redact last: escape/control stripping could otherwise join a credential split by an escape sequence.
+  // Redact sau cùng: nếu không, việc xóa chuỗi escape/điều khiển có thể ghép lại bí mật bị tách bởi escape.
   return redactUrlCredentials(
     text
       .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '')

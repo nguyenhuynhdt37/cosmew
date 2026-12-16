@@ -34,14 +34,14 @@ export interface CStyleLineScan {
   parenDelta: number;
   sawOpenBrace: boolean;
   code: string;
-  /** Maps each character index in `code` to its UTF-16 index in `raw`. */
+  /** Ánh xạ từng chỉ số ký tự trong `code` sang chỉ số UTF-16 tương ứng trong `raw`. */
   rawOffsets: number[];
 }
 
 /**
- * Stateful O(n) single-pass line lexer for C-family / TS / Go / Rust / PHP / Dart / Scala / Zig.
- * Preserves cross-line comments, multi-line strings/templates, Rust lifetimes/raw strings,
- * C++14 digit separators, JS regex literals, and accurate code-to-raw offset mapping.
+ * Bộ tách từ theo dòng có trạng thái, duyệt một lượt O(n) cho họ C / TS / Go / Rust / PHP / Dart / Scala / Zig.
+ * Bảo toàn comment nhiều dòng, chuỗi/template nhiều dòng, lifetime và chuỗi thô Rust,
+ * dấu tách chữ số C++14, regex literal JS và ánh xạ offset chính xác từ code sang raw.
  */
 export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CStyleMode): CStyleLineScan {
   const line = rawLine.length > MAX_LINE_SCAN_CHARS ? rawLine.slice(0, MAX_LINE_SCAN_CHARS) : rawLine;
@@ -67,7 +67,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
     const ch = line[i]!;
     const next = line[i + 1];
 
-    // 1. Active block comment (cross-line, optionally nested).
+    // 1. Comment khối đang mở (vắt nhiều dòng, có thể lồng nhau).
     if (state.blockCommentDepth > 0) {
       if (supportsNestedComments && ch === '/' && next === '*') {
         state.blockCommentDepth++;
@@ -79,7 +79,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       continue;
     }
 
-    // 2. Active cross-line string / template literal.
+    // 2. Chuỗi / template literal nhiều dòng đang mở.
     if (state.multilineQuote !== null) {
       if (state.multilineQuote === 'ts-template') {
         if (ch === '\\') {
@@ -101,7 +101,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
         continue;
       }
       if (state.multilineQuote === 'go-raw') {
-        // Go raw strings have NO backslash escapes.
+        // Chuỗi thô trong Go KHÔNG hỗ trợ ký tự thoát bằng dấu gạch chéo ngược.
         if (ch === '`') state.multilineQuote = null;
         continue;
       }
@@ -147,7 +147,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       }
     }
 
-    // 3. Active single-line quoted string / char literal.
+    // 3. Chuỗi trích dẫn một dòng / ký tự hằng đang mở.
     if (quote !== null) {
       if (ch === '\\') {
         i++;
@@ -160,10 +160,10 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       continue;
     }
 
-    // 4. Zig multi-line string literal (`\\...` to end of line).
+    // 4. Chuỗi hằng nhiều dòng của Zig (`\\...` tới cuối dòng).
     if (mode === 'zig' && ch === '\\' && next === '\\') break;
 
-    // 5. Line & block comments.
+    // 5. Comment một dòng và comment khối.
     if (ch === '/' && next === '/') break;
     if (supportsHashComment && ch === '#') break;
     if (supportsBlockComments && ch === '/' && next === '*') {
@@ -172,7 +172,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       continue;
     }
 
-    // 6. JS/TS JSX closing tag `</` must never be misread as `<` + regex `/.../`.
+    // 6. Thẻ đóng JSX `</` trong JS/TS không bao giờ được hiểu nhầm là `<` cộng regex `/.../`.
     if (mode === 'ts' && ch === '<' && next === '/') {
       pushChar('<', i);
       pushChar('/', i + 1);
@@ -181,7 +181,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       continue;
     }
 
-    // 7. JS/TS regex literal (`/"/`, `/'/`, `/[{}]/`).
+    // 7. Biểu thức regex literal của JS/TS (`/"/`, `/'/`, `/[{}]/`).
     if (mode === 'ts' && ch === '/' && state.regexAllowed) {
       const regexEnd = matchJsRegexLiteral(line, i);
       if (regexEnd > i) {
@@ -192,7 +192,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       }
     }
 
-    // 8. Rust raw string literals `r#"..."#`.
+    // 8. Chuỗi thô của Rust `r#"..."#`.
     if (mode === 'rust' && (ch === 'r' || ch === 'b' || ch === 'c')) {
       const rawOpen = matchRustRawStringOpen(line, i);
       if (rawOpen) {
@@ -204,7 +204,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       }
     }
 
-    // 9. C++ raw string literals `R"delim(...)delim"`.
+    // 9. Chuỗi thô của C++ `R"delim(...)delim"`.
     if (mode === 'c-like' && ch === 'R' && next === '"') {
       const cppRaw = matchCppRawStringOpen(line, i);
       if (cppRaw) {
@@ -216,7 +216,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       }
     }
 
-    // 10. Triple-quoted strings in Java/Kotlin/C#/Swift/Dart/Scala.
+    // 10. Chuỗi ba dấu nháy kép trong Java/Kotlin/C#/Swift/Dart/Scala.
     if (supportsTripleDouble && ch === '"' && next === '"' && line[i + 2] === '"') {
       state.multilineQuote = 'triple-double';
       pushChar('"', i);
@@ -230,14 +230,14 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
       continue;
     }
 
-    // 11. Backtick strings: TS template literal vs Go raw string.
+    // 11. Chuỗi dấu backtick: template literal của TS so với chuỗi thô của Go.
     if (ch === '`' && (mode === 'ts' || mode === 'go')) {
       state.multilineQuote = mode === 'ts' ? 'ts-template' : 'go-raw';
       pushChar('`', i);
       continue;
     }
 
-    // 12. Rust single-quote disambiguation: char literal vs lifetime (`'a`, `'static`, `'_`).
+    // 12. Phân biệt dấu nháy đơn trong Rust: ký tự hằng so với lifetime (`'a`, `'static`, `'_`).
     if (mode === 'rust' && ch === "'") {
       const charEnd = matchRustCharLiteral(line, i);
       if (charEnd > i) {
@@ -245,25 +245,25 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
         i = charEnd;
         continue;
       }
-      // Lifetime or label: keep `'` as normal syntax token.
+      // Lifetime hoặc nhãn: giữ `'` như một token cú pháp bình thường.
       pushChar("'", i);
       continue;
     }
 
-    // 13. C++14 digit separator (`1'000'000`, `0xFF'FF`) must not open a char literal.
+    // 13. Dấu tách chữ số C++14 (`1'000'000`, `0xFF'FF`) không được mở ký tự hằng.
     if (mode === 'c-like' && ch === "'" && isCppDigitSeparator(line, i)) {
       pushChar("'", i);
       continue;
     }
 
-    // 14. Standard single-line quotes.
+    // 14. Chuỗi trích dẫn một dòng tiêu chuẩn.
     if (ch === '"' || ch === "'") {
       quote = ch;
       pushChar(ch, i);
       continue;
     }
 
-    // 15. Braces & template expression closing `}`.
+    // 15. Dấu ngoặc nhọn và dấu `}` đóng biểu thức template.
     if (ch === '{') {
       if (state.templateExprDepths.length > 0) {
         state.templateExprDepths[state.templateExprDepths.length - 1]!++;
@@ -293,10 +293,10 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
     if (ch === '(') parenDelta++;
     else if (ch === ')') parenDelta--;
 
-    // 16. Track `regexAllowed` for JS/TS without allocating per character.
+    // 16. Theo dõi `regexAllowed` cho JS/TS mà không cấp phát bộ nhớ theo từng ký tự.
     if (mode === 'ts') {
       if (ch === ' ' || ch === '\t') {
-        // whitespace preserves `regexAllowed`
+        // khoảng trắng giữ nguyên `regexAllowed`
       } else if (/[A-Za-z_$]/.test(ch)) {
         let end = i;
         while (end + 1 < line.length && /[A-Za-z0-9_$]/.test(line[end + 1]!)) end++;
@@ -317,7 +317,7 @@ export function scanCStyleLine(rawLine: string, state: CStyleScanState, mode: CS
     pushChar(ch, i);
   }
 
-  // Trim leading/trailing whitespace while preserving exact rawOffsets mapping.
+  // Cắt khoảng trắng đầu/cuối trong khi vẫn bảo toàn chính xác ánh xạ rawOffsets.
   let start = 0;
   let end = chars.length;
   while (start < end && (chars[start] === ' ' || chars[start] === '\t')) start++;

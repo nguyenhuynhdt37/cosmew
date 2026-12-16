@@ -11,7 +11,7 @@ import type {SettingsState} from '../hooks/use-settings';
 
 function ConfigBody(props: {compact: boolean; fullScreen?: boolean; children: (rows: () => number) => JSX.Element}) {
   const available = useDialogBodyRows();
-  // Leave room for the search box, section group headers, and list continuation markers.
+  // Chừa khoảng trống cho ô tìm kiếm, tiêu đề nhóm mục và dấu hiệu danh sách tiếp nối.
   const rows = () => {
     const budget = available();
     if (props.fullScreen) {

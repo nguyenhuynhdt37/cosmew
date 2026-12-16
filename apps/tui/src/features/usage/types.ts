@@ -1,9 +1,9 @@
 export type ReportKind = 'status' | 'usage' | 'context';
 
 export interface ReportState {
-  /** First visible wrapped row. */
+  /** Dòng đầu tiên hiển thị sau khi xuống dòng. */
   offset: number;
-  /** Show the full breakdown instead of the summary. */
+  /** Hiển thị phân tích đầy đủ thay vì bản tóm tắt. */
   details: boolean;
 }
 
@@ -16,7 +16,7 @@ export interface UseUsageOptions {
 
 export interface UsageState {
   readonly kind: ReportKind;
-  /** Plain report rows (headless callers, tests); computed on demand, the panels draw their own views. */
+  /** Các dòng báo cáo thuần (cho caller headless, test); tính theo nhu cầu vì các panel tự vẽ giao diện riêng. */
   readonly rows: readonly string[];
   readonly details: boolean;
   readonly offset: number;

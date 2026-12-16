@@ -1,9 +1,9 @@
 /**
- * LSP positions are 0-based lines and UTF-16 code-unit columns; Cosmew's tool speaks 1-based lines
- * and 1-based code-point columns (what a model counts in the text it read). ADR 0043.
+ * Vị trí LSP dùng dòng tính từ 0 và cột theo đơn vị mã UTF-16; tool của Cosmew dùng dòng tính từ 1
+ * và cột theo code point tính từ 1 (khớp cách model đếm trên văn bản đã đọc). ADR 0043.
  */
 
-/** 1-based code-point column on `line` → 0-based UTF-16 character offset. */
+/** Chuyển cột code point tính từ 1 trên `line` → offset ký tự UTF-16 tính từ 0. */
 export function toUtf16Character(line: string, column: number): number {
   const clean = line.endsWith('\r') ? line.slice(0, -1) : line;
   let units = 0;
@@ -16,7 +16,7 @@ export function toUtf16Character(line: string, column: number): number {
   return units;
 }
 
-/** 0-based UTF-16 character offset on `line` → 1-based code-point column. */
+/** Chuyển offset ký tự UTF-16 tính từ 0 trên `line` → cột code point tính từ 1. */
 export function toCodePointColumn(line: string, character: number): number {
   const clean = line.endsWith('\r') ? line.slice(0, -1) : line;
   let units = 0;
@@ -29,7 +29,7 @@ export function toCodePointColumn(line: string, character: number): number {
   return points + 1;
 }
 
-/** Offset into `text` of an LSP position (clamped). */
+/** Offset trong `text` tương ứng với một vị trí LSP (đã kẹp trong biên). */
 export function offsetAt(text: string, position: {line: number; character: number}): number {
   const lines = text.split('\n');
   let offset = 0;

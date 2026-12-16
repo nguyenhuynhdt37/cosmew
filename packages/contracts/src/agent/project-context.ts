@@ -1,6 +1,6 @@
 export type ProjectInstructionKind = 'instruction' | 'import' | 'rule';
 
-/** Project guidance is user-scoped request context, never a permission grant. */
+/** Hướng dẫn dự án là ngữ cảnh yêu cầu ở phạm vi người dùng, không bao giờ là sự cấp quyền. */
 export interface ProjectContextOptions {
   workingDirectory?: string;
   maxBytes?: number;
@@ -14,9 +14,9 @@ export interface ProjectInstructionSource {
   bytes: number;
   fileBytes: number;
   truncated: boolean;
-  /** Origin kind of this instruction file (Contract 1.69, ADR 0124). */
+  /** Loại nguồn gốc của tệp chỉ dẫn này (Contract 1.69, ADR 0124). */
   kind?: ProjectInstructionKind;
-  /** Optional path globs for path-scoped rule files (`.cosmew/rules/*.md`). */
+  /** Mẫu glob đường dẫn tùy chọn cho các tệp quy tắc theo đường dẫn (`.cosmew/rules/*.md`). */
   paths?: string[];
 }
 export interface ProjectContextDiagnostic {
@@ -34,11 +34,11 @@ export interface ProjectContextReport {
   loadedAt: string;
 }
 export interface ProjectContextSnapshot extends ProjectContextReport {
-  /** One complete bounded user-context message; empty when nothing was loaded. */
+  /** Một tin nhắn ngữ cảnh người dùng đầy đủ có giới hạn; rỗng khi không nạp được nội dung nào. */
   content: string;
 }
 export interface ProjectContextPort {
-  /** Null means the workspace has not been approved; no discovery may occur. */
+  /** Giá trị null nghĩa là workspace chưa được phê duyệt; không được phép thực hiện quét tìm. */
   load(signal?: AbortSignal): Promise<ProjectContextSnapshot | null>;
 }
 export type ProjectInstructionReadResult =

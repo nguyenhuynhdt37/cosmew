@@ -25,7 +25,7 @@ export interface HostMessageRouterDeps {
   dispose(timeoutMs?: number): Promise<void>;
 }
 
-/** Routes validated `RemoteClientMessage` frames to handshake, RPC, stream, and shutdown handlers. */
+/** Định tuyến khung `RemoteClientMessage` đã kiểm tra tới các handler bắt tay, RPC, luồng và tắt. */
 export async function routeClientMessage(
   deps: HostMessageRouterDeps,
   connection: ClientConnection,
@@ -121,7 +121,7 @@ export async function routeClientMessage(
       try {
         connection.transport.send({type: 'shutdown-ack'});
       } catch {
-        // Ignore if parent already closed IPC.
+        // Bỏ qua nếu tiến trình cha đã đóng IPC.
       }
       return;
     }

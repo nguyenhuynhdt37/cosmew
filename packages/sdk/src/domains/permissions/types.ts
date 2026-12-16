@@ -23,11 +23,11 @@ export interface EnqueuePermissionInput {
   diffPreview?: string;
   ttlMs?: number;
   scopeKey?: string;
-  /** Approvals this prompt offers; default once + session. */
+  /** Các lựa chọn phê duyệt mà prompt này đưa ra; mặc định là once + session. */
   decisions?: PermissionPromptRequest['decisions'];
-  /** The project Allow rule `always` saves; without it `always` is not offered. */
+  /** Rule Allow mức dự án mà lựa chọn `always` sẽ lưu; thiếu nó sẽ không hiện `always`. */
   alwaysRule?: string;
-  /** Subagent attribution when the request comes from a nested subagent (Wave 2 S5a). */
+  /** Thông tin quy thuộc subagent khi yêu cầu đến từ một subagent lồng nhau (Wave 2 S5a). */
   subagent?: SubagentPromptAttribution;
 }
 
@@ -42,23 +42,23 @@ export interface RequestPermissionInput {
   scopeKey?: string;
   diffPreview?: string;
   kind?: PermissionKind;
-  /** Ask even in acceptEdits. For commands, combine with ignoreAllowRules to also ask in bypass. */
+  /** Vẫn hỏi kể cả trong acceptEdits. Với lệnh shell, kết hợp ignoreAllowRules để hỏi cả trong bypass. */
   requiresApproval?: boolean;
-  /** Approvals offered (ADR 0055); default once + session. */
+  /** Các lựa chọn phê duyệt được đưa ra (ADR 0055); mặc định là once + session. */
   decisions?: PermissionPromptRequest['decisions'];
-  /** The rule (or `domain:host`) an `always` answer saves. */
+  /** Rule (hoặc `domain:host`) mà câu trả lời `always` sẽ lưu lại. */
   alwaysRule?: string;
-  /** Rule namespace judging this request. Defaults to the tool of the capability. */
+  /** Không gian tên rule dùng để xét yêu cầu này. Mặc định là tool tương ứng với capability. */
   ruleTool?: PermissionRuleTool;
-  /** Exact structured command/path for rules; null skips rules (display-only request). Defaults to `target`. */
+  /** Lệnh/đường dẫn có cấu trúc chính xác để so rule; null sẽ bỏ qua rule (chỉ hiển thị). Mặc định là `target`. */
   ruleTarget?: string | null;
-  /** Bash: parsed sub-commands for rules, or null for an unparsed script (ADR 0040). */
+  /** Bash: danh sách lệnh con đã phân tích cho rule, hoặc null với script không phân tích được (ADR 0040). */
   ruleSegments?: string[] | null;
-  /** Additional tool rule evaluated alongside the primary rule (strictest verdict wins: deny > ask > allow). */
+  /** Rule tool bổ sung được đánh giá song song với rule chính (kết quả chặt hơn thắng: deny > ask > allow). */
   extraRule?: {tool: PermissionRuleTool; target: string};
-  /** Allow rules never answer this request (an escape from the sandbox); deny and ask rules still do. */
+  /** Rule allow không bao giờ duyệt yêu cầu này (vượt khỏi sandbox); rule deny và ask vẫn áp dụng. */
   ignoreAllowRules?: boolean;
-  /** Subagent attribution when the request comes from a nested subagent (Wave 2 S5a). */
+  /** Thông tin quy thuộc subagent khi yêu cầu đến từ một subagent lồng nhau (Wave 2 S5a). */
   subagent?: SubagentPromptAttribution;
 }
 
@@ -94,7 +94,7 @@ export interface PermissionGateState {
   guarding: boolean;
 }
 
-/** The stricter of two rule verdicts (deny > ask > allow). */
+/** Chọn phán quyết chặt hơn giữa hai kết quả rule (deny > ask > allow). */
 export function strongest(
   a: PermissionRuleEffect | undefined,
   b: PermissionRuleEffect | undefined,
@@ -103,7 +103,7 @@ export function strongest(
   return (a ? rank[a] : 0) >= (b ? rank[b] : 0) ? a : b;
 }
 
-/** Kinds `plan` mode refuses outright (ADR 0061). */
+/** Các loại thao tác bị chế độ `plan` từ chối ngay lập tức (ADR 0061). */
 export const PLAN_REFUSED_KINDS: ReadonlySet<PermissionKind> = new Set([
   'edit',
   'sandboxed-command',
@@ -112,6 +112,6 @@ export const PLAN_REFUSED_KINDS: ReadonlySet<PermissionKind> = new Set([
   'network',
 ]);
 
-/** A once/deny answer about a host is remembered this long so a command's connections do not re-prompt. */
+/** Thời gian ghi nhớ quyết định once/deny cho một host để các kết nối cùng lệnh không hỏi lại. */
 export const NETWORK_ANSWER_TTL_MS = 30_000;
 export const MAX_PERMISSION_ENTRIES = 100;

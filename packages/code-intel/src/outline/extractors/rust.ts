@@ -4,8 +4,8 @@ import {columnFromCodeOffset, columnOfGroup, compactSignature, isIdentChar} from
 import type {StaticSymbol, StaticSymbolKind} from '../types';
 
 /**
- * Linear-time parser for Rust `impl` headers, handling lifetimes (`impl<'a> Trait<'a> for Foo<'a>`),
- * nested generic bounds (`impl<T: Into<Vec<u8>>> Foo<T>`), `unsafe impl`, and `where` clauses.
+ * Bộ phân tích thời gian tuyến tính cho phần đầu `impl` của Rust, xử lý lifetime (`impl<'a> Trait<'a> for Foo<'a>`),
+ * ràng buộc generic lồng nhau (`impl<T: Into<Vec<u8>>> Foo<T>`), `unsafe impl` và mệnh đề `where`.
  */
 function parseRustImplHeader(body: string): {name: string; nameOffset: number} | null {
   const startMatch = /^(?:unsafe\s+)?impl\b/.exec(body);
@@ -17,7 +17,7 @@ function parseRustImplHeader(body: string): {name: string; nameOffset: number} |
   };
 
   skipWs();
-  // Skip generic parameter list `<...>` with balanced angle brackets.
+  // Bỏ qua danh sách tham số generic `<...>` với cặp ngoặc nhọn cân bằng.
   if (body[i] === '<') {
     let angle = 1;
     i++;
@@ -31,7 +31,7 @@ function parseRustImplHeader(body: string): {name: string; nameOffset: number} |
   }
   skipWs();
 
-  // Slice until `{` or top-level `where` keyword.
+  // Cắt đoạn tới dấu `{` hoặc từ khóa `where` ở mức ngoài cùng.
   let headerEnd = len;
   let angle = 0;
   let paren = 0;
@@ -67,12 +67,12 @@ function parseRustImplHeader(body: string): {name: string; nameOffset: number} |
   const targetSlice = body.slice(targetStart, headerEnd).trimEnd();
   if (!targetSlice) return null;
 
-  // Strip leading reference/lifetime/mut/dyn qualifiers (`&'a mut `, `dyn `).
+  // Lược bỏ các bộ bổ nghĩa tham chiếu/lifetime/mut/dyn ở đầu (`&'a mut `, `dyn `).
   const qualMatch = /^(?:(?:&|mut\b|dyn\b|'[A-Za-z_][A-Za-z0-9_]*)\s*)*/.exec(targetSlice);
   const qualLen = qualMatch ? qualMatch[0]!.length : 0;
   const pathPart = targetSlice.slice(qualLen);
 
-  // Extract last identifier segment before any `<` generic arguments (e.g. `crate::Foo<'a>` -> `Foo`).
+  // Trích xuất đoạn định danh cuối cùng trước đối số generic `<` (vd `crate::Foo<'a>` -> `Foo`).
   const pathMatch = /^((?:[A-Za-z_][A-Za-z0-9_]*::)*)([A-Za-z_][A-Za-z0-9_]*)/.exec(pathPart);
   if (!pathMatch) return null;
   const name = pathMatch[2]!;

@@ -5,20 +5,20 @@ import {DEFAULT_BINDINGS} from './defaults';
 import {buildKeymap, type Keymap} from './keymap';
 import type {KeymapStore} from './store';
 
-/** Canonical Cosmew keybindings file path (always used when writing new user bindings). */
+/** Đường dẫn tệp phím tắt Cosmew chuẩn (luôn dùng khi ghi phím tắt mới của người dùng). */
 export function cosmewKeybindingsPath(home: string = process.env.HOME || homedir()): string {
   return join(home, '.cosmew', 'keybindings.json');
 }
-/** User-level only: a workspace can never ship keybindings. HOME is honoured so tests use a temporary directory. */
+/** Chỉ cấp người dùng: workspace không bao giờ được cung cấp phím tắt. Tôn trọng HOME để test dùng thư mục tạm. */
 export function keybindingsPath(home: string = process.env.HOME || homedir()): string {
-  // Prefer the canonical Cosmew file, then an existing Claude file. Legacy directories are not read.
+  // Ưu tiên tệp Cosmew chuẩn, sau đó tới tệp Claude hiện có. Không đọc các thư mục kế thừa cũ.
   for (const directory of ['.cosmew', '.claude']) {
     const path = join(home, directory, 'keybindings.json');
     try {
       statSync(path);
       return path;
     } catch {
-      /* missing compatibility file */
+      /* thiếu tệp tương thích */
     }
   }
   return cosmewKeybindingsPath(home);
@@ -26,7 +26,7 @@ export function keybindingsPath(home: string = process.env.HOME || homedir()): s
 export function keybindingsLogPath(home: string = process.env.HOME || homedir()): string {
   return join(dirname(keybindingsPath(home)), 'debug', 'keybindings.log');
 }
-/** Read and validate the file. A missing file means defaults, without warnings. */
+/** Đọc và kiểm định tệp. Nếu tệp không tồn tại thì dùng mặc định mà không cảnh báo. */
 export function loadKeybindings(path: string): Keymap {
   let text: string;
   try {
@@ -42,20 +42,20 @@ export function loadKeybindings(path: string): Keymap {
   }
   return buildKeymap(text);
 }
-/** Write warnings to the debug log (best effort; never throws, never writes secrets: only the validation messages). */
+/** Ghi cảnh báo vào debug log (nỗ lực tốt nhất; không ném lỗi, không ghi bí mật, chỉ ghi thông báo kiểm định). */
 export function logKeybindingWarnings(warnings: readonly string[], logPath: string): void {
   if (!warnings.length) return;
   try {
     mkdirSync(dirname(logPath), {recursive: true, mode: 0o700});
     appendFileSync(logPath, warnings.map(line => `${new Date().toISOString()} ${line}\n`).join(''), {mode: 0o600});
   } catch {
-    // The notice on screen is the primary report.
+    // Thông báo trên màn hình là kênh báo cáo chính.
   }
 }
 export interface WatchOptions {
   path: string | (() => string);
   store: KeymapStore;
-  /** Called with warnings of a (re)load, only when they differ from the previous load. */
+  /** Được gọi kèm danh sách cảnh báo khi nạp (lại), chỉ khi chúng khác với lần nạp trước. */
   onWarnings?: (warnings: readonly string[]) => void;
   onReload?: () => void;
   logPath?: string | (() => string);
@@ -76,7 +76,7 @@ function resolveWatchPath(target: string | (() => string)): string {
   }
   return target;
 }
-/** Load once, then poll the mtime (no fs.watch: editors replace the file by rename). Returns a stop function. */
+/** Nạp một lần rồi kiểm tra mtime định kỳ (không dùng fs.watch vì editor thay tệp bằng rename). Trả về hàm dừng. */
 export function watchKeybindings(options: WatchOptions): () => void {
   let last = '';
   let lastWarnings = '';
@@ -115,7 +115,7 @@ export function watchKeybindings(options: WatchOptions): () => void {
   (timer as {unref?: () => void}).unref?.();
   return () => clearInterval(timer);
 }
-/** Template for `/keybindings`: no active bindings, every default listed in `$docs` so nothing is changed by accident. */
+/** Mẫu cho `/keybindings`: không kích hoạt binding nào, liệt kê mọi mặc định trong `$docs` để tránh sửa nhầm. */
 export function keybindingsTemplate(): string {
   const contexts = [...new Set(DEFAULT_BINDINGS.map(entry => entry.context))];
   const blocks = contexts.map(context => ({
@@ -140,7 +140,7 @@ export function keybindingsTemplate(): string {
     2,
   )}\n`;
 }
-/** Create the file from the template when it does not exist; returns whether it was created. */
+/** Tạo tệp từ mẫu khi chưa tồn tại; trả về cờ cho biết tệp có vừa được tạo hay không. */
 export function ensureKeybindingsFile(path: string): boolean {
   try {
     statSync(path);

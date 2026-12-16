@@ -11,7 +11,7 @@ interface ComposeCacheEntry {
   listeners: Set<() => void>;
 }
 
-// Permission dialogs replace the task overlay. Keep only bounded, in-memory, owner-scoped drafts/results.
+// Hộp thoại xin quyền sẽ thay thế overlay tác vụ. Chỉ giữ bản nháp/kết quả giới hạn trong bộ nhớ theo chủ sở hữu.
 const composeCaches = new WeakMap<CosmewClient, Map<string, ComposeCacheEntry>>();
 
 function pruneComposeCache(client: CosmewClient, ownedCache: Map<string, ComposeCacheEntry>) {

@@ -10,9 +10,9 @@ import {
 import {OpenDialogSelect} from '../../../ui/dialog/open-dialog-select/main';
 import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select/types';
 import {buildServerErrorLines} from '../presentation-diagnostics';
-import {shortPath} from '../types';
+import {shortPath} from '../logic/studio-tabs';
 
-/** Full-viewport OpenDialogErrorDetails view for failed MCP servers with direct retry/env/auth shortcuts. */
+/** Màn hình OpenDialogErrorDetails toàn viewport cho MCP server lỗi, kèm phím tắt thử lại/env/auth trực tiếp. */
 export function McpServerErrorView(props: {
   server: McpManagedServer;
   configPath: string;
@@ -105,7 +105,7 @@ export function McpServerErrorView(props: {
   );
 }
 
-/** Full-viewport searchable tools list for an MCP server with full-description inspection via OpenDialogErrorDetails. */
+/** Danh sách tool có tìm kiếm toàn viewport của MCP server, xem đủ mô tả qua OpenDialogErrorDetails. */
 export function McpServerToolsView(props: {
   server: McpManagedServer;
   width: number;
@@ -164,7 +164,7 @@ export function McpServerToolsView(props: {
   );
 }
 
-/** Full-viewport viewer for all MCP configuration problems without truncation. */
+/** Trình xem toàn viewport cho toàn bộ lỗi cấu hình MCP mà không bị cắt ngắn. */
 export function McpProblemsView(props: {
   problems: readonly string[];
   configPath: string;

@@ -8,12 +8,12 @@ function isInsideWorkspace(target: string, workspaceRoot: string): boolean {
   try {
     canonicalWorkspace = realpathSync.native(workspaceRoot);
   } catch {
-    /* keep logical root */
+    /* giữ thư mục gốc logic */
   }
   try {
     canonicalTarget = realpathSync.native(target);
   } catch {
-    /* keep raw path */
+    /* giữ nguyên đường dẫn thô */
   }
   for (const [root, candidate] of [
     [workspaceRoot, target],
@@ -43,7 +43,7 @@ const nodeBin = (root: string, workspace: string, name: string, workingRoot = wo
   }
 };
 
-/** An absolute program on PATH that is not inside the workspace (a repository cannot plant it). */
+/** Chương trình có đường dẫn tuyệt đối trên PATH nằm ngoài workspace (repository không thể cài cắm). */
 export function trustedPathProgram(name: string, workspaceRoot: string, workingRoot?: string): string | null {
   if (!name || /[/\\]/.test(name)) return null;
   const found = Bun.which(name);
@@ -52,7 +52,7 @@ export function trustedPathProgram(name: string, workspaceRoot: string, workingR
   return found;
 }
 
-/** Resolve either a bare PATH program or an explicit absolute binary, always outside the workspace. */
+/** Phân giải tên chương trình trần trên PATH hoặc tệp thực thi tuyệt đối tường minh, luôn nằm ngoài workspace. */
 export function trustedServerProgram(program: string, workspaceRoot: string, workingRoot?: string): string | null {
   if (!program || /[\x00-\x1f\x7f]/.test(program)) return null;
   if (isAbsolute(program)) {
@@ -98,7 +98,7 @@ export const SERVERS: readonly ServerSpec[] = [
             : 'typescript',
     commands(root, workspace, workingRoot) {
       const out: string[][] = [];
-      // TypeScript 7 (native) ships its own language server: `tsc --lsp --stdio`.
+      // TypeScript 7 (native) đi kèm language server riêng: `tsc --lsp --stdio`.
       const tsc = nodeBin(root, workspace, 'tsc', workingRoot);
       if (tsc && (typescriptMajor(root, workspace, workingRoot) ?? 0) >= 7) out.push([tsc, '--lsp', '--stdio']);
       const local = nodeBin(root, workspace, 'typescript-language-server', workingRoot);
@@ -259,7 +259,7 @@ export const SERVERS: readonly ServerSpec[] = [
   },
 ];
 
-/** Combine user-declared `[lsp.<id>]` specs (user config only) with built-in presets; user overrides matching ids. */
+/** Kết hợp cấu hình `[lsp.<id>]` người dùng khai báo (chỉ từ cấu hình user) với preset tích hợp; id trùng sẽ ưu tiên cấu hình user. */
 export function buildServerSpecs(custom: readonly CustomLspServerConfig[] = []): readonly ServerSpec[] {
   if (!custom.length) return SERVERS;
   const userSpecs: ServerSpec[] = custom.map(entry => ({
@@ -293,7 +293,7 @@ function hasRootMarker(dir: string, marker: string): boolean {
   }
 }
 
-/** Nearest directory (from the file up to the working/workspace root) holding one of the spec's root markers. */
+/** Thư mục gần nhất (từ tệp ngược lên thư mục làm việc/workspace) chứa một trong các tệp đánh dấu gốc của spec. */
 export function projectRoot(
   fileAbsolute: string,
   workspaceRoot: string,
@@ -309,12 +309,12 @@ export function projectRoot(
     try {
       searchDir = realpathSync.native(startRaw);
     } catch {
-      /* keep raw */
+      /* giữ nguyên gốc */
     }
     try {
       stopDir = realpathSync.native(boundary);
     } catch {
-      /* keep raw */
+      /* giữ nguyên gốc */
     }
     if (!insideDir(searchDir, stopDir)) return boundary;
   }

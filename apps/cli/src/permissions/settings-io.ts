@@ -48,7 +48,7 @@ export function resolveCanonicalParentDirectory(
   try {
     canonicalWorkspace = realpathSync.native(canonicalWorkspace);
   } catch {
-    /* workspace may be synthetic in tests */
+    /* workspace có thể là thư mục giả lập trong test */
   }
   let canonicalDir: string;
   try {
@@ -160,7 +160,7 @@ export function writeSettingsFileAtomically(path: string, text: string, assertPa
     try {
       unlinkSync(temporary);
     } catch {
-      /* ignore temp file cleanup failures */
+      /* bỏ qua lỗi dọn tệp tạm */
     }
     throw error;
   }

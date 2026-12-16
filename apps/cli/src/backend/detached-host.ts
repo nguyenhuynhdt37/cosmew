@@ -52,7 +52,7 @@ function createIdleController(idleTimeoutMs: number, isBusy: () => boolean, onId
 }
 
 export async function runDetachedBackend(argv: string[]): Promise<void> {
-  // The launching UI closes the startup diagnostics pipe once connected.
+  // UI khởi chạy sẽ đóng pipe chẩn đoán khởi động ngay sau khi kết nối thành công.
   process.stderr.on('error', () => {});
   const initialized = await initializeBackend(argv);
   const {app, client, idleTimeoutMs, socket} = initialized;
@@ -121,6 +121,6 @@ export async function runDetachedBackend(argv: string[]): Promise<void> {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
-  // The daemon owns its backend resources even when every client has closed.
+  // Daemon vẫn nắm giữ các tài nguyên backend ngay cả khi mọi client đã đóng.
   process.exit(0);
 }

@@ -23,7 +23,7 @@ import type {EditorMode, UserPreferences} from '../types/client-types';
 import {DEFAULT_USER_PREFERENCES, isDisplayMode, isUiLanguage, pickSync} from '../types/helpers';
 import type {WorkspaceResourcesHost} from './types';
 
-/** Owns memories, lessons, skills, project context, appearance, themes, editor mode, and user preferences. */
+/** Quản lý memory, bài học, skill, ngữ cảnh dự án, giao diện, chủ đề, chế độ soạn thảo và tuỳ chọn người dùng. */
 export class PreferencesAndContextManager {
   private projectAppearance: PartialAppearanceConfig | undefined;
   private sessionPreferences: UserPreferences = {...DEFAULT_USER_PREFERENCES};
@@ -32,7 +32,7 @@ export class PreferencesAndContextManager {
 
   constructor(private readonly host: WorkspaceResourcesHost) {}
 
-  // ---- Memories, Lessons & Skills ----
+  // ---- Memory, Bài học & Skill ----
   memories(): MemoryInfo[] {
     return this.host.toolsEnabled() ? structuredClone(this.host.ports.memories?.() ?? []) : [];
   }
@@ -119,7 +119,7 @@ export class PreferencesAndContextManager {
     return this.host.ports.getProjectContext?.() ?? null;
   }
 
-  // ---- Appearance, Themes & User Preferences ----
+  // ---- Giao diện, Chủ đề & Tuỳ chọn người dùng ----
   appearanceSource(key: keyof AppearanceConfig): 'default' | 'user' | 'workspace' {
     const state = this.host.ports.settings.read();
     if (this.host.ports.appearanceStore) return this.projectAppearance?.[key] !== undefined ? 'workspace' : 'user';

@@ -2,7 +2,7 @@ import {createMemo, createSignal} from 'solid-js';
 import type {McpManagedServer, McpManagementAction, McpManagerSnapshot} from '@cosmew/sdk';
 import {useClient} from '../../../contexts/client';
 import {useTranslateText} from '../../../contexts/ui-language';
-import {setupError, useSetupTask} from '../views/setup-ui';
+import {setupError, useSetupTask} from '../hooks/use-setup-task';
 import {
   buildEnvEntryActions,
   buildEnvListOptions,

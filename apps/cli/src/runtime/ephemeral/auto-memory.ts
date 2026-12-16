@@ -38,11 +38,11 @@ export async function runAfterTurnAutoMemory(
       try {
         deps.conversations.addUsage?.(input.sessionId, attributeUsage(usage, {sessionId: input.sessionId}));
       } catch {
-        /* standalone usage billing is best-effort */
+        /* ghi nhận chi phí sử dụng độc lập theo cơ chế best-effort */
       }
     },
   });
-  // TOCTOU revalidation: mode, permissionMode, abort state, or Tool(memory) deny rules may have changed while awaiting extraction.
+  // Kiểm tra lại tránh TOCTOU: mode, permissionMode, trạng thái hủy hoặc deny rule Tool(memory) có thể đã đổi trong lúc chờ trích xuất.
   if (!canWriteAutoMemory(deps, signal)) return [];
 
   const saved: string[] = [];
@@ -52,7 +52,7 @@ export async function runAfterTurnAutoMemory(
       deps.memories().write(candidate);
       saved.push(candidate.name);
     } catch {
-      /* skip entries rejected by memory store limits or concurrent writes */
+      /* bỏ qua các mục bị từ chối do giới hạn kho memory hoặc ghi đồng thời */
     }
   }
   return saved;

@@ -16,7 +16,7 @@ export type CommandRunner = (request: {
   timeoutMs: number;
 }) => Promise<{exitCode: number; stdout: string; stderr: string}>;
 
-/** Resolve package manager shim names to `.cmd` on Windows so `spawn` can invoke them. */
+/** Phân giải tên shim trình quản lý gói sang `.cmd` trên Windows để `spawn` có thể gọi. */
 export function resolvePackageManagerExecutable(command: string, platform: NodeJS.Platform = process.platform): string {
   if (platform === 'win32' && WIN32_CMD_SHIMS.has(command)) return `${command}.cmd`;
   return command;
@@ -54,9 +54,9 @@ export function packageManagerUpgradeCommand(
 }
 
 /**
- * Build a `spawn(..., {shell: false})` invocation safe across POSIX and Windows.
- * On `win32`, directly spawning `.cmd`/`.bat` with `{shell: false}` fails with `EINVAL` (CVE-2024-27980),
- * so batch shims are launched via `ComSpec` (`/d /s /c`) only after strict argument validation.
+ * Tạo lệnh gọi `spawn(..., {shell: false})` an toàn trên cả POSIX và Windows.
+ * Trên `win32`, gọi trực tiếp `.cmd`/`.bat` với `{shell: false}` sẽ lỗi `EINVAL` (CVE-2024-27980),
+ * nên shim batch chỉ được khởi chạy qua `ComSpec` (`/d /s /c`) sau khi kiểm tra tham số nghiêm ngặt.
  */
 export function buildCommandSpawnInvocation(request: {
   command: string;
@@ -82,7 +82,7 @@ export function buildCommandSpawnInvocation(request: {
   return {command: resolvedCommand, args: [...request.args]};
 }
 
-// The script is fixed. The package manager and argv travel through environment variables.
+// Script là cố định. Trình quản lý gói và argv được truyền qua biến môi trường.
 const WINDOWS_UPDATE_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   '$ownerPid = [int] $env:COSMEW_UPDATE_PID',
@@ -90,8 +90,8 @@ const WINDOWS_UPDATE_SCRIPT = [
   '  Wait-Process -Id $ownerPid -ErrorAction SilentlyContinue',
   '  Start-Sleep -Milliseconds 100',
   '}',
-  // Windows backend processes use the same executable as the CLI. Wait for other
-  // instances of this installation, without blocking on an unrelated copy.
+  // Tiến trình backend trên Windows dùng chung tệp thực thi với CLI. Chờ các tiến trình khác
+  // của bản cài đặt này thoát mà không bị chặn bởi bản sao không liên quan.
   '$image = $env:COSMEW_UPDATE_IMAGE',
   '$name = [System.IO.Path]::GetFileNameWithoutExtension($image)',
   'while ($running = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $image })) {',
@@ -195,7 +195,7 @@ export async function defaultRunCommand(
       try {
         child.kill('SIGTERM');
       } catch {
-        /* Process already ended. */
+        /* Tiến trình đã kết thúc. */
       }
       finish(() => rejectPromise(new Error('Update cancelled.')));
     };
@@ -204,7 +204,7 @@ export async function defaultRunCommand(
       try {
         child.kill('SIGTERM');
       } catch {
-        /* Process already ended. */
+        /* Tiến trình đã kết thúc. */
       }
       finish(() => rejectPromise(new Error(`Command timed out after ${Math.round(request.timeoutMs / 1000)}s.`)));
     }, request.timeoutMs);

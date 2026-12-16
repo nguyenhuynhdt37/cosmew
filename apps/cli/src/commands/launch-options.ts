@@ -68,8 +68,8 @@ const SUBCOMMAND_BOOLEAN_OPTIONS = new Set<string>(
 );
 
 /**
- * Identify the first top-level subcommand even when leading flags (such as `--json`) precede it,
- * while never misinterpreting option values, unknown options' arguments, or anything after `--`.
+ * Xác định subcommand cấp cao nhất đầu tiên ngay cả khi có các cờ đứng trước (như `--json`),
+ * nhưng không hiểu nhầm giá trị tùy chọn, đối số của tùy chọn lạ hoặc bất cứ thứ gì sau `--`.
  */
 export function extractSubcommand(args: readonly string[]): {name: RoutedSubcommandName; args: string[]} | undefined {
   for (let i = 0; i < args.length; i++) {
@@ -123,8 +123,8 @@ const INTERACTIVE_LAUNCH_OPTIONS = {
 const INTERACTIVE_COMMAND_GROUPS = new Set(['login', 'connect', 'model', 'config', 'permissions', 'resume', 'clear']);
 
 /**
- * Lightweight interactive routing, before loading the administration/composition tree.
- * Unknown CLI options/groups fall through to the canonical CLI parser.
+ * Định tuyến tương tác gọn nhẹ trước khi tải cây quản trị/lắp ráp.
+ * Các tùy chọn/nhóm CLI không xác định sẽ chuyển tiếp xuống bộ phân tích CLI chính.
  */
 export function interactiveLaunch(
   args: string[],
@@ -181,7 +181,7 @@ export function interactiveLaunch(
   };
 }
 
-/** Computes TUI vs non-TUI launch flags and positional slots for the full CLI entrypoint. */
+/** Tính toán cờ khởi chạy TUI hay phi-TUI cùng các đối số vị trí cho điểm vào CLI đầy đủ. */
 export function resolveMainLaunchPlan(options: CliOptions, positionals: string[]) {
   const optStr = (key: string) => (typeof options[key] === 'string' ? (options[key] as string) : undefined);
   const [group, action, argument] =

@@ -197,7 +197,7 @@ export async function handlePostCompact(ctx: WebCompanionContext, req: Request):
 }
 
 function parseImageUpload(body: Record<string, unknown>): ParsedImageUpload | {status: number; message: string} {
-  // Never allow browser clients to attach arbitrary host filesystem paths.
+  // Tuyệt đối không cho phép client trình duyệt đính kèm đường dẫn hệ thống tệp host tùy ý.
   if (body.path !== undefined) {
     return {status: 400, message: 'Only base64 image uploads are accepted via the Web Companion'};
   }

@@ -57,7 +57,7 @@ export function addStoredHook(
   const cleanMatcher = validateHookMatcher(matcher);
   const cleanDefinition = validateHookDefinition(validScope, validEvent, definition, cleanMatcher);
   let inserted: {matcherIndex: number; handlerIndex: number} | undefined;
-  // Security invariant: writing a hook to repository settings (`project` / `local`) NEVER auto-trusts.
+  // Bất biến bảo mật: ghi hook vào settings của repository (`project` / `local`) KHÔNG BAO GIỜ tự động tin cậy.
   loader.mutate(
     validScope,
     raw => {
@@ -84,7 +84,7 @@ function moveStoredHookAcrossScopes(
   cleanDefinition: HookHandlerDefinition,
   cleanMatcher: string | undefined,
 ): StoredSettingsHookEntry {
-  // Moving across scopes: add to target file first, then remove from source file (rollback if remove fails).
+  // Di chuyển giữa các phạm vi: thêm vào tệp đích trước, rồi xóa khỏi tệp nguồn (hoàn tác nếu bước xóa thất bại).
   const added = addStoredHook(loader, nextScope, validEvent, cleanDefinition, cleanMatcher);
   try {
     const removed = removeStoredHook(loader, id);
@@ -93,7 +93,7 @@ function moveStoredHookAcrossScopes(
     try {
       removeStoredHook(loader, added.id);
     } catch {
-      /* best-effort rollback */
+      /* hoàn tác hết mức có thể */
     }
     throw error;
   }
@@ -130,7 +130,7 @@ export function updateStoredHook(
     );
     return reloadStoredHook(loader, id, 'Updated hook could not be reloaded from settings.');
   }
-  // Event or matcher changed within the same file: remove old and insert new in one atomic write.
+  // Event hoặc matcher thay đổi trong cùng một tệp: xóa bản cũ và chèn bản mới trong một thao tác ghi nguyên tử.
   let inserted: {matcherIndex: number; handlerIndex: number} | undefined;
   mutateHookTarget(
     loader,
@@ -169,7 +169,7 @@ export function removeStoredHook(loader: SettingsFileLoader, id: string): boolea
   const existing = listStoredHooks(loader).find(entry => entry.id === id);
   if (!existing) return false;
   let removed = false;
-  // Removing a hook strictly tightens permissions; preserve existing trust state.
+  // Xóa một hook chỉ siết chặt quyền hơn; giữ nguyên trạng thái tin cậy hiện có.
   mutateHookTarget(
     loader,
     parsedId,
@@ -204,7 +204,7 @@ export function setStoredHookEnabled(
   if (!parsedId) throw createCosmewError('INVALID_INPUT', `Invalid hook identifier "${id}".`);
   const existing = listStoredHooks(loader).find(entry => entry.id === id);
   if (!existing) throw createCosmewError('NOT_FOUND', `Hook "${id}" was not found.`);
-  // Disabling a hook tightens permissions (preserve trust); re-enabling a repo hook must never auto-trust.
+  // Tắt hook chỉ siết chặt quyền (giữ nguyên tin cậy); bật lại hook của repo không bao giờ được tự động tin cậy.
   const preserveTrust = enabled ? parsedId.scope === 'user' : true;
   mutateHookTarget(loader, parsedId, raw => setHookEnabledInTable(raw, parsedId, id, enabled), preserveTrust);
   return reloadStoredHook(loader, id, 'Updated hook could not be reloaded from settings.');

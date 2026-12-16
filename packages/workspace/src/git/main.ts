@@ -15,10 +15,10 @@ import {
 } from './worktree-types';
 
 /**
- * Isolated Git worktrees for subagents (`isolation: "worktree"`, Wave 2 S5c). Every Git invocation runs with
- * the same hardening as the listing and /diff collectors (ADR 0037): no fsmonitor, no hooks, explicit bare
- * repositories only, inherited `GIT_*` variables dropped, repository clean/process filter drivers disabled.
- * `.git` is only ever written here, by the host (`git worktree add/remove`), never by the child.
+ * Git worktree cô lập cho subagent (`isolation: "worktree"`, Wave 2 S5c). Mọi lệnh gọi Git chạy với
+ * cùng cấu hình bảo mật như bộ liệt kê và bộ thu thập /diff (ADR 0037): tắt fsmonitor, tắt hooks, chỉ chấp nhận
+ * bare repository tường minh, xoá các biến `GIT_*` kế thừa, tắt driver filter clean/process của repo.
+ * `.git` chỉ được ghi tại đây bởi host (`git worktree add/remove`), không bao giờ bởi tiến trình con.
  */
 const SAFE_GIT_ARGS = [
   '--literal-pathspecs',
@@ -57,7 +57,7 @@ export class GitWorktrees {
     );
   }
 
-  /** Creates `directory` (and missing parents) as 0700 and verifies each created/own component with lstat. */
+  /** Tạo `directory` (và các thư mục cha còn thiếu) với quyền 0700 và xác minh từng thành phần bằng lstat. */
   private ensurePrivateDirectory(directory: string, ownedFrom: string): void {
     const chain: string[] = [];
     for (let current = directory; ; current = dirname(current)) {
@@ -98,7 +98,7 @@ export class GitWorktrees {
     }
   }
 
-  /** Disables repository-configured clean/process filter drivers (they would execute repository commands). */
+  /** Tắt các driver filter clean/process cấu hình trong repository (chúng có thể chạy lệnh từ repo). */
   private filterOverrides(cwd: string): string[] {
     const config = this.git(cwd, [
       'config',
@@ -146,15 +146,15 @@ export class GitWorktrees {
     };
   }
 
-  /** Creates a worktree on a fresh branch at the current HEAD; refuses anything that is not a Git working tree. */
+  /** Tạo worktree trên nhánh mới tại HEAD hiện tại; từ chối bất kỳ thứ gì không phải Git working tree. */
   create(agentId: string): WorktreeInfo {
     const where = this.locate(agentId);
     const head = this.git(this.workspaceRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
     if (head.status !== 0) throw new WorktreeError('no-commit');
     const base = head.stdout.trim();
     this.ensurePrivateDirectory(where.parent, this.baseDirectory);
-    // `worktree add` checks files out, which would run repository smudge/process filters: disable every
-    // configured driver (plus the clean side) for the checkout.
+    // `worktree add` sẽ checkout file, kích hoạt filter smudge/process của repository: tắt mọi
+    // driver đã cấu hình (cùng chiều clean) cho bước checkout.
     const added = this.git(
       where.repositoryRoot,
       ['worktree', 'add', '--quiet', '-b', where.branch, where.path, base],
@@ -170,7 +170,7 @@ export class GitWorktrees {
     };
   }
 
-  /** Reopens a worktree that a previous call kept (e.g. before a restart); undefined when it is gone. */
+  /** Mở lại worktree mà lần gọi trước giữ lại (vd trước khi khởi động lại); trả về undefined nếu đã mất. */
   open(agentId: string): WorktreeInfo | undefined {
     const where = this.locate(agentId);
     if (!existsSync(where.path)) return undefined;
@@ -192,7 +192,7 @@ export class GitWorktrees {
     return existsSync(info.path);
   }
 
-  /** Read-only, bounded review. Integration is an ordinary guarded apply_patch call by the parent. */
+  /** Xem lại ở chế độ chỉ đọc và có giới hạn. Tích hợp diễn ra qua lời gọi apply_patch được bảo vệ thông thường từ cha. */
   handoff(info: WorktreeInfo): string {
     return buildWorktreeHandoff(
       info,
@@ -202,18 +202,18 @@ export class GitWorktrees {
     );
   }
 
-  /** Whether the worktree differs from its base: uncommitted/untracked files or new commits. */
+  /** Kiểm tra worktree có khác bản gốc hay không: file chưa commit/untracked hoặc có commit mới. */
   hasChanges(info: WorktreeInfo): boolean {
     if (!existsSync(info.path)) return false;
     const overrides = this.filterOverrides(info.path);
     const status = this.git(info.path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], overrides);
-    // An inspection failure is treated as "changed": never delete work we could not examine.
+    // Lỗi kiểm tra được coi như "đã thay đổi": không bao giờ xoá công việc chưa thể kiểm tra.
     if (status.status !== 0 || status.stdout.length > 0) return true;
     const head = this.git(info.path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
     return head.status !== 0 || head.stdout.trim() !== info.baseCommit;
   }
 
-  /** Deletes an unchanged worktree and its branch; keeps (and reports) one that holds changes. */
+  /** Xoá worktree không đổi cùng nhánh của nó; giữ lại (và báo cáo) worktree đang chứa thay đổi. */
   finish(info: WorktreeInfo): WorktreeFinish {
     if (this.hasChanges(info)) return {changed: true, removed: false};
     this.remove(info);
@@ -228,9 +228,9 @@ export class GitWorktrees {
   }
 
   /**
-   * Safely prunes stale, unchanged orphan worktrees for the current repository.
-   * Never deletes worktrees with uncommitted/untracked/committed changes, active session worktrees,
-   * worktrees newer than `maxAgeMs`, symlinks, or non-empty directories that cannot be inspected.
+   * Dọn an toàn các worktree mồ côi cũ và không đổi của repository hiện tại.
+   * Không bao giờ xoá worktree có thay đổi chưa commit/untracked/đã commit, worktree của session đang chạy,
+   * worktree mới hơn `maxAgeMs`, symlink, hoặc thư mục không rỗng mà không thể kiểm tra.
    */
   pruneOrphanWorktrees(maxAgeOrOptions?: number | PruneOrphanWorktreesOptions): PruneOrphanWorktreesResult {
     const removed: string[] = [];
@@ -299,7 +299,7 @@ export class GitWorktrees {
         removed.push(entry);
         continue;
       }
-      // Only remove an unopenable directory if it is completely empty; never discard uninspectable work.
+      // Chỉ xoá thư mục không mở được nếu nó hoàn toàn rỗng; không bao giờ vứt bỏ dữ liệu không thể kiểm tra.
       let childEntries: string[];
       try {
         childEntries = readdirSync(entryPath);

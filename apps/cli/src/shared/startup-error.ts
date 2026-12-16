@@ -99,7 +99,7 @@ export function startupFailureLines(error: CosmewError, stateDirectory = '~/.cos
   }
 }
 
-/** Called at the process entry point, after the launcher has released its resources. */
+/** Được gọi tại điểm vào của tiến trình, sau khi launcher đã giải phóng tài nguyên. */
 export async function reportCliFailure(error: unknown, exitCode?: number): Promise<never> {
   const safe = error instanceof CosmewError ? error : new CosmewError('INVALID_INPUT');
   const ignoreSignalDuringRestore = () => {};
@@ -112,7 +112,7 @@ export async function reportCliFailure(error: unknown, exitCode?: number): Promi
         const {restoreTerminal} = await import('@cosmew/tui');
         await restoreTerminal(process.stdin, process.stdout);
       } catch {
-        // A disconnected terminal can make restoration fail. Still report the startup error.
+        // Terminal bị ngắt kết nối có thể làm khôi phục thất bại. Vẫn phải báo lỗi khởi động.
       }
       let stateDirectory: string | undefined;
       try {
@@ -124,7 +124,7 @@ export async function reportCliFailure(error: unknown, exitCode?: number): Promi
     }
     process.stdin.destroy();
     await new Promise<void>(resolve => {
-      // A stalled stderr consumer must not keep a fatal launch alive.
+      // Consumer stderr bị treo không được giữ tiến trình gặp lỗi nghiêm trọng tiếp tục sống.
       const timer = setTimeout(resolve, 250);
       process.stderr.write(diagnostic, () => {
         clearTimeout(timer);

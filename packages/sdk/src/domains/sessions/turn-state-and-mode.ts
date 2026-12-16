@@ -11,13 +11,13 @@ import {
 import type {AgentMode} from '../types/client-types';
 import type {SessionTurnState, SessionTurnsHost} from './types';
 
-/** User preferences constrain work, never authorize tools or restore session grants. */
+/** Tuỳ chọn người dùng chỉ ràng buộc phạm vi xử lý, không cấp quyền tool hay khôi phục grant phiên. */
 export function defaultTurnBudget(host: SessionTurnsHost): {value: TurnBudget | undefined; source: 'default' | 'user'} {
   const value = host.ports.settings.read().agentPreferences?.turnBudget;
   return {value: value ? {...value} : undefined, source: value ? 'user' : 'default'};
 }
 
-/** Persist an explicitly chosen budget and apply it to subsequent turns of this client. */
+/** Lưu bền vững ngân sách được chọn tường minh và áp dụng cho các turn sau của client này. */
 export function setDefaultTurnBudget(host: SessionTurnsHost, state: SessionTurnState, budget: TurnBudget | null): void {
   if (state.sending) throw new CosmewError('POLICY');
   const parsed = budget === null ? undefined : turnBudgetSchema.safeParse(budget);
@@ -32,7 +32,7 @@ export function setDefaultTurnBudget(host: SessionTurnsHost, state: SessionTurnS
   host.notifyStateChange();
 }
 
-/** Modes restrict behavior; unlike session grants, they are safe to restore with a session. */
+/** Chế độ chỉ giới hạn hành vi; khác với grant phiên, có thể khôi phục an toàn cùng session. */
 export function rememberSessionMode(host: SessionTurnsHost, sessionId: string, mode: AgentMode): void {
   host.ports.settings.update(settings => {
     settings.sessionModes ??= {};
@@ -57,7 +57,7 @@ export function cycleMode(host: SessionTurnsHost, state: SessionTurnState): Agen
   return setMode(host, state, order[(idx + 1) % order.length]!);
 }
 
-/** The user's work budget for each turn, or undefined when no limit is set. */
+/** Ngân sách thực thi người dùng đặt cho mỗi turn, hoặc undefined khi không giới hạn. */
 export function turnBudget(state: SessionTurnState): TurnBudget | undefined {
   return state.turnBudgetValue ? {...state.turnBudgetValue} : undefined;
 }
@@ -116,7 +116,7 @@ export function submitWhileBusy(
   return {disposition: 'rejected', reason: outcome.reason};
 }
 
-/** Reserve the next message for this session; deletion happens only with durable user acceptance. */
+/** Giữ chỗ tin nhắn tiếp theo cho session này; chỉ xoá khi có xác nhận chấp nhận bền vững từ người dùng. */
 export function takeQueuedMessage(host: SessionTurnsHost, state: SessionTurnState): string | undefined {
   const id = state.currentSessionState?.id;
   if (state.sending || !id || state.claimedNextTurn.has(id)) return undefined;
@@ -127,7 +127,7 @@ export function takeQueuedMessage(host: SessionTurnsHost, state: SessionTurnStat
   return next.content;
 }
 
-/** Release an unconsumed queued-message claim if submission aborted before `sendMessage()` began. */
+/** Giải phóng quyền giữ tin nhắn hàng đợi chưa tiêu thụ nếu lượt gửi bị huỷ trước khi `sendMessage()` chạy. */
 export function releaseQueuedMessage(host: SessionTurnsHost, state: SessionTurnState, sessionId?: string): void {
   const id = sessionId ?? state.currentSessionState?.id;
   if (!id || !state.claimedNextTurn.has(id)) return;
@@ -141,7 +141,7 @@ export function queuedMessages(host: SessionTurnsHost, state: SessionTurnState):
     : [];
 }
 
-/** Accepted instructions the last turn could not process; the next sent message delivers them first. */
+/** Các chỉ dẫn đã chấp nhận mà turn trước chưa kịp xử lý; tin nhắn gửi kế tiếp sẽ chuyển chúng trước. */
 export function queuedInput(
   host: SessionTurnsHost,
   state: SessionTurnState,
@@ -154,7 +154,7 @@ export function queuedInput(
   ].map(p => ({...p}));
 }
 
-/** Move the shell lease when possible; otherwise interrupt. The durable inbox delivers next. */
+/** Chuyển lease shell khi có thể; ngược lại ngắt ngang. Hộp thư bền vững sẽ chuyển tiếp lượt sau. */
 export function sendQueuedNow(
   host: SessionTurnsHost,
   state: SessionTurnState,
@@ -174,7 +174,7 @@ export function retractQueuedInput(host: SessionTurnsHost, state: SessionTurnSta
     return retractQueuedEntries(host, state)
       .map(entry => entry.content)
       .join('\n');
-  // A legacy backend cannot exclude the input already handed to its delivery caller.
+  // Backend cũ không thể loại trừ dữ liệu đầu vào đã bàn giao cho bên gọi.
   if (state.claimedNextTurn.has(id)) throw new CosmewError('POLICY');
   if (!host.ports.retractQueuedInput) throw new CosmewError('UNSUPPORTED');
   const text = host.ports.retractQueuedInput(id);
@@ -182,7 +182,7 @@ export function retractQueuedInput(host: SessionTurnsHost, state: SessionTurnSta
   return host.ports.sanitizeText(text);
 }
 
-/** Atomic selective take-back. A snapshot is never delivery or retraction authority. */
+/** Thu hồi có chọn lọc theo kiểu nguyên tử. Snapshot không bao giờ là thẩm quyền bàn giao hay thu hồi. */
 export function retractQueuedEntries(
   host: SessionTurnsHost,
   state: SessionTurnState,
@@ -194,7 +194,7 @@ export function retractQueuedEntries(
   const claimed = state.claimedNextTurn.get(id);
   const entries = host.ports.retractQueuedEntries(id, {
     ...options,
-    // Only this client owns the reservation. Callers cannot replace or hide its identity.
+    // Chỉ client này sở hữu lượt giữ chỗ. Bên gọi không thể thay thế hay che giấu danh tính đó.
     claimedIds: claimed ? [claimed.id] : [],
   });
   host.notifyStateChange();

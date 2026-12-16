@@ -69,8 +69,8 @@ export interface NotificationsHost {
 }
 
 /**
- * Owns reactive agent events, interaction events, hook listeners,
- * and deduplicated desktop/hook notifications.
+ * Quản lý sự kiện phản ứng của agent, sự kiện tương tác, bộ lắng nghe hook
+ * và thông báo desktop/hook đã khử trùng lặp.
  */
 export class NotificationHub {
   private eventSeq = 0;
@@ -101,7 +101,7 @@ export class NotificationHub {
       try {
         listener(event);
       } catch {
-        // Ignore observer errors
+        // Bỏ qua lỗi từ observer
       }
     }
     return event;
@@ -118,7 +118,7 @@ export class NotificationHub {
       try {
         listener(event);
       } catch {
-        // Ignore observer errors
+        // Bỏ qua lỗi từ observer
       }
     }
     this.host.notifyStateChange();
@@ -135,7 +135,7 @@ export class NotificationHub {
       try {
         listener({...clean});
       } catch {
-        /* observers have no authority */
+        /* bên quan sát không có thẩm quyền */
       }
     }
   }
@@ -167,7 +167,7 @@ export class NotificationHub {
           message: body,
         });
       } catch {
-        /* hook dispatch must never disrupt notifications */
+        /* điều phối hook không được làm gián đoạn thông báo */
       }
     }
     if (input.kind === 'auth_success' || !hasUi) return;
@@ -190,7 +190,7 @@ export class NotificationHub {
       try {
         listener(structuredClone(event));
       } catch {
-        // Observers cannot interrupt execution or delivery to other listeners.
+        // Observer không thể làm gián đoạn thực thi hay việc gửi sự kiện tới các listener khác.
       }
     }
   }
@@ -224,7 +224,7 @@ export class NotificationHub {
       try {
         listener(structuredClone(event));
       } catch {
-        // Observer failure must not change authorization or interrupt other observers.
+        // Lỗi từ observer không được làm thay đổi kết quả cấp quyền hay gián đoạn các observer khác.
       }
     }
   }

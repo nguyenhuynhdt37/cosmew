@@ -9,28 +9,28 @@ export class WorktreeError extends FutrynError {
 }
 
 export interface WorktreeInfo {
-  /** Canonical absolute path of the worktree directory (the child's workspace and only writable root). */
+  /** Đường dẫn tuyệt đối chuẩn hoá của thư mục worktree (workspace và gốc ghi duy nhất của tiến trình con). */
   path: string;
   branch: string;
   baseCommit: string;
-  /** Common Git directory of the main repository; commands may read it (never write it). */
+  /** Thư mục Git chung của repository chính; lệnh được phép đọc (không bao giờ được ghi). */
   gitCommonDir: string;
   repositoryRoot: string;
 }
 
 export interface WorktreeFinish {
-  /** True when the worktree holds uncommitted changes or commits beyond the base. */
+  /** Trả về true khi worktree chứa thay đổi chưa commit hoặc commit mới vượt qua mốc gốc. */
   changed: boolean;
-  /** True when the (unchanged) worktree and its branch were deleted. */
+  /** Trả về true khi worktree (không đổi) và nhánh của nó đã bị xoá. */
   removed: boolean;
 }
 
 export interface PruneOrphanWorktreesOptions {
-  /** Minimum age (ms) before an unchanged worktree is considered orphaned. Defaults to 1 hour. */
+  /** Tuổi tối thiểu (ms) trước khi worktree không đổi bị coi là mồ côi. Mặc định 1 giờ. */
   maxAgeMs?: number;
-  /** Agent IDs owned by the active session that must never be pruned. */
+  /** Các agent ID thuộc session đang chạy tuyệt đối không được dọn bỏ. */
   activeAgentIds?: ReadonlySet<string>;
-  /** Optional clock override (epoch ms) for deterministic testing. */
+  /** Hàm ghi đè đồng hồ tuỳ chọn (epoch ms) phục vụ kiểm thử tất định. */
   now?: number;
 }
 
@@ -44,10 +44,11 @@ export const DEFAULT_ORPHAN_WORKTREE_MAX_AGE_MS = 60 * 60 * 1000;
 export interface GitWorktreesOptions {
   workspaceRoot: string;
   /**
-   * Parent of the per-repository worktree directories. The host passes a directory under Cosmew's per-user
-   * state (`~/.futryn-worktrees`, a sibling of the state directory because policy denies the state directory to children); the fallback is a per-user directory in the OS temp directory, never a
-   * shared fixed path. Every component created or used must be a real directory owned by the current user
-   * with mode 0700 (symlinks and other owners are refused).
+   * Thư mục cha chứa các thư mục worktree theo từng repository. Host truyền một thư mục cạnh trạng thái
+   * người dùng của Cosmew (`~/.futryn-worktrees`, ngang hàng thư mục state vì policy cấm tiến trình con
+   * truy cập thư mục state); phương án fallback là thư mục riêng theo user trong temp OS, không dùng
+   * đường dẫn cố định chung. Mọi cấp tạo hoặc dùng phải là thư mục thật thuộc user hiện tại
+   * với quyền 0700 (từ chối symlink và chủ sở hữu khác).
    */
   baseDirectory?: string;
 }

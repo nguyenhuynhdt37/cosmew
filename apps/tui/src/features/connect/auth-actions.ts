@@ -15,7 +15,7 @@ export async function authenticateAccount(
     ctx.client.listProviders().find(p => p.id === s.providerId) ??
     ctx.client.listProviderPresets().find(p => p.id === s.providerId) ??
     ctx.integrationFor(s.providerId)?.provider;
-  // Reuse existing non-billable checks only (never trigger a billable generation probe during /login).
+  // Chỉ tái sử dụng kiểm tra không tính phí hiện có (tuyệt đối không gọi probe sinh văn bản tốn phí lúc /login).
   const shouldValidate = provider?.catalog !== 'manual';
   const trimmed = secret.trim();
   ctx.pushStep('busy', {

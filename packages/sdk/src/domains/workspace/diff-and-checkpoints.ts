@@ -11,20 +11,20 @@ import {quotaItems, type AccountLimits} from '../../limits';
 import type {ImageAttachmentInput, ImageAttachmentView} from '../types/client-types';
 import type {WorkspaceResourcesHost} from './types';
 
-/** Owns staged attachments, workspace file/diff queries, and live/last-turn account limits. */
+/** Quản lý tệp đính kèm chờ gửi, truy vấn tệp/diff workspace và hạn mức tài khoản trực tiếp/turn cuối. */
 export class AttachmentsAndDiffManager {
   private imageSequence = 0;
   private imageGeneration = 0;
   private pendingImagesList: {view: ImageAttachmentView; attachment: Attachment}[] = [];
   private pendingPromptAttachmentsList: Attachment[] = [];
-  /** Live limit results by account id, from the last refreshLimits(). */
+  /** Kết quả hạn mức trực tiếp theo account id từ lần gọi refreshLimits() gần nhất. */
   private readonly liveLimits = new Map<string, AccountLimits>();
   private limitsRefresh: Promise<void> | null = null;
   private readonly limitsPending = new Set<string>();
 
   constructor(private readonly host: WorkspaceResourcesHost) {}
 
-  // ---- Attachments ----
+  // ---- Tệp đính kèm ----
   stagePromptAttachments(attachments: readonly Attachment[] | undefined): void {
     this.pendingPromptAttachmentsList = attachments?.length ? attachments.slice(0, 4).map(item => ({...item})) : [];
   }
@@ -82,7 +82,7 @@ export class AttachmentsAndDiffManager {
     return true;
   }
 
-  // ---- Limits ----
+  // ---- Hạn mức ----
   limits(): AccountLimits[] {
     const providers = new Map(this.host.ports.listProviders().map(p => [p.id, p]));
     const accounts = this.host.ports.listAccounts().filter(account => account.status !== 'logged-out');
@@ -249,7 +249,7 @@ export class AttachmentsAndDiffManager {
     return this.limitsRefresh;
   }
 
-  // ---- Workspace Files & Diff ----
+  // ---- Tệp & Diff Workspace ----
   listWorkspaceFiles(query?: string): string[] {
     return this.host.ports.listWorkspaceFiles(query);
   }

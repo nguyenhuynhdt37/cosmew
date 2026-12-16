@@ -109,7 +109,7 @@ export function pruneRollbackHistory(pluginsDir: string, id: string): void {
     try {
       rmSync(stale.dir, {recursive: true, force: true});
     } catch {
-      /* best effort */
+      /* cố gắng hết mức */
     }
   }
 }
@@ -126,7 +126,7 @@ export function saveRollbackSnapshot(
   try {
     parsedOld = parsePluginDirectory(existingDir, id);
   } catch {
-    // Do not block an update if the currently installed copy on disk is corrupted.
+    // Không chặn quá trình cập nhật nếu bản cài đặt hiện tại trên đĩa bị hỏng.
     return undefined;
   }
 
@@ -156,7 +156,7 @@ export function saveRollbackSnapshot(
     try {
       rmSync(snapDir, {recursive: true, force: true});
     } catch {
-      /* best effort */
+      /* cố gắng hết mức */
     }
     return undefined;
   }
@@ -166,7 +166,7 @@ export function discardRollbackSnapshot(snapDir: string): void {
   try {
     rmSync(snapDir, {recursive: true, force: true});
   } catch {
-    /* best effort */
+    /* cố gắng hết mức */
   }
 }
 
@@ -187,7 +187,7 @@ export function recoverRollbackAfterFailedCopy(destination: string, expectedId: 
         copyPluginDirectorySafe(snapPackageDir, destination, {expectedId});
         destinationIntact = true;
       } catch {
-        /* keep rollback snapshot intact if automatic restore fails */
+        /* giữ nguyên snapshot hoàn tác nếu khôi phục tự động thất bại */
       }
     }
   }
@@ -201,7 +201,7 @@ export function removeRollbackHistory(pluginsDir: string, id: string): void {
   try {
     rmSync(root, {recursive: true, force: true});
   } catch {
-    /* best effort */
+    /* cố gắng hết mức */
   }
 }
 
@@ -213,11 +213,11 @@ function cleanupConsumedRollbackDir(pluginsDir: string, id: string, snapDir: str
       rmSync(historyDir, {recursive: true, force: true});
     }
   } catch {
-    /* best effort history cleanup */
+    /* dọn lịch sử hết mức có thể */
   }
 }
 
-/** Restores the most recent saved rollback snapshot for an installed plugin while preserving SHA-256 trust invariants. */
+/** Khôi phục snapshot hoàn tác mới nhất đã lưu của plugin đang cài trong khi giữ nguyên các bất biến tin cậy SHA-256. */
 export function rollbackPlugin(ctx: PluginManagerContext, id: string): PluginManagementResult {
   if (!PLUGIN_ID_PATTERN.test(id)) throw new FutrynError('INVALID_INPUT');
   const latest = listRollbackSnapshots(ctx.pluginsDir, id)[0];
@@ -239,8 +239,8 @@ export function rollbackPlugin(ctx: PluginManagerContext, id: string): PluginMan
     );
   }
 
-  // Security invariant: preserve `previous.trustedHash` so rolling back to content with a different SHA-256
-  // transitions to `'trust-changed'` and pauses executable capabilities until explicitly re-trusted.
+  // Bất biến bảo mật: giữ nguyên `previous.trustedHash` để khi hoàn tác về nội dung có SHA-256 khác,
+  // trạng thái chuyển sang `'trust-changed'` và tạm dừng năng lực thực thi cho tới khi được tin cậy lại.
   const preservedTrustedHash = previous?.trustedHash ?? null;
   const restoredSource = latest.meta.source ?? previous?.source;
   registry.plugins[id] = {

@@ -10,8 +10,8 @@ export function notifyParent(
   errorCode?: string,
 ): void {
   if (!state.deps.deliverToParent) return;
-  // A parent blocked in agent_wait receives the result as that tool's output instead.
-  // Record the deferred notification so an aborted waiter can flush it if waiters drop to 0 without returning finals.
+  // Cha đang bị chặn trong agent_wait sẽ nhận kết quả đó làm đầu ra của tool thay thế.
+  // Ghi lại thông báo hoãn để bên đợi bị huỷ có thể xả nó nếu số bên đợi giảm về 0 mà chưa trả kết quả cuối.
   if (task.waiters > 0) {
     task.deferredNotification = {status, summary, ...(errorCode ? {errorCode} : {})};
     return;
@@ -40,7 +40,7 @@ export function notifyParent(
       }),
     );
   } catch {
-    return; // never let a delivery failure break the child; the result stays readable via agent_wait / /agents
+    return; // lỗi gửi thông báo không được làm hỏng con; kết quả vẫn đọc được qua agent_wait / /agents
   }
   try {
     state.deps.onNotice?.({
@@ -52,6 +52,6 @@ export function notifyParent(
       delivery,
     });
   } catch {
-    /* observers cannot break the child */
+    /* observer không thể làm hỏng agent con */
   }
 }

@@ -18,7 +18,7 @@ async function resolvePluginSpecValues(
   const pluginOnly: Record<string, string> = {};
   const userOverrides: Record<string, string> = {};
   for (const [key, val] of Object.entries(entries)) {
-    // When a stored OAuth/PAT bearer exists for this endpoint, drop unresolved plugin placeholder Authorization.
+    // Khi đã có bearer OAuth/PAT lưu sẵn cho endpoint này, bỏ qua header Authorization placeholder chưa phân giải của plugin.
     if (field === 'headers' && key.toLowerCase() === 'authorization' && bearer && !Object.hasOwn(overrides, key)) {
       continue;
     }
@@ -27,7 +27,7 @@ async function resolvePluginSpecValues(
   for (const [key, val] of Object.entries(overrides)) {
     userOverrides[key] = val;
   }
-  // Security invariant: plugin-declared keys never read ambient host process.env implicitly.
+  // Bất biến bảo mật: các khóa do plugin khai báo không bao giờ ngầm đọc từ process.env của host.
   const readKeyring = (key: string, id: string) => ctx.authStore.readServerValue(spec.name, field, key, id);
   const resolvedPlugin = await resolveMcpValues(pluginOnly, {}, readKeyring, ctx.options.registerSecret);
   const resolvedUser = await resolveMcpValues(userOverrides, process.env, readKeyring, ctx.options.registerSecret);
@@ -42,7 +42,7 @@ export async function resolveMcpSpec(ctx: McpManagerContext, spec: McpServerSpec
     try {
       bearer = (await ctx.auth.bearer(spec.url)) ?? undefined;
     } catch {
-      /* Non-OAuth transports remain valid; errors are visible in auth status. */
+      /* Các transport không dùng OAuth vẫn hợp lệ; lỗi hiển thị trong trạng thái xác thực. */
     }
   }
   const values =
@@ -100,7 +100,7 @@ export async function buildMcpSnapshot(ctx: McpManagerContext, includeAuth = tru
   }
 }
 
-/** Model-facing projection. Reads local metadata without authenticating, starting or contacting a server. */
+/** Góc nhìn dành cho model. Chỉ đọc metadata cục bộ mà không xác thực, khởi chạy hay liên hệ server. */
 export function buildMcpSettingsView(ctx: McpManagerContext) {
   const management = '/mcp';
   try {

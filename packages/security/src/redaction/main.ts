@@ -39,8 +39,8 @@ export function isSensitiveConfigKey(key: string): boolean {
 }
 
 /**
- * Register only credentials and secret-bearing values from config maps (such as MCP `env` or `headers`),
- * avoiding short or benign config strings like `"1"`, `"dev"`, `"info"`, `"true"`, or `"application/json"`.
+ * Chỉ đăng ký thông tin xác thực và giá trị chứa bí mật từ bản đồ cấu hình (như MCP `env` hay `headers`),
+ * tránh chuỗi cấu hình ngắn vô hại như `"1"`, `"dev"`, `"info"`, `"true"` hay `"application/json"`.
  */
 export function registerConfigSecrets(entries: Record<string, string>, register: (secret: string) => void): void {
   if (!entries || typeof entries !== 'object') return;
@@ -99,7 +99,7 @@ export function terminalText(value: string): string {
   return value.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
 }
 
-/** Redact normalized model text before it reaches durable transcripts or UI sinks. */
+/** Redact văn bản model đã chuẩn hoá trước khi đưa tới bản ghi bền vững hoặc UI. */
 export function redactModel(model: ModelPort, redactor: Redactor): ModelPort {
   return {
     async *stream(request, signal) {

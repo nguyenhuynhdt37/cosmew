@@ -100,7 +100,7 @@ export function ensurePluginDataDirectory(dir: string | undefined): string | und
   try {
     mkdirSync(dir, {recursive: true, mode: 0o700});
   } catch {
-    /* best effort directory creation */
+    /* tạo thư mục theo cơ chế cố gắng hết sức */
   }
   return dir;
 }

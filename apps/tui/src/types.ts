@@ -19,7 +19,7 @@ export interface TuiUpdateResult {
   logPath?: string;
 }
 
-/** Options accepted by the interactive terminal host (`runInteractiveTui`). */
+/** Các tuỳ chọn mà host terminal tương tác (`runInteractiveTui`) chấp nhận. */
 export interface FutrynTuiOptions {
   client: CosmewClient;
   displayMode?: DisplayMode;

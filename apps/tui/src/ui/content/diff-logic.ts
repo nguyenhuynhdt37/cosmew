@@ -5,7 +5,7 @@ export interface DiffLine {
   oldLine?: number;
   newLine?: number;
 }
-/** Hunk counters distinguish source resembling ---/+++ from file headers. */
+/** Bộ đếm hunk giúp phân biệt dòng mã giống ---/+++ với tiêu đề file. */
 export function parseUnifiedDiff(diff: string): DiffLine[] {
   let oldLine = 0,
     newLine = 0,
@@ -53,7 +53,7 @@ export function diffStats(diff: string): DiffStats {
   };
 }
 export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-/** `Added 1 line, removed 1 line` / `Added 2 lines` / `Removed 1 line` (the reference tool summary). */
+/** `Added 1 line, removed 1 line` / `Added 2 lines` / `Removed 1 line` (tóm tắt tool tham chiếu). */
 export function diffSummary({added, removed}: DiffStats): string {
   const parts = [
     ...(added ? [`Added ${plural(added, 'line')}`] : []),
@@ -61,7 +61,7 @@ export function diffSummary({added, removed}: DiffStats): string {
   ];
   return parts.length ? parts.join(', ') : 'No changes';
 }
-/** Prefer word boundaries, preserving indentation and splitting long words at grapheme boundaries. */
+/** Ưu tiên ngắt theo ranh giới từ, giữ thụt lề và tách từ dài ở ranh giới grapheme. */
 export function wrapSource(text: string, width: number): string[] {
   if (stringCells(text) <= width) return [text];
   const lines: string[] = [];

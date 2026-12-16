@@ -99,7 +99,7 @@ export function useShellCommands(options: ShellCommandsOptions) {
         const source = keybindingsPath();
         if (source === target && ensureKeybindingsFile(target))
           notices.addNotice(`Created ${target} from the template.`);
-        // The editor adapter edits a private copy; publish only to this user-owned Cosmew keybindings file.
+        // Editor adapter sửa một bản sao riêng; chỉ công bố ra file keybindings Cosmew thuộc người dùng này.
         const {mkdir, readFile, writeFile} = await import('node:fs/promises');
         const {dirname} = await import('node:path');
         const text = await readFile(source, 'utf8');

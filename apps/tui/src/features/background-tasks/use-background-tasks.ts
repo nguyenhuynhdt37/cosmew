@@ -18,15 +18,8 @@ import {
   buildTaskStudioTabs,
   computeTaskInspectorLayout,
 } from './builders';
-import {
-  computeSectionCounts,
-  computeTaskCounts,
-  computeTaskListVisibleRows,
-  filterBackgroundTasks,
-  TASK_STUDIO_TABS,
-  type TaskDialogProps,
-  type TaskStudioTab,
-} from './types';
+import {computeSectionCounts, computeTaskCounts, computeTaskListVisibleRows, filterBackgroundTasks} from './logic';
+import {TASK_STUDIO_TABS, type TaskDialogProps, type TaskStudioTab} from './types';
 
 export function useBackgroundTasks(props: TaskDialogProps) {
   const tr = useTranslateText();
@@ -80,7 +73,7 @@ export function useBackgroundTasks(props: TaskDialogProps) {
   const sectionCounts = createMemo(() => computeSectionCounts(tasks()));
   const filteredTasks = createMemo(() => filterBackgroundTasks(tasks(), tab()));
 
-  /** Section headings only help when one list mixes both kinds. */
+  /** Tiêu đề phân khu chỉ hữu ích khi một danh sách trộn cả hai loại. */
   const showSectionHeadings = createMemo(
     () =>
       ['all', 'running', 'completed'].includes(tab()) &&
@@ -88,7 +81,7 @@ export function useBackgroundTasks(props: TaskDialogProps) {
       filteredTasks().some(item => item.kind !== 'agent'),
   );
 
-  /** The two kind tabs need width; narrow dialogs keep the three status tabs. */
+  /** Hai tab loại cần bề rộng; hộp thoại hẹp giữ lại ba tab trạng thái. */
   const visibleTabIds = createMemo<readonly TaskStudioTab[]>(() =>
     Math.max(20, size.width - 4) >= 60 ? TASK_STUDIO_TABS : TASK_STUDIO_TABS.slice(0, 3),
   );

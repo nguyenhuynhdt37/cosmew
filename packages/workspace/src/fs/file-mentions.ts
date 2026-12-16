@@ -1,4 +1,5 @@
 import {isAbsolute, resolve} from 'node:path';
+import {maskMarkdownCode} from './markdown-mask';
 import {looksBinary, type WorkspaceRoot} from './paths';
 
 export interface FileLineMention {
@@ -10,9 +11,9 @@ export interface FileLineMention {
 
 export interface ResolveFileMentionsOptions {
   workspace: WorkspaceRoot;
-  /** Additional trusted working directories. */
+  /** Các thư mục làm việc bổ sung đã được tin cậy. */
   additionalDirectories?: readonly string[];
-  /** Only explicit 'allow' decisions load context. */
+  /** Chỉ các quyết định 'allow' tường minh mới được nạp ngữ cảnh. */
   authorize: (relativePath: string, absolutePath: string) => 'allow' | 'ask' | 'deny';
   redact?: (text: string) => string;
   maxLinesPerMention?: number;
@@ -26,7 +27,9 @@ const LINE_MENTION = /(?<![^\s(\[])@([^\s@#:`\0]+)(?:#L(\d+)(?:-L?(\d+))?|:(\d+)
 export function parseFileLineMentions(prompt: string): FileLineMention[] {
   const mentions: FileLineMention[] = [];
   const seen = new Set<string>();
-  for (const [raw, path, hashStart, hashEnd, colonStart, colonEnd] of proseWithoutCode(prompt).matchAll(LINE_MENTION)) {
+  for (const [raw, path, hashStart, hashEnd, colonStart, colonEnd] of maskMarkdownCode(prompt, '\0').matchAll(
+    LINE_MENTION,
+  )) {
     const startLine = Number(hashStart ?? colonStart);
     const endLine = Number(hashEnd ?? colonEnd ?? startLine);
     if (
@@ -46,7 +49,7 @@ export function parseFileLineMentions(prompt: string): FileLineMention[] {
   return mentions;
 }
 
-/** Load bounded, authorized prompt context. Resolution and read failures leave no diagnostic. */
+/** Nạp ngữ cảnh prompt có giới hạn và đã cấp quyền. Lỗi phân giải và đọc không để lại chẩn đoán. */
 export function resolveFileLineMentions(prompt: string, options: ResolveFileMentionsOptions): string[] {
   const {
     workspace,
@@ -76,7 +79,7 @@ export function resolveFileLineMentions(prompt: string, options: ResolveFileMent
       const {bytes, size} = workspace.readBytes(file, maxFileBytes);
       if (size > maxFileBytes || looksBinary(bytes)) continue;
       const source = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
-      // Redact before selecting or clipping lines so range boundaries cannot expose partial secrets.
+      // Redact trước khi chọn hoặc cắt dòng để ranh giới đoạn không làm lộ một phần bí mật.
       const safeSource = redact(source);
       const lines = safeSource.split(/\r?\n/);
       if (safeSource !== source && lines.length !== source.split('\n').length) continue;
@@ -90,7 +93,7 @@ export function resolveFileLineMentions(prompt: string, options: ResolveFileMent
       remaining -= Buffer.byteLength(block);
       if (remaining === 0) break;
     } catch {
-      // Auto-loading is best-effort and must not reveal why a file was skipped.
+      // Tự động nạp chạy theo cơ chế cố gắng hết sức và không được tiết lộ lý do bỏ qua file.
     }
   }
   return blocks;
@@ -133,52 +136,4 @@ function renderExcerpt(
     bytes += cost;
   }
   if (body.length) return header(startLine + body.length - 1) + body.join('') + footer;
-}
-
-/** Mask fences and matching inline delimiter runs using the same Markdown rules as skill mentions. */
-function proseWithoutCode(prompt: string): string {
-  let fence: {marker: string; length: number} | undefined;
-  // Preserve newlines and avoid creating a token boundary at an adjacent inline code span.
-  const mask = (text: string) => text.replace(/[^\n]/g, '\0');
-  const prose = prompt.replace(/[^\n]*(?:\n|$)/g, line => {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)$/.exec(line);
-    if (fence) {
-      if (
-        delimiter &&
-        delimiter[1]![0] === fence.marker &&
-        delimiter[1]!.length >= fence.length &&
-        !delimiter[2]!.trim()
-      )
-        fence = undefined;
-      return mask(line);
-    }
-    if (delimiter && (delimiter[1]![0] !== '`' || !delimiter[2]!.includes('`'))) {
-      fence = {marker: delimiter[1]![0]!, length: delimiter[1]!.length};
-      return mask(line);
-    }
-    return line;
-  });
-  const runs = [...prose.matchAll(/`+/g)];
-  const next = new Map<number, number>();
-  const last = new Map<number, number>();
-  for (let i = runs.length - 1; i >= 0; i--) {
-    const length = runs[i]![0].length;
-    const closing = last.get(length);
-    if (closing !== undefined) next.set(i, closing);
-    last.set(length, i);
-  }
-  const parts: string[] = [];
-  let cursor = 0;
-  for (let i = 0; i < runs.length; i++) {
-    const run = runs[i]!;
-    let escapes = 0;
-    for (let j = run.index! - 1; j >= 0 && prose[j] === '\\'; j--) escapes++;
-    const closing = next.get(i);
-    if (escapes % 2 || closing === undefined) continue;
-    const end = runs[closing]!.index! + runs[closing]![0].length;
-    parts.push(prose.slice(cursor, run.index), mask(prose.slice(run.index, end)));
-    cursor = end;
-    i = closing;
-  }
-  return parts.join('') + prose.slice(cursor);
 }

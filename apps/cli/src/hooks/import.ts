@@ -189,7 +189,7 @@ function scanImportSource(
     return source;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    // An absent file is the normal case (the tool is not installed); it is not a problem to show.
+    // Tệp không tồn tại là trường hợp bình thường (công cụ chưa được cài); không phải lỗi cần hiển thị.
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
     source.problems.push(
       code
@@ -203,9 +203,9 @@ function scanImportSource(
 }
 
 /**
- * Discovers importable hook definitions from user-level Claude Code and Codex configs.
- * Repository `.claude/settings.json` is scanned only when `options.includeWorkspace` is explicitly
- * true, and every discovered entry is flagged `untrustedWorkspace: true` for read-only preview.
+ * Tìm các định nghĩa hook có thể nhập từ cấu hình Claude Code và Codex cấp người dùng.
+ * Chỉ quét `.claude/settings.json` của repository khi `options.includeWorkspace` là true tường minh,
+ * và mọi mục tìm thấy đều gắn cờ `untrustedWorkspace: true` để chỉ xem trước dạng chỉ đọc.
  */
 export function discoverHookImports(
   existingSignatures: ReadonlySet<string>,

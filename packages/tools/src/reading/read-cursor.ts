@@ -62,7 +62,7 @@ function readAt(fd: number, buffer: Buffer, length: number, position: number) {
   return filled;
 }
 
-/** Holds scanner state only for live authorized file reads. A cursor never confers read permission. */
+/** Chỉ giữ trạng thái bộ quét cho lượt đọc file trực tiếp đã cấp quyền. Cursor không bao giờ cấp quyền đọc. */
 export class ReadCursor {
   private readonly active = new Map<string, Scan>();
   constructor(private readonly options: ToolDispatcherOptions) {}
@@ -119,7 +119,7 @@ export class ReadCursor {
       return readCursorUnavailable();
     }
     if (!this.current(scan)) return readCursorUnavailable();
-    // Consume before state changes. A cancelled or failed read needs a fresh scan.
+    // Tiêu thụ trước khi trạng thái thay đổi. Lượt đọc bị huỷ hoặc thất bại cần quét mới.
     this.active.delete(token);
     return this.options.workspace.openReadVerified(file, fd => {
       const stat = fstatSync(fd, {bigint: true});

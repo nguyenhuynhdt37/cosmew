@@ -13,7 +13,7 @@ export interface HooksEmptyStateProps {
   onClose: () => void;
 }
 
-/** Loading, unsupported, and initial-load retry fallback before a hooks snapshot is ready. */
+/** Trạng thái đang tải, chưa hỗ trợ và fallback thử lại lúc tải đầu trước khi có snapshot hook. */
 export function HooksEmptyStateView(props: HooksEmptyStateProps) {
   const t = useTranslateText();
 

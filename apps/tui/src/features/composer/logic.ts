@@ -5,7 +5,7 @@ export interface VisualRow {
   text: string;
   start: number;
 }
-/** Bounded view is sliced by the caller around the caret; offsets remain UTF-16. */
+/** Khung hiển thị có giới hạn do bên gọi cắt quanh con trỏ; các offset vẫn tính theo UTF-16. */
 export function visualRows(value: string, width: number): VisualRow[] {
   const rows: VisualRow[] = [];
   let offset = 0;
@@ -79,7 +79,7 @@ function nextChar(value: string, at: number): {ch: string; step: number} {
   const step = cp > 0xffff ? 2 : 1;
   return {ch: value.slice(at, at + step), step};
 }
-/** Start of the word before `cursor`: letters and digits make a word, punctuation and spaces separate (Alt+B). */
+/** Đầu từ đứng trước `cursor`: chữ cái và chữ số tạo thành từ, dấu câu và khoảng trắng phân tách (Alt+B). */
 export function wordLeft(value: string, cursor: number): number {
   let at = cursor;
   while (at > 0) {
@@ -94,7 +94,7 @@ export function wordLeft(value: string, cursor: number): number {
   }
   return at;
 }
-/** End of the word after `cursor` (Alt+F / Alt+D). */
+/** Cuối từ đứng sau `cursor` (Alt+F / Alt+D). */
 export function wordRight(value: string, cursor: number): number {
   let at = cursor;
   while (at < value.length) {
@@ -109,7 +109,7 @@ export function wordRight(value: string, cursor: number): number {
   }
   return at;
 }
-/** Span a deleting action removes, or undefined when it only moves the cursor or has nothing to remove. */
+/** Đoạn văn bản mà thao tác xóa sẽ loại bỏ, hoặc undefined nếu chỉ di chuyển con trỏ hay không có gì để xóa. */
 export function editSpan(state: PasteState, action: EditAction): [number, number] | undefined {
   const {value, cursor, selectionAnchor} = state;
   if ((action === 'backspace' || action === 'delete') && selectionAnchor !== undefined && selectionAnchor !== cursor)
@@ -127,7 +127,7 @@ export function editSpan(state: PasteState, action: EditAction): [number, number
       to = moveCursor(state, 1).cursor;
       break;
     case 'killStart':
-      // Repeating at the start of a line joins it to the previous one.
+      // Lặp lại ở đầu dòng sẽ nối dòng đó lên dòng phía trên.
       from = cursor === start ? Math.max(0, cursor - 1) : start;
       break;
     case 'killEnd':
@@ -165,14 +165,14 @@ export function edit(state: PasteState, action: EditAction): PasteState {
   const span = editSpan(state, action);
   return span ? replaceRange(state, span[0], span[1], '') : state;
 }
-/** Move the caret to `cursor`; with `selecting` the original position stays as the selection anchor. */
+/** Di chuyển con trỏ tới `cursor`; khi bật `selecting`, vị trí ban đầu được giữ làm mốc vùng chọn. */
 export function moveTo(state: PasteState, cursor: number, selecting = false): PasteState {
   let at = Math.max(minBashCursor(state), Math.min(state.value.length, cursor));
   for (const paste of state.pastes)
     if (at > paste.start && at < paste.end) at = cursor < state.cursor ? paste.start : paste.end;
   return {...state, cursor: at, selectionAnchor: selecting ? (state.selectionAnchor ?? state.cursor) : undefined};
 }
-/** Logical line edges (not wrapped rows) for Shift+Home / Shift+End. */
+/** Mép dòng logic (không phải dòng xuống hàng do wrap) cho Shift+Home / Shift+End. */
 export function lineEdge(state: PasteState, edge: 'start' | 'end'): number {
   const {value, cursor} = state;
   if (edge === 'start') {
@@ -205,14 +205,14 @@ export function verticalMove(state: PasteState, direction: -1 | 1, width: number
     if (cursor > paste.start && cursor < paste.end) cursor = direction < 0 ? paste.start : paste.end;
   return {...state, cursor, selectionAnchor: undefined};
 }
-/** Text of a span with collapsed paste markers expanded (what a kill puts on the ring). */
+/** Văn bản của một đoạn sau khi bung các dấu dán thu gọn (nội dung mà lệnh kill đưa vào ring). */
 export function spanText(state: PasteState, from: number, to: number): string {
   const pastes = state.pastes
     .filter(paste => paste.start >= from && paste.end <= to)
     .map(paste => ({...paste, start: paste.start - from, end: paste.end - from}));
   return expandPastes({...state, value: state.value.slice(from, to), pastes, cursor: 0, selectionAnchor: undefined});
 }
-/** `:name:` shortcodes the prompt turns into emoji (a small fixed table; unknown names stay literal). */
+/** Mã ngắn `:name:` mà prompt chuyển thành emoji (bảng cố định nhỏ; tên không rõ giữ nguyên văn). */
 export const EMOJI: Readonly<Record<string, string>> = {
   smile: '😄',
   grin: '😁',
@@ -255,13 +255,13 @@ export const EMOJI: Readonly<Record<string, string>> = {
   wrench: '🔧',
   package: '📦',
 };
-/** `:name:` just completed before `cursor`: the span to replace and its emoji, or undefined. */
+/** Mã `:name:` vừa hoàn tất trước `cursor`: trả về đoạn cần thay và emoji tương ứng, hoặc undefined. */
 export function emojiShortcode(value: string, cursor: number): {from: number; emoji: string} | undefined {
   const match = /(?:^|\s):([a-z0-9_+-]{1,32}):$/.exec(value.slice(0, cursor));
   const emoji = match ? EMOJI[match[1]!] : undefined;
   return match && emoji ? {from: cursor - match[1]!.length - 2, emoji} : undefined;
 }
-/** Editor named in the multi-line hint: `$VISUAL`/`$EDITOR` when set, else the literal variable. */
+/** Trình soạn thảo hiển thị trong gợi ý nhiều dòng: `$VISUAL`/`$EDITOR` nếu có, không thì giữ nguyên tên biến. */
 export function editorName(env: Record<string, string | undefined> = process.env): string {
   const raw = (env.VISUAL || env.EDITOR || '').trim().split(/\s+/)[0] ?? '';
   const name = raw.split('/').pop() ?? '';

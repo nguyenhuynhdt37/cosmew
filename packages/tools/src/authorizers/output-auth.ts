@@ -29,16 +29,16 @@ async function authorizeOutput(
   if (!prepared.valid()) return deny();
   const effect = options.outputArchive?.policy?.();
   if (effect && effect !== 'allow') {
-    const gate = await gateway.permission(
-      {effect, reason: 'tool-output-read'},
-      {tool: 'tool_output', capability: 'fs.read', target: 'tool_output', reason: 'tool-output-read'},
-      'tool_output',
-      'tool_output',
+    const gate = await gateway.permission({
+      decision: {effect, reason: 'tool-output-read'},
+      request: {tool: 'tool_output', capability: 'fs.read', target: 'tool_output', reason: 'tool-output-read'},
+      grant: 'tool_output',
+      target: 'tool_output',
       audit,
-      'Output retrieval denied by policy.',
-      'Output retrieval denied by user.',
+      deniedByPolicy: 'Output retrieval denied by policy.',
+      deniedByUser: 'Output retrieval denied by user.',
       signal,
-    );
+    });
     if (gate.gate) return gate;
     if (!prepared.valid()) return deny();
   }
@@ -56,8 +56,8 @@ async function authorizeOutput(
         viaSession: false,
       };
     };
-    // The captured canonical target is the authorization identity. Resolving it to another
-    // readable file must never substitute that file's permissions for the archived evidence.
+    // Đích chuẩn hoá đã ghi nhận là định danh phân quyền. Phân giải sang một tệp đọc được khác
+    // không bao giờ được thay thế quyền của tệp đó cho bằng chứng đã lưu trữ.
     const resolveSource = (): ResolvedPath | undefined => {
       try {
         const file = resolveWorkspacePath(options, prepared.source.target);
@@ -69,12 +69,19 @@ async function authorizeOutput(
     const file = resolveSource();
     if (!file) return targetChanged();
     const initialDecision = readTargetDecision(options, file);
-    const authorization = await authorizeRead(options, gateway, 'tool_output', file, audit, signal);
+    const authorization = await authorizeRead({options, gateway, tool: 'tool_output', file, audit, signal});
     if (authorization.gate) return authorization;
     if (!prepared.valid()) return deny();
     const again = resolveSource();
     if (!again || again.absolute !== file.absolute || again.kind !== file.kind) return targetChanged();
-    const gate = revalidateRead(options, file, authorization.viaSession, audit, true, undefined, initialDecision);
+    const gate = revalidateRead({
+      options,
+      file,
+      viaSession: authorization.viaSession,
+      audit,
+      allowPrompt: true,
+      authorizedDecision: initialDecision,
+    });
     return {gate, viaSession: authorization.viaSession, sourceRead: {file, decision: initialDecision}};
   }
   if (prepared.source.kind === 'mcp') {
@@ -105,7 +112,7 @@ async function authorizeOutput(
     if (!prepared.valid()) return deny();
     return authorization;
   }
-  // No command/network replay: the unchanged effective policy and grants bound the captured data.
+  // Không chạy lại lệnh/mạng: policy hiệu lực và grant không đổi gắn chặt dữ liệu đã thu.
   audit({target: null, phase: 'decided', decision: 'allow', reason: 'output-current-permission-context'});
   return {gate: null, viaSession: false};
 }
@@ -121,7 +128,7 @@ function revalidateOutputSource(
   try {
     again = resolveWorkspacePath(options, prepared.source.target);
   } catch {
-    /* Fail closed below. */
+    /* Đóng an toàn (fail closed) ở phía dưới. */
   }
   if (
     !again ||
@@ -137,7 +144,14 @@ function revalidateOutputSource(
         'The archived source path changed or became unavailable. Read the source again under current permissions.',
     };
   }
-  return revalidateRead(options, source.file, authorization.viaSession, audit, true, undefined, source.decision);
+  return revalidateRead({
+    options,
+    file: source.file,
+    viaSession: authorization.viaSession,
+    audit,
+    allowPrompt: true,
+    authorizedDecision: source.decision,
+  });
 }
 
 export const outputPolicyHandler: PolicyHandler<PreparedOutput> = {

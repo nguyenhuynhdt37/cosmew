@@ -9,7 +9,7 @@ import {useUiTheme} from '../../../ui/tokens/ui-theme';
 import {formatUpdateBannerLayout, isPrimaryClick} from './helpers';
 import type {UpdateBannerProps} from './types';
 
-/** Count reflects backend SANDBOX_DENIED outcomes in the current turn, not an OS log monitor. */
+/** Số đếm phản ánh các kết quả SANDBOX_DENIED từ backend trong turn hiện tại, không giám sát log OS. */
 export function SandboxBanner(props: {enabled: boolean; count: number; isActive?: boolean; onClick?: () => void}) {
   const tr = useTranslateText();
   const enabled = useInputEnabled(() => props.isActive !== false);
@@ -35,7 +35,7 @@ export function SandboxBanner(props: {enabled: boolean; count: number; isActive?
   );
 }
 
-/** Persistent single-row update notice above the footer in both Fullscreen and Inline modes. */
+/** Thông báo cập nhật cố định một dòng phía trên chân trang ở cả hai chế độ Fullscreen và Inline. */
 export function UpdateBanner(props: UpdateBannerProps) {
   const {language} = useUiLanguage();
   const ui = useUiTheme();
@@ -96,7 +96,7 @@ export function UpdateBanner(props: UpdateBannerProps) {
   );
 }
 
-/** Session analysis mode is independent of permission mode and the OS sandbox switch. */
+/** Chế độ phân tích của session độc lập với chế độ quyền và công tắc sandbox cấp OS. */
 export function SessionModeBanner(props: {
   mode: 'chat' | 'plan' | 'review';
   width: number;

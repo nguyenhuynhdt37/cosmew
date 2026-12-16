@@ -77,7 +77,7 @@ export function setBoundedCache<K, V>(map: Map<K, V>, key: K, value: V, limit: n
   map.set(key, value);
 }
 
-/** Tool fields live in the `parts` JSON column; plain text messages store NULL. */
+/** Các trường của tool nằm trong cột JSON `parts`; tin nhắn văn bản thuần lưu NULL. */
 export function encodeParts(message: Message): string | null {
   const parts = {
     toolCalls: message.toolCalls,

@@ -15,8 +15,8 @@ import type {ClientConnection, CosmewIpcHostOptions} from './types';
 export type {CosmewIpcHostOptions};
 
 /**
- * Serves a real `FutrynClient` over a bidirectional IPC transport (`RemoteHostTransport`).
- * All permission decisions, persistence writes and tool execution stay in this process.
+ * Phục vụ một `FutrynClient` thực qua kênh IPC hai chiều (`RemoteHostTransport`).
+ * Mọi quyết định quyền, ghi lưu trữ bền vững và thực thi tool đều nằm trong tiến trình này.
  */
 export class CosmewIpcHost {
   private closed = false;
@@ -208,8 +208,8 @@ export class CosmewIpcHost {
   private handleInteractionEvent(event: InteractionEvent): void {
     this.emitEvent('interaction', event);
     this.snapshots.scheduleSnapshot();
-    // Detached UIs resolve the backend's pending snapshot entries directly.
-    // Their socket lifetime does not own any approval or question.
+    // Các UI đã tách sẽ xử lý trực tiếp mục chờ trên snapshot của backend.
+    // Vòng đời socket của chúng không sở hữu yêu cầu duyệt hay câu hỏi nào.
     if (this.options.detachOnDisconnect) return;
     for (const connection of this.clients.keys()) {
       if (event.type === 'permission.requested' && connection.uiHandlers.permission) {
@@ -266,7 +266,7 @@ export class CosmewIpcHost {
       try {
         unsub();
       } catch {
-        // Best-effort unsubscribe.
+        // Huỷ đăng ký ở mức tốt nhất có thể.
       }
     }
     this.unsubscribers.length = 0;

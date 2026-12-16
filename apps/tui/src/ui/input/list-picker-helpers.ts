@@ -107,7 +107,7 @@ export function useListPickerKeybindings<T extends PickerItem>(params: ListPicke
         if (mounted && params.enabled() && params.filterable() && text) params.appendQuery(text);
       })
       .catch(() => {
-        /* Clipboard unavailable on this host; ignore silently. */
+        /* Clipboard không khả dụng trên host này; bỏ qua âm thầm. */
       })
       .finally(() => {
         pastingClipboard = false;

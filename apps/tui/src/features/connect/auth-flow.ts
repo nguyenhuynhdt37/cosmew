@@ -1,10 +1,10 @@
-import {FutrynError, type Account, type Integration} from '@cosmew/contracts';
+import {CosmewError, type Account, type Integration} from '@cosmew/contracts';
 import type {CosmewClient} from '@cosmew/sdk';
 import type {PickerItem} from '../../ui/input/list-picker-types';
 import {CUSTOM_PROTOCOL_OPTIONS, connectedAccountsForIntegration, providerPickerChoices} from './providers';
 import type {ConnectProviderState} from './types';
 
-/** Built-in labels from the provider registry. Provider-supplied copy stays as received. */
+/** Nhãn tích hợp từ bảng đăng ký provider. Văn bản do provider trả về giữ nguyên như đã nhận. */
 const AUTH_METHOD_VI: Readonly<Record<string, {label: string; description: string}>> = {
   'Sign in with ChatGPT': {
     label: 'Đăng nhập bằng ChatGPT',
@@ -66,6 +66,109 @@ const PROVIDER_HINTS: Record<string, string> = {
   INVALID_INPUT: 'Check the fields and use a unique provider/account name.',
 };
 
+function buildMethodChoices(
+  state: ConnectProviderState,
+  integration: Integration | undefined,
+  accounts: Account[],
+  vi: boolean,
+): PickerItem[] {
+  const account = state.accountId ? accounts.find(a => a.id === state.accountId) : undefined;
+  const items: PickerItem[] = (integration?.methods ?? [])
+    .filter(m => !account || !m.providerId || m.providerId === account.providerId)
+    .map<PickerItem>(m => {
+      const translated = vi && Object.hasOwn(AUTH_METHOD_VI, m.name) ? AUTH_METHOD_VI[m.name] : undefined;
+      return {
+        id: m.id,
+        label: translated?.label ?? m.name,
+        description:
+          m.available === false
+            ? (m.diagnostic ?? (vi ? 'Không khả dụng' : 'Unavailable'))
+            : (translated?.description ?? m.description),
+        disabled: m.available === false,
+      };
+    });
+  if (state.accountId || !integration) return items;
+
+  const linked = connectedAccountsForIntegration(integration, accounts);
+  if (linked.length > 0) {
+    items.push({
+      id: '__manage-accounts',
+      label: `${vi ? 'Quản lý tài khoản đã kết nối' : 'Manage connected accounts'} (${linked.length})`,
+      description: vi ? 'Đổi tên, kết nối lại hoặc đăng xuất' : 'Rename, reconnect, or sign out',
+      group: vi ? 'Quản lý' : 'Manage',
+    });
+  }
+  if (integration.provider.source !== 'config') return items;
+
+  const customGroup = vi ? 'Nhà cung cấp tùy chỉnh' : 'Custom provider';
+  if (CUSTOM_PROTOCOL_OPTIONS.some(option => option.id === integration.provider.protocol)) {
+    items.push({
+      id: '__edit-custom',
+      label: vi ? 'Sửa nhà cung cấp tùy chỉnh' : 'Edit custom provider',
+      description: integration.provider.baseURL,
+      group: customGroup,
+    });
+  }
+  items.push({
+    id: '__remove-custom',
+    label: vi ? 'Xóa nhà cung cấp tùy chỉnh' : 'Remove custom provider',
+    description: vi ? 'Xóa khỏi ~/.cosmew/config.toml và đăng xuất' : 'Delete from ~/.cosmew/config.toml and sign out',
+    group: customGroup,
+  });
+  return items;
+}
+
+function buildCustomAuthChoices(state: ConnectProviderState, vi: boolean): PickerItem[] {
+  return [
+    {
+      id: 'api-key',
+      label: vi ? 'Khóa API (kho khóa hệ điều hành)' : 'API key (OS keyring)',
+      description: vi
+        ? 'Dán hoặc nhập khóa. Khóa chỉ được lưu trong kho khóa hệ điều hành.'
+        : 'Paste or type key; stored only in the OS keyring',
+      current: state.custom.authChoice === 'api-key',
+    },
+    {
+      id: 'env',
+      label: vi ? 'Biến môi trường' : 'Environment variable',
+      description: vi ? 'Chỉ lưu tên biến môi trường' : 'Reference an env var name (never writes the secret)',
+      current: state.custom.authChoice === 'env',
+    },
+    {
+      id: 'none',
+      label: vi ? 'Không xác thực' : 'No authentication',
+      description: vi
+        ? 'Cổng công khai hoặc cổng cục bộ không yêu cầu xác thực'
+        : 'Public or local loopback gateway without auth',
+      current: state.custom.authChoice === 'none',
+    },
+  ];
+}
+
+function buildAccountActionChoices(state: ConnectProviderState, accounts: Account[], vi: boolean): PickerItem[] {
+  const account = state.accountId ? accounts.find(a => a.id === state.accountId) : undefined;
+  const loggedOut = account?.status === 'logged-out';
+  return [
+    {
+      id: 'use',
+      label: vi ? 'Dùng tài khoản này / Chọn mô hình' : 'Use this account / Choose model',
+      description: loggedOut
+        ? vi
+          ? 'Hãy đăng nhập hoặc kết nối lại trước'
+          : 'Sign in or reconnect first'
+        : vi
+          ? 'Dùng tài khoản này rồi chọn mô hình'
+          : 'Select this account and choose a model',
+      disabled: loggedOut,
+    },
+    {id: 'rename', label: vi ? 'Đổi tên tài khoản' : 'Rename account'},
+    {id: 'reconnect', label: vi ? 'Kết nối lại / Thay thông tin xác thực' : 'Reconnect / replace credential'},
+    {id: 'add', label: vi ? 'Thêm tài khoản khác' : 'Add another account'},
+    {id: 'logout', label: vi ? 'Đăng xuất và xóa thông tin xác thực trên máy' : 'Sign out · delete local credential'},
+    {id: 'remove', label: vi ? 'Xóa tài khoản và thông tin xác thực trên máy' : 'Remove account and local credential'},
+  ];
+}
+
 export function connectionChoices(
   state: ConnectProviderState,
   integrations: Integration[],
@@ -80,56 +183,8 @@ export function connectionChoices(
   switch (state.step) {
     case 'provider':
       return providerPickerChoices(integrations, accounts, state.query, vi);
-
-    case 'method': {
-      const account = state.accountId ? accounts.find(a => a.id === state.accountId) : undefined;
-      const methods = (integration?.methods ?? [])
-        .filter(m => !account || !m.providerId || m.providerId === account.providerId)
-        .map<PickerItem>(m => {
-          const translated = vi && Object.hasOwn(AUTH_METHOD_VI, m.name) ? AUTH_METHOD_VI[m.name] : undefined;
-          return {
-            id: m.id,
-            label: translated?.label ?? m.name,
-            description:
-              m.available === false
-                ? (m.diagnostic ?? (vi ? 'Không khả dụng' : 'Unavailable'))
-                : (translated?.description ?? m.description),
-            disabled: m.available === false,
-          };
-        });
-      const items: PickerItem[] = [...methods];
-      if (!state.accountId && integration) {
-        const linked = connectedAccountsForIntegration(integration, accounts);
-        if (linked.length > 0) {
-          items.push({
-            id: '__manage-accounts',
-            label: `${vi ? 'Quản lý tài khoản đã kết nối' : 'Manage connected accounts'} (${linked.length})`,
-            description: vi ? 'Đổi tên, kết nối lại hoặc đăng xuất' : 'Rename, reconnect, or sign out',
-            group: vi ? 'Quản lý' : 'Manage',
-          });
-        }
-        if (integration.provider.source === 'config') {
-          if (CUSTOM_PROTOCOL_OPTIONS.some(option => option.id === integration.provider.protocol)) {
-            items.push({
-              id: '__edit-custom',
-              label: vi ? 'Sửa nhà cung cấp tùy chỉnh' : 'Edit custom provider',
-              description: integration.provider.baseURL,
-              group: vi ? 'Nhà cung cấp tùy chỉnh' : 'Custom provider',
-            });
-          }
-          items.push({
-            id: '__remove-custom',
-            label: vi ? 'Xóa nhà cung cấp tùy chỉnh' : 'Remove custom provider',
-            description: vi
-              ? 'Xóa khỏi ~/.cosmew/config.toml và đăng xuất'
-              : 'Delete from ~/.cosmew/config.toml and sign out',
-            group: vi ? 'Nhà cung cấp tùy chỉnh' : 'Custom provider',
-          });
-        }
-      }
-      return items;
-    }
-
+    case 'method':
+      return buildMethodChoices(state, integration, accounts, vi);
     case 'custom-protocol':
       return CUSTOM_PROTOCOL_OPTIONS.map(option => ({
         id: option.id,
@@ -137,33 +192,8 @@ export function connectionChoices(
         description: option.description,
         current: state.custom.protocol === option.id,
       }));
-
     case 'custom-auth':
-      return [
-        {
-          id: 'api-key',
-          label: vi ? 'Khóa API (kho khóa hệ điều hành)' : 'API key (OS keyring)',
-          description: vi
-            ? 'Dán hoặc nhập khóa. Khóa chỉ được lưu trong kho khóa hệ điều hành.'
-            : 'Paste or type key; stored only in the OS keyring',
-          current: state.custom.authChoice === 'api-key',
-        },
-        {
-          id: 'env',
-          label: vi ? 'Biến môi trường' : 'Environment variable',
-          description: vi ? 'Chỉ lưu tên biến môi trường' : 'Reference an env var name (never writes the secret)',
-          current: state.custom.authChoice === 'env',
-        },
-        {
-          id: 'none',
-          label: vi ? 'Không xác thực' : 'No authentication',
-          description: vi
-            ? 'Cổng công khai hoặc cổng cục bộ không yêu cầu xác thực'
-            : 'Public or local loopback gateway without auth',
-          current: state.custom.authChoice === 'none',
-        },
-      ];
-
+      return buildCustomAuthChoices(state, vi);
     case 'custom-models-mode':
       return [
         {
@@ -179,7 +209,6 @@ export function connectionChoices(
             : 'Specify one or more comma-separated model IDs',
         },
       ];
-
     case 'confirm-remove-provider':
       return [
         {id: 'cancel', label: vi ? 'Hủy' : 'Cancel'},
@@ -188,7 +217,6 @@ export function connectionChoices(
           label: `${vi ? 'Xóa' : 'Remove'} ${state.providerLabel ?? state.providerId ?? (vi ? 'nhà cung cấp tùy chỉnh' : 'custom provider')}`,
         },
       ];
-
     case 'done':
       return [
         {
@@ -199,7 +227,6 @@ export function connectionChoices(
         {id: 'providers', label: vi ? 'Kết nối nhà cung cấp khác' : 'Connect another provider'},
         {id: 'close', label: vi ? 'Xong' : 'Done'},
       ];
-
     case 'accounts':
       return accounts
         .filter(a => !state.providerId || (integration?.providerIds ?? [state.providerId]).includes(a.providerId))
@@ -212,37 +239,8 @@ export function connectionChoices(
           label: a.alias,
           description: `${nameOf(a.providerId)} · ${a.status === 'logged-out' ? (vi ? 'Đã đăng xuất' : 'Signed out') : a.status}`,
         }));
-
-    case 'actions': {
-      const account = state.accountId ? accounts.find(a => a.id === state.accountId) : undefined;
-      const loggedOut = account?.status === 'logged-out';
-      return [
-        {
-          id: 'use',
-          label: vi ? 'Dùng tài khoản này / Chọn mô hình' : 'Use this account / Choose model',
-          description: loggedOut
-            ? vi
-              ? 'Hãy đăng nhập hoặc kết nối lại trước'
-              : 'Sign in or reconnect first'
-            : vi
-              ? 'Dùng tài khoản này rồi chọn mô hình'
-              : 'Select this account and choose a model',
-          disabled: loggedOut,
-        },
-        {id: 'rename', label: vi ? 'Đổi tên tài khoản' : 'Rename account'},
-        {id: 'reconnect', label: vi ? 'Kết nối lại / Thay thông tin xác thực' : 'Reconnect / replace credential'},
-        {id: 'add', label: vi ? 'Thêm tài khoản khác' : 'Add another account'},
-        {
-          id: 'logout',
-          label: vi ? 'Đăng xuất và xóa thông tin xác thực trên máy' : 'Sign out · delete local credential',
-        },
-        {
-          id: 'remove',
-          label: vi ? 'Xóa tài khoản và thông tin xác thực trên máy' : 'Remove account and local credential',
-        },
-      ];
-    }
-
+    case 'actions':
+      return buildAccountActionChoices(state, accounts, vi);
     case 'confirm':
       return [
         {id: 'cancel', label: vi ? 'Hủy' : 'Cancel'},
@@ -258,15 +256,14 @@ export function connectionChoices(
                 : 'Sign out',
         },
       ];
-
     default:
       return [];
   }
 }
 
-/** Redacted, actionable text for a provider failure; never includes response bodies or secrets. */
+/** Nội dung lỗi provider đã redact và có hướng xử lý; không bao giờ chứa body phản hồi hay bí mật. */
 export function describeProviderError(client: CosmewClient, error: unknown, providerId: string | undefined): string {
-  const code = error instanceof FutrynError ? error.code : 'INVALID_INPUT';
+  const code = error instanceof CosmewError ? error.code : 'INVALID_INPUT';
   const provider =
     client.listProviders().find(p => p.id === providerId) ??
     client.listIntegrations().find(i => i.provider.id === providerId)?.provider;

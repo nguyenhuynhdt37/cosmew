@@ -2,7 +2,7 @@
 import {useTerminalSize} from '../../contexts/terminal-size';
 import {Text} from './primitives';
 import {useUiTheme} from '../tokens/ui-theme';
-/** `─` frames the composer and permission/question dialogs; `▔` opens panels (spec 7). */
+/** `─` đóng khung trình soạn thảo và hộp thoại quyền/câu hỏi; `▔` mở các bảng (spec 7). */
 export function Rule(props: {width?: number; color?: string; glyph?: '─' | '▔' | '╌'}) {
   const size = useTerminalSize();
   const theme = useUiTheme();

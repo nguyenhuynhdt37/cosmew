@@ -9,7 +9,7 @@ const PROGRESS =
 
 function normalizeFoldCommand(command: string): string {
   let cmd = command.trim();
-  // Strip harmless leading directory changes, simple env assignments, and stderr-to-stdout redirects.
+  // Bỏ qua các lệnh đổi thư mục vô hại ở đầu, phép gán biến môi trường đơn giản và chuyển hướng stderr sang stdout.
   let changed = true;
   while (changed) {
     changed = false;
@@ -29,7 +29,7 @@ function normalizeFoldCommand(command: string): string {
 
 function noiseMatcher(command: string): ((line: string) => boolean) | undefined {
   const cmd = normalizeFoldCommand(command);
-  // Compound or unfamiliar shell commands get only terminal and generic folds.
+  // Lệnh shell ghép hoặc chưa quen chỉ áp dụng kiểu gấp terminal và gấp tổng quát.
   if (/[&;|<>$`\n]/.test(cmd)) return;
   if (
     /^(?:(?:bun|npm|pnpm|yarn) (?:run )?test\b|(?:bunx|npx|pnpm exec) (?:vitest|jest)\b|(?:vitest|jest|(?:python(?:3)? -m )?pytest)\b|go test\b|cargo test\b)/.test(
@@ -58,19 +58,18 @@ function noiseMatcher(command: string): ((line: string) => boolean) | undefined 
     return line => PROGRESS.test(line);
 }
 
-export function foldCommandOutput(text: string, command: string, budget: number, failed: boolean) {
-  // Array entries represent actual archive lines. A trailing newline is a terminator, not another line.
-  const lines = text.split('\n');
-  const trailingNewline = text.endsWith('\n');
-  if (trailingNewline) lines.pop();
+function normalizeAndProtectLines(lines: string[]): {
+  protectedLines: Uint8Array;
+  rewrites: number;
+  hasDiagnostic: boolean;
+} {
   const protectedLines = new Uint8Array(lines.length);
   let rewrites = 0;
   let hasDiagnostic = false;
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]!;
-    const segments = line.split('\r');
+    const segments = lines[index]!.split('\r');
     if (segments.length > 1) {
-      // Treat CR as a line redraw. Preserve overwritten diagnostics and summaries as evidence.
+      // Coi CR là thao tác vẽ lại dòng. Bảo toàn các chẩn đoán và bản tóm tắt bị ghi đè làm bằng chứng.
       const final = segments.findLastIndex(segment => segment !== '');
       const visible = segments.filter(
         (segment, part) => part === final || (part < final && (DIAGNOSTIC.test(segment) || SUMMARY.test(segment))),
@@ -78,40 +77,61 @@ export function foldCommandOutput(text: string, command: string, budget: number,
       rewrites += segments.length - 1 - Math.max(0, visible.length - 1);
       lines[index] = visible.join('\n');
     }
-    const diagnostic = DIAGNOSTIC.test(lines[index]!);
-    if (diagnostic) {
+    if (DIAGNOSTIC.test(lines[index]!)) {
       hasDiagnostic = true;
       protectedLines.fill(1, Math.max(0, index - 5), Math.min(lines.length, index + 6));
     }
-    if (index >= lines.length - 16 || lines[index] === '[stderr]' || SUMMARY.test(lines[index]!))
+    if (index >= lines.length - 16 || lines[index] === '[stderr]' || SUMMARY.test(lines[index]!)) {
       protectedLines[index] = 1;
+    }
   }
+  return {protectedLines, rewrites, hasDiagnostic};
+}
 
-  const noise = !failed || hasDiagnostic ? noiseMatcher(command) : undefined;
+function findRepeatedBlockEnd(
+  lines: readonly string[],
+  protectedLines: Uint8Array,
+  start: number,
+  width: number,
+): number {
+  let end = start + width;
+  while (end + width <= lines.length) {
+    let same = true;
+    for (let offset = 0; offset < width; offset++) {
+      if (
+        protectedLines[end + offset] ||
+        protectedLines[start + offset] ||
+        lines[start + offset] !== lines[end + offset]
+      ) {
+        same = false;
+        break;
+      }
+    }
+    if (!same) break;
+    end += width;
+  }
+  return end;
+}
+
+function markRepeatedAndRoutineLines(
+  lines: readonly string[],
+  protectedLines: Uint8Array,
+  noise: ((line: string) => boolean) | undefined,
+): {
+  omitted: Uint8Array;
+  repeatedBlocks: Map<number, {width: number; copies: number}>;
+  repeats: number;
+  routine: number;
+} {
   const omitted = new Uint8Array(lines.length);
   const repeatedBlocks = new Map<number, {width: number; copies: number}>();
   let repeats = 0;
   let routine = 0;
   for (let start = 0; start < lines.length; start++) {
     if (protectedLines[start]) continue;
-    // Keep the first copy of a repeated block. Probe at most eight lines per candidate.
+    // Giữ bản sao đầu tiên của khối lặp lại. Thăm dò tối đa tám dòng cho mỗi ứng viên.
     for (let width = 1; width <= 8 && start + width * 2 <= lines.length; width++) {
-      let end = start + width;
-      while (end + width <= lines.length) {
-        let same = true;
-        for (let offset = 0; offset < width; offset++) {
-          if (
-            protectedLines[end + offset] ||
-            protectedLines[start + offset] ||
-            lines[start + offset] !== lines[end + offset]
-          ) {
-            same = false;
-            break;
-          }
-        }
-        if (!same) break;
-        end += width;
-      }
+      const end = findRepeatedBlockEnd(lines, protectedLines, start, width);
       if (end === start + width) continue;
       omitted.fill(1, start + width, end);
       repeatedBlocks.set(start + width, {width, copies: (end - start) / width - 1});
@@ -124,104 +144,124 @@ export function foldCommandOutput(text: string, command: string, budget: number,
       routine++;
     }
   }
+  return {omitted, repeatedBlocks, repeats, routine};
+}
 
-  const render = () => {
-    const parts: string[] = [];
-    for (let start = 0; start < lines.length; start++) {
-      if (!omitted[start]) {
-        parts.push(lines[start]!);
+function renderFoldedLines(
+  lines: readonly string[],
+  omitted: Uint8Array,
+  repeatedBlocks: ReadonlyMap<number, {width: number; copies: number}>,
+  trailingNewline: boolean,
+): string {
+  const parts: string[] = [];
+  for (let start = 0; start < lines.length; start++) {
+    if (!omitted[start]) {
+      parts.push(lines[start]!);
+      continue;
+    }
+    let end = start + 1;
+    while (omitted[end] === omitted[start]) end++;
+    const reason = omitted[start] === 1 ? 'repeated' : omitted[start] === 2 ? 'routine' : 'middle';
+    const block = repeatedBlocks.get(start);
+    const copies = block ? ` (${block.copies} extra copies of ${block.width} line${block.width === 1 ? '' : 's'})` : '';
+    parts.push(`[… folded ${end - start} ${reason} lines${copies}; archive lines ${start + 1}–${end} …]`);
+    start = end - 1;
+  }
+  return parts.join('\n') + (trailingNewline ? '\n' : '');
+}
+
+function collapseMiddleToBudget(
+  lines: readonly string[],
+  protectedLines: Uint8Array,
+  omitted: Uint8Array,
+  render: () => string,
+  budget: number,
+): {body: string; middle: number} {
+  // Giữ lại chẩn đoán, tóm tắt cuối và hai đầu; mở rộng dần vào trong để lấp đầy `budget`
+  // trước khi thu gọn các dòng ở giữa còn lại.
+  const minEdge = Math.min(8, Math.max(1, Math.floor(lines.length / 4)));
+  let middle = 0;
+  for (let index = minEdge; index < lines.length - minEdge; index++) {
+    if (omitted[index] || protectedLines[index]) continue;
+    omitted[index] = 3;
+    middle++;
+  }
+  let body = render();
+  const baseBytes = Buffer.byteLength(body);
+  const margin = budget - 64;
+  if (middle <= 0 || baseBytes >= margin) return {body, middle};
+
+  let estimatedBytes = baseBytes;
+  let left = minEdge;
+  let right = lines.length - minEdge - 1;
+  let leftOpen = true;
+  let rightOpen = true;
+  let takeHead = true;
+  const restored: number[] = [];
+
+  while (left <= right && (leftOpen || rightOpen)) {
+    const fromHead = takeHead ? leftOpen : !rightOpen;
+    takeHead = !takeHead;
+    if (fromHead) {
+      while (left <= right && omitted[left] !== 3) left++;
+      const cost = left <= right ? Buffer.byteLength(lines[left]!) + 1 : Infinity;
+      if (left > right || estimatedBytes + cost > margin) {
+        leftOpen = false;
         continue;
       }
-      let end = start + 1;
-      while (omitted[end] === omitted[start]) end++;
-      const reason = omitted[start] === 1 ? 'repeated' : omitted[start] === 2 ? 'routine' : 'middle';
-      const block = repeatedBlocks.get(start);
-      const copies = block
-        ? ` (${block.copies} extra copies of ${block.width} line${block.width === 1 ? '' : 's'})`
-        : '';
-      parts.push(`[… folded ${end - start} ${reason} lines${copies}; archive lines ${start + 1}–${end} …]`);
-      start = end - 1;
+      omitted[left] = 0;
+      restored.push(left++);
+      estimatedBytes += cost;
+      middle--;
+    } else {
+      while (left <= right && omitted[right] !== 3) right--;
+      const cost = left <= right ? Buffer.byteLength(lines[right]!) + 1 : Infinity;
+      if (left > right || estimatedBytes + cost > margin) {
+        rightOpen = false;
+        continue;
+      }
+      omitted[right] = 0;
+      restored.push(right--);
+      estimatedBytes += cost;
+      middle--;
     }
-    return parts.join('\n') + (trailingNewline ? '\n' : '');
-  };
+  }
+
+  if (restored.length > 0) {
+    body = render();
+    let rollbacks = 0;
+    while (restored.length > 0 && Buffer.byteLength(body) > budget) {
+      if (++rollbacks > 8) {
+        while (restored.length > 0) {
+          omitted[restored.pop()!] = 3;
+          middle++;
+        }
+        body = render();
+        break;
+      }
+      omitted[restored.pop()!] = 3;
+      middle++;
+      body = render();
+    }
+  }
+  return {body, middle};
+}
+
+export function foldCommandOutput(text: string, command: string, budget: number, failed: boolean) {
+  // Phần tử mảng đại diện cho các dòng archive thực tế. Ký tự xuống dòng ở cuối là dấu kết thúc, không phải dòng mới.
+  const lines = text.split('\n');
+  const trailingNewline = text.endsWith('\n');
+  if (trailingNewline) lines.pop();
+
+  const {protectedLines, rewrites, hasDiagnostic} = normalizeAndProtectLines(lines);
+  const noise = !failed || hasDiagnostic ? noiseMatcher(command) : undefined;
+  const {omitted, repeatedBlocks, repeats, routine} = markRepeatedAndRoutineLines(lines, protectedLines, noise);
+  const render = () => renderFoldedLines(lines, omitted, repeatedBlocks, trailingNewline);
 
   let body = render();
   let middle = 0;
   if (Buffer.byteLength(body) > budget) {
-    // Keep the diagnostics, final summaries, and both edges; expand inward to fill `budget`
-    // before collapsing remaining middle lines.
-    const minEdge = Math.min(8, Math.max(1, Math.floor(lines.length / 4)));
-    for (let index = minEdge; index < lines.length - minEdge; index++) {
-      if (omitted[index] || protectedLines[index]) continue;
-      omitted[index] = 3;
-      middle++;
-    }
-    body = render();
-    const baseBytes = Buffer.byteLength(body);
-    const margin = budget - 64;
-    if (middle > 0 && baseBytes < margin) {
-      let estimatedBytes = baseBytes;
-      let left = minEdge;
-      let right = lines.length - minEdge - 1;
-      let leftOpen = true;
-      let rightOpen = true;
-      let takeHead = true;
-      const restored: number[] = [];
-      while (left <= right && (leftOpen || rightOpen)) {
-        const fromHead = takeHead ? leftOpen : !rightOpen;
-        takeHead = !takeHead;
-        if (fromHead) {
-          while (left <= right && omitted[left] !== 3) left++;
-          if (left > right) {
-            leftOpen = false;
-            continue;
-          }
-          const cost = Buffer.byteLength(lines[left]!) + 1;
-          if (estimatedBytes + cost > margin) {
-            leftOpen = false;
-            continue;
-          }
-          omitted[left] = 0;
-          restored.push(left);
-          estimatedBytes += cost;
-          middle--;
-          left++;
-        } else {
-          while (left <= right && omitted[right] !== 3) right--;
-          if (left > right) {
-            rightOpen = false;
-            continue;
-          }
-          const cost = Buffer.byteLength(lines[right]!) + 1;
-          if (estimatedBytes + cost > margin) {
-            rightOpen = false;
-            continue;
-          }
-          omitted[right] = 0;
-          restored.push(right);
-          estimatedBytes += cost;
-          middle--;
-          right--;
-        }
-      }
-      if (restored.length > 0) {
-        body = render();
-        let rollbacks = 0;
-        while (restored.length > 0 && Buffer.byteLength(body) > budget) {
-          if (++rollbacks > 8) {
-            while (restored.length > 0) {
-              omitted[restored.pop()!] = 3;
-              middle++;
-            }
-            body = render();
-            break;
-          }
-          omitted[restored.pop()!] = 3;
-          middle++;
-          body = render();
-        }
-      }
-    }
+    ({body, middle} = collapseMiddleToBudget(lines, protectedLines, omitted, render, budget));
   }
   const summary = [
     rewrites && `${rewrites} carriage-return rewrites`,
@@ -232,7 +272,7 @@ export function foldCommandOutput(text: string, command: string, budget: number,
   return {body, summary};
 }
 
-/** Last resort when the protected evidence itself exceeds the wire limit. */
+/** Biện pháp cuối cùng khi bản thân bằng chứng được bảo vệ đã vượt giới hạn truyền tải. */
 export function boundFoldedOutput(text: string, bytes: number): string {
   const size = Buffer.byteLength(text);
   if (size <= bytes) return text;

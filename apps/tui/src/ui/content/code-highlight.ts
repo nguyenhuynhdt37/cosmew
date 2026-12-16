@@ -8,8 +8,8 @@ const highlights = renderCache<string, string>(128, {
   weight: (key, rendered) => (key.length + rendered.length) * 2,
 });
 
-// Aliases from the pinned highlight.js language registry. Loading the full
-// registry to resolve an alias would load every grammar before the first fence.
+// Các bí danh từ sổ đăng ký ngôn ngữ highlight.js cố định. Nạp toàn bộ
+// sổ đăng ký để phân giải bí danh sẽ tải mọi ngữ pháp trước khối mã đầu tiên.
 const aliases = new Map(
   `actionscript as
 angelscript asc
@@ -206,7 +206,7 @@ export const BUNDLED_HIGHLIGHT_LANGUAGES: readonly string[] = Object.freeze(Obje
 
 function loadLanguage(language: string): boolean {
   if (known.has(language)) return !!engine?.getLanguage(language);
-  // Fence labels are model output. Resolve only bundled or package language modules.
+  // Nhãn khối mã là đầu ra model. Chỉ phân giải module ngôn ngữ đóng gói sẵn hoặc của gói.
   if (!/^[a-z0-9_-]+$/.test(language)) return false;
   try {
     const loader = Object.hasOwn(bundledLanguages, language) ? bundledLanguages[language] : undefined;
@@ -241,7 +241,7 @@ function paintTokens(html: string, colors: Readonly<Record<string, string>>): st
     const color = stack.at(-1);
     result += color ? color + text.replaceAll('\n', `${reset}\n${color}`) + reset : text;
   };
-  // The engine escapes source text and emits only nested span tags.
+  // Bộ tô màu thoát văn bản nguồn và chỉ phát các thẻ span lồng nhau.
   for (const match of html.matchAll(/<span class="([^"]*)">|<\/span>/g)) {
     append(match.index);
     if (match[1] === undefined) stack.pop();
@@ -302,10 +302,10 @@ export function highlightedCode(source: string, lang: string, theme: HighlightTh
 }
 
 /**
- * An open fence is provisional: highlight at geometric checkpoints and append
- * the new suffix as plain text between them. This bounds total highlighting
- * work by the final source length, including long multiline strings/comments.
- * Closing the fence always highlights the exact full source.
+ * Khối mã đang mở chỉ mang tính tạm thời: tô màu theo các mốc cấp số nhân và nối
+ * hậu tố mới dạng văn bản thuần ở giữa. Cách này giới hạn tổng chi phí tô màu
+ * theo độ dài nguồn cuối, kể cả chuỗi/comment nhiều dòng dài.
+ * Khi đóng khối mã luôn tô màu chính xác toàn bộ mã nguồn.
  */
 export function createCodeHighlighter(render = highlightedCode) {
   let prefix = '';

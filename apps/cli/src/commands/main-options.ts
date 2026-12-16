@@ -15,7 +15,7 @@ const stringOptions = [
   'azure-api-version azure-api-mode catalog-url idle-timeout-ms request-retries stream-retries',
 ].flatMap(group => group.split(' '));
 
-/** Repeatable `Name=Value` options of `providers add`. */
+/** Các tùy chọn `Name=Value` có thể lặp lại của `providers add`. */
 const listOptions = ['header', 'env-header', 'query', 'auth-arg'];
 
 const booleanOptions = [
@@ -119,7 +119,7 @@ export function printGoal(app: Application, goal: GoalView | null): void {
 
 const MCP_NOTE = 'Project MCP files are not started.';
 
-/** Paths that exist and are ignored. Their contents are not read and nothing in them is started. */
+/** Các đường dẫn tồn tại nhưng bị bỏ qua. Không đọc nội dung và không khởi chạy gì bên trong chúng. */
 export function ignoredProjectMcpFiles(): string[] {
   return [
     join(process.cwd(), '.cosmew', 'mcp.json'),
@@ -132,7 +132,7 @@ export function mcpReportView(report: Awaited<ReturnType<Application['connectMcp
   return {...report, ignoredProjectFiles: ignoredProjectMcpFiles(), note: MCP_NOTE};
 }
 
-/** Spawns user MCP servers. A failed server is a notice, not a failed command, unless `required`. */
+/** Khởi chạy các MCP server của người dùng. Server lỗi chỉ tạo thông báo chứ không làm lệnh thất bại, trừ khi có `required`. */
 export async function connectUserMcp(app: Application, signal?: AbortSignal, required = false) {
   try {
     const report = await app.connectMcp(signal);

@@ -133,7 +133,7 @@ export function usePluginActionRunner(deps: {
       });
   };
 
-  // Allow Esc to cancel any long-running async plugin action (install/search/update/doctor).
+  // Cho phép nhấn Esc để hủy mọi thao tác plugin bất đồng bộ chạy lâu (install/search/update/doctor).
   useKeymap(
     {
       close: () => {

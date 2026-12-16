@@ -2,8 +2,8 @@ import type {SubagentTranscriptStep, SubagentType} from '../core/primitives';
 import type {Usage} from '../telemetry/usage';
 
 /**
- * Public lifecycle and progress events for a subagent run (contract 1.32).
- * Emitted in order: `subagent.started` -> zero or more `subagent.progress` -> `subagent.finished`.
+ * Sự kiện vòng đời và tiến độ công khai cho một lượt chạy subagent (contract 1.32).
+ * Phát theo thứ tự: `subagent.started` -> không hoặc nhiều `subagent.progress` -> `subagent.finished`.
  */
 export type SubagentEvent =
   | {
@@ -23,13 +23,13 @@ export type SubagentEvent =
       agentId: string;
       agentType: SubagentType;
       description: string;
-      /** Currently running tool of the subagent (e.g. `read src/index.ts`), when active. */
+      /** Tool hiện đang chạy của subagent (vd `read src/index.ts`), khi đang hoạt động. */
       currentTool?: string;
-      /** Total tool calls dispatched by the subagent so far. */
+      /** Tổng số tool call mà subagent đã điều phối tính tới hiện tại. */
       toolCount: number;
-      /** Cumulative token usage of this subagent so far. */
+      /** Tổng lượng token đã tiêu thụ cộng dồn của subagent này tính tới hiện tại. */
       usage: Usage | null;
-      /** Redacted, bounded transcript steps for UI disclosure. */
+      /** Các bước bản ghi đã redact và giới hạn để hiển thị trên UI. */
       steps?: SubagentTranscriptStep[];
       background?: boolean;
     }

@@ -1,13 +1,13 @@
 import type {CommandOutputChunk, HookRanEvent, ModelEvent, SubagentEvent, ToolCall} from '@cosmew/contracts';
 
-/** Bounds on live command output buffered between the tool and the event stream. */
+/** Giới hạn đầu ra lệnh trực tiếp được đệm giữa tool và luồng sự kiện. */
 const MAX_QUEUED_EVENTS = 128;
 const MAX_QUEUED_BYTES = 64000;
 
 /**
- * Live progress of running tools (command output and subagent lifecycle/progress), yielded between
- * model events and tool results. Command output is bounded: beyond the limits, deltas are dropped
- * from the live stream only; the final tool result still carries the bounded output.
+ * Tiến độ trực tiếp của các tool đang chạy (đầu ra lệnh và vòng đời/tiến độ subagent), phát ra giữa
+ * sự kiện model và kết quả tool. Đầu ra lệnh có giới hạn: vượt ngưỡng thì delta chỉ bị bỏ khỏi luồng
+ * trực tiếp; kết quả tool cuối cùng vẫn mang đầu ra đã giới hạn.
  */
 export class ProgressQueue {
   private readonly events: ModelEvent[] = [];
@@ -54,7 +54,7 @@ export class ProgressQueue {
     return next;
   }
 
-  /** Resolves when an event is queued or `wake()` is called. Only the latest waiter is woken. */
+  /** Resolve khi có sự kiện xếp hàng hoặc gọi `wake()`. Chỉ đánh thức bên chờ mới nhất. */
   ready(): Promise<undefined> {
     return new Promise(resolve => {
       this.waiter = () => resolve(undefined);

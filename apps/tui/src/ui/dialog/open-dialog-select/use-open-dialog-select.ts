@@ -25,7 +25,7 @@ export function useOpenDialogSelect<T = string, TTab extends string = string>(pr
   );
   const [editState, setEditState] = createSignal<CursorEditState>({text: initialText, cursor: initialText.length});
 
-  // Sync controlled `props.query` when provided by parent.
+  // Đồng bộ `props.query` có kiểm soát khi thành phần cha cung cấp.
   createEffect(() => {
     if (props.query === undefined) return;
     const external = clampGraphemeLength(safeText(props.query).replace(/[\r\n]/g, ''), MAX_SEARCH_LENGTH);
@@ -50,7 +50,7 @@ export function useOpenDialogSelect<T = string, TTab extends string = string>(pr
   const [viewportRows, setViewportRows] = createSignal(12);
   const mouseState: SelectMouseState = {};
 
-  // Preserve selection identity across live snapshot refreshes; reset cleanly on filter change.
+  // Giữ định danh mục đang chọn qua các lần làm mới snapshot trực tiếp; đặt lại gọn khi đổi bộ lọc.
   let previousQuery = queryText();
   createEffect(() => {
     const list = filtered();
@@ -139,7 +139,7 @@ export function useOpenDialogSelect<T = string, TTab extends string = string>(pr
       } else {
         next = Math.max(0, Math.min(list.length - 1, next));
       }
-      // Skip disabled items.
+      // Bỏ qua các mục bị vô hiệu hoá.
       let tries = 0;
       while (list[next]?.disabled && tries < list.length) {
         next = wrap ? (next + step + list.length) % list.length : Math.max(0, Math.min(list.length - 1, next + step));

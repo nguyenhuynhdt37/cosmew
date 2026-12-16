@@ -6,7 +6,7 @@ import {KeyHint} from '../input/key-hint';
 import {Box} from '../primitives/primitives';
 import {useDialogBodyRows} from './dialog-context';
 
-/** Page keys review details while Up/Down keep moving the selection. */
+/** Các phím Page dùng để xem chi tiết trong khi Lên/Xuống tiếp tục di chuyển lựa chọn. */
 export function DialogBody(props: {
   children: JSX.Element;
   maxRows?: number;

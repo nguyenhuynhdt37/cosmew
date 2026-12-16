@@ -1,3 +1,10 @@
+import {
+  isDottedQuadLike,
+  isNonPublicIpv4Octets,
+  isPublicUnicastIpv6Hextets,
+  parseIpv4Octets,
+  parseIpv6Hextets,
+} from '../core/ip-address';
 import {HOOK_SHORT_TIMEOUT_EVENTS, type HookEventName} from './events';
 import type {ConfiguredHook, HookFailurePolicy, HookHandlerDefinition, HookHandlerType} from './types';
 
@@ -32,40 +39,22 @@ function isLoopbackHookHost(cleanHost: string): boolean {
 }
 
 function isDisallowedHookLiteralIp(cleanHost: string): boolean {
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(cleanHost);
-  if (ipv4Match) {
-    const octets = [Number(ipv4Match[1]), Number(ipv4Match[2]), Number(ipv4Match[3]), Number(ipv4Match[4])];
-    if (octets.some(n => n > 255)) return true;
-    const [a, b, c, d] = octets as [number, number, number, number];
-    if (a === 127 && b === 0 && c === 0 && d === 1) return false;
-    const isPublicV4 = !(
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99))) ||
-      (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-      (a === 203 && b === 0 && c === 113)
-    );
-    return !isPublicV4;
+  if (isDottedQuadLike(cleanHost)) {
+    const octets = parseIpv4Octets(cleanHost);
+    if (!octets) return true;
+    if (octets[0] === 127 && octets[1] === 0 && octets[2] === 0 && octets[3] === 1) return false;
+    return isNonPublicIpv4Octets(octets, {includeTestNets: true, includeSpecialUse: true});
   }
   if (cleanHost.includes(':')) {
     if (cleanHost === '::1' || cleanHost === '0:0:0:0:0:0:0:1') return false;
     if (cleanHost.includes('%') || cleanHost.includes('.')) return true;
-    const first = parseInt(cleanHost.split(':')[0] || '0', 16);
-    if (Number.isNaN(first) || first < 0x2000 || first > 0x3fff || first === 0x2002) return true;
-    const second = parseInt(cleanHost.split(':')[1] || '0', 16);
-    if (first === 0x2001 && (second < 0x200 || second === 0xdb8)) return true;
-    if (first === 0x3fff && second < 0x1000) return true;
-    return false;
+    const hextets = parseIpv6Hextets(cleanHost, {rejectZone: true});
+    return !hextets || !isPublicUnicastIpv6Hextets(hextets, {rejectEntire2001LowBlock: true});
   }
   return false;
 }
 
-/** Validates an HTTP hook endpoint URL: HTTPS for public hosts, or explicit HTTP only on loopback. */
+/** Xác thực URL endpoint của HTTP hook: dùng HTTPS cho host công khai, hoặc chỉ cho phép HTTP tường minh trên loopback. */
 export function validateHookHttpUrl(
   rawUrl: string,
 ): {ok: true; url: URL; loopback: boolean} | {ok: false; reason: string} {
@@ -199,7 +188,7 @@ export function sanitizeHookMcpInput(
   return {ok: true, input: sanitized.value};
 }
 
-/** Converts a validated `HookHandlerDefinition` into runtime `ConfiguredHook` metadata. */
+/** Chuyển đổi `HookHandlerDefinition` đã xác thực thành metadata `ConfiguredHook` cho runtime. */
 export function hookDefinitionToConfigured(
   scope: ConfiguredHook['scope'],
   event: HookEventName,
@@ -261,7 +250,7 @@ export function hookDefinitionToConfigured(
   };
 }
 
-/** Formats concise metadata flags for hook trust prompts and plugin grant summaries. */
+/** Định dạng ngắn gọn các cờ metadata cho hộp thoại tin cậy hook và bản tóm tắt quyền plugin. */
 export function describeHookFlags(hook: {
   type?: HookHandlerType;
   handlerType?: HookHandlerType;

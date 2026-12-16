@@ -26,9 +26,9 @@ import {SubagentScheduler} from './scheduler';
 import type {ActiveSubagentTask, ChildRunContext, SlotReservation} from './task-types';
 
 export interface SubagentManagerDeps {
-  /** Depth of the conversation owning this manager (`0` for the root user session). */
+  /** Độ sâu của cuộc hội thoại sở hữu trình quản lý này (`0` cho session gốc của người dùng). */
   depth?: number;
-  /** Shared scheduler across the root session tree. */
+  /** Scheduler dùng chung trên toàn cây session gốc. */
   scheduler?: SubagentScheduler;
   getConfig(): Partial<HostAgentsConfig> | undefined;
   getParentState(): {
@@ -37,10 +37,10 @@ export interface SubagentManagerDeps {
     selection: Selection;
     reasoningEffort?: string;
     analysisOnly: boolean;
-    /** Committed + completed in-turn messages of the parent up to the current round. */
+    /** Các tin nhắn đã ghi nhận và hoàn tất trong turn của cha tính đến vòng hiện tại. */
     messages: Message[];
     promptPrefix?: ForkedPromptPrefix;
-    /** S5c: caps and usage of the parent's running turn; absent when it has no active turn. */
+    /** S5c: hạn mức và mức dùng của turn đang chạy ở cha; vắng mặt khi cha không có turn hoạt động. */
     limits?: SubagentParentLimits;
   };
   lookupModel(modelRef: string, defaultAccountId: string): {selection: Selection; model: ModelInfo} | undefined;
@@ -52,21 +52,21 @@ export interface SubagentManagerDeps {
   hooks?: HookPort;
   onHookEvent?(event: HookRanEvent): void;
   redact(text: string): string;
-  /** S5b: discovered custom agent definitions (project and user files); untrusted data. */
+  /** S5b: các định nghĩa agent tùy chỉnh đã phát hiện (file dự án và người dùng); dữ liệu không tin cậy. */
   customAgents?: {report(): AgentDefinitionsReport; load(name: string): CustomAgentDefinition | undefined};
-  /** S5b: steer a running child conversation (`agent_message`). */
+  /** S5b: điều hướng cuộc hội thoại con đang chạy (`agent_message`). */
   steerChild?(agentId: string, message: string): SteerOutcome;
-  /** S5b: deliver a notification to the parent conversation (steer a running turn or queue next-turn input). */
+  /** S5b: gửi thông báo tới cuộc hội thoại cha (điều hướng turn đang chạy hoặc xếp hàng đầu vào cho turn kế tiếp). */
   deliverToParent?(parentConversationId: string, text: string): 'steered' | 'queued';
-  /** S5b: lifecycle events of background children (they happen outside any parent tool call). */
+  /** S5b: sự kiện vòng đời của các tác vụ con chạy nền (diễn ra ngoài mọi tool call của cha). */
   onBackgroundEvent?(event: SubagentEvent): void;
-  /** S5b: out-of-turn notice for the UI. */
+  /** S5b: thông báo ngoài turn dành cho giao diện UI. */
   onNotice?(notice: SubagentNotice): void;
-  /** S5c: host-owned Git worktrees for `isolation: "worktree"`; absent means isolation is unsupported. */
+  /** S5c: Git worktree do host quản lý cho `isolation: "worktree"`; vắng mặt nghĩa là không hỗ trợ cô lập. */
   worktrees?: SubagentWorktreePort;
-  /** Read-only review instructions; integration still uses the parent's ordinary file tools. */
+  /** Chỉ dẫn rà soát chỉ đọc; việc tích hợp vẫn dùng các công cụ tệp thông thường của cha. */
   worktreeHandoff?(agentId: string): string;
-  /** Override Codex's 10 s minimum `agent_wait` timeout (tests only). */
+  /** Ghi đè timeout tối thiểu 10 giây của `agent_wait` theo Codex (chỉ dùng cho test). */
   waitMinMs?: number;
 }
 
@@ -119,7 +119,7 @@ export class SubagentRuntimeState {
       try {
         listener();
       } catch {
-        /* observers cannot break the child */
+        /* observer không thể làm gián đoạn tác vụ con */
       }
     }
   }

@@ -35,7 +35,7 @@ function formatDiffPreviewDetails(diffPreview: string, redact: (text: string) =>
   return details;
 }
 
-/** Formats an interactive TTY permission prompt for `cosmew exec` with bounded, redacted safety context. */
+/** Định dạng prompt xin quyền TTY tương tác cho `cosmew exec` với ngữ cảnh an toàn có giới hạn và đã redact. */
 export function formatExecPermissionPrompt(
   request: PermissionPromptRequest,
   redact: (text: string) => string = text => text,
@@ -70,7 +70,7 @@ export function formatExecPermissionPrompt(
   return `${header}\n${details.join('\n')}\nAllow once? [y/N]`;
 }
 
-/** Read UTF-8 prompt input from a readable stream without splitting multibyte characters across chunks. */
+/** Đọc đầu vào prompt UTF-8 từ readable stream mà không cắt đứt ký tự nhiều byte giữa các chunk. */
 export async function readBoundedStdin(
   stream: AsyncIterable<Buffer | Uint8Array | string> = process.stdin,
   signal?: AbortSignal,
@@ -100,8 +100,8 @@ export async function readBoundedStdin(
 }
 
 export function writeLastMessage(path: string, text: string): void {
-  // User-chosen path relative to the caller's cwd (as `codex exec -o`). A repository-planted
-  // symlink must not redirect this host-side write, so the final component is never followed.
+  // Đường dẫn người dùng chọn tương đối với cwd của bên gọi (như `codex exec -o`). Symlink cài trong
+  // repository không được phép chuyển hướng thao tác ghi phía host này, nên không lần theo thành phần cuối.
   const fd = openSync(
     resolve(path),
     constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,

@@ -30,7 +30,7 @@ export async function runSpawnHook(
     try {
       state.deps.onHookEvent?.(ev);
     } catch {
-      /* observers cannot block spawning */
+      /* observer không thể chặn việc khởi tạo */
     }
   }
   if (res.action === 'block') {
@@ -137,7 +137,7 @@ export async function runSpawnHooksAndWorktree(
   return {ok: true, startHookContext, worktree};
 }
 
-/** Deletes an unchanged worktree or keeps one with changes; returns the note for the child's result. */
+/** Xóa worktree không thay đổi hoặc giữ lại worktree có sửa đổi; trả về ghi chú cho kết quả của con. */
 export async function finishWorktree(state: SubagentRuntimeState, agentId: string): Promise<string> {
   try {
     const outcome = state.deps.worktrees?.finish(agentId);
@@ -156,11 +156,11 @@ export async function finishWorktree(state: SubagentRuntimeState, agentId: strin
             try {
               state.deps.onHookEvent?.(ev);
             } catch {
-              /* observers cannot disrupt cleanup */
+              /* observer không thể làm gián đoạn quá trình dọn dẹp */
             }
           }
         } catch {
-          /* WorktreeRemove hook errors must not block cleanup */
+          /* lỗi hook WorktreeRemove không được phép chặn việc dọn dẹp */
         }
       }
       return 'The isolated worktree had no changes and was removed.';
@@ -172,8 +172,8 @@ export async function finishWorktree(state: SubagentRuntimeState, agentId: strin
       state.deps.worktreeHandoff?.(agentId) ??
       'Review committed and uncommitted changes through normal read tools, then use approved file tools in the parent workspace. Branch merge alone does not copy uncommitted changes. Keep the worktree until integration is verified; resolve conflicts without overwriting parent edits.';
     const redacted = state.deps.redact(handoff);
-    // Redaction of an after-image would silently change what the parent applies. Suppress the entire
-    // machine patch instead. Inspect decoded JSON too: XML-safe JSON may unicode-escape secret bytes.
+    // Redact bản sau chỉnh sửa sẽ âm thầm làm biến đổi thứ cha áp dụng, nên hãy bỏ toàn bộ patch tự động.
+    // Kiểm tra cả JSON đã giải mã vì JSON an toàn XML có thể thoát unicode các byte bí mật.
     const unsafe =
       redacted !== handoff ||
       handoff.split('\n').some(line => {

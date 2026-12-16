@@ -55,8 +55,8 @@ export function useShellLifecycle(options: ShellLifecycleOptions) {
   let startupUpdateChecked = false;
   let started = false;
 
-  // The router can stop propagation after consuming a key. Flush before it so
-  // the received tail and the key's visual change share the next frame.
+  // Router có thể chặn lan truyền sau khi tiêu thụ phím. Xả trước router để
+  // phần đuôi vừa nhận và thay đổi giao diện của phím hiển thị cùng khung hình kế tiếp.
   options.renderer.keyInput.prependListener('keypress', transcript.flush);
   onCleanup(() => options.renderer.keyInput.off('keypress', transcript.flush));
   createComputed(on(terminal, transcript.flush, {defer: true}));

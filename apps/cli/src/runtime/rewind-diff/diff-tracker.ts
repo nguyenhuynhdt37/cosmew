@@ -40,7 +40,7 @@ interface DiffTrackerState {
 }
 
 /**
- * Whether a Git-reported workspace path may reach the model without approval. Mirrors the read tool.
+ * Xác định đường dẫn workspace do Git báo cáo có được gửi tới model không cần duyệt hay không. Khớp logic tool đọc.
  */
 export function readAllowedWithoutApproval(workspace: WorkspaceRoot, path: string, stateDirectory: string): boolean {
   const allowed = (relativePath: string, absolutePath: string) =>

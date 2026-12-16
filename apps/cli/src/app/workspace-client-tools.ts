@@ -1,5 +1,5 @@
 import type {SubagentManager} from '@cosmew/agents';
-import {FutrynError, type HookPort} from '@cosmew/contracts';
+import {CosmewError, type HookPort} from '@cosmew/contracts';
 import type {ToolDispatcher} from '@cosmew/tools';
 import {
   createRootAgentStatePort,
@@ -50,7 +50,7 @@ function buildRootDispatcherOptions(params: RootToolsWiringDeps) {
       },
       restore: (id: string) => {
         const checkpointRestore = session.getCheckpointRestore();
-        if (checkpointRestore?.id !== id) throw new FutrynError('POLICY');
+        if (checkpointRestore?.id !== id) throw new CosmewError('POLICY');
         return checkpointRestore.request;
       },
       untrackedEffect: session.untrackedEffect,

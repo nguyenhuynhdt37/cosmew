@@ -1,6 +1,6 @@
 import type {Key} from './key';
 
-/** One key press with its modifiers. `alt` also stands for Option and Meta; `super` for Cmd/Win. */
+/** Một lần nhấn phím kèm phím bổ trợ. `alt` cũng đại diện cho Option và Meta; `super` đại diện cho Cmd/Win. */
 export interface Keystroke {
   key: string;
   ctrl: boolean;
@@ -53,7 +53,7 @@ const DISPLAY: Record<string, string> = {
   right: '→',
 };
 
-/** `ctrl+k`, `Option+P`, `shift+tab`. A bare uppercase letter is just that letter (case-insensitive). */
+/** `ctrl+k`, `Option+P`, `shift+tab`. Một chữ in hoa đứng riêng chỉ là chữ cái đó (không phân biệt hoa/thường). */
 export function parseKeystroke(text: string): ParseResult<Keystroke> {
   const original = text;
   const stroke: Keystroke = {key: '', ctrl: false, alt: false, shift: false, super: false};
@@ -63,7 +63,7 @@ export function parseKeystroke(text: string): ParseResult<Keystroke> {
     const match = /^([A-Za-z]+)\+(.*)$/s.exec(rest);
     if (!match) break;
     const modifier = MODIFIERS[match[1]!.toLowerCase()];
-    // A single letter before `+` followed by more text can still be a typo (`ctrl+x+y`): report the unknown modifier.
+    // Một chữ cái trước `+` theo sau bởi văn bản khác vẫn có thể là lỗi gõ (`ctrl+x+y`): báo phím bổ trợ không hợp lệ.
     if (!modifier) return {ok: false, error: `Unknown modifier "${match[1]}" in "${original}"`};
     stroke[modifier] = true;
     rest = match[2]!;
@@ -76,7 +76,7 @@ export function parseKeystroke(text: string): ParseResult<Keystroke> {
   else return {ok: false, error: `Unknown key "${rest}" in "${original}"`};
   return {ok: true, value: stroke};
 }
-/** A chord is keystrokes separated by spaces (`ctrl+x ctrl+k`). A space inside `ctrl+ k` is reported, not guessed. */
+/** Tổ hợp (chord) là các phím cách nhau bởi khoảng trắng (`ctrl+x ctrl+k`). Khoảng trắng trong `ctrl+ k` được báo lỗi, không đoán. */
 export function parseChord(text: string): ParseResult<Chord> {
   const trimmed = text.trim();
   if (/\+\s/.test(trimmed))
@@ -94,7 +94,7 @@ export function parseChord(text: string): ParseResult<Chord> {
   }
   return {ok: true, value: strokes};
 }
-/** Canonical, case-folded text; two spellings of the same key format equally. */
+/** Văn bản chuẩn hóa không phân biệt hoa/thường; hai cách viết của cùng một phím cho định dạng giống hệt nhau. */
 export function formatKeystroke(stroke: Keystroke): string {
   return [stroke.ctrl && 'ctrl', stroke.alt && 'alt', stroke.shift && 'shift', stroke.super && 'cmd', stroke.key]
     .filter(Boolean)
@@ -103,7 +103,7 @@ export function formatKeystroke(stroke: Keystroke): string {
 export function formatChord(chord: Chord): string {
   return chord.map(formatKeystroke).join(' ');
 }
-/** Display text for help: `ctrl+x ctrl+k`, `opt+p` on macOS style is left to the caller. */
+/** Văn bản hiển thị trợ giúp: `ctrl+x ctrl+k`, kiểu `opt+p` trên macOS do phía caller tự xử lý. */
 export function displayKeystroke(stroke: Keystroke): string {
   const key = DISPLAY[stroke.key] ?? stroke.key;
   return [stroke.ctrl && 'ctrl', stroke.alt && 'alt', stroke.shift && 'shift', stroke.super && 'cmd', key]
@@ -116,16 +116,16 @@ export function displayChord(chord: Chord): string {
 export function sameKeystroke(a: Keystroke, b: Keystroke): boolean {
   return a.key === b.key && a.ctrl === b.ctrl && a.alt === b.alt && a.shift === b.shift && a.super === b.super;
 }
-/** Keys no binding may take: the terminal sends the same byte as another key (Ctrl+M = Enter ...) or the app needs them. */
+/** Các phím không được phép gán: terminal gửi cùng byte với phím khác (Ctrl+M = Enter ...) hoặc ứng dụng cần giữ riêng. */
 export const RESERVED_KEYSTROKES: readonly string[] = ['ctrl+c', 'ctrl+d', 'ctrl+m', 'ctrl+[', 'ctrl+i', 'ctrl+h'];
 export function isReserved(stroke: Keystroke): boolean {
   return RESERVED_KEYSTROKES.includes(formatKeystroke(stroke));
 }
-/** A key that types a character (no ctrl/alt/super): text fields consume it before any single-letter binding. */
+/** Phím gõ ký tự (không có ctrl/alt/super): ô nhập văn bản tiêu thụ nó trước mọi phím tắt một chữ cái. */
 export function isPrintable(stroke: Keystroke): boolean {
   return !stroke.ctrl && !stroke.alt && !stroke.super && (stroke.key === 'space' || [...stroke.key].length === 1);
 }
-/** Translate a decoded terminal key; undefined for releases and for multi-character (pasted) input. */
+/** Dịch phím terminal đã giải mã; trả về undefined với sự kiện nhả phím và đầu vào nhiều ký tự (dán). */
 export function fromInk(input: string, key: Key): Keystroke | undefined {
   if (key.eventType === 'release') return undefined;
   const stroke: Keystroke = {key: '', ctrl: key.ctrl, alt: key.meta, shift: key.shift, super: key.super};
@@ -143,7 +143,7 @@ export function fromInk(input: string, key: Key): Keystroke | undefined {
   else if (key.backspace) stroke.key = 'backspace';
   else if (key.delete) stroke.key = 'delete';
   else if (input === '\n' && !key.ctrl) {
-    // Line feed (Ctrl+J) may arrive decoded as plain text.
+    // Ký tự xuống dòng (Ctrl+J) có thể đến sau khi giải mã dưới dạng văn bản thuần.
     stroke.ctrl = true;
     stroke.key = 'j';
   } else if (input === ' ') stroke.key = 'space';

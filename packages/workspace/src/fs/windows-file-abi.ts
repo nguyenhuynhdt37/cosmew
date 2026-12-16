@@ -1,4 +1,4 @@
-// Keep Win32 ABI layouts and NTSTATUS helpers consistent between workspace and persistence.
+// Giữ bố cục Win32 ABI và các helper NTSTATUS nhất quán giữa workspace và persistence.
 export type WindowsArch = 'x64' | 'arm64';
 
 export function validWindowsName(name: string): boolean {
@@ -23,18 +23,18 @@ export function classifyNtStatus(status: number): 'ok' | 'missing' | 'exists' | 
   switch (status >>> 0) {
     case 0:
       return 'ok';
-    case 0xc000000f: // STATUS_NO_SUCH_FILE
-    case 0xc0000034: // STATUS_OBJECT_NAME_NOT_FOUND
+    case 0xc000000f: // Mã STATUS_NO_SUCH_FILE (không tìm thấy file)
+    case 0xc0000034: // Mã STATUS_OBJECT_NAME_NOT_FOUND (không thấy đối tượng)
       return 'missing';
     case 0xc0000035: // STATUS_OBJECT_NAME_COLLISION
       return 'exists';
-    case 0xc00000ba: // STATUS_FILE_IS_A_DIRECTORY
+    case 0xc00000ba: // Mã STATUS_FILE_IS_A_DIRECTORY (đích là thư mục)
       return 'directory';
-    case 0xc0000103: // STATUS_NOT_A_DIRECTORY
-    case 0xc0000279: // STATUS_IO_REPARSE_TAG_NOT_HANDLED
-    case 0xc0000280: // STATUS_REPARSE_POINT_NOT_RESOLVED
+    case 0xc0000103: // Mã STATUS_NOT_A_DIRECTORY (không phải thư mục)
+    case 0xc0000279: // Mã STATUS_IO_REPARSE_TAG_NOT_HANDLED (thẻ reparse chưa hỗ trợ)
+    case 0xc0000280: // Mã STATUS_REPARSE_POINT_NOT_RESOLVED (chưa giải điểm reparse)
     case 0xc000050b: // STATUS_REPARSE_POINT_ENCOUNTERED
-    case 0x8000002d: // STATUS_STOPPED_ON_SYMLINK
+    case 0x8000002d: // Mã STATUS_STOPPED_ON_SYMLINK (dừng tại symlink)
       return 'unsafe';
     default:
       return 'failed';
@@ -50,7 +50,7 @@ export function unsupportedInfoClass(error: number): boolean {
   return error === 1 || error === 50 || error === 87 || error === 120 || error === 124;
 }
 
-// Windows x64 and arm64 both align pointers to 8 bytes (LLP64).
+// Cả Windows x64 và arm64 đều căn lề con trỏ theo 8 byte (LLP64).
 export const windowsLayouts = {
   x64: {unicodeSize: 16, attributesSize: 48, renameSize: 24},
   arm64: {unicodeSize: 16, attributesSize: 48, renameSize: 24},
@@ -69,7 +69,7 @@ export function objectAttributes(arch: WindowsArch, parent: bigint, name: bigint
   buffer.writeUInt32LE(buffer.length, 0);
   buffer.writeBigUInt64LE(parent, 8);
   buffer.writeBigUInt64LE(name, 16);
-  // OBJ_DONT_REPARSE for relative opens. The initial drive name needs DOS device resolution.
+  // Dùng OBJ_DONT_REPARSE cho mở tương đối. Tên ổ đĩa ban đầu cần phân giải thiết bị DOS.
   if (parent !== 0n) buffer.writeUInt32LE(0x1000, 24);
   return buffer;
 }
@@ -119,7 +119,7 @@ export const FileInfo = {
 export const FileRenameInformation = 10;
 export const FileRenameInformationEx = 65;
 
-export const READ_DATA = 0x1; // FILE_LIST_DIRECTORY for directories.
+export const READ_DATA = 0x1; // FILE_LIST_DIRECTORY dành cho thư mục.
 export const GENERIC_WRITE = 0x40000000;
 export const TRAVERSE = 0x20;
 export const READ_ATTRIBUTES = 0x80;
@@ -131,7 +131,7 @@ export const FILE_OPEN = 1;
 export const FILE_CREATE = 2;
 export const FILE_OPEN_IF = 3;
 
-// HANDLE is an opaque pointer-sized integer, distinct from a Bun FFI memory pointer.
+// HANDLE là số nguyên ẩn có kích thước con trỏ, khác với con trỏ bộ nhớ Bun FFI.
 export type WindowsHandle = bigint;
 type Failure = Exclude<ReturnType<typeof classifyNtStatus>, 'ok' | 'missing'>;
 

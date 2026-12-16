@@ -8,7 +8,7 @@ import {ListPicker} from '../../../ui/input/list-picker';
 import {StudioMetaGrid, StudioProblemCard, StudioSection, StudioTabs} from '../../../ui/layout/studio-chrome';
 import {safeText, TextLine} from '../../../ui/primitives/text-line';
 import {PickerDialog} from '../../../ui/dialog/picker-dialog';
-import {formatLessonScope} from '../types';
+import {formatLessonScope} from '../logic';
 import type {MemoryState} from '../use-memory';
 import {MemoryInspectorBody, MemoryOverviewStrip} from './memory-inspector';
 

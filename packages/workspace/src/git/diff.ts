@@ -1,13 +1,8 @@
 import {execFile, spawnSync} from 'node:child_process';
-import type {WorkspaceDiffCapability, WorkspaceDiffFile, WorkspaceDiffReport} from '@cosmew/contracts';
+import type {WorkspaceDiffReport} from '@cosmew/contracts';
 import {
   MAX_BYTES,
-  MAX_FILES,
-  MAX_LINES,
-  MAX_REPORT_BYTES,
-  canRead,
   canonicalRoot,
-  displayPath,
   emptyDiff,
   finishDiffReport,
   sealedDiff,
@@ -17,94 +12,18 @@ import {
   type GitRequest,
   type GitResult,
 } from './baseline-diff';
+import {collectTrackedDiffLayer, collectUntrackedDiff, resolveGitRepoContext} from './diff-collectors';
 import {gitArgs, gitEnvironment, trustedGitExecutable} from './trusted-git';
 
 export type {GitDiffOptions};
 
-/** Both sync compatibility consumers and asynchronous TUI refresh use this exact collection policy. */
+/** Cả bên gọi tương thích đồng bộ lẫn làm mới TUI bất đồng bộ đều dùng đúng policy thu thập này. */
 function* collectDiff(root: string, options: GitDiffOptions): Generator<GitRequest, WorkspaceDiffReport, GitResult> {
-  let overrides: string[] = [];
-  const request = function* (args: string[]): Generator<GitRequest, GitResult, GitResult> {
-    return yield {args, overrides};
-  };
-  const inside = yield* request(['rev-parse', '--is-inside-work-tree']);
-  if (inside.error)
-    return withoutGit(
-      root,
-      inside.error === 'ENOENT' ? 'git-unavailable' : inside.error === 'EACCES' ? 'denied' : 'error',
-      'Git inspection could not start.',
-      options,
-    );
-  if (inside.status !== 0 || inside.stdout.trim() !== 'true')
-    return withoutGit(
-      root,
-      /not a git repository/i.test(inside.stderr) ? 'not-repository' : 'error',
-      'Workspace is not a readable Git working tree.',
-      options,
-    );
-  // Partial clone object reads may invoke a remote helper. Refuse before reading objects.
-  const promisor = yield* request([
-    'config',
-    '--null',
-    '--get-regexp',
-    '^(extensions\\.partialclone|remote\\..*\\.promisor)$',
-  ]);
-  if (promisor.error || (promisor.status !== 0 && promisor.status !== 1) || promisor.stdout.trim())
-    return emptyDiff(root, 'error', 'Partial-clone inspection is unavailable without network access.');
-  const config = yield* request(['config', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|process)$']);
-  if (config.error || (config.status !== 0 && config.status !== 1))
-    return emptyDiff(root, 'error', 'Cannot safely inspect Git filter configuration.');
-  const drivers = new Set(
-    config.stdout
-      .split('\0')
-      .filter(Boolean)
-      .map(key => key.replace(/\.(clean|process)$/, '')),
-  );
-  overrides = [...drivers].flatMap(driver => [
-    '-c',
-    `${driver}.clean=`,
-    '-c',
-    `${driver}.process=`,
-    '-c',
-    `${driver}.required=false`,
-  ]);
-  const report = emptyDiff(root, 'ready');
-  const base = options.base ?? 'uncommitted';
-  report.base = base;
-  const branch = yield* request(['symbolic-ref', '--quiet', '--short', 'HEAD']);
-  if (!branch.error && branch.status === 0) report.branch = displayPath(branch.stdout.trim());
-  else report.branch = 'detached HEAD';
-  const branchBase = yield* request(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
-  let target: string | undefined;
-  const candidates =
-    branchBase.status === 0
-      ? [branchBase.stdout.trim(), 'refs/heads/main', 'refs/heads/master']
-      : ['refs/heads/main', 'refs/heads/master'];
-  if (report.branch !== 'detached HEAD')
-    for (const candidate of candidates) {
-      const merge = yield* request(['merge-base', 'HEAD', candidate]);
-      if (merge.status === 0 && /^[a-f0-9]{40,64}$/.test(merge.stdout.trim())) {
-        target = merge.stdout.trim();
-        break;
-      }
-    }
-  const available = (yes: boolean, reason: string): WorkspaceDiffCapability =>
-    yes ? {available: true} : {available: false, reason};
-  report.capabilities = {
-    session: available(
-      !!options.sessionFiles && !options.sessionUnavailableReason,
-      options.sessionUnavailableReason ?? 'Session change baseline unavailable.',
-    ),
-    uncommitted: {available: true},
-    branch: available(
-      !!target,
-      report.branch === 'detached HEAD'
-        ? 'Detached HEAD has no branch comparison.'
-        : 'No local default branch or merge base. No network fetch is performed.',
-    ),
-  };
+  const ctx = yield* resolveGitRepoContext(root, options);
+  if (!ctx.ok) return ctx.report;
+  const {report, base, target, request} = ctx;
   if (base === 'session') return sessionDiff(root, options, report);
-  if (base === 'branch' && !target) return {...report, state: 'error', message: report.capabilities.branch.reason};
+  if (base === 'branch' && !target) return {...report, state: 'error', message: report.capabilities!.branch.reason};
   let workingBase: string | undefined = 'HEAD';
   if (base === 'uncommitted' && options.base) {
     const head = yield* request(['rev-parse', '--verify', 'HEAD']);
@@ -112,153 +31,22 @@ function* collectDiff(root: string, options: GitDiffOptions): Generator<GitReque
   }
   if (options.base === 'branch' || options.base === 'uncommitted')
     return yield* sealedDiff(root, options, report, base === 'branch' ? target! : workingBase, request);
-  let reportBytes = 0;
-  const flags = [
-    '--no-color',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--submodule=short',
-    '--ignore-submodules=dirty',
-    '--no-renames',
-  ];
-  // NUL-separated metadata supplies exact file boundaries even for quotes/newlines in paths.
+
+  const state = {reportBytes: 0};
   for (const layer of ['staged', 'unstaged'] as const) {
-    const cached = layer === 'staged' ? ['--cached'] : [];
-    const listing = yield* request([
-      'diff',
-      ...flags,
-      ...cached,
-      '--find-renames',
-      '--name-status',
-      '-z',
-      '--relative',
-      '--',
-      '.',
-    ]);
-    if (listing.error || listing.status !== 0)
-      return emptyDiff(root, 'error', 'Git change listing failed or exceeded its bound.');
-    const fields = listing.stdout.split('\0');
-    for (let index = 0; index < fields.length - 1;) {
-      const kind = fields[index++]!;
-      const oldPath = fields[index++]!;
-      const path = /^[RC]/.test(kind) ? fields[index++]! : oldPath;
-      if (report.files.length >= MAX_FILES || reportBytes >= MAX_REPORT_BYTES) {
-        report.truncated = true;
-        break;
-      }
-      if (!canRead(root, oldPath, options) || !canRead(root, path, options)) continue;
-      const file: WorkspaceDiffFile = {
-        path: displayPath(path),
-        ...(path !== oldPath ? {oldPath: displayPath(oldPath)} : {}),
-        ...(base === 'branch' ? {} : {layer}),
-        status: kind.startsWith('R') ? 'renamed' : kind === 'A' ? 'added' : kind === 'D' ? 'deleted' : 'modified',
-        additions: 0,
-        deletions: 0,
-        lines: [],
-      };
-      const patch = yield* request([
-        'diff',
-        ...flags,
-        ...cached,
-        '--find-renames',
-        '--unified=3',
-        '--relative',
-        '--',
-        ...new Set([oldPath, path]),
-      ]);
-      if (patch.error || (patch.status !== 0 && patch.status !== 1)) {
-        file.truncated = true;
-        report.truncated = true;
-        file.lines.push({
-          type: 'hunk',
-          oldLine: null,
-          newLine: null,
-          content: 'Diff unavailable: command failed or exceeded the output/time bound.',
-        });
-      } else {
-        parsePatch(file, patch.stdout);
-        reportBytes += Buffer.byteLength(patch.stdout);
-      }
-      if (canRead(root, oldPath, options) && canRead(root, path, options)) report.files.push(file);
-    }
+    const layerError = yield* collectTrackedDiffLayer({root, options, report, base, layer, state, request});
+    if (layerError) return layerError;
   }
-  const untracked = yield* request(['ls-files', '--others', '--exclude-standard', '-z', '--', '.']);
-  if (untracked.error || untracked.status !== 0)
-    return emptyDiff(root, 'error', 'Untracked file listing failed or exceeded its bound.');
-  for (const path of untracked.stdout.split('\0').filter(Boolean)) {
-    if (!canRead(root, path, options)) continue;
-    if (report.files.length >= MAX_FILES || reportBytes >= MAX_REPORT_BYTES) {
-      report.truncated = true;
-      break;
-    }
-    const file: WorkspaceDiffFile = {
-      path: displayPath(path),
-      layer: 'untracked',
-      status: 'untracked',
-      additions: 0,
-      deletions: 0,
-      lines: [],
-    };
-    // Git --no-index treats symlinks as link data, never follows them to outside content.
-    const patch = yield* request([
-      'diff',
-      ...flags,
-      '--no-index',
-      '--unified=3',
-      '--',
-      process.platform === 'win32' ? 'NUL' : '/dev/null',
-      path,
-    ]);
-    if (patch.error || (patch.status !== 0 && patch.status !== 1)) {
-      file.truncated = true;
-      report.truncated = true;
-      file.lines.push({
-        type: 'hunk',
-        oldLine: null,
-        newLine: null,
-        content: 'Diff unavailable: command failed or exceeded the output/time bound.',
-      });
-    } else {
-      parsePatch(file, patch.stdout);
-      reportBytes += Buffer.byteLength(patch.stdout);
-    }
-    if (canRead(root, path, options)) report.files.push(file);
-  }
+  const untrackedError = yield* collectUntrackedDiff({root, options, report, state, request});
+  if (untrackedError) return untrackedError;
+
   report.totalAdditions = report.files.reduce((sum, file) => sum + file.additions, 0);
   report.totalDeletions = report.files.reduce((sum, file) => sum + file.deletions, 0);
   report.truncated ||= report.files.some(file => file.truncated);
   return report;
 }
 
-function parsePatch(file: WorkspaceDiffFile, raw: string): void {
-  let oldLine = 1,
-    newLine = 1,
-    inHunk = false;
-  file.binary = raw.includes('Binary files ') || raw.includes('GIT binary patch');
-  for (const rawLine of raw.split('\n')) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(rawLine);
-    if (hunk) {
-      oldLine = +hunk[1]!;
-      newLine = +hunk[2]!;
-      inHunk = true;
-    } else if (!inHunk || !/^[ +\-]/.test(rawLine)) continue;
-    if (file.lines.length >= MAX_LINES) {
-      file.truncated = true;
-      break;
-    }
-    const content = hunk ? rawLine : rawLine.slice(1);
-    if (hunk) file.lines.push({type: 'hunk', oldLine: null, newLine: null, content});
-    else if (rawLine[0] === '+') {
-      file.additions++;
-      file.lines.push({type: 'add', oldLine: null, newLine: newLine++, content});
-    } else if (rawLine[0] === '-') {
-      file.deletions++;
-      file.lines.push({type: 'del', oldLine: oldLine++, newLine: null, content});
-    } else file.lines.push({type: 'context', oldLine: oldLine++, newLine: newLine++, content});
-  }
-}
-
-/** Compatibility entry for non-rendering callers; aggregate wall-clock budget is 10 seconds. */
+/** Điểm vào tương thích cho bên gọi không render; tổng ngân sách thời gian thực là 10 giây. */
 export function computeWorkspaceGitDiff(workspaceRoot: string, options: GitDiffOptions = {}): WorkspaceDiffReport {
   const root = canonicalRoot(workspaceRoot),
     collector = collectDiff(root, options),
@@ -288,7 +76,7 @@ export function computeWorkspaceGitDiff(workspaceRoot: string, options: GitDiffO
   return finishDiffReport(step.value, options);
 }
 
-/** Nonblocking collection for the TUI. No Git invocation is performed by its render loop. */
+/** Thu thập không chặn dành cho TUI. Vòng lặp render của TUI không bao giờ gọi Git trực tiếp. */
 export async function refreshWorkspaceGitDiff(
   workspaceRoot: string,
   options: GitDiffOptions = {},

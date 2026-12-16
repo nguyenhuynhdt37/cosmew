@@ -27,7 +27,7 @@ export interface ImportCandidatePickerProps {
   onBack: () => void;
 }
 
-/** Scope picker for importing a discovered external hook safely in 1 step. */
+/** Trình chọn phạm vi để nhập an toàn một hook ngoài phát hiện được trong 1 bước. */
 export function ImportCandidatePicker(props: ImportCandidatePickerProps) {
   const t = useTranslateText();
   const untrusted = () => isRowUntrusted(props.row);
@@ -64,7 +64,7 @@ export function ImportCandidatePicker(props: ImportCandidatePickerProps) {
       footerTone: 'warning',
       disabled: props.busy,
     };
-    // For untrusted workspace hooks, put the safer SHA-256-gated Local scope first.
+    // Với hook workspace chưa tin cậy, đặt phạm vi Local có cổng SHA-256 an toàn hơn lên đầu.
     const scopeOptions = untrusted() ? [localOption, userOption] : [userOption, localOption];
     return [
       ...scopeOptions,

@@ -45,7 +45,7 @@ export class AcpConnection {
     if (this.output.writableNeedDrain) await once(this.output, 'drain', {signal: waitSignal});
   }
 
-  /** After-response callbacks publish notifications only once the client knows the session ID. */
+  /** Các callback sau phản hồi chỉ phát thông báo khi client đã biết session ID. */
   async run(handle: RpcRequestHandler, signal?: AbortSignal): Promise<void> {
     const active = new Set<Promise<void>>();
     const inflight = new InflightTracker();
@@ -96,7 +96,7 @@ export class AcpConnection {
     const line = JSON.stringify({jsonrpc: '2.0', ...message}) + '\n';
     const size = Buffer.byteLength(line) - 1;
     if (size > MAX_LINE_BYTES) return false;
-    // Drain as the peer reads. Shut down if a stalled peer lets the queue grow without bound.
+    // Xả dần hàng đợi khi đầu bên kia đọc. Đóng kết nối nếu đầu bên kia bị treo làm hàng đợi phình vô hạn.
     if (this.output.writableLength > MAX_LINE_BYTES) {
       this.lifecycle.abort();
       this.input.destroy();

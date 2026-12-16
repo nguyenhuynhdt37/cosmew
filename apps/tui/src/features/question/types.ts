@@ -1,16 +1,16 @@
-/** Per-question selection in the question dialog (ADR 0042). */
+/** Lựa chọn theo từng câu hỏi trong hộp thoại hỏi đáp (ADR 0042). */
 export interface QuestionAnswerState {
-  /** Row under the cursor; `options.length` is the free-form "Other" row. */
+  /** Dòng dưới con trỏ; `options.length` là dòng "Other" cho phép nhập tự do. */
   cursor: number;
-  /** Chosen option indexes (one at most unless the question allows several). */
+  /** Chỉ số các tùy chọn đã chọn (tối đa một trừ khi câu hỏi cho phép chọn nhiều). */
   chosen: number[];
-  /** Free text of the "Other" row; chosen when non-empty. */
+  /** Văn bản tự do của dòng "Other"; được tính là đã chọn khi không rỗng. */
   other: string;
 }
 
 export interface QuestionDialogState {
   questionId: string | null;
-  /** Question tab in view. */
+  /** Tab câu hỏi đang hiển thị. */
   tab: number;
   answers: QuestionAnswerState[];
   error?: string;

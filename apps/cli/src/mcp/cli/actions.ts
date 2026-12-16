@@ -82,7 +82,7 @@ async function resolveActionWithSecrets(
   return action!;
 }
 
-/** Dispatches a validated MCP CLI command against the running Application and returns its output payload. */
+/** Điều phối lệnh MCP CLI đã xác thực tới Application đang chạy và trả về payload đầu ra. */
 export async function executeMcpCliCommand(
   app: Application,
   parsed: ParsedMcpCli,

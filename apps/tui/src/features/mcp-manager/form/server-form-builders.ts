@@ -100,7 +100,7 @@ export function buildEditServerForm(
       const url = new URL(server.endpoint);
       if (!url.username && !url.password && !url.search && !url.hash) endpoint = url.href;
     } catch {
-      /* Redacted or unavailable endpoint: request explicit replacement. */
+      /* Endpoint đã bị redact hoặc không khả dụng: yêu cầu nhập thay thế tường minh. */
     }
   }
   cb.openForm(

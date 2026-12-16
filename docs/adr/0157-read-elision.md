@@ -92,7 +92,7 @@ rereads when the earlier result is visible, independent of presentation.
 ## Evidence
 
 Local inspection on 2026-12-03 at base revision `751a3e0b`, using
-[P01 audit F09](../../P01_TOKEN_RUNTIME_AUDIT.md),
+[P01 audit F09](../audits/P01_TOKEN_RUNTIME_AUDIT.md),
 [`builtin/read.ts`](../../packages/tools/src/builtin/read.ts),
 [`turn-tools.ts`](../../packages/core/src/agent/turn-tools.ts) and
 [`turn.ts`](../../packages/core/src/agent/turn.ts).

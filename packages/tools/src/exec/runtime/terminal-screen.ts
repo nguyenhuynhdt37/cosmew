@@ -84,7 +84,7 @@ function styleAfter(style: CellStyle, parameters: string): CellStyle {
   return styleEqual(style, next) ? style : next;
 }
 
-/** Bounded VT screen for PTY assertions, including cursor, cell style and redraw activity. */
+/** Màn hình VT có giới hạn cho kiểm thử PTY, gồm con trỏ, kiểu ô và hoạt động vẽ lại. */
 export class TerminalScreen {
   private buffer: BufferState;
   private main?: BufferState;
@@ -116,7 +116,7 @@ export class TerminalScreen {
     this.columns = columns;
     this.rows = rows;
     this.buffer = this.emptyBuffer();
-    // The active screen starts empty on resize. Keep the inactive buffer within the new bounds.
+    // Màn hình đang hoạt động khởi đầu rỗng khi đổi cỡ. Giữ buffer không hoạt động trong giới hạn mới.
     const inactive = this.main ?? this.alternate;
     if (inactive) {
       inactive.lines.length = Math.min(inactive.lines.length, rows);
@@ -159,7 +159,7 @@ export class TerminalScreen {
   }
 
   highlightedLines() {
-    // OpenTUI and other full-screen renderers paint their base background explicitly.
+    // OpenTUI và các trình vẽ toàn màn hình khác tự tô màu nền cơ bản một cách tường minh.
     const backgrounds = new Map<string, number>();
     for (const line of this.buffer.lines) {
       for (const cell of line ?? []) {
@@ -171,7 +171,7 @@ export class TerminalScreen {
     const spans = new Set<string>();
     for (const line of this.buffer.lines) {
       if (!line) continue;
-      // Color-only pickers mark the focused row with a pointer and a label of the same color.
+      // Bộ chọn chỉ dùng màu đánh dấu dòng đang focus bằng con trỏ và nhãn cùng màu.
       const first = line.findIndex(cell => !!cell?.text.trim());
       const pointer = line[first];
       let focusFg = pointer?.text === '❯' ? pointer.style.fg : undefined;
@@ -311,7 +311,7 @@ export class TerminalScreen {
     const line = (buffer.lines[buffer.row] ??= []);
     const from = buffer.column;
     const to = from + width;
-    // Overwriting either half of a wide glyph erases the other half.
+    // Ghi đè một nửa của ký tự rộng (wide glyph) sẽ xóa nửa còn lại.
     if (line[from]?.text === '' || line[to]?.text === '') this.eraseCells(line, from, to);
     while (line.length < from) line.push(undefined);
     for (let col = from; col < to; col++) {
@@ -386,7 +386,7 @@ export class TerminalScreen {
     const count = Math.min(n, this.columns - col);
     if (line[col]?.text === '') {
       this.eraseCells(line, col, col + 1);
-      // Restore the erased slots so the displacement still starts at the cursor.
+      // Khôi phục các ô đã xóa để phần dịch chuyển vẫn bắt đầu tại vị trí con trỏ.
       while (line.length < col) line.push(undefined);
     }
     if (command === 'P') {
@@ -466,7 +466,7 @@ export class TerminalScreen {
         for (let row = 0; row < buffer.row; row++) this.eraseCells(buffer.lines[row], 0);
         this.eraseCells(buffer.lines[buffer.row], 0, column + 1);
       }
-      // Mode 3 clears scrollback. This screen retains only the viewport.
+      // Chế độ 3 xóa vùng cuộn lịch sử. Màn hình này chỉ giữ lại viewport.
     } else if (command === 'r') {
       const bottom = (values[1] || this.rows) - 1;
       if (bottom < this.rows && (n - 1 < bottom || (this.rows === 1 && bottom === 0 && n === 1))) {

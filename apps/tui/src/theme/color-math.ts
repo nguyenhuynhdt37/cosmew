@@ -40,8 +40,8 @@ export function contrastRatio(hexA: string, hexB: string): number {
 }
 
 /**
- * Promote muted frame/title border colors on themes where `border` blends into the panel surface
- * while keeping accessible themes (such as the default system palette) unchanged.
+ * Nâng độ rõ màu khung/viền tiêu đề bị chìm trên các theme mà `border` hòa lẫn nền panel,
+ * đồng thời giữ nguyên các theme dễ đọc (như bảng màu hệ thống mặc định).
  */
 export function resolveReadableRuleColor(tokens: ThemeTokens): string {
   const minSurfaceContrast = (fg: string) =>

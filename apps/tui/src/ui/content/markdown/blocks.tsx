@@ -36,8 +36,8 @@ export function Blocks(props: {
   const prose = () => color(props.tone === 'thinking' ? 'foregroundMuted' : 'foreground');
   const last = createMemo(() => props.tokens.findLastIndex(token => token !== null && token.type !== 'space'));
   const [entries, setEntries] = createSignal<BlockSource[]>([]);
-  // Completed blocks own their signals. A tail delta updates its signal without
-  // recreating entry objects, key arrays or recursive store proxies for history.
+  // Các block đã hoàn tất tự giữ signal riêng. Delta ở đuôi cập nhật signal của nó mà
+  // không tạo lại đối tượng mục, mảng khoá hay proxy store đệ quy cho lịch sử.
   createComputed(() => {
     const tokens = props.tokens;
     const sourceKeys = props.sourceKeys;

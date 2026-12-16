@@ -26,7 +26,7 @@ function resolveSystemRoot(): string {
         if (existsSync(candidate)) return candidate;
       }
     } catch {
-      /* Missing bundled skills directory does not block startup. */
+      /* Thiếu thư mục skill đóng gói sẵn không chặn khởi động. */
     }
   }
   return localRoot;
@@ -60,9 +60,9 @@ export interface SkillCatalogOptions {
   home?: string;
   overrides?: () => Readonly<Record<string, SkillVisibility>>;
   canRead?: (relative: string, absolute: string) => boolean;
-  /** Extra skill roots from enabled user plugins (ADR 0125). */
+  /** Các gốc skill bổ sung từ plugin người dùng đang bật (ADR 0125). */
   extraSkillRoots?: () => readonly {path: string; pluginId: string}[];
-  /** Extra prompt-command roots from enabled user plugins (ADR 0125). */
+  /** Các gốc lệnh prompt bổ sung từ plugin người dùng đang bật (ADR 0125). */
   extraCommandRoots?: () => readonly {path: string; pluginId: string}[];
 }
 
@@ -83,7 +83,7 @@ export function discoverSkillsAndCommands(
   try {
     home = realpathSync.native(homePath);
   } catch {
-    /* Missing user roots do not disable project skills. */
+    /* Thiếu thư mục gốc người dùng không làm tắt skill của dự án. */
   }
   let repo = options.workspace.root;
   for (let cursor = repo; ; cursor = dirname(cursor)) {
@@ -99,9 +99,9 @@ export function discoverSkillsAndCommands(
     scopes.push(scope);
     if (scope === repo) break;
   }
-  // Only project roots that exist now are scanned, so only they (and their scopes) get the Git
-  // ignore check. Most workspaces have none, which saves a `git check-ignore` process per load.
-  // A root created after this point is skipped until the next reload, never walked unchecked.
+  // Chỉ quét các gốc dự án đang tồn tại lúc này, nên chỉ chúng (và các phạm vi của chúng) chạy kiểm tra Git
+  // ignore. Đa số workspace không có gốc nào, giúp tiết kiệm một tiến trình `git check-ignore` mỗi lần nạp.
+  // Gốc tạo sau thời điểm này bị bỏ qua tới lần nạp lại sau, không bao giờ duyệt khi chưa kiểm tra.
   const checkedProjectRoots = new Set<string>();
   for (const scope of scopes)
     for (const dir of ['.cosmew', '.agents', '.claude'])
@@ -207,11 +207,11 @@ export function discoverSkillsAndCommands(
         errors.push({path: directory, code: 'INVALID_OR_UNREADABLE_SKILL'});
       }
     };
-    // Missing roots are normal, permission errors are diagnostics.
+    // Thiếu thư mục gốc là bình thường, lỗi phân quyền được ghi nhận làm chẩn đoán.
     if (existsSync(scan.path) && (scan.source !== 'project' || projectRootAllowed(scan.path))) walk(scan.path, 0);
   }
 
-  // Custom prompt commands: `.cosmew/commands/**/*.md`, `.agents/commands/**/*.md`, `.claude/commands/**/*.md` (ADR 0124).
+  // Lệnh prompt tuỳ chỉnh: `.cosmew/commands/**/*.md`, `.agents/commands/**/*.md`, `.claude/commands/**/*.md` (ADR 0124).
   const commandRoots: {path: string; source: 'project' | 'user'; pluginId?: string}[] = [];
   for (const scope of scopes) {
     if (!ignoredRoots.has(relative(repo, scope) || '.'))

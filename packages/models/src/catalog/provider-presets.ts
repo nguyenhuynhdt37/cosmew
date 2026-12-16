@@ -54,7 +54,7 @@ export const providerPresets: readonly Provider[] = [
     family: 'xai',
   },
   {
-    // ADR 0048: reasoning_content is replayed, chunks may stay silent for minutes (DeepSeek asks for 15).
+    // ADR 0048: phát lại reasoning_content, các chunk có thể im lặng nhiều phút (DeepSeek khuyến nghị 15 phút).
     streamUsage: true,
     id: 'deepseek',
     name: 'DeepSeek',
@@ -79,8 +79,8 @@ export const providerPresets: readonly Provider[] = [
     timeoutMs: 120000,
   },
   {
-    // ADR 0047: "Sign in with ChatGPT" token sharing; Cosmew runs the agent loop (backend `hannes`).
-    // Discover the selected account's model slugs from the ChatGPT /models response.
+    // ADR 0047: chia sẻ token "Sign in with ChatGPT"; Cosmew tự chạy vòng lặp agent (backend `hannes`).
+    // Khám phá các model slug của tài khoản đã chọn từ phản hồi ChatGPT /models.
     id: 'chatgpt-api',
     name: 'ChatGPT subscription · API',
     protocol: 'responses',
@@ -93,7 +93,7 @@ export const providerPresets: readonly Provider[] = [
     requestEncoding: 'zstd',
   },
 ];
-/** Built-in sign-in providers whose ids a host config may not redefine. */
+/** Các provider đăng nhập tích hợp mà cấu hình host không được định nghĩa lại ID. */
 export const reservedProviderIds: ReadonlySet<string> = new Set(
   providerPresets.filter(p => p.auth === 'oauth').map(p => p.id),
 );

@@ -9,7 +9,7 @@ export interface DetailedFooterInput {
   editorName?: string;
   showingAll?: boolean;
   searchActive?: boolean;
-  /** Activity prefix, distinct from the transient right-hand status in B2. */
+  /** Tiền tố hoạt động, tách biệt với trạng thái tạm thời bên phải trong B2. */
   status?: 'dialog waiting' | 'working';
   badge?: string;
   rightStatus?: string;
@@ -32,7 +32,7 @@ function truncate(text: string, width: number): string {
   return clipped + '…';
 }
 
-/** Detailed transcript footer: keep the toggle key visible at narrow widths and separate left/right cleanly. */
+/** Chân trang bản ghi chi tiết: giữ phím bật/tắt dễ thấy khi hẹp và tách rõ trái/phải. */
 export function composeDetailedFooter(input: DetailedFooterInput): {left: string; right: string} {
   const {
     width,
@@ -52,7 +52,7 @@ export function composeDetailedFooter(input: DetailedFooterInput): {left: string
   const rightStatus = input.rightStatus ? singleLine(input.rightStatus) + ' ' : '';
   const explicitRight = Boolean(rightStatus || input.badge);
   const right = rightStatus || (input.badge ? singleLine(input.badge) + ' ' : verbose);
-  // Upstream's strict fit test uses the independent status or verbose, not the search badge.
+  // Kiểm tra vừa khít chặt của upstream dùng trạng thái độc lập hoặc verbose, không tính huy hiệu tìm kiếm.
   const fits = 2 + stringCells(`${prefix} · ${full}`) + stringCells(rightStatus || verbose) < width;
   const variant = searchActive
     ? `${label(input.nextMatchKey, 'n')}/${label(input.previousMatchKey, 'N')} to navigate`

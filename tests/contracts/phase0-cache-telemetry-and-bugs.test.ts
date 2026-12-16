@@ -23,6 +23,7 @@ const flagsOn = {
   providerCache: true,
   outputFolding: true,
   readElision: true,
+  pruneRecall: true,
   r01Efficiency: true,
   runtime: true,
 };
@@ -32,7 +33,7 @@ test('optimization flags default on and support case-insensitive overrides in bo
   expect(DEFAULT_OPTIMIZATION_FLAGS).toEqual(flagsOn);
   expect(readOptimizationFlags({})).toEqual(flagsOn);
   for (const off of ['off', '0', 'FaLsE']) {
-    expect(Object.values(readOptimizationFlags({COSMEW_OPT_MODE: off}))).toEqual(Array(8).fill(false));
+    expect(Object.values(readOptimizationFlags({COSMEW_OPT_MODE: off}))).toEqual(Array(9).fill(false));
   }
   expect(
     readOptimizationFlags({
@@ -43,10 +44,11 @@ test('optimization flags default on and support case-insensitive overrides in bo
       COSMEW_OPT_PROVIDER_CACHE: '0',
       COSMEW_OPT_OUTPUT_FOLD: 'off',
       COSMEW_OPT_READ_ELISION: 'false',
+      COSMEW_OPT_PRUNE_RECALL: 'false',
       COSMEW_OPT_R01_EFFICIENCY: '1',
       COSMEW_OPT_RUNTIME: 'on',
     }),
-  ).toEqual({...flagsOn, providerCache: false, outputFolding: false, readElision: false});
+  ).toEqual({...flagsOn, providerCache: false, outputFolding: false, readElision: false, pruneRecall: false});
   expect(
     readOptimizationFlags({COSMEW_OPT_RUNTIME: 'FALSE', COSMEW_OPT_TOOL_SCHEMA: 'bad', COSMEW_OPT_MODE: '1'}),
   ).toEqual({...flagsOn, runtime: false});

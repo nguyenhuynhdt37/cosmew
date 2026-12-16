@@ -5,7 +5,7 @@ import type {JSX} from '@opentui/solid';
 import {Box} from '../../../ui/primitives/primitives';
 import {ActivityNavigation} from '../activity';
 
-/** One native measured target for mouse activation and keyboard reveal. */
+/** Một đích đo native dùng chung cho kích hoạt bằng chuột và mở bằng bàn phím. */
 export function ActivityRow(props: {itemId: string; id: string; width: number; children: JSX.Element}) {
   const navigation = useContext(ActivityNavigation);
   let registered: Renderable | undefined;

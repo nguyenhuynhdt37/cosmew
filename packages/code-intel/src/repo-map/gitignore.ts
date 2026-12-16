@@ -5,7 +5,7 @@ const MAX_GITIGNORE_BYTES = 128 * 1024;
 const MAX_GITIGNORE_RULES = 2_000;
 
 export interface GitignoreRule {
-  /** Directory relative to the ignore base where this `.gitignore` lives (`''` for base root). */
+  /** Thư mục tương đối so với gốc bỏ qua nơi tệp `.gitignore` này nằm (`''` cho thư mục gốc). */
   baseRel: string;
   segments: string[];
   anchored: boolean;
@@ -13,7 +13,7 @@ export interface GitignoreRule {
   negated: boolean;
 }
 
-/** Trim unescaped trailing spaces as required by gitignore(5). */
+/** Cắt khoảng trắng cuối dòng không thoát ký tự theo chuẩn gitignore(5). */
 function trimGitignoreLine(raw: string): string {
   const line = raw.replace(/\r$/, '');
   let end = line.length;
@@ -84,12 +84,12 @@ export function loadGitignoreFile(dirAbs: string, baseRel: string): GitignoreRul
   }
 }
 
-/** Linear-time O(P * T) glob matcher for a single path segment (`*`, `?`, `[abc]`, `[a-z]`, `\x`). */
+/** Bộ khớp glob thời gian tuyến tính O(P * T) cho một đoạn đường dẫn (`*`, `?`, `[abc]`, `[a-z]`, `\x`). */
 function matchGlobSegment(pattern: string, text: string): boolean {
   if (pattern === '*') return true;
   if (pattern === text) return true;
 
-  // Tokenize pattern into linear match atoms so DP never backtracks exponentially.
+  // Tách mẫu thành các phần tử khớp tuyến tính để quy hoạch động không quay lui theo cấp số mũ.
   type Atom =
     | {kind: 'star'}
     | {kind: 'any'}
@@ -181,7 +181,7 @@ function matchGlobSegment(pattern: string, text: string): boolean {
   return prev[n] === 1;
 }
 
-/** Linear-time O(P * S) path-segment glob matcher supporting `**`. */
+/** Bộ khớp glob theo đoạn đường dẫn thời gian tuyến tính O(P * S) có hỗ trợ `**`. */
 function matchPathSegments(patternSegs: readonly string[], pathSegs: readonly string[]): boolean {
   const m = patternSegs.length;
   const n = pathSegs.length;
@@ -233,7 +233,7 @@ export function isGitignored(rules: readonly GitignoreRule[], ignoreRel: string,
   return ignored;
 }
 
-/** Load `.gitignore` rules from ancestor directories between `baseRoot` and `startDir` (exclusive). */
+/** Nạp quy tắc `.gitignore` từ các thư mục cha nằm giữa `baseRoot` và `startDir` (không gồm `startDir`). */
 export function loadAncestorGitignoreRules(
   baseRoot: string,
   startDir: string,

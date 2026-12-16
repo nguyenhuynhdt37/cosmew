@@ -37,7 +37,7 @@ export function compactShortcutLine(line: string): string {
     .replace(' to ', ' ');
 }
 
-/** Allocate 3-column shortcut widths dynamically from actual column text while keeping a >=2-cell column gap. */
+/** Phân bổ động độ rộng phím tắt 3 cột từ văn bản cột thực tế nhưng vẫn giữ khoảng cách cột >=2 ô. */
 export function fitShortcutWidths(columns: readonly (readonly string[])[], contentWidth: number): number[] {
   if (!columns.length) return [];
   const room = Math.max(columns.length, Math.floor(contentWidth));
@@ -62,7 +62,7 @@ export function fitShortcutWidths(columns: readonly (readonly string[])[], conte
   return widths;
 }
 
-/** Balanced 2-column rows for 64..95 column terminals, preserving a >=2-space gap between columns. */
+/** Các hàng 2 cột cân bằng cho terminal rộng 64..95 cột, giữ khoảng cách >=2 dấu cách giữa các cột. */
 export function twoColumnShortcutRows(columns: readonly (readonly string[])[], width: number): string[] {
   const all = columns.flat();
   if (!all.length) return [];
@@ -82,7 +82,7 @@ export function twoColumnShortcutRows(columns: readonly (readonly string[])[], w
     return `${leftText}${' '.repeat(Math.max(gap, leftWidth + gap - textWidth(leftText)))}${rightText}`;
   });
 }
-/** Ten cells, same marks as the context report, so a percent is a bar instead of a buried number. */
+/** Mười ô ký tự, cùng ký hiệu với báo cáo ngữ cảnh, để phần trăm hiện dạng thanh thay vì con số khó thấy. */
 export function contextCells(percent: number | null, cells = 10): string {
   const room = Math.max(1, cells);
   if (percent == null || !Number.isFinite(percent)) return '-'.repeat(room);
@@ -96,7 +96,7 @@ export function formatTokens(value: number | null | undefined): string {
   if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
   return `${Math.round(n / 1000)}k`;
 }
-/** Mode label (coloured) and the dim cycle hint that follows it; wording is the reference's (spec 2). */
+/** Nhãn chế độ (có màu) và gợi ý xoay vòng mờ theo sau; câu chữ theo bản tham chiếu (spec 2). */
 export function modeParts(mode: PermissionMode, language: 'en' | 'vi' = 'en'): {label: string; hint: string} {
   if (language === 'vi') {
     const hint = ' (Shift+Tab để đổi chế độ)';
@@ -126,7 +126,7 @@ export function modeLine(mode: PermissionMode): string {
   const {label, hint} = modeParts(mode);
   return label + hint;
 }
-/** `← 1 agent` / `2 shells` pieces that follow the mode and `esc to interrupt`, joined by ` · `. */
+/** Các phần `← 1 agent` / `2 shells` đứng sau chế độ và `esc to interrupt`, nối nhau bằng ` · `. */
 export function footerSuffix(
   options: {busy?: boolean; agents?: number; shells?: number},
   language: 'en' | 'vi' = 'en',
@@ -140,13 +140,13 @@ export function footerSuffix(
   if (shells || agents) parts.push(language === 'vi' ? '↓ để quản lý' : '↓ to manage');
   return parts;
 }
-/** Column widths of the `?` table: 24 and 35 cells at the reference width, thirds when narrower. */
+/** Độ rộng cột của bảng `?`: 24 và 35 ô ở độ rộng tham chiếu, chia ba khi hẹp hơn. */
 export function shortcutWidths(contentWidth: number): [number, number, number] {
   if (contentWidth >= 24 + 35 + 26) return [24, 35, contentWidth - 59];
   const third = Math.floor(contentWidth / 3);
   return [third, third, contentWidth - third * 2];
 }
-/** Only a current SDK measurement may trigger the warning; estimates are not usage. */
+/** Chỉ số đo hiện tại từ SDK mới được kích hoạt cảnh báo; ước lượng không phải mức sử dụng thực. */
 export function contextLeft(context: ReturnType<FutrynClient['context']>): number | null {
   const measured = context.lastMeasured;
   if (

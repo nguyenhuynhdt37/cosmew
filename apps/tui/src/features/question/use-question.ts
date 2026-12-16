@@ -1,7 +1,8 @@
 import {createMemo, createSignal, onCleanup} from 'solid-js';
+import type {UserAnswers} from '@cosmew/contracts';
 import {callClient} from '../../platform/client-call';
 import type {OptionItem} from '../../ui/input/option-list';
-import {useClient as useFutrynClient, useClientState} from '../../contexts/client';
+import {useClient, useClientState} from '../../contexts/client';
 import {useOverlay} from '../../contexts/overlay';
 import {useTheme} from '../../contexts/theme';
 import {useTranslateText} from '../../contexts/ui-language';
@@ -9,14 +10,23 @@ import {safeText, wrapText} from '../../ui/primitives/text-line';
 import {useDialogRows} from '../../ui/dialog/dialog-layout';
 import type {FooterActionItem} from '../../ui/layout/action-bar';
 import {useDialogSize, useDialogTask} from '../../ui/dialog/picker-dialog';
-import {answersFor, choose, collect, stateFor} from './logic';
 import {sliceCursorWindow} from '../../ui/input/text-cursor';
+import {
+  answersFor,
+  buildQuestionChips,
+  buildQuestionOptionItems,
+  buildQuestionTabLabels,
+  choose,
+  collect,
+  formatQuestionPosition,
+  stateFor,
+} from './logic';
 import {buildQuestionFooterItems} from './footer-items';
 import {useQuestionKeybindings} from './keybindings';
 import type {QuestionRequestDialogProps} from './view-types';
 
 export function useQuestionRequest(props: QuestionRequestDialogProps) {
-  const client = useFutrynClient();
+  const client = useClient();
   const tr = useTranslateText();
   const clientState = useClientState();
   const router = useOverlay();
@@ -90,6 +100,13 @@ export function useQuestionRequest(props: QuestionRequestDialogProps) {
     setOtherCursor(next.cursor);
   };
 
+  const submitAnswers = (answers: UserAnswers) => {
+    void task.run(async () => {
+      await callClient(client, 'answerQuestion', props.request.questionId, answers);
+      if (!client.listPendingQuestions().length) close();
+    });
+  };
+
   const submit = () => {
     if (task.busy()) return;
     const result = collect(props.request, state());
@@ -101,10 +118,7 @@ export function useQuestionRequest(props: QuestionRequestDialogProps) {
       task.setMessage(tr('Answer every question, or Esc to dismiss.', 'Trả lời mọi câu hỏi hoặc nhấn Esc để bỏ qua.'));
       return;
     }
-    void task.run(async () => {
-      await callClient(client, 'answerQuestion', props.request.questionId, result.answers);
-      if (!client.listPendingQuestions().length) close();
-    });
+    submitAnswers(result.answers);
   };
 
   const goTo = (tab: number) => {
@@ -117,7 +131,7 @@ export function useQuestionRequest(props: QuestionRequestDialogProps) {
     setTypingOther(!nextReview && (cursors()[nextTab] ?? 0) === props.request.questions[nextTab]?.options.length);
   };
 
-  /** One question() answered: the last (or only) one submits, otherwise move on. */
+  /** Khi một question() đã trả lời: nếu là câu cuối (hoặc duy nhất) thì gửi đi, ngược lại chuyển tiếp. */
   const advance = (next: ReturnType<typeof answer>) => {
     if (task.busy()) return;
     const answers = state().answers.map((a, i) => (i === state().tab ? next : a));
@@ -132,10 +146,7 @@ export function useQuestionRequest(props: QuestionRequestDialogProps) {
         );
         return;
       }
-      void task.run(async () => {
-        await callClient(client, 'answerQuestion', props.request.questionId, result.answers);
-        if (!client.listPendingQuestions().length) close();
-      });
+      submitAnswers(result.answers);
     } else {
       if (!answersFor(question(), next).length) {
         task.setMessage(
@@ -230,72 +241,38 @@ export function useQuestionRequest(props: QuestionRequestDialogProps) {
   const {triggerNextTab} = useQuestionKeybindings({
     request,
     busy: task.busy,
-    review,
-    several,
-    typing,
-    state,
-    question,
-    answer,
-    cursor,
-    otherCursor,
-    otherRow,
-    chatRow,
-    rows,
-    setReviewCursor,
-    setOtherCursor,
-    moveCursorTo,
-    update,
-    applyOtherEdit,
-    clearMessage: () => task.setMessage(''),
-    goTo,
-    advance,
-    submit,
-    dismiss,
-    triggerClose,
-    triggerSubmit,
-    readClipboard: () => props.readClipboard,
+    selection: {review, several, typing, state, question, answer, cursor, otherCursor, otherRow, chatRow, rows},
+    navigation: {setReviewCursor, setOtherCursor, moveCursorTo, goTo},
+    editing: {
+      update,
+      applyOtherEdit,
+      clearMessage: () => task.setMessage(''),
+      readClipboard: () => props.readClipboard,
+    },
+    actions: {advance, submit, dismiss, triggerClose, triggerSubmit},
   });
 
   const width = () => size.width - 2;
   const muted = () => color('foregroundMuted');
-  const chips = createMemo(() => [
-    ...props.request.questions.map((q, i) => `${answersFor(q, state().answers[i]!).length ? '☒' : '☐'} ${q.header}`),
-    ...(several() ? [tr('Submit', 'Gửi')] : []),
-  ]);
+  const chips = createMemo(() => buildQuestionChips(props.request, state(), several(), tr));
   const selectedChip = () => (review() ? chips()[chips().length - 1]! : chips()[state().tab]!);
 
-  const optionItems = createMemo<OptionItem[]>(() => [
-    ...question().options.map((option, i) => ({
-      id: String(i),
-      label: option.label,
-      prefix: question().multiple ? (answer().chosen.includes(i) ? '[✔] ' : '[ ] ') : undefined,
-    })),
-    {
-      id: 'other',
-      label: answer().other
-        ? typing()
-          ? sliceCursorWindow(answer().other, otherCursor(), Math.max(4, width() - 6 - (question().multiple ? 4 : 0)))
-          : answer().other
-        : tr('Type something.', 'Nhập câu trả lời.'),
-      muted: !answer().other,
-      prefix: question().multiple && answer().other ? '[✔] ' : undefined,
-    },
-    ...(question().multiple ? [{id: 'done', label: tr('Next', 'Tiếp'), numbered: false}] : []),
-  ]);
+  const optionItems = createMemo<OptionItem[]>(() =>
+    buildQuestionOptionItems({
+      question: question(),
+      answer: answer(),
+      typing: typing(),
+      otherCursor: otherCursor(),
+      width: width(),
+      tr,
+      sliceOtherWindow: sliceCursorWindow,
+    }),
+  );
 
   const questionRows = createMemo(() => wrapText(safeText(question().question), width()).map(line => line.trimEnd()));
-  const position = () => `${state().tab + 1}/${props.request.questions.length}`;
+  const position = () => formatQuestionPosition(state().tab, props.request.questions.length);
   const dense = () => compact() && question().multiple && question().options.length === 6 && !review();
-
-  const tabLabels = () =>
-    Object.fromEntries(
-      chips().map((chip, i) => [
-        chip,
-        i === props.request.questions.length
-          ? tr('Send', 'Gửi')
-          : `${answersFor(props.request.questions[i]!, state().answers[i]!).length ? '✓' : ''}${i + 1}`,
-      ]),
-    );
+  const tabLabels = () => buildQuestionTabLabels(props.request, state(), chips(), tr);
 
   const footerItems = createMemo<FooterActionItem[]>(() =>
     buildQuestionFooterItems({

@@ -5,11 +5,11 @@ import type {PermissionPromptRequest} from '../permissions/types';
 import type {PendingQuestion} from '../tools/tools';
 import type {ErrorCode} from './errors';
 
-/** Observer notifications, not durable execution envelopes or permission grants. */
+/** Thông báo dành cho observer, không phải gói thực thi bền vững hay sự cấp quyền. */
 export type InteractionEvent =
   {type: 'permission.requested'; request: PermissionPromptRequest} | {type: 'question.asked'; request: PendingQuestion};
 
-/** One JSON object per line from `cosmew exec --json`; seq orders the entire run. */
+/** Một đối tượng JSON trên mỗi dòng từ `cosmew exec --json`; seq sắp xếp thứ tự toàn bộ lượt chạy. */
 export type HeadlessEvent = {
   contractVersion:
     | '1.85'

@@ -30,7 +30,7 @@ export function estimatedHeight(item: TranscriptItem, width: number, detailed: b
   return Math.max(2, rows + 1);
 }
 
-/** Reuse the latest measured height across immutable updates of the same item id. */
+/** Tái sử dụng chiều cao đo gần nhất qua các lần cập nhật bất biến của cùng một id mục. */
 export function isCompatibleCachedHeight(previous: TranscriptItem, next: TranscriptItem): boolean {
   if (previous === next) return true;
   if (previous.id !== next.id || previous.role !== next.role) return false;

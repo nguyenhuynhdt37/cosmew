@@ -67,7 +67,7 @@ function createGoalFallbackExecutor(ctx: GoalRunnerContext): GoalTurnExecutor {
   return goalExecutor;
 }
 
-/** Runs a headless `--goal` execution with optional one-shot fallback model switching. */
+/** Chạy thực thi `--goal` không giao diện kèm tùy chọn chuyển đổi model fallback một lần. */
 export async function runGoalExecution(ctx: GoalRunnerContext): Promise<number> {
   const {client, goal, options, runSignal, epipe, timings, getFirstModelFailure, redact, writeStdout, emit, failed} =
     ctx;

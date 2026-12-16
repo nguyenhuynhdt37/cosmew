@@ -118,7 +118,7 @@ function buildChildDispatcher(input: ChildDispatcherBuildInput): ToolDispatcher 
     },
     skills: createChildSkillsProxy(deps.skills()),
     memories: undefined,
-    // Subagents inherit ONLY read grants from the parent session (Wave 2 S5a).
+    // Subagent CHỈ kế thừa các grant đọc từ session cha (Wave 2 S5a).
     grants: deps.grants.createChild(),
     analysisOnly: () => runContext.profile.id === 'plan' || parentIsAnalysisOnly(),
     permissionRules: deps.getPermissionRules,

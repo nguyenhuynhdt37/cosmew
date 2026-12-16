@@ -88,7 +88,7 @@ function prepareContext(snap: ImageCatalogSnapshot) {
   return {providersById, eligible, configuredSpec};
 }
 
-/** Discover and deterministically rank image-capable candidates across all eligible signed-in accounts. */
+/** Khám phá và xếp hạng tất định các ứng viên có khả năng tạo ảnh trên mọi tài khoản đủ điều kiện đã đăng nhập. */
 export function discoverImageCandidates(snapshot: ImageCatalogSnapshot): ImageModelCandidate[] {
   const {providersById, eligible, configuredSpec} = prepareContext(snapshot);
   const result = new Map<string, ImageModelCandidate>();
@@ -125,7 +125,7 @@ export function discoverImageCandidates(snapshot: ImageCatalogSnapshot): ImageMo
     }
   }
 
-  // Ensure explicitly pinned or scoped-configured models on eligible accounts remain discoverable.
+  // Đảm bảo các model được ghim tường minh hoặc cấu hình theo phạm vi trên tài khoản đủ điều kiện vẫn khám phá được.
   const ensureExplicit = (acc: Account | undefined, modelId: string) => {
     if (!acc || !modelIdSchema.safeParse(modelId).success) return;
     const prov = providersById.get(acc.providerId);
@@ -210,7 +210,7 @@ function resolveExplicitCandidate(ctx: ExplicitResolutionContext): ResolvedImage
   );
 }
 
-/** Resolve the winning image candidate according to the 4-tier ADR 0200 priority order. */
+/** Chọn ứng viên tạo ảnh thắng cuộc theo thứ tự ưu tiên 4 tầng của ADR 0200. */
 export function resolveImageCandidate(
   snapshot: ImageCatalogSnapshot,
   request?: Pick<ImageGenerationRequest, 'model' | 'account'>,

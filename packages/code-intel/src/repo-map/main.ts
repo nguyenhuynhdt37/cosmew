@@ -6,11 +6,11 @@ import {REPO_MAP_LIMITS, checkAbort, collectCandidateFiles, readSourceText} from
 export interface StaticScanOptions {
   workspace: WorkspaceRoot;
   root: ResolvedPath;
-  /** Optional path resolver supporting additional working roots; defaults to `workspace.resolve`. */
+  /** Bộ phân giải đường dẫn tùy chọn hỗ trợ thêm thư mục làm việc; mặc định là `workspace.resolve`. */
   resolvePath?: (path: string) => ResolvedPath;
-  /** Per-file authorization predicate; files returning false are never read. */
+  /** Hàm kiểm tra quyền đọc cho từng tệp; tệp trả về false sẽ không bao giờ bị đọc. */
   canRead: (file: ResolvedPath) => boolean;
-  /** Optional case-insensitive filter matched against path and symbol names. */
+  /** Bộ lọc tùy chọn không phân biệt hoa/thường khớp theo đường dẫn và tên symbol. */
   query?: string;
   maxFiles?: number;
   maxChars?: number;
@@ -71,9 +71,9 @@ function formatSymbolCompact(sym: StaticSymbol): string {
 }
 
 /**
- * Build a deterministic, bounded static symbol map for a directory or single file.
- * Runs completely in-process with zero subprocesses, respects `.gitignore`, prioritizes
- * source roots via BFS, and enforces per-file read authorization.
+ * Xây dựng bản đồ symbol tĩnh tất định và có giới hạn cho một thư mục hoặc tệp đơn lẻ.
+ * Chạy hoàn toàn trong tiến trình (không subprocess), tôn trọng `.gitignore`, ưu tiên
+ * thư mục mã nguồn theo BFS và áp dụng kiểm tra quyền đọc cho từng tệp.
  */
 export function buildRepoMap(options: StaticScanOptions): RepoMapResult {
   const maxFiles = Math.max(1, Math.min(options.maxFiles ?? REPO_MAP_LIMITS.maxFiles, REPO_MAP_LIMITS.maxFiles));
@@ -147,7 +147,7 @@ export function buildRepoMap(options: StaticScanOptions): RepoMapResult {
   }
 
   const lines: string[] = [];
-  let charBudget = maxChars - 160; // Reserve space for header and optional truncation footer.
+  let charBudget = maxChars - 160; // Chừa chỗ cho phần tiêu đề và chú thích cắt ngắn tùy chọn.
   let filesShown = 0;
   let symbolsShown = 0;
 
@@ -175,8 +175,8 @@ export function buildRepoMap(options: StaticScanOptions): RepoMapResult {
 }
 
 /**
- * Static workspace symbol search across a directory (or single file) matching `query`.
- * Produces lines matching LSP `workspaceSymbol` formatting: `path:line:col  Kind Name  signature`.
+ * Tìm kiếm symbol tĩnh toàn workspace trên một thư mục (hoặc tệp đơn lẻ) khớp với `query`.
+ * Tạo các dòng theo đúng định dạng LSP `workspaceSymbol`: `path:line:col  Kind Name  signature`.
  */
 export function searchStaticWorkspaceSymbols(options: StaticScanOptions): WorkspaceSymbolResult {
   const tokens = queryTokens(options.query);

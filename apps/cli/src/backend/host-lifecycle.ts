@@ -83,7 +83,7 @@ export async function initializeBackend(argv: string[]) {
     try {
       await closeApplication(app);
     } catch {
-      // The process is exiting. Keep the original startup error if cleanup also fails.
+      // Tiến trình đang thoát. Giữ lại lỗi khởi động gốc nếu bước dọn dẹp cũng thất bại.
     }
     throw error;
   }
@@ -107,13 +107,13 @@ export async function closeBackend(
       budgetMs,
     );
   } finally {
-    // Reap any stubborn MCP stdio child/process-group that outlived the shutdown budget before ack/exit.
+    // Thu dọn mọi tiến trình con/nhóm tiến trình MCP stdio cứng đầu còn sống vượt hạn mức tắt trước khi ack/thoát.
     killMcpChildren();
     if (options.ignoreDbCloseError) {
       try {
         app.db.close();
       } catch {
-        /* Ignore double-close on forced shutdown. */
+        /* Bỏ qua lỗi đóng hai lần khi tắt cưỡng bức. */
       }
     } else {
       app.db.close();

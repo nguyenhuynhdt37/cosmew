@@ -19,7 +19,7 @@ import {
 function denyRequest(state: PermissionGateState, request: PermissionPromptRequest): void {
   if (request.status !== 'pending') return;
   request.status = 'denied';
-  // Wake any tool call waiting on this prompt; a cleared or deleted session never grants.
+  // Đánh thức mọi tool call đang chờ prompt này; session đã xoá không bao giờ cấp quyền.
   const waiter = state.permissionWaiters.get(request.approvalId);
   state.permissionWaiters.delete(request.approvalId);
   waiter?.({
@@ -30,7 +30,7 @@ function denyRequest(state: PermissionGateState, request: PermissionPromptReques
   });
 }
 
-/** A policy change makes every unresolved authorization prompt stale, never an approval. */
+/** Thay đổi policy làm mọi prompt cấp quyền đang chờ trở nên lỗi thời, không bao giờ duyệt. */
 export function denyPendingPermissions(
   host: PermissionGateHost,
   state: PermissionGateState,
@@ -39,7 +39,7 @@ export function denyPendingPermissions(
   if (capability === undefined) host.cancelPlanApproval();
   for (const {request} of state.permissions.values()) {
     if (capability !== undefined && request.capability !== capability) continue;
-    // A trust prompt is about a file's content, not about the policy that just changed.
+    // Prompt tin cậy gắn với nội dung tệp, không liên quan tới policy vừa thay đổi.
     if (request.capability === 'settings.trust') continue;
     denyRequest(state, request);
   }
@@ -135,7 +135,7 @@ export function enqueuePermissionRequest(
     input.alwaysRule?.startsWith('domain:') &&
     DOMAIN_PATTERN.test(input.alwaysRule.slice(7));
   const rule = input.alwaysRule && (domainRule || isSafeAlwaysRule(input.alwaysRule)) ? input.alwaysRule : undefined;
-  // A settings trust prompt saves a content hash, not a rule, so it offers `always` without one.
+  // Prompt tin cậy settings lưu mã băm nội dung chứ không phải rule, nên vẫn có `always`.
   const bypassesSandbox = input.commandSandbox === 'escape' || input.commandSandbox === 'excluded';
   const offered = (input.decisions ?? ['once', 'session']).filter(
     decision => decision !== 'always' || (!bypassesSandbox && (rule || input.capability === 'settings.trust')),
@@ -148,7 +148,7 @@ export function enqueuePermissionRequest(
         input.action,
         input.target,
         ...(input.scopeKey ? [input.scopeKey] : []),
-        // Subagents inherit only `fs.read` session grants from the parent (Wave 2 S5a).
+        // Subagent chỉ kế thừa grant phiên `fs.read` từ agent cha (Wave 2 S5a).
         ...(input.subagent && input.capability !== 'fs.read' ? [`subagent:${input.subagent.agentId}`] : []),
       ]),
     )
@@ -214,8 +214,8 @@ export function enqueuePermissionRequest(
   prunePermissions(state, req.approvalId);
   const sessionId = currentSessionId ?? '';
   if (req.status === 'pending') {
-    // Defer notification until requestPermission has installed its waiter. A subscriber may
-    // synchronously resolve the request (headless consumers have no polling timer).
+    // Trì hoãn thông báo tới khi requestPermission gắn xong waiter. Subscriber có thể
+    // giải quyết yêu cầu đồng bộ (consumer không giao diện không có bộ hẹn giờ polling).
     queueMicrotask(() => {
       if (req.status !== 'pending') return;
       host.emitReactiveEvent('permission', `${req.action} → ${req.target}`);
@@ -243,11 +243,11 @@ export function resolvePermission(
     host.notifyStateChange();
     throw new CosmewError('POLICY');
   }
-  // Only what the prompt offered can be answered.
+  // Chỉ chấp nhận các phương án mà prompt đã đưa ra.
   if (decision !== 'deny' && !req.decisions.includes(decision)) throw new CosmewError('POLICY');
   const trust = state.trustPrompts.get(approvalId);
   if (decision === 'always' && !trust) {
-    // Persist the Allow rule (or allowed domain) first: if it cannot be saved nothing is approved.
+    // Lưu rule Allow (hoặc tên miền cho phép) trước: nếu không lưu được thì không duyệt gì.
     if (!req.alwaysRule) throw new CosmewError('POLICY');
     if (req.capability === 'network.connect' && req.alwaysRule.startsWith('domain:')) {
       const domain = req.alwaysRule.slice(7);
@@ -292,8 +292,8 @@ export function resolvePermission(
 }
 
 /**
- * Dismissing a permission dialog without explicit approval ALWAYS denies or leaves pending safely;
- * closing a dialog never grants permission.
+ * Đóng hộp thoại quyền mà không duyệt tường minh LUÔN từ chối hoặc giữ ở trạng thái chờ an toàn;
+ * việc đóng hộp thoại không bao giờ cấp quyền.
  */
 export function dismissPermissionDialog(
   host: PermissionGateHost,
@@ -313,7 +313,7 @@ export function dismissPermissionDialog(
   };
 }
 
-/** Show the prompt and wait for the answer; never auto-resolved by the mode. */
+/** Hiện prompt và chờ câu trả lời; chế độ quyền không bao giờ tự động giải quyết. */
 export function askPermission(
   host: PermissionGateHost,
   state: PermissionGateState,

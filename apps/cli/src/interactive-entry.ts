@@ -1,9 +1,10 @@
-import {resolve} from 'node:path';
 import {CosmewError, readOptimizationFlags} from '@cosmew/contracts';
 import type {DisplayMode} from '@cosmew/sdk';
-import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend-host';
-import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend-daemon';
-import {checkForUpdateQuietly, peekCachedUpdate, runSelfUpdate} from './updater';
+import {resolve} from 'node:path';
+import {connectOrSpawnDetachedBackend, type DetachedBackendHandle} from './backend/daemon';
+import {spawnBackendProcess, type BackendProcessHandle, type SpawnBackendProcessOptions} from './backend/main';
+import {checkForUpdateQuietly, peekCachedUpdate} from './updater/check';
+import {runSelfUpdate} from './updater/install';
 
 const BACKEND_SHUTDOWN_MS = 900;
 
@@ -17,7 +18,7 @@ export interface BackendTuiOptions {
   standalone?: boolean;
 }
 
-/** The parent owns only IPC + terminal UI; startup/composition stays in the child. */
+/** Tiến trình cha chỉ quản lý IPC + giao diện terminal; quá trình khởi động/lắp ráp nằm ở tiến trình con. */
 export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}): Promise<void> {
   const controller = new AbortController();
   const connect: (options: SpawnBackendProcessOptions) => Promise<BackendProcessHandle | DetachedBackendHandle> =
@@ -69,7 +70,7 @@ export async function runTuiWithBackendProcess(options: BackendTuiOptions = {}):
   };
   const runtime = readOptimizationFlags().runtime;
   const ready = prepare();
-  // Import failures and connection failures are both observed. The acquired handle is closed below.
+  // Cả lỗi import lẫn lỗi kết nối đều được ghi nhận. Handle đã lấy sẽ được đóng ở bên dưới.
   void ready.catch(() => {});
   try {
     if (!runtime) await ready;

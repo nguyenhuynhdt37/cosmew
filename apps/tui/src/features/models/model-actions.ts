@@ -106,7 +106,7 @@ export function createModelsActions(params: {
         return;
       }
 
-      // ADR 0009: switching to another account with an active conversation requires explicit confirmation.
+      // ADR 0009: chuyển sang tài khoản khác khi đang có hội thoại hoạt động yêu cầu xác nhận tường minh.
       if (switchingAccount && hasHistory && options?.continueHistory === undefined) {
         const targetAcc = client.listAccounts().find(a => a.id === targetAccountId);
         const targetProvider = params.activeProviderFor(targetAcc?.providerId);

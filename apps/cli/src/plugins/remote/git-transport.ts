@@ -52,13 +52,13 @@ async function runGitCommand(
           process.kill(-child.pid, sig);
           return;
         } catch {
-          /* fall back to direct child kill */
+          /* fallback sang kill trực tiếp tiến trình con */
         }
       }
       try {
         child.kill(sig);
       } catch {
-        /* already exited */
+        /* đã thoát */
       }
     };
 
@@ -117,9 +117,9 @@ async function runGitCommand(
 }
 
 /**
- * Pre-flight HTTPS redirect resolver (max 3 hops, 5s timeout per hop).
- * Re-validates every redirect Location target with `validateRemoteGitUrl` + `assertPublicRemoteGitDns`
- * so renamed GitHub repositories still work while `git clone` keeps `http.followRedirects=false`.
+ * Bộ phân giải chuyển hướng HTTPS trước khi clone (tối đa 3 hop, timeout 5s mỗi hop).
+ * Xác thực lại mọi đích Location qua `validateRemoteGitUrl` + `assertPublicRemoteGitDns`
+ * để kho GitHub đổi tên vẫn chạy trong khi `git clone` giữ `http.followRedirects=false`.
  */
 export async function resolveSafeHttpsRedirectUrl(
   rawUrl: string,
@@ -151,8 +151,8 @@ export async function resolveSafeHttpsRedirectUrl(
       if (signal?.aborted) {
         failPluginError('CANCELLED', 'HTTPS redirect pre-flight aborted.');
       }
-      // If HEAD is unsupported, blocked, or fails at the transport layer, fall back to the verified URL
-      // so git itself executes the clone and reports canonical errors.
+      // Nếu HEAD không được hỗ trợ, bị chặn hoặc lỗi tầng truyền tải, fallback về URL đã xác thực
+      // để chính git thực thi clone và báo lỗi chuẩn.
       void error;
       return currentUrl;
     }
@@ -181,7 +181,7 @@ export async function resolveSafeHttpsRedirectUrl(
     } catch {
       failPluginError('POLICY', 'Invalid redirect Location header from remote Git host.');
     }
-    // Never pass allowLocalGitPaths here: HTTPS must never redirect to file:// or local paths.
+    // Không truyền allowLocalGitPaths: HTTPS cấm chuyển hướng sang file:// hoặc đường dẫn cục bộ.
     const validatedNext = validateRemoteGitUrl(resolvedNext);
     if (!isCustomFetcher) {
       await assertPublicRemoteGitDns(validatedNext, signal);
@@ -196,9 +196,9 @@ export async function resolveSafeHttpsRedirectUrl(
 }
 
 /**
- * Shallow-clones a public HTTPS Git repository (or local bare test repo when `allowLocalGitPaths` is set)
- * with hooks, fsmonitor, symlinks, LFS filters, and non-HTTPS protocols disabled, then removes `.git/`
- * before returning the directory so untrusted Git state never reaches plugin scanners.
+ * Clone nông kho Git HTTPS công khai (hoặc kho bare cục bộ cho test khi bật `allowLocalGitPaths`)
+ * với hooks, fsmonitor, symlinks, bộ lọc LFS và giao thức phi-HTTPS đều bị tắt, rồi xóa `.git/`
+ * trước khi trả thư mục để trạng thái Git không tin cậy không lọt vào bộ quét plugin.
  */
 export async function cloneGitRepositoryHardened(
   rawUrl: string,
@@ -225,13 +225,13 @@ export async function cloneGitRepositoryHardened(
   try {
     chmodSync(tempRoot, 0o700);
   } catch {
-    /* platform best effort */
+    /* cố gắng hết mức theo nền tảng */
   }
   const cleanup = () => {
     try {
       rmSync(tempRoot, {recursive: true, force: true});
     } catch {
-      /* best effort cleanup */
+      /* dọn dẹp hết mức có thể */
     }
   };
 

@@ -3,8 +3,8 @@ import type {ToolOutput} from '../context/types';
 import {formatOutcome} from '../exec/command';
 
 /**
- * The model-facing result of a command launch or of input to an owned session. It reports only
- * what was observed: an unconfirmed outcome is never presented as success.
+ * Kết quả hướng tới model của một lần khởi chạy lệnh hoặc gửi input tới session đang sở hữu. Chỉ báo cáo
+ * những gì thực sự quan sát được: kết quả chưa xác nhận không bao giờ được báo là thành công.
  */
 export function commandOutcomeResult(
   outcome: CommandOutcome,
@@ -58,7 +58,7 @@ export function commandOutcomeResult(
     case 'timeout':
       return {status: 'error', code: 'TIMEOUT', ...common};
   }
-  // Codex SandboxErr::Denied: reported as a denial; the model may ask to retry with escalation, nothing retries by itself.
+  // Codex SandboxErr::Denied: báo là bị từ chối; model có thể xin thử lại với nâng quyền, hệ thống không tự thử lại.
   if (outcome.sandboxDenied) return {status: 'error', code: 'SANDBOX_DENIED', exitCode: outcome.exitCode, ...common};
   return {status: 'ok', exitCode: outcome.exitCode, ...common};
 }
@@ -73,7 +73,7 @@ export async function runCommand(
   try {
     return commandOutcomeResult(await runtime.run(request, signal), request.timeoutMs, target, canEscalate);
   } catch (error) {
-    // Launch refusals are truthful results, not generic tool failures; nothing ran in either case.
+    // Từ chối khởi chạy là kết quả trung thực chứ không phải lỗi tool chung; cả hai trường hợp đều không chạy lệnh.
     if (error instanceof FutrynError && error.code === 'BUDGET') {
       return {
         status: 'error',

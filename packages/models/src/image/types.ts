@@ -54,11 +54,11 @@ export interface ImageWireCallInput {
 export interface ImageGenerationRouterOptions {
   store: SettingsStore;
   transport: (account: Account) => ProviderTransport;
-  /** Dynamic reader for `[model_routing]` (`image_model` and `image_fallback`). */
+  /** Trình đọc động cho `[model_routing]` (`image_model` và `image_fallback`). */
   routing?: () => {imageModel?: string; imageFallback?: boolean};
-  /** Static defaults used when `routing` is not provided. */
+  /** Giá trị mặc định tĩnh dùng khi không cung cấp `routing`. */
   configuredModel?: string | null;
   fallbackEnabled?: boolean;
-  /** Optional custom wire invoker for tests. */
+  /** Bộ gọi wire tùy chỉnh (tùy chọn) phục vụ kiểm thử. */
   invokeWire?: (input: ImageWireCallInput) => Promise<ImageWireOutput>;
 }

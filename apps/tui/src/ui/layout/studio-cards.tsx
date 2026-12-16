@@ -18,7 +18,7 @@ import {
   type StudioProblemCardProps,
 } from './studio-chrome-helpers';
 
-/** Actionable diagnostic block with optional clickable quick fix. */
+/** Khối chẩn đoán có thể thao tác kèm nút sửa nhanh bấm được tuỳ chọn. */
 export function StudioProblemCard(props: StudioProblemCardProps) {
   const theme = useTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);
@@ -79,7 +79,7 @@ export interface StudioSectionProps {
   children?: JSX.Element;
 }
 
-/** Lightweight titled section with optional hairline rule for Studio panes. */
+/** Mục có tiêu đề gọn nhẹ kèm đường kẻ mảnh tuỳ chọn cho các khung Studio. */
 export function StudioSection(props: StudioSectionProps) {
   const theme = useTheme();
   const ui = useUiTheme();
@@ -99,7 +99,7 @@ export function StudioSection(props: StudioSectionProps) {
   );
 }
 
-/** Aligned two-column metadata block using a single Yoga text node per visible row. */
+/** Khối metadata hai cột thẳng hàng dùng một node văn bản Yoga duy nhất cho mỗi hàng hiển thị. */
 export function StudioMetaGrid(props: StudioMetaGridProps) {
   const theme = useTheme();
   const visibleRows = createMemo(() => normalizeStudioMetaRows(props.rows));

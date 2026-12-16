@@ -22,7 +22,7 @@ export interface FullscreenContextHeaderProps {
   diffDeletions: number;
   diffOpen: boolean;
   runningTasks: number;
-  /** Optional kind split of the running tasks; shown instead of the bare count when the strip is wide. */
+  /** Phân tách tuỳ chọn theo loại của các tác vụ đang chạy; hiển thị thay số đếm trần khi dải đủ rộng. */
   taskBreakdown?: {agents: number; shells: number; servers: number};
   displayMode: DisplayMode;
   width: number;
@@ -74,8 +74,8 @@ function isPrimaryClick(event: MouseEvent): boolean {
 }
 
 /**
- * Single-row, 2-Yoga-node workspace context strip for Fullscreen mode once a conversation starts.
- * Uses precomputed horizontal hit ranges like ComposerFooter so streaming incurs 0% extra layout overhead.
+ * Dải ngữ cảnh workspace một hàng, 2 node Yoga cho chế độ Fullscreen sau khi hội thoại bắt đầu.
+ * Dùng vùng bấm ngang tính sẵn như ComposerFooter để streaming không phát sinh thêm chi phí bố cục (0%).
  */
 export function FullscreenContextHeader(props: FullscreenContextHeaderProps) {
   const theme = useTheme();

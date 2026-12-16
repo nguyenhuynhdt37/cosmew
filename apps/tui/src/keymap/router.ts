@@ -3,16 +3,16 @@ import {CONTEXT_RANK, type KeyContext} from './defaults';
 import {hasPrefix, lookup, type Keymap} from './keymap';
 import {displayChord, formatChord, fromInk, isPrintable, type Chord, type Keystroke} from './keystroke';
 
-/** Return `false` to decline: the key then falls through to the next context. */
+/** Trả về `false` để từ chối: phím sẽ rơi tiếp xuống context kế tiếp. */
 export type ActionHandler = (stroke: Keystroke) => boolean | void;
 export type ContextHandlers = Partial<Record<KeyContext, Readonly<Record<string, ActionHandler>>>>;
 export interface Registration {
-  /** Evaluated at dispatch time: a background component behind a dialog is inactive. */
+  /** Được đánh giá lúc điều phối: thành phần nền phía sau hộp thoại ở trạng thái không hoạt động. */
   active: boolean;
   handlers: ContextHandlers;
   /**
-   * Raw keys no binding wants (typing, unbound editing keys). Return true when consumed. By default it runs after every
-   * binding; with `rawFirst` it runs before this registration's own bindings (a text field owning printable keys).
+   * Các phím thô không khớp binding nào (gõ chữ, phím sửa chưa gán). Trả về true nếu đã tiêu thụ. Mặc định chạy sau mọi
+   * binding; với `rawFirst` sẽ chạy trước các binding của chính đăng ký này (ô văn bản sở hữu phím in được).
    */
   onKey?: (input: string, key: Key, stroke: Keystroke | undefined) => boolean | void;
   rawFirst?: boolean;
@@ -37,9 +37,9 @@ export interface KeyRouterOptions {
   keymap: () => Keymap;
   clock?: Clock;
   chordTimeoutMs?: number;
-  /** Short transient message ("Chord cancelled"). */
+  /** Thông báo tạm thời ngắn ("Chord cancelled"). */
   onNotice?: (message: string) => void;
-  /** `command:<name>` bindings. Returns false when the host cannot run commands right now. */
+  /** Các binding `command:<name>`. Trả về false khi host hiện không thể chạy lệnh. */
   onCommand?: (name: string) => boolean | void;
 }
 interface Entry {
@@ -47,8 +47,8 @@ interface Entry {
   context: KeyContext;
 }
 /**
- * Single dispatcher: finds the registered contexts, tries the innermost first, then outer ones and Global, resolves
- * chords with a timeout, and hands unbound keys to raw handlers. Pure of React so it can be tested with a fake clock.
+ * Bộ điều phối duy nhất: tìm các context đã đăng ký, thử từ trong cùng trước rồi ra ngoài và Global, phân giải
+ * tổ hợp phím có timeout và chuyển phím chưa gán cho raw handler. Không phụ thuộc React để dễ test với đồng hồ giả.
  */
 export class KeyRouter {
   private registrations = new Set<Registration>();
@@ -66,7 +66,7 @@ export class KeyRouter {
     registration.dispose = () => this.registrations.delete(registration);
     return registration;
   }
-  /** Chord typed so far, as help text (`ctrl+x`), or empty. */
+  /** Tổ hợp phím đã gõ tới lúc này dưới dạng văn bản trợ giúp (`ctrl+x`), hoặc rỗng. */
   get pending(): string {
     return this.pendingChord.length ? displayChord(this.pendingChord) : '';
   }
@@ -107,7 +107,7 @@ export class KeyRouter {
         if (registration.handlers[context]) list.push({registration, context});
       }
     }
-    // Innermost context first; among equals the most recently registered component wins.
+    // Context trong cùng ưu tiên trước; nếu ngang cấp thì thành phần đăng ký gần nhất thắng.
     return list.sort(
       (a, b) => CONTEXT_RANK[b.context] - CONTEXT_RANK[a.context] || b.registration.order - a.registration.order,
     );
@@ -130,13 +130,13 @@ export class KeyRouter {
     }
     return false;
   }
-  /** True when the key was consumed (a binding ran, a chord started or was cancelled, or a raw handler took it). */
+  /** Trả về true khi phím đã được tiêu thụ (chạy binding, bắt đầu hoặc hủy tổ hợp, hoặc raw handler nhận xử lý). */
   dispatch(input: string, key: Key): boolean {
     if (key.eventType === 'release') return false;
     return this.dispatchStroke(fromInk(input, key), () => ({input, key}));
   }
 
-  /** Dispatch a normalized keystroke directly; raw key fields are materialized only when an `onKey` handler runs. */
+  /** Điều phối trực tiếp keystroke đã chuẩn hóa; các trường phím thô chỉ được khởi tạo khi có handler `onKey` chạy. */
   dispatchStroke(stroke: Keystroke | undefined, getRaw: () => {input: string; key: Key}): boolean {
     let cachedRaw: {input: string; key: Key} | undefined;
     const raw = () => (cachedRaw ??= getRaw());
@@ -173,7 +173,7 @@ export class KeyRouter {
       const {registration} = entry;
       if (registration.rawFirst && registration.onKey && !first.has(registration)) {
         first.add(registration);
-        // A text field takes printable keys before any single-letter binding of an outer context.
+        // Ô văn bản nhận các phím ký tự in được trước bất kỳ phím tắt một chữ cái nào của context bên ngoài.
         if (isPrintable(stroke)) {
           const {input, key} = raw();
           if (registration.onKey(input, key, stroke)) return true;
@@ -193,7 +193,7 @@ export class KeyRouter {
     }
     return false;
   }
-  /** A prefix only counts when this registration handles at least one chord that starts with it. */
+  /** Một tiền tố chỉ được tính khi đăng ký này xử lý ít nhất một tổ hợp phím bắt đầu bằng nó. */
   private startsChord(keymap: Keymap, entry: Entry, chord: Chord): boolean {
     if (!hasPrefix(keymap, entry.context, chord)) return false;
     const head = `${formatChord(chord)} `;
@@ -201,7 +201,7 @@ export class KeyRouter {
       if (text.startsWith(head) && entry.registration.handlers[entry.context]?.[action]) return true;
     return false;
   }
-  /** Drop a half-typed chord (the shell calls this when a dialog opens). */
+  /** Hủy tổ hợp phím đang gõ dở (shell gọi hàm này khi một hộp thoại mở ra). */
   reset(): void {
     this.cancelPending();
   }

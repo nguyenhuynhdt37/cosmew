@@ -1,7 +1,7 @@
 import {CONTROL_KEYWORDS, isIdentChar} from './text-utils';
 import type {StaticSymbol} from './types';
 
-/** Skip a balanced `<...>` generic parameter list starting at `text[start] === '<'`. Returns index after `>`, or `-1`. */
+/** Bỏ qua danh sách tham số generic `<...>` cân bằng bắt đầu tại `text[start] === '<'`. Trả về chỉ số sau `>`, hoặc `-1`. */
 export function skipBalancedAngles(text: string, start: number): number {
   if (text[start] !== '<') return -1;
   let angle = 1;
@@ -14,7 +14,7 @@ export function skipBalancedAngles(text: string, start: number): number {
   return angle === 0 ? j : -1;
 }
 
-/** Linear-time parser for Kotlin `fun` and Swift `func`, supporting nested generics (`fun <T : Comparable<T>> foo()`). */
+/** Bộ phân tích thời gian tuyến tính cho `fun` của Kotlin và `func` của Swift, hỗ trợ generic lồng nhau (`fun <T : Comparable<T>> foo()`). */
 export function matchKotlinOrSwiftFunction(
   body: string,
   activeContainer: StaticSymbol | undefined,
@@ -35,7 +35,7 @@ export function matchKotlinOrSwiftFunction(
     skipWs();
   }
 
-  // Handle optional Kotlin extension receiver (`List<T>.sumAll(` or `Foo.Bar.baz(`).
+  // Xử lý extension receiver tùy chọn của Kotlin (`List<T>.sumAll(` hoặc `Foo.Bar.baz(`).
   let nameStart = i;
   let nameEnd = i;
   while (i < len) {
@@ -68,10 +68,67 @@ export function matchKotlinOrSwiftFunction(
   };
 }
 
+const RETURN_TYPE_SEPARATORS = new Set([' ', '\t', '*', '&', '>']);
+
+function skipBalancedAnglesBackward(text: string, endExclusive: number): number {
+  if (endExclusive <= 0 || text[endExclusive - 1] !== '>') return -1;
+  let angle = 1;
+  let j = endExclusive - 2;
+  while (j >= 0 && angle > 0) {
+    if (text[j] === '>') angle++;
+    else if (text[j] === '<') angle--;
+    j--;
+  }
+  return angle === 0 ? j + 1 : -1;
+}
+
+function stripLeadingCppTemplate(body: string): number {
+  if (!body.startsWith('template') || isIdentChar(body[8])) return 0;
+  let j = 8;
+  while (j < body.length && (body[j] === ' ' || body[j] === '\t')) j++;
+  const after = skipBalancedAngles(body, j);
+  if (after <= 0) return 0;
+  j = after;
+  while (j < body.length && (body[j] === ' ' || body[j] === '\t')) j++;
+  return j;
+}
+
+function findTopLevelOpenParen(rest: string): number {
+  let angle = 0;
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i]!;
+    if (ch === '<') angle++;
+    else if (ch === '>' && angle > 0) angle--;
+    else if (angle === 0) {
+      if (ch === '(') return i > 0 ? i : -1;
+      if (ch === '=' || ch === ';' || ch === '{' || ch === '}' || ch === ',') return -1;
+    }
+  }
+  return -1;
+}
+
+function isValidCLikeReturnType(retType: string, charBeforeName: string | undefined): boolean {
+  if (!/^[A-Za-z_][A-Za-z0-9_:<>,[\]*&.?~\s]*$/.test(retType)) return false;
+  const firstWord = /^[A-Za-z_][A-Za-z0-9_]*/.exec(retType)?.[0] ?? '';
+  if (firstWord !== 'void' && CONTROL_KEYWORDS.has(firstWord)) return false;
+
+  let retAngle = 0;
+  for (let i = 0; i < retType.length; i++) {
+    if (retType[i] === '<') retAngle++;
+    else if (retType[i] === '>') {
+      retAngle--;
+      if (retAngle < 0) return false;
+    }
+  }
+  if (retAngle !== 0) return false;
+
+  return charBeforeName !== undefined && RETURN_TYPE_SEPARATORS.has(charBeforeName);
+}
+
 /**
- * Linear-time C / C++ / Java / C# / Kotlin / Swift function & method matcher.
- * Handles C/C++ pointer-attached names (`int *foo()`), out-of-line C++ methods (`void A::foo()`),
- * C++ constructors/destructors, Kotlin generic `fun <T> foo()`, and Swift `init(...)`.
+ * Bộ khớp hàm và phương thức thời gian tuyến tính cho C / C++ / Java / C# / Kotlin / Swift.
+ * Hỗ trợ tên dính con trỏ C/C++ (`int *foo()`), phương thức C++ định nghĩa ngoài lớp (`void A::foo()`),
+ * constructor/destructor C++, generic Kotlin `fun <T> foo()` và `init(...)` của Swift.
  */
 export function matchCLikeFunction(
   body: string,
@@ -80,7 +137,7 @@ export function matchCLikeFunction(
   const inTypeContainer =
     activeContainer !== undefined && activeContainer.kind !== 'Namespace' && activeContainer.kind !== 'Module';
 
-  // Swift initializers (`init(...)`, `init?(...)`, `init!(...)`)
+  // Hàm khởi tạo Swift (`init(...)`, `init?(...)`, `init!(...)`)
   if (inTypeContainer || activeContainer?.name.startsWith('extension ')) {
     const initMatch = /^(?:(?:convenience|required|override|failable)\s+)*(init)[?!]?\s*(?:<[^>]{0,80}>)?\s*\(/d.exec(
       body,
@@ -90,60 +147,29 @@ export function matchCLikeFunction(
     }
   }
 
-  // Kotlin `fun` / Swift `func` (including nested generic `fun <T : Comparable<T>> foo(...)` & extension receivers)
+  // `fun` của Kotlin / `func` của Swift (gồm generic lồng nhau `fun <T : Comparable<T>> foo(...)` và extension receiver)
   const kSwift = matchKotlinOrSwiftFunction(body, activeContainer);
   if (kSwift) return kSwift;
 
-  // Strip optional leading `template<...>` on single-line C++ template functions.
-  let offset = 0;
-  if (body.startsWith('template') && !isIdentChar(body[8])) {
-    let j = 8;
-    while (j < body.length && (body[j] === ' ' || body[j] === '\t')) j++;
-    const after = skipBalancedAngles(body, j);
-    if (after > 0) {
-      j = after;
-      while (j < body.length && (body[j] === ' ' || body[j] === '\t')) j++;
-      offset = j;
-    }
-  }
+  // Lược bỏ tiền tố `template<...>` tùy chọn trên các hàm template C++ viết một dòng.
+  const offset = stripLeadingCppTemplate(body);
   const rest = body.slice(offset);
 
-  // Find the first `(` at angle-bracket depth 0 (skips `std::function<void(int)>`).
-  let parenIdx = -1;
-  let angle = 0;
-  for (let i = 0; i < rest.length; i++) {
-    const ch = rest[i]!;
-    if (ch === '<') angle++;
-    else if (ch === '>' && angle > 0) angle--;
-    else if (angle === 0) {
-      if (ch === '(') {
-        parenIdx = i;
-        break;
-      }
-      if (ch === '=' || ch === ';' || ch === '{' || ch === '}' || ch === ',') return null;
-    }
-  }
-  if (parenIdx <= 0 || angle !== 0) return null;
+  // Tìm dấu `(` đầu tiên ở độ sâu ngoặc nhọn 0 (bỏ qua `std::function<void(int)>`).
+  const parenIdx = findTopLevelOpenParen(rest);
+  if (parenIdx < 0) return null;
 
   let prefixEnd = parenIdx;
   while (prefixEnd > 0 && (rest[prefixEnd - 1] === ' ' || rest[prefixEnd - 1] === '\t')) prefixEnd--;
 
-  // Optional method-level generic `<T>` immediately before `(` (Java/C#/C++).
-  if (prefixEnd > 0 && rest[prefixEnd - 1] === '>') {
-    let j = prefixEnd - 2;
-    let a = 1;
-    while (j >= 0 && a > 0) {
-      if (rest[j] === '>') a++;
-      else if (rest[j] === '<') a--;
-      j--;
-    }
-    if (a === 0) {
-      prefixEnd = j + 1;
-      while (prefixEnd > 0 && (rest[prefixEnd - 1] === ' ' || rest[prefixEnd - 1] === '\t')) prefixEnd--;
-    }
+  // Tham số generic cấp phương thức `<T>` tùy chọn ngay trước `(` (Java/C#/C++).
+  const openMethodAngles = skipBalancedAnglesBackward(rest, prefixEnd);
+  if (openMethodAngles >= 0) {
+    prefixEnd = openMethodAngles;
+    while (prefixEnd > 0 && (rest[prefixEnd - 1] === ' ' || rest[prefixEnd - 1] === '\t')) prefixEnd--;
   }
 
-  // Read function name (including optional `A::foo`, `Box<T>::push`, `~Foo`, `A::~A`) backwards from prefixEnd.
+  // Đọc ngược tên hàm từ prefixEnd (bao gồm các dạng `A::foo`, `Box<T>::push`, `~Foo`, `A::~A`).
   let nameStart = prefixEnd;
   while (nameStart > 0 && /[A-Za-z0-9_~]/.test(rest[nameStart - 1]!)) nameStart--;
   if (nameStart === prefixEnd) return null;
@@ -152,20 +178,14 @@ export function matchCLikeFunction(
   const simpleBase = baseName.startsWith('~') ? baseName.slice(1) : baseName;
   if (!simpleBase || !/^[A-Za-z_]/.test(simpleBase) || CONTROL_KEYWORDS.has(simpleBase)) return null;
 
-  // Walk backwards across C++ scope qualifiers `Class<T>::` / `ns::Class::`.
+  // Duyệt ngược qua các bộ định danh phạm vi C++ như `Class<T>::` / `ns::Class::`.
   let qualifiedStart = nameStart;
   while (qualifiedStart >= 2 && rest[qualifiedStart - 1] === ':' && rest[qualifiedStart - 2] === ':') {
     let q = qualifiedStart - 2;
     if (q > 0 && rest[q - 1] === '>') {
-      let a = 1;
-      q -= 2;
-      while (q >= 0 && a > 0) {
-        if (rest[q] === '>') a++;
-        else if (rest[q] === '<') a--;
-        q--;
-      }
-      if (a !== 0) break;
-      q++;
+      const open = skipBalancedAnglesBackward(rest, q);
+      if (open < 0) break;
+      q = open;
     }
     const segEnd = q;
     while (q > 0 && /[A-Za-z0-9_]/.test(rest[q - 1]!)) q--;
@@ -177,11 +197,11 @@ export function matchCLikeFunction(
   const retType = rest.slice(0, qualifiedStart).trim();
 
   if (!retType) {
-    // Constructor or destructor inside a class/struct: `Foo(...)` / `~Foo(...)`.
+    // Constructor hoặc destructor bên trong class/struct: `Foo(...)` / `~Foo(...)`.
     if (inTypeContainer && activeContainer && simpleBase === activeContainer.name) {
       return {name: fullName, kind: 'Method', nameOffset: offset + qualifiedStart};
     }
-    // Out-of-line C++ constructor/destructor: `Foo::Foo(...)`, `ns::Foo::~Foo(...)`.
+    // Constructor/destructor C++ định nghĩa ngoài lớp: `Foo::Foo(...)`, `ns::Foo::~Foo(...)`.
     if (fullName.includes('::')) {
       const segments = fullName.split('::');
       const ownerSeg = (segments[segments.length - 2] ?? '').replace(/<[^>]*>$/, '');
@@ -192,33 +212,7 @@ export function matchCLikeFunction(
     return null;
   }
 
-  // Validate return type: must start with identifier, contain only valid C-like type tokens,
-  // have balanced `<>`, not start with a statement/control keyword (`void` IS a valid return type),
-  // and separate from name by space or `*`/`&`/`>`.
-  if (!/^[A-Za-z_][A-Za-z0-9_:<>,[\]*&.?~\s]*$/.test(retType)) return null;
-  const firstWord = /^[A-Za-z_][A-Za-z0-9_]*/.exec(retType)?.[0] ?? '';
-  if (firstWord !== 'void' && CONTROL_KEYWORDS.has(firstWord)) return null;
-
-  let retAngle = 0;
-  for (let i = 0; i < retType.length; i++) {
-    if (retType[i] === '<') retAngle++;
-    else if (retType[i] === '>') {
-      retAngle--;
-      if (retAngle < 0) return null;
-    }
-  }
-  if (retAngle !== 0) return null;
-
-  const charBeforeName = rest[qualifiedStart - 1];
-  if (
-    charBeforeName !== ' ' &&
-    charBeforeName !== '\t' &&
-    charBeforeName !== '*' &&
-    charBeforeName !== '&' &&
-    charBeforeName !== '>'
-  ) {
-    return null;
-  }
+  if (!isValidCLikeReturnType(retType, rest[qualifiedStart - 1])) return null;
 
   const isMethod = fullName.includes('::') || (activeContainer !== undefined && activeContainer.kind !== 'Namespace');
   return {

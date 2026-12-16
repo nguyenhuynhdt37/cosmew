@@ -40,7 +40,7 @@ export class HostConfigStore {
 
   private write(text: string): void {
     if (Buffer.byteLength(text) > HOST_CONFIG_MAX_BYTES) throw new FutrynError('INVALID_INPUT');
-    // Atomic replace so a crash cannot leave a half-written config; owner-only like the rest of the state.
+    // Thay thế nguyên tử để sự cố không để lại cấu hình ghi dở; chỉ chủ sở hữu truy cập được như phần state còn lại.
     const temp = `${this.path}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
       mkdirSync(dirname(this.path), {recursive: true, mode: 0o700});
@@ -61,13 +61,13 @@ export class HostConfigStore {
       try {
         unlinkSync(temp);
       } catch {
-        /* The temporary file may not have been created. */
+        /* Tệp tạm có thể chưa được tạo. */
       }
       throw new FutrynError('STORAGE');
     }
   }
 
-  /** Add one provider table; refuses an id that is already defined or a file that is not usable. */
+  /** Thêm một bảng provider; từ chối id đã được định nghĩa hoặc tệp không thể sử dụng. */
   add(entry: HostProviderEntry): void {
     const read = readHostConfigText(this.path);
     if (read && 'error' in read) throw new FutrynError('STORAGE');
@@ -78,7 +78,7 @@ export class HostConfigStore {
     }
   }
 
-  /** Update an existing provider table in place (preserving comments and unrelated tables). */
+  /** Cập nhật trực tiếp bảng provider sẵn có (giữ nguyên comment và các bảng không liên quan). */
   update(previousId: string, entry: HostProviderEntry): void {
     const read = readHostConfigText(this.path);
     if (read && 'error' in read) throw new FutrynError('STORAGE');
@@ -106,12 +106,12 @@ export class HostConfigStore {
 }
 
 /**
- * Runs a provider's token command (Codex `auth`): an executable started directly, never through a
- * shell, with a hard timeout and a bounded stdout. The token is cached for `refreshIntervalMs`, never
- * logged, and handed to the redactor so it cannot reach output or storage.
+ * Chạy lệnh lấy token của provider (Codex `auth`): thực thi trực tiếp tệp chạy, không bao giờ qua
+ * shell, kèm timeout cứng và giới hạn stdout. Token được cache trong `refreshIntervalMs`, không bao giờ
+ * ghi log, và chuyển cho bộ redact để không lọt ra đầu ra hay lưu trữ.
  */
 export class TokenCommandRunner {
-  /** One entry per provider, valid only for the exact destination and command it was fetched for. */
+  /** Mỗi provider một mục, chỉ hợp lệ cho đúng đích và lệnh đã dùng để lấy nó. */
   private readonly cache = new Map<string, {fingerprint: string; token: string; at: number}>();
   private readonly inFlight = new Map<
     string,
@@ -128,8 +128,8 @@ export class TokenCommandRunner {
     const command = this.commands(provider.id);
     if (!command) return undefined;
     if (signal?.aborted) throw new FutrynError('CANCELLED');
-    // A token is bound to {id, base_url, command, args, env_key}: if the config changes any of them the
-    // cached token is never sent to the new destination and the command runs again.
+    // Token gắn chặt với {id, base_url, command, args, env_key}: nếu cấu hình đổi bất kỳ trường nào,
+    // token trong cache sẽ không bao giờ gửi tới đích mới và lệnh sẽ được chạy lại.
     const fingerprint = new Bun.CryptoHasher('sha256')
       .update(JSON.stringify([provider.id, provider.baseURL, command.command, command.args, provider.envKey ?? null]))
       .digest('hex');
@@ -164,7 +164,7 @@ export class TokenCommandRunner {
         .finally(() => {
           if (this.inFlight.get(key) === created) this.inFlight.delete(key);
         });
-      // Prevent unhandled rejections if callers cancel before the subprocess settles.
+      // Tránh lỗi unhandled rejection nếu bên gọi hủy trước khi tiến trình con kết thúc.
       created.promise.catch(() => {});
       this.inFlight.set(key, created);
       flight = created;
@@ -196,7 +196,7 @@ export class TokenCommandRunner {
     }
   }
 
-  /** Forget the cached token, e.g. after a 401, so the next request reruns the command. */
+  /** Xóa token đang cache, ví dụ sau mã lỗi 401, để yêu cầu tiếp theo chạy lại lệnh. */
   invalidate(providerId: string): void {
     this.cache.delete(providerId);
     const prefix = `${providerId}:`;

@@ -7,7 +7,7 @@ export interface TaskNotification {
   text: string;
 }
 
-/** One terminal notice per task, shared by SDK task projections and child notices. */
+/** Mỗi tác vụ một thông báo kết thúc, dùng chung bởi hình chiếu tác vụ SDK và thông báo con. */
 export class TaskNotifications {
   private sessionId: string | undefined;
   private readonly seen = new Set<string>();
@@ -25,7 +25,7 @@ export class TaskNotifications {
     id: string,
   ): string | undefined {
     if (this.sessionId !== activeSessionId) this.reset(activeSessionId);
-    // Missing attribution cannot prove ownership. Late events from an old session stay invisible.
+    // Thiếu thông tin quy thuộc thì không chứng minh được quyền sở hữu. Sự kiện trễ từ session cũ giữ ẩn.
     if (!activeSessionId || owner !== activeSessionId) return;
     const key = `${kind}:${id}`;
     if (this.seen.has(key)) return;
@@ -40,7 +40,7 @@ export class TaskNotifications {
       this.seen.delete(`${event.task.kind}:${event.task.id}`);
       return;
     }
-    // Foreground child completion is already rendered with its tool result. No delivery = no out-of-turn notice.
+    // Hoàn tất của tác vụ con chạy nền trước đã hiển thị kèm kết quả tool. Không chuyển phát = không thông báo ngoài turn.
     if (event.type !== 'task.finished' || !event.delivery || event.task.status === 'running') return;
     const task = event.task;
     const id = this.take(activeSessionId, event.parentSessionId, task.kind, task.id);

@@ -12,7 +12,7 @@ export interface TranscriptTailSource {
   subscribe(id: string, part: number, listener: TailListener): () => void;
 }
 
-/** Session projection and buffered stream state owned by the mounted Solid scope. */
+/** Bản chiếu session và trạng thái luồng đệm thuộc sở hữu của phạm vi Solid đang mount. */
 export function useTranscript(columns?: () => number, onPublish?: () => void) {
   const client = useClient();
   const build = (messages?: readonly Message[], sessionId?: string) => {
@@ -49,7 +49,7 @@ export function useTranscript(columns?: () => number, onPublish?: () => void) {
     if (!id || !isRemoteClient(client) || (client as RemoteCosmewClient).activeStreamId?.()) return;
     void callClient(client, 'getSession', id)
       .then(record => {
-        // Recovery metadata is a remote read. Never overwrite activity that arrived while it was in flight.
+        // Metadata khôi phục là thao tác đọc từ xa. Không bao giờ ghi đè hoạt động mới đến trong khi đang chờ phản hồi.
         if (!disposed && generation === 0 && state().items === initial.items && client.activeSession()?.id === id)
           dispatch({
             type: 'reset',
@@ -67,8 +67,8 @@ export function useTranscript(columns?: () => number, onPublish?: () => void) {
         const key = `${id}:${part}`;
         tails.set(key, listener);
         const latest = batcher.uncommittedTail();
-        // A viewport can remount an active part while the provider is quiet.
-        // Hydrate it with the last published text without waking the store.
+        // Viewport có thể mount lại một phần đang hoạt động khi provider đang im lặng.
+        // Nạp lại cho nó văn bản công bố cuối cùng mà không đánh thức store.
         if (latest?.id === id && latest.streaming && part === transcriptParts(latest).length - 1) listener(latest);
         return () => {
           if (tails.get(key) === listener) tails.delete(key);

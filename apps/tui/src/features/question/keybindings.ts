@@ -1,78 +1,88 @@
 import type {Accessor, Setter} from 'solid-js';
 import type {PendingQuestion} from '@cosmew/contracts';
 import {createKeybindings as useKeybindings, useKeymap} from '../../contexts/keymap';
+import {applyCursorEditKey, insertAtCursor, useInlinePaste} from '../../ui/input/text-cursor';
 import {choose} from './logic';
 import type {QuestionAnswerState, QuestionDialogState} from './types';
-import {applyCursorEditKey, insertAtCursor, useInlinePaste} from '../../ui/input/text-cursor';
 import {OTHER_MAX_LENGTH} from './view-types';
 
 export interface QuestionKeybindingsDeps {
   request: Accessor<PendingQuestion>;
   busy: Accessor<boolean>;
-  review: Accessor<boolean>;
-  several: Accessor<boolean>;
-  typing: Accessor<boolean>;
-  state: Accessor<QuestionDialogState>;
-  question: Accessor<PendingQuestion['questions'][number]>;
-  answer: Accessor<QuestionAnswerState>;
-  cursor: Accessor<number>;
-  otherCursor: Accessor<number>;
-  otherRow: Accessor<number>;
-  chatRow: Accessor<number>;
-  rows: Accessor<number>;
-  setReviewCursor: Setter<number>;
-  setOtherCursor: (value: number) => void;
-  moveCursorTo: (value: number) => void;
-  update: (next: QuestionAnswerState) => void;
-  applyOtherEdit: (next?: {text: string; cursor: number}) => void;
-  clearMessage: () => void;
-  goTo: (tab: number) => void;
-  advance: (next: QuestionAnswerState) => void;
-  submit: () => void;
-  dismiss: () => void;
-  triggerClose: () => void;
-  triggerSubmit: () => void;
-  readClipboard: Accessor<(() => Promise<string | undefined>) | undefined>;
+  selection: {
+    review: Accessor<boolean>;
+    several: Accessor<boolean>;
+    typing: Accessor<boolean>;
+    state: Accessor<QuestionDialogState>;
+    question: Accessor<PendingQuestion['questions'][number]>;
+    answer: Accessor<QuestionAnswerState>;
+    cursor: Accessor<number>;
+    otherCursor: Accessor<number>;
+    otherRow: Accessor<number>;
+    chatRow: Accessor<number>;
+    rows: Accessor<number>;
+  };
+  navigation: {
+    setReviewCursor: Setter<number>;
+    setOtherCursor: (value: number) => void;
+    moveCursorTo: (value: number) => void;
+    goTo: (tab: number) => void;
+  };
+  editing: {
+    update: (next: QuestionAnswerState) => void;
+    applyOtherEdit: (next?: {text: string; cursor: number}) => void;
+    clearMessage: () => void;
+    readClipboard: Accessor<(() => Promise<string | undefined>) | undefined>;
+  };
+  actions: {
+    advance: (next: QuestionAnswerState) => void;
+    submit: () => void;
+    dismiss: () => void;
+    triggerClose: () => void;
+    triggerSubmit: () => void;
+  };
 }
 
 export function useQuestionKeybindings(deps: QuestionKeybindingsDeps) {
+  const {request, busy, selection, navigation, editing, actions} = deps;
+
   useKeymap({
     close: () => {
-      deps.triggerClose();
+      actions.triggerClose();
     },
     previous: () => {
-      if (deps.busy()) return;
-      if (deps.review()) deps.setReviewCursor(c => (c + 1) % 2);
-      else deps.moveCursorTo((deps.cursor() + deps.rows() - 1) % deps.rows());
+      if (busy()) return;
+      if (selection.review()) navigation.setReviewCursor(c => (c + 1) % 2);
+      else navigation.moveCursorTo((selection.cursor() + selection.rows() - 1) % selection.rows());
     },
     next: () => {
-      if (deps.busy()) return;
-      if (deps.review()) deps.setReviewCursor(c => (c + 1) % 2);
-      else deps.moveCursorTo((deps.cursor() + 1) % deps.rows());
+      if (busy()) return;
+      if (selection.review()) navigation.setReviewCursor(c => (c + 1) % 2);
+      else navigation.moveCursorTo((selection.cursor() + 1) % selection.rows());
     },
     submit: () => {
-      deps.triggerSubmit();
+      actions.triggerSubmit();
     },
   });
 
   const pasteOtherFromClipboard = useInlinePaste({
-    active: () => !deps.busy() && deps.typing(),
+    active: () => !busy() && selection.typing(),
     get readClipboard() {
-      return deps.readClipboard();
+      return editing.readClipboard();
     },
     onText: raw =>
-      deps.applyOtherEdit(
-        insertAtCursor({text: deps.answer().other, cursor: deps.otherCursor()}, raw, true, OTHER_MAX_LENGTH),
+      editing.applyOtherEdit(
+        insertAtCursor({text: selection.answer().other, cursor: selection.otherCursor()}, raw, true, OTHER_MAX_LENGTH),
       ),
   });
 
-  // Tabs: Tab / Shift+Tab always switch question(); ←/→ too, unless the free-text row is being typed into.
+  // Tab câu hỏi: Tab / Shift+Tab luôn chuyển question(); ←/→ cũng vậy, trừ khi đang gõ ở dòng nhập tự do.
   const switchTab = (stroke: {key: string}, step: 1 | -1) => {
-    if (deps.busy()) return;
-    if (!deps.several() || (deps.typing() && (stroke.key === 'left' || stroke.key === 'right'))) return false;
-    const count = deps.request().questions.length + 1;
-    const at = deps.review() ? deps.request().questions.length : deps.state().tab;
-    deps.goTo((at + (step < 0 ? count - 1 : 1)) % count);
+    if (busy()) return;
+    if (!selection.several() || (selection.typing() && (stroke.key === 'left' || stroke.key === 'right'))) return false;
+    const count = request().questions.length + 1;
+    const at = selection.review() ? request().questions.length : selection.state().tab;
+    navigation.goTo((at + (step < 0 ? count - 1 : 1)) % count);
   };
 
   useKeybindings({
@@ -83,66 +93,66 @@ export function useQuestionKeybindings(deps: QuestionKeybindingsDeps) {
     {},
     {
       onKey: (input, key) => {
-        if (key.eventType === 'release' || deps.busy()) return;
-        if (deps.typing()) {
+        if (key.eventType === 'release' || busy()) return;
+        if (selection.typing()) {
           const result = applyCursorEditKey(
-            {text: deps.answer().other, cursor: deps.otherCursor()},
+            {text: selection.answer().other, cursor: selection.otherCursor()},
             input,
             key,
             OTHER_MAX_LENGTH,
             pasteOtherFromClipboard,
           );
-          if (result.next) deps.applyOtherEdit(result.next);
+          if (result.next) editing.applyOtherEdit(result.next);
           return result.handled ? true : undefined;
         }
         if (!key.ctrl && !key.meta && !key.super && /^[1-9]$/.test(input)) {
           const index = Number(input) - 1;
-          if (deps.review()) {
+          if (selection.review()) {
             if (index === 0) {
-              deps.setReviewCursor(0);
-              deps.submit();
+              navigation.setReviewCursor(0);
+              actions.submit();
               return true;
             }
             if (index === 1) {
-              deps.setReviewCursor(1);
-              deps.dismiss();
+              navigation.setReviewCursor(1);
+              actions.dismiss();
               return true;
             }
             return;
           }
-          const optionsCount = deps.question().options.length;
+          const optionsCount = selection.question().options.length;
           if (index < optionsCount) {
-            const next = choose(deps.question(), deps.answer(), index);
-            deps.update(next);
-            if (!deps.question().multiple) deps.setOtherCursor(0);
-            deps.clearMessage();
-            deps.moveCursorTo(index);
-            if (!deps.question().multiple) deps.advance(next);
+            const next = choose(selection.question(), selection.answer(), index);
+            editing.update(next);
+            if (!selection.question().multiple) navigation.setOtherCursor(0);
+            editing.clearMessage();
+            navigation.moveCursorTo(index);
+            if (!selection.question().multiple) actions.advance(next);
             return true;
           }
           if (index === optionsCount) {
-            deps.moveCursorTo(deps.otherRow());
+            navigation.moveCursorTo(selection.otherRow());
             return true;
           }
           if (index === optionsCount + 1) {
-            deps.moveCursorTo(deps.chatRow());
-            deps.dismiss();
+            navigation.moveCursorTo(selection.chatRow());
+            actions.dismiss();
             return true;
           }
           return;
         }
         if (
-          !deps.review() &&
-          deps.question().multiple &&
-          deps.cursor() < deps.otherRow() &&
+          !selection.review() &&
+          selection.question().multiple &&
+          selection.cursor() < selection.otherRow() &&
           !key.ctrl &&
           !key.meta &&
           !key.super &&
           input === ' '
         ) {
-          const next = choose(deps.question(), deps.answer(), deps.cursor());
-          deps.update(next);
-          deps.clearMessage();
+          const next = choose(selection.question(), selection.answer(), selection.cursor());
+          editing.update(next);
+          editing.clearMessage();
           return true;
         }
       },

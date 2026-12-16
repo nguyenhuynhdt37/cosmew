@@ -17,7 +17,7 @@ import {getPendingReservationMap} from './scheduler';
 import type {SubagentRuntimeState} from './state';
 import type {ActiveSubagentTask} from './task-types';
 
-/** Limits promised to this parent's running and pending children (reserved at spawn, released when they finish or abort). */
+/** Giới hạn đã cam kết cho các tác vụ con đang chạy và đang chờ của tác vụ cha này (giữ chỗ khi khởi tạo, giải phóng khi kết thúc hoặc hủy). */
 export function reservedForChildren(
   state: SubagentRuntimeState,
   parentId: string,
@@ -37,8 +37,8 @@ export function reservedForChildren(
 }
 
 /**
- * Re-verify parent caps after async hooks/worktree setup in case parent or siblings
- * consumed additional budget while this spawn or resume was waiting (S5c).
+ * Xác minh lại hạn mức của cha sau khi thiết lập hook/worktree bất đồng bộ phòng trường hợp
+ * cha hoặc các tác vụ con cùng cấp đã tiêu thụ thêm ngân sách trong lúc chờ khởi tạo/tiếp tục (S5c).
  */
 export function recheckParentCaps(
   state: SubagentRuntimeState,
@@ -72,7 +72,7 @@ export function recheckParentCaps(
   return {ok: true, limits: rechecked.limits, reservation: effectiveReservation};
 }
 
-/** Aborts running siblings once parent usage plus live children's reported usage exceeds any parent cap. */
+/** Hủy các tác vụ con cùng cấp đang chạy khi mức dùng của cha cộng với mức báo cáo của các con vượt hạn mức của cha. */
 export function abortSiblingsIfAggregateExceeded(
   state: SubagentRuntimeState,
   task: ActiveSubagentTask | undefined,
@@ -93,7 +93,7 @@ export function abortSiblingsIfAggregateExceeded(
   }
 }
 
-/** Folds a finished turn's usage into the parent, releases its reservation and stops siblings if the aggregate overran. */
+/** Gộp mức dùng của turn đã hoàn tất vào cha, giải phóng phần giữ chỗ và dừng các tác vụ con cùng cấp nếu tổng vượt hạn mức. */
 export function foldChildUsage(
   state: SubagentRuntimeState,
   task: ActiveSubagentTask | undefined,

@@ -19,13 +19,13 @@ export interface FileSnapshot {
   ino: number | string | null;
   mode: number;
   parents: {path: string; dev: number | string; ino: number | string}[];
-  /** Open root when the file is not in the project. Absent for project snapshots. */
+  /** Thư mục gốc để mở khi file không nằm trong dự án. Bỏ trống với snapshot thuộc dự án. */
   base?: string;
-  /** Ledger and resolve key when it differs from `path` (a granted file's absolute path). */
+  /** Khoá sổ cái và phân giải khi khác với `path` (đường dẫn tuyệt đối của file được cấp phép). */
   identity?: string;
-  /** A case-only move distinguishes an absent directory entry from its existing alias. */
+  /** Thao tác di chuyển chỉ đổi chữ hoa/thường phân biệt mục thư mục chưa có với alias đang tồn tại của nó. */
   exactName?: true;
-  /** Detected BOM encoding for UTF-16 files; omitted or `'utf-8'` for UTF-8. */
+  /** Bảng mã BOM phát hiện được cho file UTF-16; bỏ trống hoặc `'utf-8'` cho UTF-8. */
   encoding?: FileEncoding;
 }
 export const contentHash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -44,6 +44,46 @@ export function writePath(path: string): string {
   return path;
 }
 export const MAX_PATCH_FILE_BYTES = 1024 * 1024;
+
+export function decodeSecureText(bytes: Uint8Array): {content: string; encoding: FileEncoding} | undefined {
+  if (bytes.length >= 2) {
+    const utf16: 'utf-16le' | 'utf-16be' | undefined =
+      bytes[0] === 0xff && bytes[1] === 0xfe
+        ? 'utf-16le'
+        : bytes[0] === 0xfe && bytes[1] === 0xff
+          ? 'utf-16be'
+          : undefined;
+    if (utf16) {
+      if (bytes.length % 2 !== 0) return undefined;
+      try {
+        const content = new TextDecoder(utf16, {fatal: true, ignoreBOM: true}).decode(bytes.subarray(2));
+        if (content.includes('\0')) return undefined;
+        return {content, encoding: utf16};
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  if (bytes.includes(0)) return undefined;
+  try {
+    const content = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
+    return {content, encoding: 'utf-8'};
+  } catch {
+    return undefined;
+  }
+}
+
+export function encodeSecureText(content: string, encoding?: FileEncoding): Buffer {
+  if (encoding === 'utf-16le') {
+    return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(content, 'utf16le')]);
+  }
+  if (encoding === 'utf-16be') {
+    const payload = Buffer.from(content, 'utf16le');
+    payload.swap16();
+    return Buffer.concat([Buffer.from([0xfe, 0xff]), payload]);
+  }
+  return Buffer.from(content, 'utf8');
+}
 
 export interface SecureFilesBackend {
   readonly createdDirectories: string[];

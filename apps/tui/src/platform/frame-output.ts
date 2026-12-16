@@ -22,9 +22,10 @@ export function notifyViewportShift(renderer: CliRenderer, rows: number): void {
   viewportObservers.get(renderer)?.(rows);
 }
 
-/** Narrow VT output adapter. Native frames remain the authority: unsupported
- * controls pass through verbatim and invalidate the shadow. Never edits native
- * comparison buffers, scene tickets, or partially admitted/presented frames. */
+/**
+ * Adapter đầu ra VT hẹp. Khung native là nguồn chuẩn: mã điều khiển chưa hỗ trợ đi thẳng và hủy shadow.
+ * Không sửa buffer so sánh native, scene ticket hay khung mới nhận/hiển thị dở dang.
+ */
 export class FrameOutput {
   private screen: Row[] = [];
   private staged: Row[] = [];
@@ -65,8 +66,7 @@ export class FrameOutput {
     this.glyphs.clear();
     this.x = this.y = 0;
   }
-  /** Feed one complete synchronized UTF-8 frame. Non-frame output resets
-   * all screen assumptions; unknown frame protocols disable optimization. */
+  /** Nạp 1 khung UTF-8 đồng bộ; đầu ra ngoài khung xóa giả định màn hình, giao thức lạ tắt tối ưu. */
   frame(input: string, columns: number, rows: number, viewportShift?: number): string {
     if (this.unsupported) return input;
     if (columns !== this.columns || rows !== this.rows) {
@@ -169,8 +169,8 @@ export class FrameOutput {
         for (; at < end; at++) {
           const text = input[at]!;
           const code = input.charCodeAt(at);
-          // ASCII occupies one cell. Keep the conservative fallback for
-          // unsupported controls, wide glyphs, or complex graphemes.
+          // ASCII chiếm một ô. Giữ fallback an toàn cho mã điều khiển
+          // chưa hỗ trợ, glyph rộng hoặc grapheme phức tạp.
           if (
             code < 32 ||
             (code >= 127 && code < 160) ||
@@ -225,9 +225,9 @@ export class FrameOutput {
     };
     const original = compactCursor(input);
     if (!detectShift || painted < columns * 3) return original;
-    // Find a large, full-width region shifted upwards. Require exact styled
-    // cells, including blank backgrounds. The residual diff below also repairs
-    // changing words/tokens on rows that moved in the same frame.
+    // Tìm vùng lớn rộng hết màn hình dịch lên trên. Yêu cầu khớp chính xác ô
+    // có định dạng kể cả nền trống. Phần diff còn lại bên dưới cũng sửa
+    // các từ/token đổi trên những dòng vừa dịch trong cùng khung.
     let best: {top: number; bottom: number; shift: number; saved: number} | undefined;
     for (let shift = firstShift; shift <= lastShift; shift++) {
       let top = -1;
@@ -258,8 +258,8 @@ export class FrameOutput {
         if (!cell) return original;
         let end = x + 1;
         while (end < columns && row[end]?.style === cell.style) end++;
-        // Trim unchanged suffix but bridge small unchanged gaps with the same
-        // style instead of re-emitting CUP + truecolor SGR for every word.
+        // Cắt bỏ phần hậu tố không đổi nhưng nối qua các khoảng không đổi nhỏ cùng
+        // kiểu thay vì phát lại CUP + SGR truecolor cho từng từ.
         while (end > x + 1 && same(row[end - 1], scrolledBlank ? blank : prior?.[end - 1])) end--;
         output += `${CSI}${y + 1};${x + 1}H`;
         if (cell.style !== outputStyle) {
@@ -272,9 +272,9 @@ export class FrameOutput {
     }
     const finalStyle = this.currentStyle();
     if (this.x === columns) {
-      // CUP clears VT's pending-wrap flag. Repaint the final single-width cell
-      // to restore it, so a later passthrough write without CUP still wraps at
-      // exactly the same place as the native stream.
+      // CUP xóa cờ pending-wrap của VT. Vẽ lại ô đơn rộng cuối cùng
+      // để khôi phục nó, nhờ vậy lượt ghi đi thẳng sau không có CUP vẫn xuống dòng
+      // đúng hệt vị trí của luồng native.
       const last = next[this.y]?.[columns - 1];
       if (!last) return original;
       output += `${CSI}${this.y + 1};${columns}H${CSI}${last.style}m${last.text}`;
@@ -343,14 +343,13 @@ export class FrameOutput {
             .map(([, value]) => value)
             .join(';'));
   }
-  /** Clear the shadow screen when switching terminal surfaces without disabling optimization. */
+  /** Xóa màn hình shadow khi chuyển bề mặt terminal mà không tắt tối ưu. */
   invalidate() {
     this.started = false;
     this.reset();
   }
 
-  /** Translate one complete UTF-8 copy, leaving native bytes untouched when
-   * nothing was saved. Empty or fragmented copies are never held for later. */
+  /** Dịch 1 bản UTF-8 trọn vẹn, giữ nguyên byte native nếu không giảm; không giữ bản rỗng hoặc mảnh. */
   private translate(chunk: Uint8Array, columns: number, rows: number, viewportShift?: number): string | undefined {
     if (this.unsupported) return;
     if (chunk.length > 1024 * 1024) {
@@ -381,7 +380,7 @@ export class FrameOutput {
     return encoded === undefined ? chunk : Buffer.from(encoded);
   }
 
-  /** The caller must finish writing before translating the next frame. */
+  /** Caller phải ghi xong trước khi dịch khung hình tiếp theo. */
   writeBorrowed(chunk: Uint8Array, columns: number, rows: number, viewportShift?: number): Uint8Array {
     const text = this.translate(chunk, columns, rows, viewportShift);
     if (text === undefined) return chunk;
@@ -393,8 +392,7 @@ export class FrameOutput {
   }
 }
 
-/** NativeSession owns ordering and waits for this write's real sink callback,
- * so backpressure/errors cannot advance the presentation ahead of the terminal. */
+/** NativeSession giữ thứ tự và chờ callback sink thật để backpressure/lỗi không vượt trước terminal. */
 export function frameOutputStream(sink: NodeJS.WriteStream, options?: {bypass?: boolean}) {
   const encoder = new FrameOutput();
   const write = sink.write.bind(sink);
@@ -411,9 +409,9 @@ export function frameOutputStream(sink: NodeJS.WriteStream, options?: {bypass?: 
         }
         const encoded = encoder.writeBorrowed(chunk, sink.columns, sink.rows, shifted);
         shifted = 0;
-        // NativeSession issues one copy at a time. Write small TTY updates
-        // directly and hand short writes/backpressure to the borrowed stream.
-        // Custom sinks and large terminal transitions keep their callbacks.
+        // NativeSession gửi từng bản sao một. Ghi trực tiếp các cập nhật TTY nhỏ
+        // và giao lượt ghi thiếu/backpressure cho luồng mượn.
+        // Sink tùy chỉnh và chuyển đổi terminal lớn giữ nguyên callback của chúng.
         if (
           fd !== undefined &&
           encoded.length > 0 &&
@@ -445,8 +443,8 @@ export function frameOutputStream(sink: NodeJS.WriteStream, options?: {bypass?: 
   sink.on('close', close);
   stream.once('close', () => {
     sink.off('close', close);
-    // Writable reports a failed callback before emitting the borrowed sink's
-    // error. Keep its listener through that final notification.
+    // Writable báo callback lỗi trước khi phát sự kiện lỗi của sink mượn.
+    // Giữ listener của nó cho tới hết thông báo cuối đó.
     setImmediate(() => sink.off('error', error));
   });
   Object.defineProperties(stream, {
@@ -467,9 +465,10 @@ export function frameOutputStream(sink: NodeJS.WriteStream, options?: {bypass?: 
   });
 }
 
-/** Preserve OpenTUI's external-output interception even though its Session is
- * attached to a transformed sink. Follow suspend/resume changes to stream.write;
- * native delivery uses the real write captured above, so it never recurses. */
+/**
+ * Giữ cơ chế chặn đầu ra ngoài của OpenTUI dù Session gắn với sink đã biến đổi; theo dõi suspend/resume
+ * của stream.write, còn ghi native dùng hàm write thật đã lưu ở trên nên không bao giờ đệ quy.
+ */
 export function routeExternalOutput(sink: NodeJS.WriteStream, stream: NodeJS.WriteStream) {
   const original = sink.write;
   const forward = ((...args: unknown[]) => Reflect.apply(stream.write, stream, args)) as typeof sink.write;

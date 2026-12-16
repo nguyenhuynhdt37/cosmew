@@ -10,7 +10,7 @@ import {
   renderCosmewMascot,
 } from '../../theme/cosmew-mascot';
 
-/** Shared brand mark mirroring the web SVG cat logo with a knocked-out `❯_` prompt; reduced motion freezes animation. */
+/** Biểu trưng dùng chung khớp logo mèo SVG web với prompt `❯_` khoét giữa; chế độ giảm chuyển động đóng băng hoạt ảnh. */
 export function CosmewMascot(props: {width?: number; animate?: boolean; animationTime?: number}) {
   const theme = useTheme();
   const startedAt = Date.now();

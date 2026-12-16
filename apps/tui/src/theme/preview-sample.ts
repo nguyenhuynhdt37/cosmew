@@ -1,4 +1,4 @@
-/** Sample change drawn in the preview so every theme is judged on real diff colours. */
+/** Thay đổi mẫu vẽ trong khung xem trước để mọi theme được đánh giá trên màu diff thật. */
 const SAMPLE: readonly {sign: ' ' | '-' | '+'; text: string}[] = [
   {sign: ' ', text: ' function greet() {'},
   {sign: '-', text: '  console.log("Hello, World!");'},

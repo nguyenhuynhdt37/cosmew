@@ -1083,4 +1083,62 @@ describe('McpManagerDialog OpenCode UX', () => {
       }
     });
   }
+
+  test('embedded mode applies yieldTabToParent and embeddedTabStrip consistently across Installed, Browse, and Import tabs', async () => {
+    const fixture = dialogFixture({
+      mcpManagerSnapshot: async () => baseSnapshot,
+      manageMcp: async action => ({
+        snapshot: baseSnapshot,
+        entries: action.type === 'recommended' ? [catalogEntry] : undefined,
+        importSources: [],
+      }),
+    });
+    const view = await renderFull(() => <McpManagerDialog width={100} embedded />, {
+      client: fixture.client,
+      width: 100,
+    });
+    const footerLine = () => view.frame().trimEnd().split('\n').at(-1) ?? '';
+    try {
+      // 1. Installed tab: embedded tab strip rendered via subheader, Tab yields (no inner tab switch or footer tab hint)
+      expect(view.frame()).toContain('Installed (1)');
+      expect(view.frame()).toContain('Browse');
+      expect(view.frame()).toContain('Import');
+      expect(footerLine()).not.toContain(' tab');
+      await view.press(TAB);
+      await waitLoaded(view);
+      expect(view.frame()).toContain('Search MCP servers…');
+
+      // 2. Browse tab: same embedded subheader tab strip and Tab still yields instead of cycling inner tabs
+      await view.press(CTRL_B);
+      await waitLoaded(view);
+      expect(view.frame()).toContain('Search MCP registry…');
+      expect(view.frame()).toContain('Installed (1)');
+      expect(view.frame()).toContain('Browse (1)');
+      expect(view.frame()).toContain('Import');
+      expect(footerLine()).not.toContain(' tab');
+      await view.press(TAB);
+      await waitLoaded(view);
+      expect(view.frame()).toContain('Search MCP registry…');
+
+      // 3. Import tab: same embedded subheader tab strip and Tab still yields instead of cycling inner tabs
+      await view.press(CTRL_I);
+      await waitLoaded(view);
+      expect(view.frame()).toContain('Filter detected apps…');
+      expect(view.frame()).toContain('Installed (1)');
+      expect(view.frame()).toContain('Browse (1)');
+      expect(view.frame()).toContain('Import');
+      expect(footerLine()).not.toContain(' tab');
+      await view.press(TAB);
+      await waitLoaded(view);
+      expect(view.frame()).toContain('Filter detected apps…');
+
+      // Mouse click on embeddedTabStrip still navigates across all three tabs
+      const instPos = findTextCellCoords(view, 'Installed (1)');
+      await view.mockMouse.click(instPos.col, instPos.row);
+      await waitLoaded(view);
+      expect(view.frame()).toContain('Search MCP servers…');
+    } finally {
+      await view.unmount();
+    }
+  });
 });

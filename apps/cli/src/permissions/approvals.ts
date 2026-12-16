@@ -12,12 +12,12 @@ import {
 } from './approval-reasons';
 
 /**
- * How tool and runtime permission requests are shown to the user. The decision itself is made by
- * the client's permission dialog, project rules and permission mode (ADR 0027/0028).
+ * Cách hiển thị yêu cầu quyền tool và runtime cho người dùng. Bản thân quyết định do
+ * hộp thoại quyền của client, các rule dự án và chế độ quyền xử lý (ADR 0027/0028).
  */
 
 function buildCapabilityInput(request: ApprovalRequest): PermissionInput {
-  // One approval table for every tool (ADR 0040): the policy reason names the permission kind.
+  // Một bảng duyệt chung cho mọi tool (ADR 0040): lý do từ policy sẽ nêu rõ loại quyền.
   const kind = APPROVAL_KIND_FOR_REASON[request.reason];
   switch (request.capability) {
     case 'settings.read':
@@ -80,7 +80,7 @@ function buildCapabilityInput(request: ApprovalRequest): PermissionInput {
   }
 }
 
-/** The dialog request for a Cosmew tool call (read of a secret, patch, command or terminal input). */
+/** Yêu cầu hộp thoại cho một tool call của Cosmew (đọc bí mật, áp patch, chạy lệnh hoặc nhập terminal). */
 export function toolPermissionRequest(request: ApprovalRequest, subagent?: SubagentPromptAttribution): PermissionInput {
   const input = buildSpecialToolInput(request) ?? buildCapabilityInput(request);
   return {
@@ -90,7 +90,7 @@ export function toolPermissionRequest(request: ApprovalRequest, subagent?: Subag
   };
 }
 
-/** How a session grant is listed in `/permissions`. */
+/** Cách một grant theo phiên được liệt kê trong `/permissions`. */
 export function grantLabel(grant: {capability: string; target: string}, workspace: WorkspaceRoot): string {
   if (grant.capability === 'process.execute') return commandGrantLabel(grant.target, workspace);
   if (grant.capability === 'fs.write') {
@@ -107,7 +107,7 @@ export function grantLabel(grant: {capability: string; target: string}, workspac
   return rel.startsWith('..') ? grant.target : rel;
 }
 
-/** `$ cmd` (plus `in dir` when not the root) for a session command grant. */
+/** `$ cmd` (kèm `in dir` khi không ở thư mục gốc) cho một grant lệnh theo phiên. */
 function commandGrantLabel(target: string, workspace: WorkspaceRoot): string {
   try {
     const {exec, cwd} = JSON.parse(target) as {exec: string; cwd: string};

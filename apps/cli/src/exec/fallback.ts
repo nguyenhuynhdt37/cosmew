@@ -2,7 +2,7 @@ import {FutrynError} from '@cosmew/contracts';
 import {waitForHeadlessMetadata} from '../shared/headless';
 import type {ExecClient, ExecOptions} from './types';
 
-/** Pin --account / --model to this exec client/session only so concurrent runs never mutate global defaults. */
+/** Ghim --account / --model riêng cho client/session exec này để các lần chạy song song không sửa mặc định toàn cục. */
 export function applyExecSelection(client: ExecClient, options: Pick<ExecOptions, 'account' | 'model'>): void {
   if (!options.account && !options.model) return;
   const status = client.status();
@@ -24,14 +24,14 @@ export function applyExecSelection(client: ExecClient, options: Pick<ExecOptions
   });
 }
 
-/** Resolve preferences through the selected model's SDK capabilities, with no persisted preference writes. */
+/** Phân giải tùy chọn theo năng lực SDK của model đã chọn mà không ghi lưu tùy chọn xuống đĩa. */
 export async function applyExecModelPreferences(
   client: Pick<ExecClient, 'refreshModelMetadata' | 'setReasoningEffort' | 'setFastMode'>,
   options: Pick<ExecOptions, 'effort' | 'fast'>,
   signal?: AbortSignal,
 ): Promise<void> {
-  // Explicit levels need the model's supported effort list. The SDK refreshes only when
-  // that list could be missing from the local catalog.
+  // Mức effort tường minh cần danh sách mức model hỗ trợ. SDK chỉ làm mới khi
+  // danh sách đó có thể đang thiếu trong danh mục cục bộ.
   if (signal?.aborted) throw new FutrynError('CANCELLED');
   if (options.effort !== undefined && options.effort !== 'default')
     await waitForHeadlessMetadata(client.refreshModelMetadata(), signal);
@@ -79,7 +79,7 @@ function tryPrefixedFallback(client: ExecClient, status: ReturnType<ExecClient['
   return false;
 }
 
-/** Switch the active exec session once to the configured fallback model (optional `<account|provider>:<model>` prefix). */
+/** Chuyển session exec đang chạy một lần sang model fallback đã cấu hình (tùy chọn tiền tố `<account|provider>:<model>`). */
 export function switchToFallbackModel(
   client: ExecClient,
   fallbackModel: string | undefined,

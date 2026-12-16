@@ -6,7 +6,7 @@ import type {RemoteCosmewClient} from '@cosmew/sdk';
 import {safeText} from '../../ui/primitives/text-layout';
 import type {useTranscript} from '../transcript/use-transcript';
 
-/** Shell-owned turn lifecycle. Acceptance releases the editor; completion drains the durable inbox. */
+/** Vòng đời turn do shell sở hữu. Khi được chấp nhận sẽ giải phóng trình soạn thảo; khi hoàn tất sẽ xả hộp thư bền vững. */
 export function useSubmission(options: {
   detachOnExit?: boolean;
   ready: Accessor<boolean>;
@@ -103,7 +103,7 @@ export function useSubmission(options: {
                 : {error: requestFailure(error)},
             );
           if (scheduledPrompt) return {error};
-          break; // A turn rejected before admission can leave its inbox item pending.
+          break; // Turn bị từ chối trước khi tiếp nhận có thể để lại mục hộp thư ở trạng thái chờ.
         }
         prompt = closing || controller.signal.aborted ? undefined : await callClient(client, 'takeQueuedMessage');
         if (

@@ -7,7 +7,7 @@ import {CosmewError, providerSchema} from '@cosmew/contracts';
 import {Redactor} from '@cosmew/security';
 import {serveAcp} from '../../apps/cli/src/acp/main';
 import {TokenCommandRunner} from '../../apps/cli/src/config/host-config-store';
-import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
+import {McpManager} from '../../apps/cli/src/mcp/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {readBoundedStdin} from '../../apps/cli/src/exec/format';
 import {MCP_HELP} from '../../apps/cli/src/help-text';

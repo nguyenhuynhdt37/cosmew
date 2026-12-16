@@ -193,7 +193,7 @@ export class GoalRunner {
       try {
         listener?.(event);
       } catch {
-        // Observers cannot interrupt goal execution.
+        // Các observer không được làm gián đoạn quá trình chạy mục tiêu.
       }
     }
   }
@@ -223,7 +223,7 @@ export class GoalRunner {
     try {
       this.stop(run, 'paused', reason);
     } catch (error) {
-      // Surface storage failures to the running caller while still cancelling in-flight work.
+      // Đẩy lỗi lưu trữ lên caller đang chạy nhưng vẫn huỷ các tác vụ đang thực thi.
       run.interruptError = {error};
       run.controller.abort();
     }

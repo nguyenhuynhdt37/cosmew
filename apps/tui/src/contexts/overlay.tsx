@@ -3,7 +3,7 @@ import {createContext, createSignal, onCleanup, useContext} from 'solid-js';
 import type {JSX} from '@opentui/solid';
 import {useKeyRouter} from './keymap';
 
-/** Factories mount beneath the overlay view's owner, so closing disposes their subscriptions. */
+/** Các factory được mount bên dưới owner của view overlay, nên khi đóng sẽ hủy mọi đăng ký của chúng. */
 export type OverlayContent = JSX.Element | (() => JSX.Element);
 export interface OverlayOpenOptions {
   fullScreen?: boolean;

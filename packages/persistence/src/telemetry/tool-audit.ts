@@ -1,7 +1,7 @@
 import type {Database} from 'bun:sqlite';
 import {FutrynError} from '@cosmew/contracts';
 
-/** One audit line from the tool dispatcher. Targets are workspace-relative; no file contents. */
+/** Một dòng audit từ tool dispatcher. Đường dẫn đích tương đối theo workspace; không lưu nội dung tệp. */
 export interface ToolAuditEntry {
   at: string;
   callId: string;
@@ -17,7 +17,7 @@ export interface ToolAuditEntry {
 
 export const MAX_TOOL_AUDIT_ROWS = 20_000;
 
-/** Append-only tool audit trail (ADR 0017). Writes are synchronous so intent is durable before a prompt. */
+/** Nhật ký audit tool chỉ nối thêm (ADR 0017). Ghi đồng bộ để ý định bền vững trước khi hiện prompt. */
 export class ToolAuditStore {
   private readonly maxRows: number;
 
@@ -47,7 +47,7 @@ export class ToolAuditStore {
             entry.code?.slice(0, 64) ?? null,
             entry.scopeHash ?? null,
           );
-        // COUNT(*) uses SQLite's table-count fast path; prune oldest rows by rowid only past retention.
+        // COUNT(*) dùng đường nhanh đếm bảng của SQLite; chỉ xoá các dòng cũ nhất theo rowid khi vượt ngưỡng lưu.
         const {count} = this.db.query('SELECT COUNT(*) AS count FROM tool_audit').get() as {count: number};
         if (count > this.maxRows) {
           const cutoff = this.db

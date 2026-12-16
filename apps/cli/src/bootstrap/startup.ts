@@ -16,8 +16,8 @@ export {
 } from '../permissions/commands';
 
 /**
- * The composition root (CLAUDE.md, dependency rules): the only place that wires models, security,
- * persistence, core, tools, workspace and the SDK client together.
+ * Gốc lắp ráp thành phần (CLAUDE.md, dependency rules): nơi duy nhất nối models, security,
+ * persistence, core, tools, workspace và SDK client với nhau.
  */
 export function startup(directory = defaultStateDirectory(), services: StartupServices = {}) {
   const runtimeState = createStartupRuntimeState();
@@ -83,7 +83,7 @@ export function startup(directory = defaultStateDirectory(), services: StartupSe
     removeProvider: hostSync.removeProvider,
     quickConnectProvider: providerRuntime.quickConnectProvider,
     hostConfigDiagnostics: () => hostSync.getHostLoaded().diagnostics,
-    /** Resolves when credentials of migrated-away accounts are deleted. */
+    /** Hoàn tất khi thông tin xác thực của các tài khoản đã di chuyển xong được xóa. */
     migrationCleanup,
     takeStartupNotices,
     mcpManager: extensions.mcpManager,

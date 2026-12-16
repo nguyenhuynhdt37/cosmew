@@ -34,7 +34,7 @@ export type {
   StudioTabTone,
 } from './studio-chrome-helpers';
 
-/** Shared Studio tab bar with mouse click, NO_COLOR brackets, and narrow-width compaction. */
+/** Thanh tab Studio dùng chung hỗ trợ click chuột, dấu ngoặc NO_COLOR và thu gọn khi chiều rộng hẹp. */
 export function StudioTabs<T extends string = string>(props: StudioTabsProps<T>) {
   const theme = useTheme();
   const ui = useUiTheme();
@@ -100,7 +100,7 @@ export function StudioTabs<T extends string = string>(props: StudioTabsProps<T>)
   );
 }
 
-/** Single-node summary strip with semantic status counts and a memoized wrapped empty fallback. */
+/** Dải tóm tắt một node gồm số đếm trạng thái ngữ nghĩa và văn bản rỗng ngắt dòng đã memoize. */
 export function StudioOverview(props: StudioOverviewProps) {
   const theme = useTheme();
   const visibleSegments = createMemo(() => (props.segments ?? []).filter(segment => Boolean(segment.label)));
@@ -137,7 +137,7 @@ export function StudioOverview(props: StudioOverviewProps) {
   );
 }
 
-/** Memoized wrapped empty-state intro text using a single text node. */
+/** Văn bản giới thiệu trạng thái rỗng ngắt dòng đã memoize bằng một node văn bản duy nhất. */
 export function StudioEmptyState(props: StudioEmptyStateProps) {
   const wrapped = createMemo(() => {
     const clean = safeText(props.intro).trim();
@@ -154,7 +154,7 @@ export function StudioEmptyState(props: StudioEmptyStateProps) {
   );
 }
 
-/** Clickable top-right close control for full-screen Studio headers. */
+/** Nút đóng góc trên phải bấm được cho tiêu đề Studio toàn màn hình. */
 export function StudioCloseButton(props: StudioCloseButtonProps) {
   const theme = useTheme();
   const enabled = useInputEnabled(() => props.isActive !== false);

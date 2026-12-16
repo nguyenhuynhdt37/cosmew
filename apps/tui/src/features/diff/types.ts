@@ -7,7 +7,7 @@ export interface ToolDiffProps {
   result?: ToolResult;
   expanded?: boolean;
   width?: number;
-  /** Rows of a changed file before `… +N lines` (a created file previews 10, like the reference). */
+  /** Số dòng hiển thị của tệp thay đổi trước `… +N lines` (tệp mới xem trước 10 dòng, giống bản tham chiếu). */
   maxLines?: number;
 }
 
@@ -48,7 +48,7 @@ export interface DiffSidePanelProps {
   width?: number;
   height?: number;
   isActive?: boolean;
-  /** Dialog keys only when deliberately focused; modified panel keys work beside the composer. */
+  /** Phím hộp thoại chỉ chạy khi chủ động focus; phím bảng thay đổi hoạt động song song cạnh composer. */
   focused?: boolean;
   onClose?: () => void;
   onFocus?: () => void;

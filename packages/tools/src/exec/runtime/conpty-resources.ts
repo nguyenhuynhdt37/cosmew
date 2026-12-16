@@ -42,7 +42,7 @@ function drivePath(path: string): boolean {
 
 type OwnedHandle = 'inputRead' | 'inputWrite' | 'outputRead' | 'outputWrite' | 'job' | 'process' | 'thread';
 
-/** Every native resource of one session. Each is released exactly once, also when spawn fails midway. */
+/** Mọi tài nguyên gốc của một session. Mỗi tài nguyên chỉ giải phóng đúng một lần, kể cả khi spawn lỗi giữa chừng. */
 export class ConPtyResources {
   inputRead = 0n;
   inputWrite = 0n;
@@ -62,8 +62,8 @@ export class ConPtyResources {
   }
 
   /**
-   * ClosePseudoConsole may wait until its final frame is drained from the output pipe. Closing our read end
-   * (and the input write end) first breaks the channel, so the call can never deadlock the event loop.
+   * ClosePseudoConsole có thể chờ rút hết khung cuối từ output pipe. Đóng đầu đọc của ta
+   * (và đầu ghi input) trước sẽ ngắt kênh, đảm bảo lời gọi không bao giờ làm deadlock event loop.
    */
   closeConsole(): void {
     this.close('inputWrite');
@@ -85,7 +85,7 @@ export class ConPtyResources {
     this.closeConsole();
     this.close('thread');
     this.close('process');
-    this.close('job'); // KILL_ON_JOB_CLOSE: nothing started inside the session outlives it.
+    this.close('job'); // KILL_ON_JOB_CLOSE: không tiến trình nào trong session sống sót sau khi đóng.
   }
 }
 
@@ -100,12 +100,12 @@ export function openConPtySession(argv: string[], options: WindowsConPtyOptions)
   const kernel = loadKernel();
   const arch = process.arch;
   if (!kernel || !supportedArch(arch)) throw new WindowsConPtyError('Windows ConPTY is unavailable.');
-  // CreateProcessW with a null application name searches the parent's directory, cwd and PATH for a bare
-  // name. Require an absolute drive path so no planted executable can be chosen.
+  // CreateProcessW khi tên ứng dụng là null sẽ tìm tên trần trong thư mục cha, cwd và PATH.
+  // Bắt buộc dùng đường dẫn ổ đĩa tuyệt đối để tránh chọn nhầm file thực thi bị cài cắm.
   if (!argv[0] || !drivePath(argv[0])) throw new WindowsConPtyError('ConPTY needs an absolute program path.');
   if (!drivePath(options.cwd)) throw new WindowsConPtyError('ConPTY needs an absolute working directory.');
-  // Validate and encode everything before the first native handle exists. CreateProcessW may rewrite
-  // lpCommandLine in place, so it is a mutable buffer that outlives the call.
+  // Xác thực và mã hóa mọi thứ trước khi tạo native handle đầu tiên. CreateProcessW có thể ghi đè
+  // lpCommandLine tại chỗ, nên cần buffer có thể thay đổi và sống lâu hơn lời gọi.
   const commandLine = utf16z(quoteWindowsArgv(argv));
   const environment = encodeWindowsEnvBlock(options.env);
   const cwd = utf16z(win32.normalize(options.cwd));
@@ -118,8 +118,8 @@ export function openConPtySession(argv: string[], options: WindowsConPtyOptions)
     const result = kernel.CreatePseudoConsole(size, resources.inputRead, resources.outputWrite, 0, console);
     if (result < 0) throw new WindowsConPtyError(`CreatePseudoConsole failed (HRESULT ${result >>> 0})`);
     resources.console = console.readBigUInt64LE();
-    // Best effort: a non-blocking input pipe lets write() queue instead of stalling the event loop while
-    // ConPTY is not reading. Without it, writes use small chunks and drain output between them.
+    // Nỗ lực tối đa: input pipe không chặn giúp write() xếp hàng thay vì làm nghẽn event loop khi
+    // ConPTY chưa đọc. Nếu không có, thao tác ghi chia mảnh nhỏ và xả output xen kẽ.
     const mode = new Uint32Array([PIPE_NOWAIT]);
     const nonBlockingInput = kernel.SetNamedPipeHandleState(resources.inputWrite, mode, null, null) !== 0;
 
@@ -129,19 +129,19 @@ export function openConPtySession(argv: string[], options: WindowsConPtyOptions)
     const limited = kernel.SetInformationJobObject(job, JobObjectExtendedLimitInformation, limits, limits.length);
     if (!limited) failWin32(kernel, 'SetInformationJobObject');
 
-    // Two-step sizing: the first call reports the byte size of a one-attribute list.
+    // Đo kích thước hai bước: lần gọi đầu trả về số byte của danh sách một thuộc tính.
     const listSize = new BigUint64Array(1);
     kernel.InitializeProcThreadAttributeList(null, 1, 0, listSize);
     if (listSize[0]! === 0n || listSize[0]! > 4096n) failWin32(kernel, 'InitializeProcThreadAttributeList');
-    // Keep the list referenced until DeleteProcThreadAttributeList: STARTUPINFOEXW stores its raw address.
+    // Giữ tham chiếu tới danh sách đến khi gọi DeleteProcThreadAttributeList: STARTUPINFOEXW lưu địa chỉ thô của nó.
     const attributes = Buffer.alloc(Number(listSize[0]!));
     if (!kernel.InitializeProcThreadAttributeList(attributes, 1, 0, listSize))
       failWin32(kernel, 'InitializeProcThreadAttributeList');
     const information = Buffer.alloc(LLP64.processInformation.size);
     try {
-      // Win32 gotcha: for PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, lpValue is the HPCON value itself as PVOID
-      // (Microsoft's sample passes `hpc, sizeof(hpc)`), not a pointer to a variable holding it. cbSize is
-      // sizeof(HPCON), 8 on 64-bit Windows. Hence the `u64` FFI argument carrying the handle value.
+      // Bẫy Win32: với PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, lpValue là chính giá trị HPCON dưới dạng PVOID
+      // (mẫu của Microsoft truyền `hpc, sizeof(hpc)`), không phải con trỏ tới biến chứa nó. cbSize là
+      // sizeof(HPCON), tức 8 trên Windows 64-bit. Do đó đối số FFI `u64` mang trực tiếp giá trị handle.
       const updated = kernel.UpdateProcThreadAttribute(
         attributes,
         0,
@@ -153,8 +153,8 @@ export function openConPtySession(argv: string[], options: WindowsConPtyOptions)
       );
       if (!updated) failWin32(kernel, 'UpdateProcThreadAttribute');
       const startup = windowsStartupInfoEx(arch, BigInt(ptr(attributes)));
-      // Created suspended so it joins the kill-on-close job before running any code: no descendant can start
-      // outside the job. bInheritHandles is FALSE, so no host handle leaks into the child.
+      // Tạo ở trạng thái tạm dừng để gắn vào job tự hủy khi đóng trước khi chạy mã: không tiến trình con nào
+      // chạy ngoài job. bInheritHandles là FALSE để không rò rỉ handle của host vào tiến trình con.
       const created = kernel.CreateProcessW(
         null,
         commandLine,
@@ -170,7 +170,7 @@ export function openConPtySession(argv: string[], options: WindowsConPtyOptions)
       if (!created) failWin32(kernel, 'CreateProcessW');
     } finally {
       kernel.DeleteProcThreadAttributeList(attributes);
-      // ConPTY holds its own duplicates of these ends. Keeping ours open would prevent broken-pipe detection.
+      // ConPTY giữ bản sao riêng của các đầu pipe này. Giữ bản của ta mở sẽ cản trở phát hiện đứt pipe.
       resources.close('inputRead');
       resources.close('outputWrite');
     }

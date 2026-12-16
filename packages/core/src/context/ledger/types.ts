@@ -20,7 +20,7 @@ export interface Check {
   seq: number;
   startedSeq: number;
   callId: string;
-  /** Terminal session id when this check completed via `write_stdin`. */
+  /** ID phiên terminal khi bước kiểm tra này hoàn tất qua `write_stdin`. */
   sessionId?: string;
   command: string;
   learnedCommand?: LessonCommand;
@@ -68,8 +68,8 @@ export interface LedgerFrame {
   items: LedgerItem[];
 }
 
-// B0's longest command capture was 727 chars/4 tokens at an 8k window. Convert to the host's
-// UTF-8 bytes/3 estimate, then scale with the usable window. The aggregate budget is frozen at a fold.
+// Lệnh ghi dài nhất của B0 là 727 ký tự/4 token ở cửa sổ 8k. Quy đổi sang ước lượng byte UTF-8/3
+// của host rồi co giãn theo cửa sổ khả dụng. Ngân sách tổng được cố định tại điểm gộp.
 export function evidenceDetailBudget(window: number): number {
   return Math.min(16_384, Math.floor((window * 727 * 4) / (8_000 * 3)));
 }

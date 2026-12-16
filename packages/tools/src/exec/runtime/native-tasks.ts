@@ -18,12 +18,12 @@ export function resolveCommandLaunch(
   sandbox: CommandSandbox,
 ): {argv: string[]; cwdAbsolute: string; guarded: boolean} {
   const workspace = new WorkspaceRoot(sandboxEnv.canonicalWorkspaceRoot);
-  // writableRoots is the seatbelt write list and is omitted when the command is unsandboxed,
-  // read-only, or excluded. cwdRoots keeps the trusted additional directories for the cwd.
+  // writableRoots là danh sách ghi của seatbelt và bị bỏ qua khi lệnh chạy ngoài sandbox,
+  // chỉ đọc hoặc bị loại trừ. cwdRoots giữ các thư mục bổ sung đã tin cậy cho cwd.
   const cwd = workspace.resolve(request.cwd, request.cwdRoots ?? request.sandbox?.writableRoots ?? []);
   if (cwd.kind !== 'directory' || workspaceRetargeted(sandboxEnv)) throw new FutrynError('POLICY');
-  // Only an explicit, user-approved escalation (ADR 0053) skips the sandbox, and only for this
-  // command. The launched shell matches the real host OS even when options.platform overrides sandbox selection.
+  // Chỉ nâng quyền tường minh do người dùng duyệt (ADR 0053) mới bỏ qua sandbox, và chỉ cho lệnh
+  // này. Shell khởi chạy khớp OS thật của host ngay cả khi options.platform ghi đè lựa chọn sandbox.
   const execOs = process.platform;
   const execPath = execOs === sandboxEnv.os ? sandboxEnv.path : (process.env.PATH ?? '');
   const guarded = isGuardedRequest(request);
@@ -45,7 +45,7 @@ export function resolveCommandLaunch(
   return {argv, cwdAbsolute: cwd.absolute, guarded};
 }
 
-/** Tracks background shell task snapshots and notifies observers without affecting execution. */
+/** Theo dõi snapshot tác vụ shell nền và thông báo cho observer mà không ảnh hưởng thực thi. */
 export class NativeTaskTracker {
   private readonly snapshots = new Map<string, BackgroundTask>();
   private readonly listeners = new Set<(event: BackgroundTaskEvent) => void>();
@@ -79,7 +79,7 @@ export class NativeTaskTracker {
       outputTail: session.taskTail,
     };
     this.snapshots.set(task.id, task);
-    // Keep live executions and a bounded recent completion history.
+    // Giữ các tác vụ đang chạy và lịch sử hoàn tất gần đây có giới hạn.
     for (const [id, value] of this.snapshots) {
       if (this.snapshots.size <= 200) break;
       if (value.status !== 'running') this.snapshots.delete(id);
@@ -95,7 +95,7 @@ export class NativeTaskTracker {
           ...(type === 'task.finished' && session.consumingForeground ? {foregroundConsumed: true as const} : {}),
         });
       } catch {
-        /* observers never affect execution */
+        /* observer không bao giờ ảnh hưởng thực thi */
       }
     }
   }

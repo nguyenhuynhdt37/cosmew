@@ -5,7 +5,13 @@ import {
   modelIdSchema,
   type HostAgentRoleConfig,
 } from '@cosmew/contracts';
-import {isRecord, type HostAgentsLoadedConfig, type HostModelRoutingConfig, type HostPermissionConfig} from './types';
+import {
+  isRecord,
+  type HostAgentsLoadedConfig,
+  type HostConfigDiagnostic,
+  type HostModelRoutingConfig,
+  type HostPermissionConfig,
+} from './types';
 
 const REMOVED_PERMISSION_KEYS: Record<string, string> = {
   sandbox_mode: 'use sandbox.enabled in settings.json',
@@ -49,9 +55,55 @@ const AGENT_ROLE_FIELDS = new Set([
 const VALID_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const VALID_ROLE_NAMES = new Set<string>([...BUILTIN_SUBAGENT_TYPES, 'explorer', 'default']);
 
+function parseAgentRoleConfig(
+  roleName: string,
+  rawRole: Record<string, unknown>,
+  diagnostics: HostConfigDiagnostic[],
+): HostAgentRoleConfig {
+  const role: HostAgentRoleConfig = {};
+  for (const [roleKey, roleVal] of Object.entries(rawRole)) {
+    if (!AGENT_ROLE_FIELDS.has(roleKey)) {
+      diagnostics.push({message: `agents.${roleName}.${roleKey} is not a supported role field.`});
+      continue;
+    }
+    if (roleKey === 'model') {
+      if (typeof roleVal === 'string' && modelIdSchema.safeParse(roleVal.trim()).success) {
+        role.model = roleVal.trim();
+      } else {
+        diagnostics.push({message: `agents.${roleName}.model must be a valid model id.`});
+      }
+      continue;
+    }
+    if (roleKey === 'reasoning_effort' || roleKey === 'model_reasoning_effort') {
+      if (typeof roleVal === 'string' && VALID_REASONING_EFFORTS.has(roleVal.trim().toLowerCase())) {
+        role.reasoningEffort = roleVal.trim().toLowerCase();
+      } else {
+        diagnostics.push({message: `agents.${roleName}.${roleKey} must be a valid reasoning effort.`});
+      }
+      continue;
+    }
+    if (roleKey === 'description') {
+      if (typeof roleVal === 'string' && roleVal.trim().length > 0 && roleVal.trim().length <= 1000) {
+        role.description = roleVal.trim();
+      } else {
+        diagnostics.push({message: `agents.${roleName}.description must be a string <= 1000 chars.`});
+      }
+      continue;
+    }
+    if (roleKey === 'developer_instructions') {
+      if (typeof roleVal === 'string' && roleVal.trim().length > 0 && roleVal.trim().length <= 8000) {
+        role.developerInstructions = roleVal.trim();
+      } else {
+        diagnostics.push({message: `agents.${roleName}.developer_instructions must be a string <= 8000 chars.`});
+      }
+    }
+  }
+  return role;
+}
+
 /**
- * Subagent configuration in `~/.cosmew/config.toml` (`[agents]` and `[agents.<role>]`, Wave 2 S5).
- * Pure parser: invalid values emit diagnostics and fall back to Codex defaults (`max_threads = 6`, `max_depth = 1`).
+ * Cấu hình subagent trong `~/.cosmew/config.toml` (`[agents]` và `[agents.<role>]`, Wave 2 S5).
+ * Bộ phân tích thuần: giá trị không hợp lệ phát cảnh báo chẩn đoán và fallback về mặc định Codex (`max_threads = 6`, `max_depth = 1`).
  */
 export function loadHostAgents(parsed: unknown): HostAgentsLoadedConfig {
   const result: HostAgentsLoadedConfig = {
@@ -154,39 +206,7 @@ export function loadHostAgents(parsed: unknown): HostAgentsLoadedConfig {
       result.diagnostics.push({message: `agents.${key} is not a recognized field or role table.`});
       continue;
     }
-    const role: HostAgentRoleConfig = {};
-    for (const [roleKey, roleVal] of Object.entries(value)) {
-      if (!AGENT_ROLE_FIELDS.has(roleKey)) {
-        result.diagnostics.push({message: `agents.${key}.${roleKey} is not a supported role field.`});
-        continue;
-      }
-      if (roleKey === 'model') {
-        if (typeof roleVal === 'string' && modelIdSchema.safeParse(roleVal.trim()).success) {
-          role.model = roleVal.trim();
-        } else {
-          result.diagnostics.push({message: `agents.${key}.model must be a valid model id.`});
-        }
-      } else if (roleKey === 'reasoning_effort' || roleKey === 'model_reasoning_effort') {
-        if (typeof roleVal === 'string' && VALID_REASONING_EFFORTS.has(roleVal.trim().toLowerCase())) {
-          role.reasoningEffort = roleVal.trim().toLowerCase();
-        } else {
-          result.diagnostics.push({message: `agents.${key}.${roleKey} must be a valid reasoning effort.`});
-        }
-      } else if (roleKey === 'description') {
-        if (typeof roleVal === 'string' && roleVal.trim().length > 0 && roleVal.trim().length <= 1000) {
-          role.description = roleVal.trim();
-        } else {
-          result.diagnostics.push({message: `agents.${key}.description must be a string <= 1000 chars.`});
-        }
-      } else if (roleKey === 'developer_instructions') {
-        if (typeof roleVal === 'string' && roleVal.trim().length > 0 && roleVal.trim().length <= 8000) {
-          role.developerInstructions = roleVal.trim();
-        } else {
-          result.diagnostics.push({message: `agents.${key}.developer_instructions must be a string <= 8000 chars.`});
-        }
-      }
-    }
-    result.roles[key.toLowerCase()] = role;
+    result.roles[key.toLowerCase()] = parseAgentRoleConfig(key, value, result.diagnostics);
   }
 
   return result;
@@ -205,10 +225,10 @@ function isValidImageModelConfig(raw: string): boolean {
 }
 
 /**
- * User-level per-role model routing in `~/.cosmew/config.toml` (`[model_routing]`, ADR 0188, ADR 0200).
- * Mirrors OpenCode's `small_model` and role routing with Codex-style TOML keys
+ * Định tuyến model theo vai trò ở cấp người dùng trong `~/.cosmew/config.toml` (`[model_routing]`, ADR 0188, ADR 0200).
+ * Phản chiếu `small_model` và định tuyến vai trò của OpenCode bằng khóa TOML kiểu Codex
  * (`small_model`, `compact`, `title`, `image_model`, `image_fallback`).
- * Pure parser: invalid values or unknown keys emit diagnostics and are ignored without failing config load.
+ * Bộ phân tích thuần: giá trị sai hoặc khóa lạ chỉ phát chẩn đoán và bỏ qua mà không làm hỏng bước tải cấu hình.
  */
 export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
   const result: HostModelRoutingConfig = {diagnostics: []};

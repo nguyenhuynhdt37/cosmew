@@ -13,7 +13,7 @@ import {estimateInitialContext} from './request-context';
 import {SAFETY_LIMITS, type ActiveTurn, type ConversationOptions, type ConversationState} from './turn-types';
 
 export function isLiveToolOffer({name}: ToolDescriptor): boolean {
-  // MCP, skill discovery, dynamic plan-mode transitions and interactive UI state retain live availability.
+  // MCP, khám phá skill, chuyển chế độ plan động và trạng thái UI tương tác vẫn giữ khả năng dùng trực tiếp.
   return (
     name.startsWith('mcp__') ||
     name === 'tool_search' ||
@@ -27,8 +27,8 @@ export function isLiveToolOffer({name}: ToolDescriptor): boolean {
 }
 
 /**
- * Caches idle-session context size and token-optimization audits so repeated `previewContext`
- * calls do not recompute snapshot projections or read-visibility audits on unchanged history.
+ * Cache kích thước ngữ cảnh của session rảnh và kiểm toán tối ưu token để các lời gọi `previewContext`
+ * lặp lại không phải tính lại phép chiếu snapshot hay kiểm toán khả năng đọc trên lịch sử không đổi.
  */
 export class ContextPreviewCache {
   private previewHistory?: {

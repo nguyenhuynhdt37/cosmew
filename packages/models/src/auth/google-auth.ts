@@ -2,7 +2,8 @@ import {createHash, createSign} from 'node:crypto';
 import {lstat, readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {isAbsolute, join} from 'node:path';
-import {FutrynError} from '@cosmew/contracts';
+import {CosmewError} from '@cosmew/contracts';
+import {readBoundedJson} from '../transport/bounded-json';
 
 const MAX_CREDENTIAL_FILE_BYTES = 64 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES = 64 * 1024;
@@ -20,7 +21,7 @@ export interface GoogleAdcTokenOptions {
   env?: Record<string, string | undefined>;
   homeDir?: string;
   fetchImpl?: typeof fetch;
-  /** Override allowed token endpoint strictly for deterministic local unit tests. */
+  /** Ghi đè endpoint token cho phép chỉ dùng cho unit test cục bộ tất định. */
   tokenEndpointOverride?: string;
   now?: () => number;
   onSecret?: (secret: string) => void;
@@ -38,9 +39,9 @@ function resolveCredentialPath(
 ): string {
   const raw = configured?.trim() || env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
   if (raw) {
-    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(raw)) throw new FutrynError('POLICY');
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(raw)) throw new CosmewError('POLICY');
     if (raw.startsWith('~/')) return join(homeDir, raw.slice(2));
-    if (!isAbsolute(raw)) throw new FutrynError('POLICY');
+    if (!isAbsolute(raw)) throw new CosmewError('POLICY');
     return raw;
   }
   return join(homeDir, '.config', 'gcloud', 'application_default_credentials.json');
@@ -50,15 +51,15 @@ function validateTokenUri(raw: unknown, override?: string): string {
   if (override) {
     const parsed = new URL(override);
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
-    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) throw new FutrynError('POLICY');
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) throw new CosmewError('POLICY');
     return parsed.href;
   }
   const uri = typeof raw === 'string' && raw.trim() ? raw.trim() : 'https://oauth2.googleapis.com/token';
-  if (!ALLOWED_GOOGLE_TOKEN_URIS.has(uri)) throw new FutrynError('POLICY');
+  if (!ALLOWED_GOOGLE_TOKEN_URIS.has(uri)) throw new CosmewError('POLICY');
   return uri;
 }
 
-/** Create a signed RS256 JWT assertion for Google Cloud Service Account OAuth2 exchange. */
+/** Tạo JWT assertion ký RS256 để trao đổi OAuth2 cho Google Cloud Service Account. */
 export function createGoogleServiceAccountJwt(input: {
   clientEmail: string;
   privateKey: string;
@@ -85,35 +86,11 @@ export function createGoogleServiceAccountJwt(input: {
   return `${signingInput}.${signature}`;
 }
 
-async function readBoundedJson(response: Response): Promise<Record<string, unknown>> {
-  if (!response.body) throw new FutrynError('PROTOCOL');
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_TOKEN_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new FutrynError('PROTOCOL');
-      }
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new FutrynError('PROTOCOL');
-  return parsed as Record<string, unknown>;
-}
-
 async function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (signal?.aborted) throw new FutrynError('CANCELLED');
+  if (signal?.aborted) throw new CosmewError('CANCELLED');
   if (!signal) return promise;
   return await new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new FutrynError('CANCELLED'));
+    const onAbort = () => reject(new CosmewError('CANCELLED'));
     signal.addEventListener('abort', onAbort, {once: true});
     promise.then(
       value => {
@@ -129,9 +106,9 @@ async function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Pro
 }
 
 /**
- * Pure Node/Bun Google Cloud ADC token exchanger (zero dependency on `google-auth-library`).
- * Supports `service_account` (RS256 JWT bearer grant) and `authorized_user` (refresh_token grant).
- * Never queries GCE link-local metadata endpoints (`169.254.169.254`) or follows HTTP redirects.
+ * Bộ đổi token Google Cloud ADC thuần Node/Bun (không phụ thuộc `google-auth-library`).
+ * Hỗ trợ `service_account` (RS256 JWT bearer grant) và `authorized_user` (refresh_token grant).
+ * Không bao giờ truy vấn endpoint metadata link-local GCE (`169.254.169.254`) hay đi theo HTTP redirect.
  */
 export class GoogleAdcTokenProvider {
   private readonly cache = new Map<string, {token: string; expiresAt: number}>();
@@ -145,7 +122,7 @@ export class GoogleAdcTokenProvider {
   }
 
   async getAccessToken(options: GoogleAdcTokenOptions = {}): Promise<string> {
-    if (options.signal?.aborted) throw new FutrynError('CANCELLED');
+    if (options.signal?.aborted) throw new CosmewError('CANCELLED');
     const env = options.env ?? process.env;
     const homeDir = options.homeDir ?? homedir();
     const now = options.now ?? Date.now;
@@ -156,22 +133,22 @@ export class GoogleAdcTokenProvider {
     try {
       stat = await lstat(path);
     } catch {
-      throw new FutrynError('AUTH');
+      throw new CosmewError('AUTH');
     }
-    if (options.signal?.aborted) throw new FutrynError('CANCELLED');
+    if (options.signal?.aborted) throw new CosmewError('CANCELLED');
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_CREDENTIAL_FILE_BYTES) {
-      throw new FutrynError('POLICY');
+      throw new CosmewError('POLICY');
     }
 
     let rawText: string;
     try {
       rawText = await readFile(path, 'utf8');
     } catch {
-      throw new FutrynError('AUTH');
+      throw new CosmewError('AUTH');
     }
-    if (options.signal?.aborted) throw new FutrynError('CANCELLED');
+    if (options.signal?.aborted) throw new CosmewError('CANCELLED');
     if (Buffer.byteLength(rawText, 'utf8') > MAX_CREDENTIAL_FILE_BYTES) {
-      throw new FutrynError('POLICY');
+      throw new CosmewError('POLICY');
     }
 
     const contentHash = createHash('sha256').update(rawText).digest('hex');
@@ -191,7 +168,7 @@ export class GoogleAdcTokenProvider {
       if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error();
       parsed = json as Record<string, unknown>;
     } catch {
-      throw new FutrynError('AUTH');
+      throw new CosmewError('AUTH');
     }
 
     let tokenUri: string;
@@ -200,7 +177,7 @@ export class GoogleAdcTokenProvider {
     if (parsed.type === 'service_account') {
       const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
       const privateKey = typeof parsed.private_key === 'string' ? parsed.private_key : '';
-      if (!clientEmail || !privateKey) throw new FutrynError('AUTH');
+      if (!clientEmail || !privateKey) throw new CosmewError('AUTH');
       options.onSecret?.(privateKey);
       tokenUri = validateTokenUri(parsed.token_uri, options.tokenEndpointOverride);
       let assertion: string;
@@ -212,7 +189,7 @@ export class GoogleAdcTokenProvider {
           nowSec: Math.floor(now() / 1000),
         });
       } catch {
-        throw new FutrynError('AUTH');
+        throw new CosmewError('AUTH');
       }
       bodyParams = new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
@@ -222,7 +199,7 @@ export class GoogleAdcTokenProvider {
       const clientId = typeof parsed.client_id === 'string' ? parsed.client_id.trim() : '';
       const clientSecret = typeof parsed.client_secret === 'string' ? parsed.client_secret.trim() : '';
       const refreshToken = typeof parsed.refresh_token === 'string' ? parsed.refresh_token.trim() : '';
-      if (!clientId || !clientSecret || !refreshToken) throw new FutrynError('AUTH');
+      if (!clientId || !clientSecret || !refreshToken) throw new CosmewError('AUTH');
       options.onSecret?.(clientSecret);
       options.onSecret?.(refreshToken);
       tokenUri = validateTokenUri(parsed.token_uri, options.tokenEndpointOverride);
@@ -233,14 +210,14 @@ export class GoogleAdcTokenProvider {
         refresh_token: refreshToken,
       });
     } else {
-      throw new FutrynError('AUTH');
+      throw new CosmewError('AUTH');
     }
 
     let pending = this.inFlight.get(fingerprint);
     if (!pending) {
       const epoch = this.cacheEpoch;
       pending = (async () => {
-        // Never bind a single caller's AbortSignal to the shared network refresh request.
+        // Không bao giờ gắn AbortSignal của một caller đơn lẻ vào yêu cầu làm mới mạng dùng chung.
         const refreshSignal = AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS);
         let response: Response;
         try {
@@ -253,25 +230,29 @@ export class GoogleAdcTokenProvider {
             signal: refreshSignal,
           });
         } catch {
-          if (refreshSignal.aborted) throw new FutrynError('TIMEOUT');
-          throw new FutrynError('TRANSPORT', true);
+          if (refreshSignal.aborted) throw new CosmewError('TIMEOUT');
+          throw new CosmewError('TRANSPORT', true);
         }
 
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});
           if (response.status === 400 || response.status === 401 || response.status === 403)
-            throw new FutrynError('AUTH');
-          if (response.status === 429) throw new FutrynError('RATE_LIMIT', true);
-          throw new FutrynError('TRANSPORT', response.status >= 500);
+            throw new CosmewError('AUTH');
+          if (response.status === 429) throw new CosmewError('RATE_LIMIT', true);
+          throw new CosmewError('TRANSPORT', response.status >= 500);
         }
 
-        const payload = await readBoundedJson(response);
+        const rawPayload = await readBoundedJson(response, MAX_TOKEN_RESPONSE_BYTES, refreshSignal);
+        if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+          throw new CosmewError('PROTOCOL');
+        }
+        const payload = rawPayload as Record<string, unknown>;
         const accessToken = typeof payload.access_token === 'string' ? payload.access_token.trim() : '';
         const expiresIn =
           typeof payload.expires_in === 'number' && Number.isFinite(payload.expires_in) && payload.expires_in > 0
             ? Math.min(payload.expires_in, 86_400)
             : 3600;
-        if (!accessToken || /[\r\n\x00-\x1f\x7f\s]/.test(accessToken)) throw new FutrynError('PROTOCOL');
+        if (!accessToken || /[\r\n\x00-\x1f\x7f\s]/.test(accessToken)) throw new CosmewError('PROTOCOL');
 
         if (this.cacheEpoch === epoch) {
           this.cache.set(fingerprint, {token: accessToken, expiresAt: now() + expiresIn * 1000});

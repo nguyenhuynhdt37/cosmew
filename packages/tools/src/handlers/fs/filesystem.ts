@@ -44,7 +44,7 @@ export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystem
         try {
           file = resolveWorkspacePath(options, parsed.data.path);
         } catch (error) {
-          // Did-you-mean (ADR 0041): one readable workspace path, checked against the read policy.
+          // Gợi ý sửa tên (ADR 0041): một đường dẫn đọc được trong workspace, đã kiểm tra qua policy đọc.
           if (
             error instanceof WorkspaceDenied &&
             (error.reason === 'not-found' || error.reason === 'outside-workspace')
@@ -136,7 +136,7 @@ export function fileHandlers(options: ToolDispatcherOptions, runtime: FileSystem
         const parsed = grepInput.safeParse(args);
         if (!parsed.success) return invalid('grep');
         const file = resolveWorkspacePath(options, parsed.data.path ?? '.');
-        // A single file is searchable like ripgrep/Claude Code; its content read is still authorized per file.
+        // Có thể tìm kiếm trên một tệp đơn như ripgrep/Claude Code; việc đọc nội dung vẫn được cấp quyền theo từng tệp.
         if (file.kind !== 'directory' && file.kind !== 'file')
           return {
             status: 'error',

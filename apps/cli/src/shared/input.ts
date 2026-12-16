@@ -2,7 +2,7 @@ import {createInterface} from 'node:readline/promises';
 import {Writable} from 'node:stream';
 import {FutrynError} from '@cosmew/contracts';
 
-/** One reader owns chat and wizard input; secret answers never enter terminal history. */
+/** Một reader duy nhất quản lý nhập liệu chat và wizard; câu trả lời bí mật không bao giờ vào lịch sử terminal. */
 export class ChatInput {
   private hidden = false;
   private ended = false;
@@ -62,7 +62,7 @@ export class ChatInput {
     });
   }
   async ask(label: string, defaultValue?: string): Promise<string> {
-    // Prompts are visible for piped wizard scripts too, but answers are never printed.
+    // Hiển thị prompt ngay cả khi script wizard dùng pipe, nhưng tuyệt đối không in câu trả lời.
     const prompt = label + (defaultValue ? ` [${defaultValue}]` : '') + ': ';
     if (!process.stdin.isTTY) process.stderr.write(prompt);
     const answer = await this.line(prompt);

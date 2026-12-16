@@ -12,7 +12,7 @@ const writePlanInput = z.strictObject({
   title: z.string().trim().min(1).max(200).optional(),
 });
 
-/** Proactive read-only planning entry in interactive sessions (ADR 0166); unavailable headless or in subagents. */
+/** Chủ động vào chế độ lập kế hoạch chỉ đọc trong session tương tác (ADR 0166); tắt ở chế độ headless hoặc subagent. */
 export function enterPlanHandler(options: ToolDispatcherOptions): ToolHandler {
   const available = () => !!options.agentState?.enterPlanMode && options.agentState.canEnterPlanMode?.() === true;
   return {
@@ -72,7 +72,7 @@ export function enterPlanHandler(options: ToolDispatcherOptions): ToolHandler {
   };
 }
 
-/** Save or update the session's durable Markdown plan draft (.md) while in Plan mode (ADR 0166). */
+/** Lưu hoặc cập nhật bản nháp kế hoạch Markdown (.md) bền vững của session khi đang ở chế độ Plan (ADR 0166). */
 export function writePlanHandler(options: ToolDispatcherOptions): ToolHandler {
   const available = () => !!options.agentState?.savePlanDraft && options.agentState.canWritePlan?.() === true;
   return {

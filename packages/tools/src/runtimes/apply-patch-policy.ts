@@ -30,16 +30,16 @@ export interface PatchChange {
   mode?: number;
   formatted?: boolean;
   moveFrom?: FileSnapshot;
-  /** Existing source of an add whose destination aliases it on a case-insensitive volume. */
+  /** Nguồn đã tồn tại của thao tác thêm mà đích trỏ trùng trên phân vùng không phân biệt hoa/thường. */
   recaseFrom?: PatchChange;
 }
 
 export interface DeferredPatchPlan {
-  /** Targets located and checked against hard write boundaries before any disk content read. */
+  /** Các đích đã định vị và kiểm tra theo ranh giới ghi cứng trước mọi lượt đọc nội dung đĩa. */
   targets: WriteTarget[];
-  /** Optional internal paths to attach if deferred materialization returns a PatchError. */
+  /** Đường dẫn nội bộ tuỳ chọn gắn kèm nếu bước hiện thực hoá trễ trả về PatchError. */
   lessonPaths?: string[];
-  /** Materializes verified snapshots, hunks and guards only after policy & approval pass. */
+  /** Chỉ hiện thực hoá snapshot, hunk và guard đã xác minh sau khi vượt qua policy & bước duyệt. */
   materialize(): PatchPlan;
 }
 
@@ -52,8 +52,8 @@ export interface PatchPlan {
   formatNote?: string;
   onAppliedChanges?(changes: readonly {path: string}[]): void;
   /**
-   * Present when at least one target must pass policy/approval before reading disk content
-   * (outside working roots, secret file, or Read ask/deny rule) to prevent existence/content/hash oracles.
+   * Có mặt khi ít nhất một đích phải qua policy/duyệt trước khi đọc nội dung đĩa
+   * (ngoài thư mục làm việc, file bí mật, hoặc rule ask/deny Read) để tránh oracle tồn tại/nội dung/hash.
    */
   deferred?: DeferredPatchPlan;
 }
@@ -85,7 +85,7 @@ export function isReadOnlyWriteMode(options: ToolDispatcherOptions): boolean {
   return Boolean(config.readOnly || config.permissionMode === 'plan' || options.analysisOnly?.());
 }
 
-/** Evaluate Read/Edit permission rules against a single target path without splitting on `", "`. */
+/** Đánh giá rule quyền Read/Edit trên một đường dẫn đích đơn lẻ mà không tách theo `", "`. */
 export function singlePathRuleDecision(
   rules: PermissionRuleSet | undefined,
   tool: 'Read' | 'Edit',
@@ -123,7 +123,7 @@ export function singlePathRuleDecision(
   return undefined;
 }
 
-/** Evaluate Edit rules for one target, keeping paths containing `", "` intact. */
+/** Đánh giá rule Edit cho một đích, giữ nguyên các đường dẫn có chứa `", "`. */
 export function writeRuleForTarget(
   options: ToolDispatcherOptions,
   key: string,
@@ -138,7 +138,7 @@ export function writeRuleForTarget(
   return exact;
 }
 
-/** Read policy decision for a write target (used to block unauthorized pre-approval disk reads). */
+/** Quyết định policy Read cho đích ghi (dùng để chặn đọc đĩa trái phép trước khi duyệt). */
 export function targetReadDecisionForWrite(options: ToolDispatcherOptions, target: WriteTarget): PermissionDecision {
   const resolved: ResolvedPath = {
     absolute: target.absolute,
@@ -158,8 +158,8 @@ export function targetReadDecisionForWrite(options: ToolDispatcherOptions, targe
 }
 
 /**
- * True when reading `target` from disk before write authorization could act as an existence,
- * content-matching or hash oracle (file outside working roots, secret file, or Read ask/deny rule).
+ * Trả về true khi đọc `target` từ đĩa trước lúc cấp quyền ghi có thể trở thành oracle tồn tại,
+ * khớp nội dung hay hash (file ngoài thư mục làm việc, file bí mật, hoặc rule ask/deny Read).
  */
 export function needsPreReadWriteAuth(
   options: ToolDispatcherOptions,
@@ -175,7 +175,7 @@ export function needsPreReadWriteAuth(
   return true;
 }
 
-/** Normalize a write target; external targets still require dispatcher authorization. */
+/** Chuẩn hoá đích ghi; các đích bên ngoài vẫn phải xin cấp quyền từ dispatcher. */
 export function locateWritePath(options: ToolDispatcherOptions, path: string): WriteTarget {
   try {
     return locateWorkspaceWriteTarget(options, path);
@@ -189,7 +189,7 @@ export function locateWritePath(options: ToolDispatcherOptions, path: string): W
   }
 }
 
-/** An absolute alias may resolve to the old spelling. Keep the requested final component for a case move. */
+/** Alias tuyệt đối có thể phân giải về cách viết hoa/thường cũ. Giữ nguyên thành phần cuối yêu cầu khi đổi chữ hoa/thường. */
 export function locateMoveTarget(
   options: ToolDispatcherOptions,
   source: WriteTarget,
@@ -218,7 +218,7 @@ export function linkCaseMoveSnapshot(files: SecureFiles, destination: PatchChang
   destination.recaseFrom = source;
 }
 
-/** Hard protected-path / deny-rule check without reading file contents. */
+/** Kiểm tra cứng đường dẫn được bảo vệ / rule deny mà không đọc nội dung file. */
 export function checkProtectedWriteTargets(options: ToolDispatcherOptions, targets: readonly WriteTarget[]): void {
   for (const target of targets) {
     const writable = !outsideWorkingDirectories(options, target.absolute);
@@ -233,7 +233,7 @@ export function checkProtectedWriteTargets(options: ToolDispatcherOptions, targe
   }
 }
 
-/** Syntax, size, collision and protected-path checks shared by every write plan. */
+/** Các kiểm tra cú pháp, kích thước, xung đột và đường dẫn bảo vệ dùng chung cho mọi kế hoạch ghi. */
 export function checkLocatedTargets(
   options: ToolDispatcherOptions,
   targets: WriteTarget[],

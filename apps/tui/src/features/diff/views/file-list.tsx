@@ -69,7 +69,7 @@ export function DiffFileList(input: {
   const down = useBindingLabel('DiffDialog', 'diff:nextFile');
   const pageUp = useBindingLabel('DiffDialog', 'diff:pageUp');
   const pageDown = useBindingLabel('DiffDialog', 'diff:pageDown');
-  // Memo keeps the hysteresis of the React row window without publishing a second render.
+  // Memo giữ độ trễ ổn định cho cửa sổ dòng React mà không phát sinh lượt render thứ hai.
   const start = createMemo<number>((previous: number) => {
     const margin = Math.min(2, Math.floor((props.rows - 1) / 2));
     return Math.max(

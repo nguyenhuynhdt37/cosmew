@@ -32,7 +32,7 @@ export function formatterExecutableIdentity(path: string): string | undefined {
     accessSync(path, constants.X_OK);
     return JSON.stringify(fileIdentity(realpathSync.native(path)));
   } catch {
-    // Optional formatter is absent or inaccessible.
+    // Formatter tuỳ chọn không có sẵn hoặc không thể truy cập.
   }
 }
 
@@ -91,7 +91,7 @@ function localPackageIdentity(root: string, spec: FormatterSpec, executable: str
   const [packageName, bin] = spec.id === 'biome' ? ['@biomejs/biome', 'bin/biome'] : ['prettier', 'bin/prettier.cjs'];
   const installed = join(root, 'node_modules', packageName);
   const installedManifest = optionalFileIdentity(join(installed, 'package.json'));
-  // Package managers may install a regular shim in .bin instead of a symlink to the package entry.
+  // Trình quản lý gói có thể cài file shim thường trong .bin thay vì symlink tới entry của package.
   if (basename(dirname(entry)) === '.bin') {
     return [entryIdentity, installedManifest, optionalFileIdentity(join(installed, bin))];
   }
@@ -104,7 +104,7 @@ function localPackageIdentity(root: string, spec: FormatterSpec, executable: str
   return [entryIdentity, installedManifest, null];
 }
 
-/** Recomputed for every invocation and again after permission is resolved. */
+/** Tính lại ở mỗi lần gọi và tính lại lần nữa sau khi đã giải quyết quyền. */
 export function formatterCodeFingerprint(
   options: ToolDispatcherOptions,
   spec: FormatterSpec,
@@ -133,7 +133,7 @@ export function formatterCodeFingerprint(
     if (spec.local) hash.update(JSON.stringify(localPackageIdentity(workspace.root, spec, executable)));
     return hash.digest('hex');
   } catch {
-    // An unsafe or incomplete read invalidates the fingerprint.
+    // Lượt đọc không an toàn hoặc thiếu trọn vẹn sẽ làm vô hiệu dấu vân tay (fingerprint).
   }
 }
 
@@ -143,7 +143,7 @@ export function detectFormatters(options: ToolDispatcherOptions, path = process.
     try {
       return resolveMarker(options, name);
     } catch {
-      // Missing marker.
+      // Thiếu dấu đánh dấu (marker).
     }
   };
   const files = new SecureFiles(workspace);
@@ -155,7 +155,7 @@ export function detectFormatters(options: ToolDispatcherOptions, path = process.
       const data = parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
       if (data && typeof data === 'object' && !Array.isArray(data)) return data as Record<string, unknown>;
     } catch {
-      // Malformed or concurrently changed marker.
+      // Dấu đánh dấu bị lỗi định dạng hoặc vừa bị thay đổi đồng thời.
     }
   };
   const pkg = config('package.json', JSON.parse);

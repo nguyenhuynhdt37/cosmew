@@ -5,7 +5,7 @@ import {diffStats, plural} from '../../ui/content/diff-logic';
 import {changeReceipt} from '../diff/logic';
 import {toolDisplay, toolState} from './tool-display';
 
-/** What a tool call counts as in the merged one-line summary of the normal transcript. */
+/** Cách phân loại một tool call trong dòng tóm tắt gộp một dòng của bản ghi thông thường. */
 export type ToolCategory = 'edit' | 'search' | 'read' | 'list' | 'shell' | 'other';
 
 const LIST = new Set(['ls', 'tree', 'dir']);
@@ -13,8 +13,8 @@ const READ = new Set(['cat', 'head', 'tail', 'bat']);
 const SEARCH = new Set(['grep', 'rg', 'find', 'fd', 'ag']);
 
 /**
- * `ls -la` counts as "Listed 1 directory" (reference L01), `cat a.txt` as a read, `rg x` as a search. Only a simple
- * command (no pipe, list, redirect or substitution) is reclassified; everything else is "Ran N shell commands".
+ * `ls -la` tính là "Listed 1 directory" (tham chiếu L01), `cat a.txt` là đọc, `rg x` là tìm kiếm. Chỉ lệnh đơn
+ * (không pipe, danh sách, chuyển hướng hay thay thế) mới phân loại lại; còn lại đều là "Ran N shell commands".
  */
 export function categorize(call: ToolCall): ToolCategory {
   if (isFileChangeTool(call.name)) return 'edit';
@@ -35,17 +35,17 @@ export interface SegmentContext {
   results: ReadonlyMap<string, ToolResult>;
   live: boolean;
   language?: UiLanguage;
-  /** Tools to show one by one even in the merged view (the focused/expanded ones) or every tool (detailed mode). */
+  /** Các tool hiển thị từng cái ngay cả ở chế độ gộp (mục đang focus/mở rộng) hoặc mọi tool (chế độ chi tiết). */
   isolated: (callId: string) => boolean;
 }
 
-/** Whether a call must keep its own `⏺ Name(arg)` entry: refusals, errors with a reason, and tools with a body. */
+/** Liệu một lệnh gọi phải giữ mục `⏺ Name(arg)` riêng: bị từ chối, lỗi kèm lý do, hoặc tool có nội dung. */
 function standsAlone(call: ToolCall, result: ToolResult | undefined, live: boolean, category: ToolCategory): boolean {
   if (category === 'other') return true;
   const state = toolState(result, live);
   if (state.startsWith('denied') || state.startsWith('stopped')) return true;
   if (state.startsWith('error')) {
-    // `Ran 1 shell command · 1 failed` is only honest when the exit code was the whole story.
+    // `Ran 1 shell command · 1 failed` chỉ trung thực khi mã thoát là toàn bộ nguyên nhân.
     return category !== 'shell' || toolDisplay(call, result, live).lines.length > 1;
   }
   return false;
@@ -105,8 +105,8 @@ export function summaryText(
 }
 
 /**
- * Splits one turn's consecutive tool calls into merged summary lines and standalone entries (normal transcript view).
- * A single successful edit/write is standalone (it carries its diff); two or more merge into `Made N edits`.
+ * Tách chuỗi tool call liên tiếp trong một turn thành các dòng tóm tắt gộp và các mục đứng riêng (chế độ bản ghi thường).
+ * Một lần edit/write thành công đứng riêng (vì kèm diff); từ hai lần trở lên gộp thành `Made N edits`.
  */
 export function segmentTools(callIds: readonly string[], context: SegmentContext): ToolSegment[] {
   const present = callIds.filter(id => context.calls.has(id));

@@ -18,7 +18,7 @@ export interface AddHookChoiceViewProps {
   onBack: () => void;
 }
 
-/** 2-option OpenCode Action Sheet opened by Ctrl+A: Quick Hook Builder or Paste JSON Snippet. */
+/** Bảng hành động Action Sheet 2 lựa chọn kiểu OpenCode mở bằng Ctrl+A: Quick Hook Builder hoặc dán đoạn JSON. */
 export function AddHookChoiceView(props: AddHookChoiceViewProps) {
   const t = useTranslateText();
   const options: readonly OpenDialogSelectOption<AddHookChoice>[] = [
@@ -88,7 +88,7 @@ export function AddHookChoiceView(props: AddHookChoiceViewProps) {
   );
 }
 
-/** Multiline JSON snippet paste & parse flow built on OpenDialogPrompt + OpenDialogSelect. */
+/** Luồng dán & phân tích đoạn JSON nhiều dòng dựng trên OpenDialogPrompt + OpenDialogSelect. */
 export function PasteJsonHookView(props: PasteJsonHookViewProps) {
   const r = useHookReview(props);
 

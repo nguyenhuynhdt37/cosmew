@@ -92,7 +92,7 @@ export function getPluginOverrides(
   return readPluginValues(directory)[serverName]?.[field] ?? {};
 }
 
-/** Removes stored keyring/override values for a plugin MCP server when its plugin is uninstalled. */
+/** Xóa các giá trị keyring/ghi đè đã lưu của một plugin MCP server khi plugin tương ứng bị gỡ cài đặt. */
 export async function clearPluginServerValues(ctx: McpManagerContext, serverName: string): Promise<void> {
   if (!validMcpServerName(serverName)) return;
   const all = readPluginValues(ctx.options.directory);
@@ -129,7 +129,7 @@ export function removeUnreferencedInstallation(ctx: McpManagerContext, installat
     try {
       ctx.installer.remove(installationId);
     } catch {
-      /* already removed or missing */
+      /* đã bị xóa hoặc không tồn tại */
     }
   }
 }
@@ -228,7 +228,7 @@ export function commitManagedChange(
   });
 }
 
-/** Change argv only. Compare the selected user spec and atomically update its revision. */
+/** Chỉ thay đổi argv. So sánh spec người dùng đã chọn và cập nhật revision một cách nguyên tử. */
 export async function updateUserStdioArgs(
   ctx: McpManagerContext,
   expected: Extract<McpServerSpec, {transport: 'stdio'}>,
@@ -250,7 +250,7 @@ export async function updateUserStdioArgs(
       ctx.store.update(saved.revision, document => {
         document.mcpServers[name] = entry;
       });
-      // Replacing a changed spec stops the old process and connects the new spec.
+      // Thay thế một spec đã đổi sẽ dừng tiến trình cũ và kết nối spec mới.
       await ctx.connect();
     } else {
       await ctx.hub.reconnect(name);

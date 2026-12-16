@@ -146,7 +146,7 @@ async function drainBackgroundTasks(
         break;
       }
       if (queued === undefined && running.every(task => task.kind === 'shell' && task.tty)) {
-        // With only interactive terminals left, no one in exec can supply their input.
+        // Khi chỉ còn các terminal tương tác, không ai trong chế độ exec có thể cấp đầu vào cho chúng.
         await stopTasksSilently(client, running);
         if (runSignal.aborted) break;
         queued = client.takeQueuedMessage();
@@ -157,7 +157,7 @@ async function drainBackgroundTasks(
         if (nextText !== undefined) finalText = nextText;
         continue;
       }
-      // Pipe shells and background subagents still deliver through the durable inbox.
+      // Các pipe shell và subagent chạy nền vẫn gửi kết quả qua hộp thư bền vững.
       await new Promise<void>(resolve => {
         wake = resolve;
         const timer = setTimeout(resolve, 500);

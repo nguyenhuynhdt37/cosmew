@@ -2,7 +2,7 @@ import type {Setter} from 'solid-js';
 import type {McpManagedServer, McpManagementAction, McpManagerSnapshot} from '@cosmew/sdk';
 import type {McpTranslate} from '../copy';
 import {describeMcpProblem} from '../diagnose';
-import type {McpOpenTab} from '../views/mcp-studio-tabs';
+import type {McpOpenTab} from '../logic/studio-tabs';
 import type {McpStep} from '../types';
 
 export interface McpSettlementDeps {

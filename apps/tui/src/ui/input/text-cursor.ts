@@ -15,13 +15,13 @@ export interface CursorEditState {
 const pasteDecoder = new TextDecoder();
 const WORD_CLUSTER = /^[\p{L}\p{N}_]/u;
 
-/** Keep a UTF-16 offset aligned to a valid grapheme boundary inside `text`. */
+/** Giữ offset UTF-16 căn đúng ranh giới grapheme hợp lệ bên trong `text`. */
 export function snapCursor(text: string, at: number): number {
   const clamped = Math.max(0, Math.min(at, text.length));
   return clamped === text.length ? text.length : Math.min(text.length, previousGrapheme(text, clamped + 1));
 }
 
-/** Trim `text` to at most `maxLength` UTF-16 code units without splitting a grapheme cluster. */
+/** Cắt `text` tối đa `maxLength` đơn vị mã UTF-16 mà không tách rời cụm grapheme. */
 export function clampGraphemeLength(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
   let end = 0;
@@ -32,7 +32,7 @@ export function clampGraphemeLength(text: string, maxLength: number): string {
   return text.slice(0, end);
 }
 
-/** Normalize typed or pasted text for single-line dialog fields without losing internal spaces. */
+/** Chuẩn hoá văn bản gõ hoặc dán cho trường hộp thoại một dòng mà không mất khoảng trắng ở giữa. */
 export function sanitizeInlineInput(raw: string, fromPaste: boolean): string {
   if (!fromPaste) return safeText(raw).replace(/[\r\n]/g, '');
   return safeText(raw)
@@ -41,7 +41,7 @@ export function sanitizeInlineInput(raw: string, fromPaste: boolean): string {
     .replace(/\n+/g, ' ');
 }
 
-/** Insert `raw` at `cursor` within `maxLength`, advancing the cursor to the end of inserted text. */
+/** Chèn `raw` tại `cursor` trong giới hạn `maxLength`, đẩy con trỏ tới cuối đoạn vừa chèn. */
 export function insertAtCursor(
   state: CursorEditState,
   raw: string,
@@ -55,7 +55,7 @@ export function insertAtCursor(
   return {text, cursor: snapCursor(text, at + clean.length)};
 }
 
-/** Remove the grapheme cluster immediately before `cursor`. */
+/** Xoá cụm grapheme ngay trước `cursor`. */
 export function backspaceAtCursor(state: CursorEditState): CursorEditState | undefined {
   const at = snapCursor(state.text, state.cursor);
   if (at === 0) return undefined;
@@ -63,14 +63,14 @@ export function backspaceAtCursor(state: CursorEditState): CursorEditState | und
   return {text: before + state.text.slice(at), cursor: before.length};
 }
 
-/** Remove the grapheme cluster immediately after `cursor`. */
+/** Xoá cụm grapheme ngay sau `cursor`. */
 export function deleteAtCursor(state: CursorEditState): CursorEditState | undefined {
   const at = snapCursor(state.text, state.cursor);
   if (at >= state.text.length) return undefined;
   return {text: state.text.slice(0, at) + state.text.slice(nextGrapheme(state.text, at)), cursor: at};
 }
 
-/** Remove trailing whitespace and the preceding word before `cursor`, keeping grapheme boundaries intact. */
+/** Xoá khoảng trắng cuối cùng và từ liền trước `cursor`, giữ nguyên ranh giới grapheme. */
 export function deleteWordAtCursor(state: CursorEditState): CursorEditState | undefined {
   const at = snapCursor(state.text, state.cursor);
   if (at === 0) return undefined;
@@ -90,7 +90,7 @@ export function deleteWordAtCursor(state: CursorEditState): CursorEditState | un
   return {text: state.text.slice(0, start) + state.text.slice(at), cursor: start};
 }
 
-/** Apply single-line cursor movement, grapheme/readline deletion, paste shortcut, or text insertion. */
+/** Áp dụng di chuyển con trỏ một dòng, xoá theo grapheme/readline, phím tắt dán hoặc chèn văn bản. */
 export function applyCursorEditKey(
   state: CursorEditState,
   input: string,
@@ -168,7 +168,7 @@ export function applyCursorEditKey(
   return {handled: false};
 }
 
-/** Wire bracketed paste and serialized Ctrl+V/Cmd+V clipboard reads for a focused inline field. */
+/** Nối bracketed paste và đọc clipboard Ctrl+V/Cmd+V tuần tự cho trường nội tuyến đang focus. */
 export function useInlinePaste(options: {
   active: Accessor<boolean>;
   readClipboard?: () => Promise<string | undefined>;
@@ -196,7 +196,7 @@ export function useInlinePaste(options: {
         if (mounted && enabled() && text) options.onText(text);
       })
       .catch(() => {
-        /* Clipboard unavailable on this host; ignore silently. */
+        /* Clipboard không khả dụng trên host này; bỏ qua âm thầm. */
       })
       .finally(() => {
         pasting = false;
@@ -204,7 +204,7 @@ export function useInlinePaste(options: {
   };
 }
 
-/** Render `raw` with `▏` at `rawCursor`, sliding a cell-bounded window around the caret when wider than `maxCells`. */
+/** Render `raw` kèm `▏` tại `rawCursor`, trượt cửa sổ giới hạn theo ô quanh con trỏ khi rộng hơn `maxCells`. */
 export function sliceCursorWindow(raw: string, rawCursor: number, maxCells: number): string {
   const text = safeText(raw);
   const segments = [...graphemes.segment(text)].map(({index, segment}) => ({

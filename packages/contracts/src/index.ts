@@ -16,6 +16,23 @@ export {
 } from './core/primitives';
 export {CosmewError, FutrynError, HannesError, ProviderBillingError, type ErrorCode} from './core/errors';
 export {GENERATION_LIMITS, codexBackoffMs} from './core/limits';
+export {
+  extractEmbeddedIpv4Octets,
+  formatIpv4Octets,
+  isBlockedHttpsIpv6Hextets,
+  isDottedQuadLike,
+  isNat64WellKnownPrefix,
+  isNonPublicIpv4Octets,
+  isPublicUnicastIpv6Hextets,
+  parseIpv4Octets,
+  parseIpv6Hextets,
+  type BlockedIpv6Options,
+  type Ipv4ClassificationOptions,
+  type Ipv4Octets,
+  type Ipv6ParseOptions,
+  type Ipv6PublicOptions,
+} from './core/ip-address';
+export {MEDIA_SNIFF_BYTES, containsRegisteredSecret, sniffMedia, validMedia, type MediaMime} from './core/media';
 export type {HeadlessEvent, InteractionEvent} from './core/events';
 
 export {

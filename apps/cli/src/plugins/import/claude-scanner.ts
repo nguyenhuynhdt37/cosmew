@@ -64,7 +64,7 @@ export function scanClaudeCodeSource(
             : [];
         if (recordList.length === 0) continue;
 
-        // Prefer user-scoped record first, otherwise fall back to first valid record with an installPath.
+        // Ưu tiên bản ghi phạm vi người dùng trước, nếu không thì fallback về bản ghi hợp lệ đầu tiên có installPath.
         const orderedRecords = [
           ...recordList.filter(r => r.scope === 'user'),
           ...recordList.filter(r => r.scope !== 'user'),

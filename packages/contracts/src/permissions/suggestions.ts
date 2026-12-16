@@ -2,8 +2,8 @@ import {permissionRuleDecision, permissionRuleMatches} from './rules';
 import {COMMAND_RULE_TOOLS, permissionRuleSchema, type PermissionRuleTool} from './types';
 
 /**
- * Command prefixes that must never be offered or saved as prefix wildcard rules (Codex
- * `BANNED_PREFIX_SUGGESTIONS`, `codex-rs/core/src/exec_policy.rs:64-153`, pinned 090be4df).
+ * Các tiền tố lệnh không bao giờ được gợi ý hoặc lưu làm rule wildcard tiền tố (Codex
+ * `BANNED_PREFIX_SUGGESTIONS`, `codex-rs/core/src/exec_policy.rs:64-153`, ghim 090be4df).
  */
 export const BANNED_PREFIX_SUGGESTIONS: readonly (readonly string[])[] = [
   ['/bin/bash'],
@@ -124,8 +124,8 @@ function commandVariants(words: readonly string[]): string[][] {
 }
 
 /**
- * True when `words` is a banned prefix suggestion or a broader prefix of one (e.g. `npm` for
- * `npm run`, or `git push` under `git`): never generalize to `Tool(<prefix>:*)`.
+ * True khi `words` là tiền tố bị cấm gợi ý hoặc tiền tố rộng hơn của một mục bị cấm (vd `npm` cho
+ * `npm run`, hay `git push` dưới `git`): không bao giờ tổng quát hóa thành `Tool(<prefix>:*)`.
  */
 export function isBannedPrefixSuggestion(words: readonly string[]): boolean {
   if (!words.length || words.some(w => !w || w.includes('*'))) return true;
@@ -140,7 +140,7 @@ export function isBannedPrefixSuggestion(words: readonly string[]): boolean {
   return false;
 }
 
-/** True when an exact command has no concrete operand beyond a banned prefix or interpreter name. */
+/** True khi một lệnh chính xác không có toán hạng cụ thể nào ngoài tiền tố bị cấm hoặc trình thông dịch. */
 function isMeaninglessExactCommand(words: readonly string[]): boolean {
   if (!words.length || words.some(w => !w || w.includes('*'))) return true;
   for (const variant of commandVariants(words)) {
@@ -161,10 +161,10 @@ function isMeaninglessExactCommand(words: readonly string[]): boolean {
 }
 
 /**
- * Codex `BANNED_PREFIX_SUGGESTIONS` + `prefix_rule_would_approve_all_commands` guard: an `always`
- * amendment must be a valid scoped rule, never a catch-all (`Bash`, `Bash(*)`), never a banned
- * prefix wildcard. When `request` is supplied, the
- * rule must also approve every segment of that request.
+ * Bảo vệ kiểu Codex `BANNED_PREFIX_SUGGESTIONS` + `prefix_rule_would_approve_all_commands`: rule sửa đổi
+ * `always` phải là rule có phạm vi hợp lệ, không bao giờ gom tất (`Bash`, `Bash(*)`), không phải wildcard
+ * tiền tố bị cấm. Khi có truyền `request`,
+ * rule đó cũng phải duyệt được mọi phân đoạn của request.
  */
 export function isSafeAlwaysRule(
   rule: string,
@@ -173,7 +173,7 @@ export function isSafeAlwaysRule(
   if (!permissionRuleSchema.safeParse(rule).success) return false;
   if (rule.startsWith('mcp__')) {
     const parts = rule.split('__');
-    // An exact tool (`mcp__server__tool`) can be saved. A whole server or a wildcard cannot.
+    // Một tool cụ thể (`mcp__server__tool`) có thể lưu. Cả server hoặc wildcard thì không.
     if (parts.length !== 3 || parts.some(part => !part || part.includes('*'))) return false;
     if (
       request &&
@@ -203,15 +203,15 @@ export function isSafeAlwaysRule(
 }
 
 /**
- * The project Allow rule an `always` answer saves (ADR 0028/0055), Claude style: a command prefix
- * (`Bash(npm test:*)`) - or the exact command for a banned prefix, an interpreter/wrapper
- * or an `exact` request such as a dangerous command - the exact file for edits and secret reads, the
- * domain for web access. Null when no meaningful rule can safely stand for the request.
+ * Rule Allow cấp dự án mà câu trả lời `always` lưu (ADR 0028/0055), kiểu Claude: tiền tố lệnh
+ * (`Bash(npm test:*)`) - hoặc lệnh chính xác với tiền tố bị cấm, trình thông dịch/wrapper
+ * hay request `exact` như lệnh nguy hiểm - file chính xác cho sửa đổi/đọc bí mật, và
+ * domain cho truy cập web. Trả null khi không có rule có nghĩa nào đại diện an toàn cho request.
  */
 export function suggestPermissionRule(request: {
   tool: PermissionRuleTool;
   target: string;
-  /** Command tools: a rule for exactly this command, never a prefix. */
+  /** Tool chạy lệnh: rule cho chính xác lệnh này, không bao giờ là tiền tố. */
   exact?: boolean;
 }): string | null {
   const clean = (value: string) =>
@@ -248,7 +248,7 @@ export function suggestPermissionRule(request: {
     try {
       host = new URL(request.target).hostname;
     } catch {
-      /* plain host */
+      /* host thuần */
     }
     const rule = host ? `WebFetch(domain:${host})` : null;
     return rule && isSafeAlwaysRule(rule) ? rule : null;

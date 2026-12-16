@@ -14,7 +14,7 @@ import {useTranscriptFocus} from './use-transcript-focus';
 export {useDetailedTranscript};
 export type {TranscriptProps};
 
-/** Native history is retained by the scroll viewport; settled rows are never printed to stdout. */
+/** Lịch sử native được giữ bởi viewport cuộn; các dòng đã chốt không bao giờ in ra stdout. */
 export function Transcript(props: TranscriptProps) {
   const terminal = useTerminalSize();
   const store = createTranscriptItems(() => props.items);

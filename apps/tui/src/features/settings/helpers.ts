@@ -56,7 +56,7 @@ export function formatRowValue(
   if (vietnamese && row.label === 'Untrusted repository settings') {
     return `${untrustedCount} đang chờ duyệt · Enter mở /permissions`;
   }
-  // These values come directly from the user or provider and may equal an interface label.
+  // Các giá trị này đến trực tiếp từ người dùng hoặc provider và có thể trùng với nhãn giao diện.
   if (['Workspace', 'Active directory', 'Provider', 'Account', 'Default model', 'Active session'].includes(row.label)) {
     return row.value;
   }

@@ -82,10 +82,10 @@ import type {
 } from './client-types';
 
 export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
-  /** User-only preferences; embeddings without a store apply changes in memory. */
+  /** Tuỳ chọn riêng người dùng; bản nhúng không có kho lưu sẽ áp dụng thay đổi trong bộ nhớ. */
   userPreferencesStore?: UserPreferencesStore;
   redactText?(text: string): string;
-  /** Host-owned user appearance storage; absent ports retain legacy embedding behavior. */
+  /** Kho lưu giao diện người dùng do host quản lý; thiếu cổng này sẽ giữ hành vi nhúng cũ. */
   appearanceStore?: AppearanceStore;
   workspace: string;
   createCommandFile?(filename: string, content: string, signal?: AbortSignal): Promise<ToolResult>;
@@ -106,24 +106,24 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   skills?(): SkillsReport;
   reloadSkills?(): SkillsReport;
   saveSkillOverrides?(changes: Readonly<Record<string, SkillVisibility>>): void;
-  /** Inspect configured lifecycle hooks (ADR 0120). */
+  /** Kiểm tra các hook vòng đời đã cấu hình (ADR 0120). */
   hooks?(): HooksSnapshot;
-  /** Full managed lifecycle hooks snapshot across user/project/local/plugin sources (ADR 0184). */
+  /** Snapshot đầy đủ các hook vòng đời được quản lý từ các nguồn user/project/local/plugin (ADR 0184). */
   hooksManagerSnapshot?(): Promise<HooksManagerSnapshot> | HooksManagerSnapshot;
-  /** Executes a lifecycle hook management, template, import, or test action on backend (ADR 0184). */
+  /** Thực thi thao tác quản lý, mẫu, nhập hoặc kiểm thử hook vòng đời phía backend (ADR 0184). */
   manageHooks?(action: HookManagementAction, signal?: AbortSignal): Promise<HookManagementResult>;
-  /** Dispatches `Notification` lifecycle hooks whenever a host status notification is created. */
+  /** Điều phối hook vòng đời `Notification` mỗi khi host tạo thông báo trạng thái. */
   onNotificationHook?(event: {
     notificationType: HookNotificationType;
     sessionId: string;
     title: string;
     message: string;
   }): void;
-  /** User-scoped plugin host (ADR 0125). Absent means the plugin host is not wired. */
+  /** Plugin host cấp người dùng (ADR 0125). Vắng mặt nghĩa là chưa đấu nối plugin host. */
   plugins?(): PluginSnapshot;
   managePlugin?(action: PluginManagementAction, signal?: AbortSignal): Promise<PluginManagementResult>;
   reloadPlugins?(signal?: AbortSignal): Promise<PluginSnapshot>;
-  /** In-session autonomous loop & scheduler (ADR 0125). */
+  /** Vòng lặp tự chủ và bộ lập lịch trong session (ADR 0125). */
   scheduledJobs?(sessionId?: string): ScheduledJobView[];
   startScheduledJob?(sessionId: string, spec: ScheduledJobSpec): ScheduledJobView;
   stopScheduledJob?(idOrAll: string, sessionId?: string, reason?: string): ScheduledJobView[];
@@ -136,17 +136,17 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   clearGoal?(sessionId: string): boolean;
   waitForGoal?(sessionId: string, signal?: AbortSignal): Promise<GoalView | null>;
   observeGoal?(listener: (event: GoalEvent) => void): () => void;
-  /** Parallel multi-subagent fan-out (`/batch`, ADR 0125). */
+  /** Phân tán song song nhiều subagent (`/batch`, ADR 0125). */
   runBatch?(
     request: BatchRunRequest,
     options?: {signal?: AbortSignal; onProgress?: (items: readonly BatchTaskItemView[]) => void},
   ): Promise<BatchRunResult>;
-  /** Ephemeral side question (`/btw`) using current context without tools or durable history mutation. */
+  /** Câu hỏi phụ tức thời (`/btw`) dùng ngữ cảnh hiện tại mà không gọi tool hay sửa lịch sử bền vững. */
   askSideQuestion?(
     input: {selection: Selection; messages: readonly Message[]; question: string},
     signal?: AbortSignal,
   ): Promise<{text: string; usage?: Usage}>;
-  /** Optional post-turn hook for gated host background work such as auto-memory extraction (ADR 0124). */
+  /** Hook sau turn tuỳ chọn cho tác vụ nền có kiểm soát của host như trích xuất auto-memory (ADR 0124). */
   afterTurnCompleted?(
     input: {sessionId: string; selection: Selection; messages: readonly Message[]},
     signal?: AbortSignal,
@@ -159,31 +159,31 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   memoryAction?(action: 'read' | 'delete' | 'write', name: string, entry?: MemoryWrite): Promise<ToolResult>;
   terminalRuntime?(): TerminalRuntimeReport;
   sandboxDependencies?(): Promise<SandboxDependenciesReport>;
-  /** Names of the Cosmew tools actually offered now (folder consent + runtime availability). */
+  /** Tên các tool Cosmew thực tế đang cung cấp lúc này (đồng thuận thư mục + khả dụng runtime). */
   availableTools?(): string[];
   /**
-   * Optional background preparation kicked off when workspace tools are enabled (e.g. MCP connect,
-   * skill/agent discovery, sandbox self-test). Must not block `setToolsEnabled(true)` or
-   * `trustWorkspace()`; `sendMessage` awaits it before starting a turn.
+   * Bước chuẩn bị nền tuỳ chọn khởi chạy khi bật tool workspace (vd: kết nối MCP,
+   * khám phá skill/agent, tự kiểm sandbox). Không được chặn `setToolsEnabled(true)` hay
+   * `trustWorkspace()`; `sendMessage` sẽ chờ bước này trước khi bắt đầu turn.
    */
   prepareWorkspace?(signal?: AbortSignal, onUpdate?: () => void): Promise<void>;
   /**
-   * User MCP servers (ADR 0068). Present when this process can connect `mcp.json`.
-   * Absent means the integration is not wired, which status reports as `not-implemented`.
+   * Máy chủ MCP người dùng (ADR 0068). Có mặt khi tiến trình này kết nối được `mcp.json`.
+   * Vắng mặt nghĩa là chưa đấu nối tích hợp, khi đó trạng thái báo `not-implemented`.
    */
   mcpStatus?(): McpStatusReport;
   mcpManagerSnapshot?(): Promise<McpManagerSnapshot>;
   manageMcp?(action: McpManagementAction, signal?: AbortSignal): Promise<McpManagementResult>;
   searchMcpStatus?(): McpServersSnapshot['servers'];
-  /** Discovered prompts exposed by connected user MCP servers (ADR 0121). */
+  /** Các prompt đã khám phá từ những máy chủ MCP người dùng đang kết nối (ADR 0121). */
   mcpPrompts?(): McpPromptView[];
-  /** Expand a user MCP prompt via `prompts/get` (ADR 0121). */
+  /** Mở rộng một prompt MCP của người dùng qua `prompts/get` (ADR 0121). */
   getMcpPrompt?(
     qualifiedName: string,
     args: Record<string, string>,
     signal?: AbortSignal,
   ): Promise<McpPromptResolution>;
-  /** `!command` shell mode (ADR 0034): the same exec_command dispatcher, approval and sandbox as model calls. */
+  /** Chế độ shell `!command` (ADR 0034): dùng chung dispatcher exec_command, phê duyệt và sandbox như lời gọi từ mô hình. */
   runShellCommand?(
     command: string,
     signal?: AbortSignal,
@@ -197,37 +197,37 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
     draft?: Message,
   ): (RequestContext & {prepared?: true; tokenOptimization?: TokenOptimizationAudit}) | undefined;
   /**
-   * Mode this launch starts in (`--permission-mode`, `--dangerously-skip-permissions`). Without it
-   * `permissions.defaultMode` of the settings applies, else `default` (ADR 0061).
+   * Chế độ khi khởi chạy (`--permission-mode`, `--dangerously-skip-permissions`). Nếu bỏ trống,
+   * áp dụng `permissions.defaultMode` trong settings, ngược lại dùng `default` (ADR 0061).
    */
   permissionMode?: PermissionMode;
   /**
-   * Claude Code style settings (user, project, local), merged and trust-filtered by the
-   * composition root. Without a port the client keeps rules in memory only (tests, embedding).
+   * Settings kiểu Claude Code (user, project, local), được gộp và lọc độ tin cậy bởi
+   * composition root. Thiếu cổng này thì client chỉ giữ rule trong bộ nhớ (test, nhúng).
    */
   permissionSettings?: PermissionSettingsPort;
   /**
-   * The domain-filtering proxy asks the user about new network domains; headless runs turn this off
-   * together with prompts. Repository settings trust prompts follow the same switch.
+   * Proxy lọc tên miền hỏi người dùng khi gặp tên miền mạng mới; chế độ không giao diện tắt
+   * cùng với các prompt. Hộp thoại tin cậy settings repository dùng chung công tắc này.
    */
   interactivePermissions?: boolean;
-  /** Durable plan of a session (ADR 0042). */
+  /** Kế hoạch bền vững của một session (ADR 0042). */
   getPlan?(sessionId: string): PlanState | null;
   savePlanProposal?(sessionId: string, proposal: PlanProposal): PlanProposal | void;
   getPlanProposal?(sessionId: string): PlanProposal | null;
-  /** Subagents spawned in `sessionId` (Wave 2 S5a), including recovered ones from persistence. */
+  /** Các subagent được tạo trong `sessionId` (Wave 2 S5a), gồm cả những subagent khôi phục từ kho lưu. */
   subagents?(sessionId?: string): SubagentSummaryView[];
-  /** Inspect a specific subagent by its conversation ID. */
+  /** Kiểm tra chi tiết một subagent cụ thể theo ID hội thoại của nó. */
   inspectSubagent?(agentId: string): SubagentSummaryView | undefined;
-  /** Agent types (built-in + custom definitions) with source and tools (S5b `/agents`). */
+  /** Các loại agent (tích hợp sẵn + định nghĩa tuỳ chỉnh) kèm nguồn và danh sách tool (S5b `/agents`). */
   agentTypes?(): AgentTypesReport;
-  /** Abort a running subagent on the user's behalf; false when it is not running. */
+  /** Huỷ một subagent đang chạy theo yêu cầu người dùng; trả về false nếu nó không đang chạy. */
   stopSubagent?(agentId: string): boolean;
-  /** Explicit user follow-up, mediated by agent_message under the owning active parent. */
+  /** Tin nhắn tiếp nối tường minh của người dùng, chuyển qua agent_message dưới agent cha đang hoạt động. */
   sendSubagentMessage?(sessionId: string, agentId: string, message: string, signal?: AbortSignal): Promise<ToolResult>;
-  /** Out-of-turn notices of background subagents (S5b); returns the unsubscribe function. */
+  /** Thông báo ngoài turn từ subagent chạy nền (S5b); trả về hàm huỷ đăng ký. */
   observeSubagentNotices?(listener: (notice: SubagentNotice) => void): () => void;
-  /** Background child lifecycle independent of the parent's send iterator. */
+  /** Vòng đời tác vụ con chạy nền độc lập với bộ lặp gửi của agent cha. */
   observeSubagentEvents?(listener: (notice: {parentSessionId: string; event: SubagentEvent}) => void): () => void;
   backgroundTasks?(sessionId: string): BackgroundTask[];
   stopBackgroundTask?(id: string, sessionId: string, options?: BackgroundTaskStopOptions): Promise<boolean>;
@@ -236,7 +236,7 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   settings: SettingsStore;
   listIntegrations?(): Integration[];
   beginProviderAuth?(providerId: string, methodId?: string, signal?: AbortSignal): Promise<ProviderAuthChallenge>;
-  /** Finish an OAuth sign-in that runs a local callback; resolves to the secret the keyring stores (ADR 0047). */
+  /** Hoàn tất đăng nhập OAuth dùng callback cục bộ; trả về bí mật để lưu trong keyring (ADR 0047). */
   completeOAuthSignIn?(providerId: string, challengeId: string, signal?: AbortSignal): Promise<string>;
   completeProviderAuth?(providerId: string, challengeId: string, code: string, signal?: AbortSignal): Promise<string>;
   cancelProviderAuth?(challengeId: string): void | Promise<void>;
@@ -246,15 +246,15 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   addProvider(provider: Provider): Provider;
   updateProvider?(previousId: string, provider: Provider): Provider;
   removeProvider(id: string): void;
-  /** Non-billable `GET {base}/models` lookup for custom provider setup/edit (ADR 0135). */
+  /** Tra cứu không tính phí `GET {base}/models` khi thiết lập/sửa provider tuỳ chỉnh (ADR 0135). */
   fetchCustomModels?(input: FetchCustomModelsInput, signal?: AbortSignal): Promise<ModelInfo[]>;
-  /** Quick third-party provider login: auto-probe `/models`, wire protocol and metadata, save config + keyring (ADR 0113). */
+  /** Đăng nhập nhanh provider bên thứ ba: tự dò `/models`, giao thức truyền và metadata, lưu cấu hình + keyring (ADR 0113). */
   quickConnectProvider?(input: QuickConnectProviderInput, signal?: AbortSignal): Promise<QuickConnectProviderResult>;
-  /** Problems found in the user-level host config (ADR 0046); empty when it is fine or absent. */
+  /** Các lỗi phát hiện trong cấu hình host cấp người dùng (ADR 0046); rỗng khi hợp lệ hoặc không có. */
   hostConfigDiagnostics?(): string[];
-  /** Passive runtime diagnostics (sandbox/permissions, extensions, MCP) appended to `/doctor`. */
+  /** Chẩn đoán runtime thụ động (sandbox/quyền hạn, tiện ích mở rộng, MCP) ghép thêm vào `/doctor`. */
   runtimeDiagnostics?(): string[];
-  /** Why a custom provider would be refused by the host config rules, or null when it is fine. */
+  /** Lý do provider tuỳ chỉnh bị quy tắc cấu hình host từ chối, hoặc null nếu hợp lệ. */
   validateHostProvider?(provider: Provider): string | null;
   listAccounts(): Account[];
   getAccount(idOrAlias: string): Account;
@@ -270,25 +270,25 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
     generate?: boolean,
     nonBillable?: boolean,
   ): Promise<{models: number; validation: string}>;
-  /** Optional: session-scoped tool grants ('Allow for session'), as workspace-relative targets. */
+  /** Tuỳ chọn: danh sách grant tool theo phiên ('Allow for session') dưới dạng đích tương đối theo workspace. */
   toolGrants?: {list(): string[]; clear(capability?: string): void};
-  /** Optional: live balance/quota from providers that expose one (e.g. OpenRouter key credit). */
+  /** Tuỳ chọn: số dư/hạn mức trực tiếp từ các provider có cung cấp (vd: tín dụng khoá OpenRouter). */
   fetchAccountLimits?: FetchAccountLimits;
-  /** Quota-bearing sources from this workspace's turn receipts and standalone usage. */
+  /** Các nguồn tính hạn mức từ biên nhận turn và mức sử dụng độc lập của workspace này. */
   listQuotaSources?(): Pick<UsageBreakdown, 'accountId' | 'providerId' | 'modelId' | 'quota'>[];
   discoverModels(
     account: Account,
     signal?: AbortSignal,
   ): Promise<{models: ModelInfo[]; stale: boolean; warning?: string}>;
-  /** Advisory refresh; undefined when fresh, offline, unavailable or already attempted. */
+  /** Làm mới tham khảo; trả về undefined khi dữ liệu còn mới, ngoại tuyến, không khả dụng hoặc đã thử rồi. */
   refreshModelMetadata?(account: Account, modelId: string): Promise<void> | undefined;
-  /** The host resolves any required metadata explicitly before submitting a turn. */
+  /** Host phân giải tường minh mọi metadata bắt buộc trước khi gửi một turn. */
   skipAdvisoryMetadataOnSend?: boolean;
   cachedModels(account: Account): ModelInfo[];
   addManualModel(account: Account, modelId: string): ModelInfo;
   selectModel(account: Account, model: ModelInfo, project?: string): Selection;
   resolveSelection(project?: string): Selection | null;
-  /** Prioritized multi-account image generation model status and pin selection (ADR 0200). */
+  /** Trạng thái mô hình sinh ảnh đa tài khoản theo độ ưu tiên và lựa chọn ghim (ADR 0200). */
   imageModels?: {
     status(): ImageModelStatus;
     select(selection: Selection | null): ImageModelStatus;

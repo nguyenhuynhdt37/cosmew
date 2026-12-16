@@ -105,13 +105,13 @@ export function PaletteCommandInspector(props: PaletteCommandInspectorProps) {
         );
         const maxDescLines = () => {
           const detailsOverhead =
-            1 + // command title line
-            (tight() ? 0 : 1) + // Command details marginTop
-            1 + // Command details heading
-            (tight() ? 0 : 1) + // Command details divider
+            1 + // dòng tiêu đề lệnh
+            (tight() ? 0 : 1) + // marginTop của phần chi tiết lệnh
+            1 + // tiêu đề phần chi tiết lệnh
+            (tight() ? 0 : 1) + // đường phân cách phần chi tiết lệnh
             metaRows().length +
             (disabled() ? busyLines().length + (tight() ? 0 : 1) : 0) +
-            3; // InspectorActions (marginTop + header + button)
+            3; // InspectorActions (marginTop + tiêu đề + nút bấm)
           return Math.max(0, inspectorInnerHeight() - detailsOverhead - (tight() ? 1 : 2));
         };
         const descLines = createMemo(() => {

@@ -103,7 +103,7 @@ export function isSecretKey(key: string): boolean {
   );
 }
 
-/** Newly entered values have no backend preview. Match the supported credential shapes for masking. */
+/** Giá trị mới nhập chưa có bản xem trước từ backend. Khớp theo các dạng thông tin xác thực hỗ trợ để che giấu. */
 export function isSecretValue(key: string, value: string): boolean {
   const normalized = value.trim();
   return (
@@ -143,7 +143,7 @@ export function maskPasteSnippetLine(line: string): {text: string; masked: boole
   let masked = false;
   let result = line;
 
-  // 1. JSON string key-value pairs where key or value looks like a secret.
+  // 1. Cặp key-value chuỗi JSON mà khóa hoặc giá trị trông giống bí mật.
   result = result.replace(
     /("((?:[^"\\]|\\.)*)"\s*:\s*)"((?:[^"\\]|\\.)*)"/g,
     (full, prefix: string, key: string, val: string) => {
@@ -156,7 +156,7 @@ export function maskPasteSnippetLine(line: string): {text: string; masked: boole
     },
   );
 
-  // 2. URLs with embedded userinfo passwords or sensitive query parameters.
+  // 2. URL có nhúng mật khẩu userinfo hoặc tham số truy vấn nhạy cảm.
   result = result.replace(
     /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi,
     (_full, left: string, _pass: string, at: string) => {
@@ -173,7 +173,7 @@ export function maskPasteSnippetLine(line: string): {text: string; masked: boole
     return full;
   });
 
-  // 3. Key=value or HTTP Header "Key: value" (avoiding protocol schemes like https://).
+  // 3. Cặp Key=value hoặc HTTP Header "Key: value" (tránh nhận nhầm scheme giao thức như https://).
   result = result.replace(
     /\b([A-Za-z_][A-Za-z0-9_.-]{0,63}|--?[A-Za-z0-9][A-Za-z0-9_-]{0,63})\s*(=|:(?!\/\/))\s*("([^"\\]|\\.)*"|'[^']*'|[^\s,;]+)/g,
     (full, key: string, op: string, rawVal: string) => {
@@ -193,7 +193,7 @@ export function maskPasteSnippetLine(line: string): {text: string; masked: boole
     },
   );
 
-  // 4. Explicit auth schemes (Bearer/Basic/Token/ApiKey <secret>) or known token prefixes.
+  // 4. Scheme xác thực tường minh (Bearer/Basic/Token/ApiKey <secret>) hoặc tiền tố token đã biết.
   result = result.replace(
     /\b(Bearer|Basic|Digest|Token|ApiKey)\s+([^\s"']+)/gi,
     (full, scheme: string, token: string) => {
@@ -203,7 +203,7 @@ export function maskPasteSnippetLine(line: string): {text: string; masked: boole
     },
   );
 
-  // 5. Space-separated secret CLI flags (`--token <val>`, `--api-key <val>`) or standalone secret tokens.
+  // 5. Cờ CLI bí mật cách nhau bằng khoảng trắng (`--token <val>`, `--api-key <val>`) hoặc token bí mật đứng riêng.
   const parts = result.split(/(\s+)/);
   for (let i = 0; i < parts.length; i += 2) {
     const token = parts[i] ?? '';

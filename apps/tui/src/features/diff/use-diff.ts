@@ -37,7 +37,7 @@ export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: 
     const request = ++generation;
     const sessionId = client.activeSession()?.id;
     pending = true;
-    // Keep the inspected source/capabilities until its replacement is ready.
+    // Giữ nguyên nguồn/khả năng đang kiểm tra cho tới khi bản thay thế sẵn sàng.
     setReport(previous =>
       previous.files.length ? previous : {...previous, message: tr('Loading diff…', 'Đang tải thay đổi…')},
     );
@@ -65,7 +65,7 @@ export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: 
     if (session !== current) base = initialBase;
     session = current;
     toolsEnabled = enabled;
-    // A consent transition invalidates even a refresh that already captured a denied SDK report.
+    // Thay đổi trạng thái cấp quyền làm mất hiệu lực cả lần làm mới đã nhận báo cáo từ chối từ SDK.
     if (changed) {
       remoteReport = undefined;
       generation++;
@@ -74,8 +74,8 @@ export function useDiff(open: boolean | Accessor<boolean> = false, initialBase: 
     if (!pending) setReport(read());
     if (changed) {
       setError(undefined);
-      // A hidden pane must not compete with an in-flight /review refresh on session changes.
-      // Consent changes still refresh to replace a cached denial.
+      // Khung đang ẩn không được tranh chấp với lượt làm mới /review đang chạy khi đổi session.
+      // Thay đổi quyền đồng ý vẫn làm mới để thay thế kết quả từ chối đã cache.
       if (enabled && ((typeof open === 'function' ? open() : open) || consentChanged)) void refresh();
     }
   };

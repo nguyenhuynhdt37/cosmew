@@ -90,7 +90,7 @@ function handleInteractionEvent(hub: SseHubState, event: InteractionEvent): void
       try {
         client.dismissPermissionDialog(event.request.approvalId);
       } catch {
-        // Ignore already-settled requests.
+        // Bỏ qua các yêu cầu đã được xử lý xong.
       }
       return;
     }

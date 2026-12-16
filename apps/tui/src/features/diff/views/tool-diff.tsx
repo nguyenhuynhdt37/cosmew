@@ -10,11 +10,11 @@ import {changeReceipt, diffLanguage} from '../logic';
 import {Truncate} from './truncate';
 import type {ToolDiffProps} from '../types';
 
-/** Rows of a created file shown in the transcript before `… +N lines` (reference: `Wrote 60 lines` + 10 rows). */
+/** Số dòng tệp mới hiển thị trong bản ghi trước `… +N lines` (tham chiếu: `Wrote 60 lines` + 10 dòng). */
 export const NEW_FILE_PREVIEW_ROWS = 10;
 export const UPDATE_PREVIEW_ROWS = 40;
 
-/** The body under `⎿  Added 1 line, removed 1 line`: numbered rows with add/remove backgrounds. */
+/** Phần thân dưới `⎿  Added 1 line, removed 1 line`: các dòng đánh số kèm màu nền thêm/xóa. */
 export function ToolDiff(input: ToolDiffProps) {
   const tr = useTranslateText();
   const props = mergeProps({expanded: false}, input);

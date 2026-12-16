@@ -9,7 +9,7 @@ import {usePlanApproval} from './use-plan-approval';
 
 export type {PlanApprovalDialogProps} from './types';
 
-/** The host cancels the active turn on Escape; closing a view never grants permission. */
+/** Host hủy turn đang chạy khi nhấn Escape; đóng giao diện không bao giờ cấp quyền. */
 export function PlanApprovalDialog(props: PlanApprovalDialogProps) {
   const vm = usePlanApproval(props);
 

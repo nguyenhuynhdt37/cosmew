@@ -8,14 +8,14 @@ const MAX_AWS_FILE_BYTES = 256 * 1024;
 const VALID_PROFILE = /^[A-Za-z0-9._-]{1,100}$/;
 
 export interface ResolveAwsCredentialsOptions {
-  /** Explicit profile name from user host config; when set, never silently falls back to ambient env keys. */
+  /** Tên profile tường minh từ cấu hình host của người dùng; khi đã đặt, không bao giờ tự fallback sang biến môi trường. */
   profile?: string;
   env?: Record<string, string | undefined>;
   homeDir?: string;
   onSecret?: (secret: string) => void;
 }
 
-/** Read one bounded, regular (non-symlink) INI file. Returns null when absent or unsafe. */
+/** Đọc một tệp INI thông thường (không phải symlink) có giới hạn kích thước. Trả về null nếu không tồn tại hoặc không an toàn. */
 function readSafeIniFile(path: string): string | null {
   let stat;
   try {
@@ -31,7 +31,7 @@ function readSafeIniFile(path: string): string | null {
   }
 }
 
-/** Parse AWS INI sections (`[default]`, `[profile foo]`) without executing any embedded commands. */
+/** Phân tích các mục AWS INI (`[default]`, `[profile foo]`) mà không thực thi bất kỳ lệnh nhúng nào. */
 export function parseAwsIni(text: string): Map<string, Record<string, string>> {
   const sections = new Map<string, Record<string, string>>();
   let current: Record<string, string> | undefined;
@@ -72,15 +72,15 @@ function isValidKey(value: string | undefined): value is string {
 }
 
 /**
- * Resolve AWS SigV4 credentials strictly from explicit user-controlled sources:
- * 1. Environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`)
- *    when no explicit `profile` is pinned in host config.
- * 2. Shared AWS INI files (`~/.aws/credentials` and `~/.aws/config`, regular non-symlink files <= 256 KiB).
+ * Phân giải thông tin xác thực AWS SigV4 nghiêm ngặt từ các nguồn tường minh do người dùng kiểm soát:
+ * 1. Biến môi trường (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, tùy chọn `AWS_SESSION_TOKEN`)
+ *    khi chưa ghim `profile` tường minh trong cấu hình host.
+ * 2. Tệp AWS INI dùng chung (`~/.aws/credentials` và `~/.aws/config`, tệp thường không phải symlink <= 256 KiB).
  *
- * Security invariants:
- * - Never executes `credential_process` from `~/.aws/config` (use Cosmew's explicit `auth.command` instead).
- * - Never queries EC2/ECS link-local metadata endpoints (`169.254.169.254`).
- * - Immediately registers secret key and session token with `onSecret` for redaction.
+ * Bất biến bảo mật:
+ * - Không bao giờ chạy `credential_process` trong `~/.aws/config` (dùng `auth.command` tường minh của Cosmew).
+ * - Không bao giờ truy vấn endpoint metadata link-local của EC2/ECS (`169.254.169.254`).
+ * - Đăng ký ngay secret key và session token với `onSecret` để redact.
  */
 export function resolveAwsCredentials(options: ResolveAwsCredentialsOptions = {}): AwsSigV4Credentials {
   const env = options.env ?? process.env;

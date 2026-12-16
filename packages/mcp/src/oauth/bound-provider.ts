@@ -19,11 +19,8 @@ import {
   tokensMatch,
   UNREACHABLE_SERVER_MESSAGE,
   validateDiscovery,
-  type AuthRecord,
-  type Login,
-  type McpBoundProviderHost,
-  type TokenBaseline,
 } from './refresh-coordinator';
+import type {AuthRecord, Login, McpBoundProviderHost, TokenBaseline} from './types';
 
 export class BoundProvider implements OAuthClientProvider {
   private epoch?: string;
@@ -114,7 +111,7 @@ export class BoundProvider implements OAuthClientProvider {
   async discoveryState() {
     this.check();
     const {discovery, client} = this.observe(await this.service.read(this.endpoint));
-    // Allow a server with repaired metadata to recover on a subsequent explicit attempt.
+    // Cho phép server đã sửa metadata phục hồi ở lần thử tường minh tiếp theo.
     return this.login() && !client && discovery && clientIssue(discovery) ? undefined : discovery;
   }
   async saveDiscoveryState(discovery: OAuthDiscoveryState) {

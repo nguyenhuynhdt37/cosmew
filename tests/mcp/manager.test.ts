@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {FileMcpSettings} from '@cosmew/persistence';
 import {Redactor} from '@cosmew/security';
-import {McpManager} from '../../apps/cli/src/bootstrap/mcp-manager';
+import {McpManager} from '../../apps/cli/src/mcp/main';
 import type {CredentialVault} from '@cosmew/contracts';
 const clean: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

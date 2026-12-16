@@ -38,39 +38,39 @@ export interface TurnToolsOptions {
   sessionId?: string;
   workspaceRoot?: string;
   budget: TurnBudget;
-  /** The turn's signal: cancels queued and running calls. */
+  /** Signal của turn: huỷ cả các lệnh đang chờ và đang chạy. */
   signal: AbortSignal;
   progress: ProgressQueue;
   parallelSlots: number;
-  /** Append to the execution journal; returns the event's sequence number. */
+  /** Ghi nối vào journal thực thi; trả về số thứ tự của event. */
   record(event: ExecutionEventData): number;
-  /** A time, token or cost budget that is used up, if any. */
+  /** Ngân sách thời gian, token hoặc chi phí đã cạn, nếu có. */
   workExhausted(): TurnStopReason | undefined;
-  /** Persist a result's media apart from the journal (ADR 0041). */
+  /** Lưu bền vững media của kết quả tách riêng khỏi journal (ADR 0041). */
   saveAttachments?(callId: string, attachments: Attachment[]): void;
-  /** Called after each result is journaled (task progress tracking). */
+  /** Gọi sau khi mỗi kết quả được ghi journal (theo dõi tiến độ tác vụ). */
   onSettled(call: ToolCall, result: ToolResult, sequence: number): void;
 }
 
 /**
- * Tool execution for one turn (Codex `ToolCallRuntime`). Every call goes through `run`: the user
- * budget, the injected ToolPort (permission engine), journaling and the reread check.
+ * Thực thi tool cho một turn (Codex `ToolCallRuntime`). Mọi lời gọi qua `run`: ngân sách
+ * người dùng, ToolPort (bộ quyền), ghi journal và kiểm tra đọc lại.
  */
 export class TurnTools {
-  /** Calls actually dispatched this turn; refused over-budget calls are not counted. */
+  /** Các lệnh đã thực chạy trong turn; lệnh bị từ chối do vượt ngân sách không tính. */
   executed = 0;
   readonly outcomes = new Map<string, ToolResult>();
-  /** Call ids already written to the journal. */
+  /** Các call id đã được ghi xuống journal. */
   readonly journalCalls = new Set<string>();
-  /** Write calls that may have changed files; an interrupted turn keeps them in history. */
+  /** Lệnh ghi có thể đã sửa file; turn bị gián đoạn vẫn giữ chúng trong lịch sử. */
   readonly appliedSteps: Message[] = [];
-  /** Turn-scoped write denial tracking (global or per normalized target path). */
+  /** Theo dõi từ chối ghi phạm vi turn (toàn cục hoặc theo đường dẫn đích đã chuẩn hoá). */
   private readonly denials: WriteDenialState = {
     globalWriteDenied: false,
     deniedWritePaths: new Set<string>(),
     deniedWriteTargets: new Map<string, string>(),
   };
-  /** Successful read results by tool + arguments, to spot rereads of unchanged content. */
+  /** Kết quả đọc thành công theo tool + tham số để phát hiện đọc lại nội dung không đổi. */
   private readonly seen = new Map<string, {fingerprint: string; message: Message}>();
   private readonly repeatedReads = new WeakSet<ToolResult>();
   private readonly gate: ExecutionGate;
@@ -83,17 +83,17 @@ export class TurnTools {
     this.workspaceRoot = options.workspaceRoot;
   }
 
-  /** True when a global (turn-wide) write denial is active. */
+  /** Bằng true khi lệnh từ chối ghi toàn cục (cả turn) đang có hiệu lực. */
   get writeDenied(): boolean {
     return this.denials.globalWriteDenied;
   }
 
-  /** True when at least one specific write target path was denied in this turn. */
+  /** Bằng true khi ít nhất một đường dẫn ghi cụ thể bị từ chối trong turn này. */
   hasDeniedWritePaths(): boolean {
     return this.denials.deniedWritePaths.size > 0;
   }
 
-  /** True when writes to `path` are currently denied in this turn (either globally or per target). */
+  /** Bằng true khi việc ghi vào `path` đang bị từ chối trong turn (toàn cục hoặc theo đích). */
   isPathWriteDenied(path: string): boolean {
     if (this.denials.globalWriteDenied) return true;
     if (this.denials.deniedWritePaths.size === 0) return false;
@@ -101,21 +101,21 @@ export class TurnTools {
     return key !== undefined && this.denials.deniedWritePaths.has(key);
   }
 
-  /** Bind the root supplied by project context before dispatching the first model call. */
+  /** Gắn thư mục gốc từ ngữ cảnh dự án trước khi gọi model lần đầu. */
   setWorkspaceRoot(root: string): void {
     this.workspaceRoot = root;
   }
 
-  /** Reset turn-scoped write denial when a real user steering instruction arrives. */
+  /** Xoá trạng thái từ chối ghi cấp turn khi có chỉ dẫn steering thật từ người dùng. */
   clearWriteDenial(): void {
     this.denials.globalWriteDenied = false;
     this.denials.deniedWritePaths.clear();
     this.denials.deniedWriteTargets.clear();
   }
 
-  /** Only full evidence still present in the actual outgoing request can justify suppression.
-   * A summary or clipped page is not the original result, even if it retained the call id.
-   * Archive availability can change; absent full visible evidence, deliver the fresh read again.
+  /**
+   * Chỉ bằng chứng đầy đủ còn trong request gửi đi mới hợp lệ để lược bỏ; tóm tắt hay trang cắt không thay thế kết quả gốc.
+   * Trạng thái archive có thể đổi; nếu thiếu bằng chứng đầy đủ, hãy gửi lại bản đọc mới.
    */
   retainVisibleEvidence(history: Message[]): void {
     if (this.seen.size === 0) return;
@@ -134,7 +134,7 @@ export class TurnTools {
     }
   }
 
-  /** Retain stable schema insertion order across rounds. Live descriptors always win, including MCP replacements. */
+  /** Giữ ổn định thứ tự chèn schema qua các vòng; descriptor trực tiếp luôn thắng, kể cả bản thay MCP. */
   orderToolSchemas(live: ToolDescriptor[]): ToolDescriptor[] {
     const current = new Set(live.map(tool => tool.name));
     for (const [name] of this.schemaOrder) if (!current.has(name)) this.schemaOrder.delete(name);
@@ -207,8 +207,8 @@ export class TurnTools {
       if (result.callId !== call.id || result.name !== call.name) throw new FutrynError('PROTOCOL');
       if (!toolSignal?.aborted) read?.complete(result);
     } catch (error) {
-      // Codex answers an aborted call "aborted by user after Xs". Cosmew cannot prove that an
-      // interrupted call had no effect, so the outcome stays explicitly unknown.
+      // Codex trả lời lệnh bị huỷ là "aborted by user after Xs". Cosmew không thể chắc lệnh bị ngắt
+      // chưa tạo tác động nào, nên kết quả được giữ rõ là chưa xác định.
       const seconds = Math.max(0.1, (Date.now() - started) / 1000).toFixed(1);
       const unknown = toolErrorResult(
         call,
@@ -221,7 +221,7 @@ export class TurnTools {
       try {
         this.settle(call, unknown);
       } catch {
-        /* The journal finish still marks the turn interrupted. */
+        /* Bước kết thúc journal vẫn đánh dấu turn bị gián đoạn. */
       }
       throw error;
     }
@@ -233,8 +233,8 @@ export class TurnTools {
       if (this.options.readElision && call.name === 'read') this.repeatedReads.add(result);
       else result = markUnchangedResult(result);
     }
-    // Revocation invalidates only this approval. A new model call must go through
-    // fresh dispatcher policy/approval; it does not authorize replay of this call.
+    // Thu hồi chỉ vô hiệu hoá lần duyệt này. Lệnh gọi model mới vẫn phải qua
+    // policy/duyệt quyền lại từ đầu và không cấp phép chạy lại lệnh cũ.
     if (capability === 'fs.write' && result.status === 'denied' && result.code !== 'APPROVAL_REVOKED') {
       applyWriteDenial(this.denials, call, descriptor, result, this.workspaceRoot);
     }
@@ -242,7 +242,7 @@ export class TurnTools {
     return result;
   }
 
-  /** Wait for the execution slot and any conflicting file locks, then run the call. */
+  /** Đợi slot thực thi cùng mọi khoá file xung đột rồi mới chạy lời gọi. */
   dispatch(call: ToolCall, read?: ReadInvocation): InFlight {
     const {signal} = this.options;
     const settled = (async () => {
@@ -251,11 +251,11 @@ export class TurnTools {
         const lock = executionLockMode(call, this.descriptor(call), this.workspaceRoot);
         release = await this.gate.acquire(lock, signal);
       } catch {
-        /* cancelled while queued */
+        /* bị huỷ khi đang xếp hàng */
       }
       if (!release || signal.aborted) {
         release?.();
-        // Codex aborted_before_dispatch: nothing ran, so this outcome is confirmed, not unknown.
+        // Codex aborted_before_dispatch: chưa chạy gì nên kết quả là chắc chắn, không mơ hồ.
         const aborted = toolErrorResult(
           call,
           'CANCELLED',
@@ -264,7 +264,7 @@ export class TurnTools {
         try {
           this.settle(call, aborted);
         } catch {
-          /* recovery reports the call as not executed */
+          /* khôi phục báo lệnh gọi này chưa thực thi */
         }
         return {result: aborted, error: new FutrynError('CANCELLED')};
       }
@@ -282,7 +282,7 @@ export class TurnTools {
     return {call, settled};
   }
 
-  /** Codex `drain_in_flight`: results in model-output order, with live command output in between. */
+  /** Codex `drain_in_flight`: trả kết quả theo thứ tự model xuất, xen kẽ output lệnh trực tiếp. */
   async *drain(flights: InFlight[]): AsyncGenerator<ModelEvent, {results: ToolResult[]; failure?: unknown}> {
     const {progress} = this.options;
     const results: ToolResult[] = [];
@@ -311,14 +311,14 @@ export class TurnTools {
     }
   }
 
-  /** Track progress independently of how a repeated page is presented. */
+  /** Theo dõi tiến độ độc lập với cách hiển thị trang đọc lặp. */
   wasUnchanged(result: ToolResult): boolean {
     return this.repeatedReads.has(result) || result.content.startsWith('[unchanged]');
   }
 
   private repeatedRead(call: ToolCall, result: ToolResult): boolean {
     const key = call.name + '\0' + stable(call.input);
-    // Attachments are part of what was read: a changed image with the same summary is not unchanged.
+    // Tệp đính kèm là phần nội dung đã đọc: ảnh thay đổi dù tóm tắt giống vẫn không phải không đổi.
     const fingerprint =
       (result.evidenceDigest ?? result.content) + '\0' + stable(result.attachments) + '\0' + !!result.truncated;
     if (this.seen.get(key)?.fingerprint === fingerprint) return true;
@@ -329,7 +329,7 @@ export class TurnTools {
   private settle(call: ToolCall, result: ToolResult): void {
     this.microtaskDescriptors = undefined;
     this.outcomes.set(call.id, result);
-    // Media is stored apart from the journal, bounded by the store (ADR 0041).
+    // Media được lưu tách khỏi journal và chịu giới hạn bởi store (ADR 0041).
     if (result.attachments?.length) this.options.saveAttachments?.(call.id, result.attachments);
     const sequence = this.options.record({type: 'tool.result', result: withoutAttachments(result)});
     this.options.onSettled(call, result, sequence);

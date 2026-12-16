@@ -73,8 +73,8 @@ async function verifyAndApplyPreferences(
   }
   onVerified(verified.cached === true);
   try {
-    // Await missing effort metadata only if it can affect the request. Cached levels or known
-    // lack of reasoning support suffice. With no preference, the provider default is usable.
+    // Chỉ chờ metadata effort còn thiếu nếu nó có thể ảnh hưởng tới yêu cầu. Các mức đã cache hoặc việc đã biết
+    // không hỗ trợ reasoning là đủ. Khi không chọn tùy chọn, có thể dùng mặc định của provider.
     if (options.effort === undefined || options.effort === 'default')
       await waitForHeadlessMetadata(client.refreshModelMetadata({effortOnly: true}), runSignal);
     if (runSignal.aborted) throw new FutrynError('CANCELLED');
@@ -96,12 +96,12 @@ async function configureRuntimeAndMcp(
   const {app, options, runSignal, epipe, interactive, timings} = input;
   client.setToolsEnabled(true);
   client.setUserInputAvailable(false);
-  // A headless run never asks about repository settings: untrusted ones stay tightening-only.
+  // Lần chạy headless không bao giờ hỏi về settings của repository: tệp chưa tin cậy chỉ được siết chặt quyền.
   client.setSettingsTrustPrompts(false);
   client.setPromptsAvailable(interactive);
   const launchMode = options.permissions?.mode;
   if (launchMode) client.setPermissionMode(launchMode);
-  // Warnings go to stderr: stdout stays the model's answer (or the JSON event stream).
+  // Cảnh báo đi ra stderr: stdout chỉ dành cho câu trả lời của model (hoặc luồng sự kiện JSON).
   if (client.permissionMode() === 'bypassPermissions') process.stderr.write(`${BYPASS_PERMISSIONS_WARNING}\n`);
   for (const pending of client.permissionSettings().pendingTrust) {
     process.stderr.write(
@@ -128,7 +128,7 @@ async function configureRuntimeAndMcp(
   return undefined;
 }
 
-/** Validates exec inputs, opens and configures the SDK client, verifies the account, and connects user MCP. */
+/** Kiểm tra đầu vào exec, mở và cấu hình SDK client, xác minh tài khoản và kết nối MCP người dùng. */
 export async function prepareExecSession(input: PrepareExecInput): Promise<PrepareExecResult> {
   const emitters = createExecEmitters(input.app, input.options, input.epipe);
   const validated = validateGoalAndSchema(input.options, emitters.failed);
@@ -144,7 +144,7 @@ export async function prepareExecSession(input: PrepareExecInput): Promise<Prepa
       exec: {
         onFirstModelFailure: failure => {
           if (!reusedVerification) return;
-          // Allow retryable network errors to fall back cleanly before latching a fatal first-model failure.
+          // Cho phép các lỗi mạng có thể thử lại fallback gọn gàng trước khi chốt lỗi nghiêm trọng của model đầu tiên.
           if (failure.reason === 'network' && input.options.fallbackModel && !fallbackState.used) return;
           firstModelFailure = headlessSelectionFailure(failure);
           return firstModelFailure.error;

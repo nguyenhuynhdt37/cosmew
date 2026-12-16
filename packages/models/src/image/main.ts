@@ -57,7 +57,7 @@ function buildAttemptQueue(
   ];
 }
 
-/** Multi-account image generation router implementing ADR 0200 4-tier priority resolution. */
+/** Bộ định tuyến tạo ảnh đa tài khoản triển khai cơ chế phân giải ưu tiên 4 tầng theo ADR 0200. */
 export class ImageGenerationRouter implements ImageGenerationPort {
   constructor(private readonly options: ImageGenerationRouterOptions) {}
 

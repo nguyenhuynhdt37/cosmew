@@ -177,7 +177,7 @@ function scanFlatPluginDirectory(
         continue;
       }
 
-      // Allow one nested grouping level (e.g. `<org>/<plugin>`) for Cursor/Gemini directories.
+      // Cho phép một cấp gom nhóm lồng nhau (vd `<org>/<plugin>`) đối với thư mục của Cursor/Gemini.
       for (const grandChild of listRealSubdirs(resolvedChild.realPath)) {
         const resolvedGrand = resolveRealDirectoryWithin(grandChild.abs, canonicalHome, workspace);
         if (!resolvedGrand.realPath) continue;
@@ -213,9 +213,9 @@ function scanFlatPluginDirectory(
 }
 
 /**
- * Discovers user-installed plugins from Claude Code, Codex, Cursor, and Gemini CLI home directories.
- * Never imports or scans files inside the project workspace, refuses symlinks escaping home,
- * and omits tools that are not present on disk.
+ * Tìm các plugin người dùng đã cài trong thư mục home của Claude Code, Codex, Cursor và Gemini CLI.
+ * Không bao giờ nhập hay quét tệp bên trong workspace dự án, từ chối symlink trỏ ra ngoài home,
+ * và bỏ qua các công cụ không có trên đĩa.
  */
 export function discoverPluginImports(
   existingPluginIds: ReadonlySet<string>,

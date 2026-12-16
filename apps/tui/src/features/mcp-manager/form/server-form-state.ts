@@ -83,7 +83,7 @@ function tokenizeNaturalArgs(input: string, allowOptionalCommas = false): string
   return tokens;
 }
 
-/** Parse arguments from either a JSON string array or shell-style space-separated tokens with quotes. */
+/** Phân tích tham số từ mảng chuỗi JSON hoặc chuỗi token cách nhau bằng khoảng trắng có ngoặc kiểu shell. */
 export function parseMcpArgsInput(
   raw: string,
   tr: McpTranslate = englishMcpText,
@@ -178,7 +178,7 @@ export function submitMcpFormStep(
 
 let readingFormClipboard = false;
 
-/** Insert typed or pasted text at the active cursor position with sanitization and length bounds. */
+/** Chèn văn bản gõ hoặc dán tại vị trí con trỏ hiện tại kèm làm sạch và giới hạn độ dài. */
 export function appendMcpFormText(
   raw: string,
   setForm: (updater: (current: McpForm | undefined) => McpForm | undefined) => void,

@@ -16,7 +16,7 @@ export interface RemoteRpcChannelDeps {
   send(message: RemoteClientMessage): void;
 }
 
-/** Owns outbound RPC correlation, AbortSignal cancellation forwarding, and metadata refresh deduplication. */
+/** Quản lý ánh xạ RPC đi, chuyển tiếp huỷ qua AbortSignal và chống trùng lặp làm mới metadata. */
 export class RemoteRpcChannel {
   private callSeq = 0;
   private readonly pendingCalls = new Map<string, PendingRpc>();
@@ -183,7 +183,7 @@ function createSurfaceMethod(method: CosmewClientMethodName, entry: RemoteSurfac
   }
 }
 
-/** Installs generated prototype methods for every `COSMEW_CLIENT_SURFACE` member lacking a custom override. */
+/** Cài phương thức prototype sinh tự động cho mọi thành viên `COSMEW_CLIENT_SURFACE` chưa có override riêng. */
 export function installRemoteSurfaceMethods(proto: Record<string, unknown>): void {
   for (const [method, entry] of Object.entries(COSMEW_CLIENT_SURFACE) as [
     CosmewClientMethodName,
@@ -204,7 +204,7 @@ export interface BackendMessageRouterDeps {
   onShutdownAck(): void;
 }
 
-/** Dispatches incoming `RemoteBackendMessage` frames to the owning client subsystem. */
+/** Điều phối các khung `RemoteBackendMessage` đến đúng phân hệ client phụ trách. */
 export function dispatchBackendMessage(deps: BackendMessageRouterDeps, message: RemoteBackendMessage): void {
   switch (message.type) {
     case 'hello-ack':

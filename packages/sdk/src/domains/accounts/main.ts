@@ -62,9 +62,9 @@ import type {AccountsAndModelsHost, AccountsModelState, AccountsStatusSnapshot} 
 export type {AccountsAndModelsHost, AccountsStatusSnapshot};
 
 /**
- * Owns provider CRUD, OAuth/onboarding flows, quick-connect, account lifecycle,
- * model catalog discovery/metadata refresh, model selection, reasoning effort,
- * fast mode, and account switching.
+ * Quản lý CRUD provider, luồng OAuth/thiết lập ban đầu, kết nối nhanh, vòng đời tài khoản,
+ * khám phá danh mục/làm mới metadata mô hình, chọn mô hình, mức suy luận,
+ * chế độ nhanh và chuyển đổi tài khoản.
  */
 export class AccountsAndModelsController {
   private readonly state: AccountsModelState = {

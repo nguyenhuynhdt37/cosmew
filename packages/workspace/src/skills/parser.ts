@@ -1,6 +1,6 @@
-/** Deliberately small YAML frontmatter subset: scalar strings, booleans, | and > blocks. */
+/** Tập con YAML frontmatter cố tình thu gọn: chuỗi vô hướng, boolean, khối | và >. */
 export const SKILL_FILE_BYTES = 65536;
-/** Allows plain skill names (`review`) and namespaced custom commands (`git:pr-check`). */
+/** Cho phép tên skill thuần (`review`) và lệnh tuỳ chỉnh có namespace (`git:pr-check`). */
 export const SKILL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}(?::[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}){0,3}$/;
 export interface SkillDocument {
   name: string;
@@ -49,7 +49,7 @@ export function parseSkillDocument(content: string): SkillDocument {
       value = entry[2]?.trim() ?? '';
     const continuation: string[] = [];
     while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]!) || !lines[i + 1]!.trim())) continuation.push(lines[++i]!);
-    // Unknown keys (including allowed-tools) have no semantics and cannot grant anything.
+    // Các khoá không xác định (gồm cả allowed-tools) không có ngữ nghĩa và không thể cấp bất kỳ quyền nào.
     if (!keys.has(key)) continue;
     if (fields.has(key)) return invalid();
     if (/^[|>][-+]?$/.test(value)) {
@@ -87,8 +87,8 @@ export function parseSkillDocument(content: string): SkillDocument {
 }
 
 /**
- * Parses a `.cosmew/commands/*.md` or `.claude/commands/*.md` prompt template (ADR 0124).
- * Unlike `SKILL.md`, YAML frontmatter is optional; filename/namespace provides the fallback name.
+ * Phân tích mẫu prompt `.cosmew/commands/*.md` hoặc `.claude/commands/*.md` (ADR 0124).
+ * Khác với `SKILL.md`, YAML frontmatter là tuỳ chọn; tên file/namespace sẽ cung cấp tên fallback.
  */
 export function parseCommandDocument(content: string, fallbackName: string): SkillDocument {
   if (
@@ -193,7 +193,7 @@ function tokenizeCommandArgs(rawArgs: string): string[] {
   return tokens;
 }
 
-/** Expands `$ARGUMENTS` and positional `$1`..`$9` placeholders in skill/command templates. */
+/** Mở rộng các placeholder `$ARGUMENTS` và theo vị trí `$1`..`$9` trong mẫu skill/lệnh. */
 export function expandCommandArguments(body: string, args: string): string {
   let out = body.replaceAll('$ARGUMENTS', () => args);
   if (/\$[1-9]\b/.test(out)) {

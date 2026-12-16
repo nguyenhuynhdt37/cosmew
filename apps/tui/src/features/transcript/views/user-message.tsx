@@ -9,18 +9,18 @@ import {splitSearchHighlights} from '../search';
 
 export const MAX_USER_ROWS = 200;
 
-/** Preserve the command name and inline code styling through line wrapping. */
+/** Giữ nguyên kiểu hiển thị tên lệnh và code nội dòng khi văn bản xuống dòng. */
 export interface UserMessageProps {
   text: string;
   width?: number;
-  /** Dim text for a message that is still queued. */
+  /** Làm mờ chữ đối với tin nhắn vẫn đang nằm trong hàng đợi. */
   queued?: boolean;
   searchQuery?: string;
 }
 
 type RunStyle = 'command' | 'code' | 'match' | 'command:match' | 'code:match';
 
-/** `❯ text` on the user-message background, full row width, continuation rows indented 2. */
+/** `❯ text` trên nền tin nhắn người dùng, rộng hết hàng, các dòng tiếp theo thụt vào 2 ô. */
 export function UserMessage(props: UserMessageProps) {
   const theme = useTheme();
   const ui = useUiTheme();

@@ -110,7 +110,7 @@ function completionEvidence(turn: DurableTurn | undefined, ledger: Ledger, steer
   return {mark, glob, editedAt, known, request, requested: mark.data.verificationRequested};
 }
 
-/** The next typed check can substantiate a correction. A later message alone is never classified. */
+/** Bước kiểm tra định kiểu tiếp theo có thể xác thực một chỉnh sửa; riêng tin nhắn sau không tự phân loại. */
 function detectFollowUp(
   session: string,
   prior: DurableTurn | undefined,
@@ -132,15 +132,15 @@ export function detectEarlierCompletion(
 ) {
   const current = recovery.turns[turnIndex];
   if (!current) return;
-  // The immediately following turn can establish the check from a generic verification request.
-  // Earlier claims require a matching recorded or explicitly named command to avoid unrelated checks.
+  // Turn liền sau có thể xác lập kiểm tra từ yêu cầu xác minh chung.
+  // Các nhận định cũ hơn cần lệnh đã ghi hoặc nêu rõ tên để tránh gắn nhầm kiểm tra không liên quan.
   for (let index = turnIndex - 1; index >= Math.max(0, turnIndex - 8); index--) {
     const detection = detectFollowUp(session, recovery.turns[index], current, ledger, index < turnIndex - 1);
     if (detection) return detection;
   }
 }
 
-/** An accepted steer can substantiate a correction once it was delivered and the next check failed. */
+/** Một steering đã duyệt có thể xác thực chỉnh sửa sau khi đã gửi và bước kiểm tra kế bị lỗi. */
 export function detectSteeredCorrection(session: string, turn: DurableTurn, ledger: Ledger) {
   const evidence = completionEvidence(turn, ledger, true);
   if (!evidence) return;
@@ -202,7 +202,7 @@ function failedCorrection(
   };
 }
 
-/** Explicit user shell mode journals checks without going through a model turn. */
+/** Chế độ shell trực tiếp của người dùng ghi journal kiểm tra mà không đi qua turn model. */
 export function learnFromUserShell(
   lessons: LessonsPort,
   session: string,
@@ -217,7 +217,7 @@ export function learnFromUserShell(
   return detection && learnedNotice(lessons.detect(detection.key, detection.event));
 }
 
-/** Called only after the user's explicit one-step undo successfully published its fork. */
+/** Chỉ gọi sau khi thao tác hoàn tác một bước của người dùng đã phát hành fork thành công. */
 export function learnFromUndo(
   lessons: LessonsPort,
   session: string,

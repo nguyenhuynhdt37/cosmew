@@ -1,6 +1,6 @@
 import {FutrynError} from '@cosmew/contracts';
 
-/** Safe diagnostics shared by both renderer adapters. */
+/** Chẩn đoán an toàn dùng chung bởi cả hai adapter renderer. */
 export function describeDialogError(error: unknown): string {
   return error instanceof FutrynError
     ? error.code === 'UNSUPPORTED'

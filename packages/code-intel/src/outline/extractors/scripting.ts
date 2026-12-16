@@ -83,8 +83,8 @@ export function extractRubyOutline(text: string): StaticSymbol[] {
       };
       if (parent) (parent.children ??= []).push(sym);
       else root.push(sym);
-      // Endless Ruby 3 method `def foo = expr` or single-line `def foo; end` does not push a block;
-      // setters `def foo=(val)` still open a standard block closed by `end`.
+      // Phương thức không end của Ruby 3 (`def foo = expr`) hay một dòng (`def foo; end`) không mở khối;
+      // setter `def foo=(val)` vẫn mở khối chuẩn kết thúc bằng `end`.
       const endless =
         /^def\s+(?:self\.)?[A-Za-z_][A-Za-z0-9_?!]*(?:\([^)]*\)\s*|\s+)=(?!=)/.test(code) &&
         !/^def\s+(?:self\.)?[A-Za-z_][A-Za-z0-9_?!]*=\s*\(/.test(code);
@@ -109,7 +109,7 @@ export function extractRubyOutline(text: string): StaticSymbol[] {
       }
     }
 
-    // Track non-symbol `end`-terminated blocks (`if`, `unless`, `case`, `while`, `until`, `for`, `begin`, `do`).
+    // Theo dõi khối `end` phi symbol (`if`, `unless`, `case`, `while`, `until`, `for`, `begin`, `do`).
     if (!endsOnSameLine) {
       if (
         /^(?:if|unless|case|while|until|for|begin)\b/.test(code) ||
@@ -279,7 +279,7 @@ export function extractShellOutline(text: string): StaticSymbol[] {
     const {code, rawOffsets} = stripHashCommentsAndStrings(raw);
     if (!code) continue;
 
-    // Detect heredoc opener (`<<EOF`, `<<- 'EOF'`, `<<"EOF"`). Ignore `<<<` here-strings.
+    // Nhận diện phần mở heredoc (`<<EOF`, `<<- 'EOF'`, `<<"EOF"`). Bỏ qua here-string `<<<`.
     const hdMatch = /<<(-)?(?!<)\s*['"]?([A-Za-z_][A-Za-z0-9_-]*)['"]?/.exec(raw.replace(/#.*$/, ''));
     if (hdMatch) {
       heredocStripTabs = hdMatch[1] === '-';

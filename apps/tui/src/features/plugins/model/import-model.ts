@@ -4,7 +4,7 @@ import {safeText} from '../../../ui/primitives/text-line';
 import type {OpenDialogSelectOption} from '../../../ui/dialog/open-dialog-select/types';
 import type {PluginImportEntry} from '../types';
 
-/** Keep scanned paths legible on narrow terminals while preserving the tail segments. */
+/** Giữ đường dẫn đã quét dễ đọc trên terminal hẹp trong khi vẫn giữ các đoạn cuối. */
 export function shortImportPath(path: string): string {
   const clean = safeText(path);
   if (clean.length <= 44) return clean;

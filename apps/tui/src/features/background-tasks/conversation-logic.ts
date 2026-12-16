@@ -17,7 +17,7 @@ export interface AgentComposeState {
   pending: AbortController | null;
 }
 
-/** Prefer actual stored/recovered child messages; reading never resumes or selects that session. */
+/** Ưu tiên tin nhắn con thực tế đã lưu/khôi phục; việc đọc không bao giờ tiếp tục hay chọn session đó. */
 export function childConversation(
   client: Pick<CosmewClient, 'getSession'>,
   child: SubagentSummaryView,
@@ -44,7 +44,7 @@ export function childConversation(
         });
       continue;
     }
-    // The fallback exposes only the recorded target, never claims to reconstruct full tool arguments.
+    // Cơ chế fallback chỉ hiển thị đích đã ghi nhận, không bao giờ giả vờ khôi phục đầy đủ tham số tool.
     const name = step.toolName ?? 'Tool';
     const key = name === 'exec_command' ? 'cmd' : name === 'web_fetch' ? 'url' : 'description';
     const call: ToolCall = {id, name, input: {[key]: step.target ?? ''}};

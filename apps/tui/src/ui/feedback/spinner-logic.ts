@@ -1,5 +1,5 @@
 export const SPINNER_FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
-/** Cosmew's own verbs: [present participle for the spinner, past tense for the end-of-turn line]. */
+/** Động từ riêng của Cosmew: [phân từ hiện tại cho spinner, thì quá khứ cho dòng kết thúc turn]. */
 export const TURN_VERBS: readonly (readonly [string, string])[] = [
   ['Exploring', 'Explored'],
   ['Connecting', 'Connected'],
@@ -17,7 +17,7 @@ export const TURN_VERBS: readonly (readonly [string, string])[] = [
   ['Mapping', 'Mapped'],
 ];
 export const FUTRYN_VERBS = TURN_VERBS.map(([present]) => present);
-/** One-line tips beside the spinner; every entry names a feature Cosmew really has. */
+/** Gợi ý một dòng cạnh spinner; mỗi mục nêu tên một tính năng Cosmew thực sự có. */
 export const SPINNER_TIPS: readonly string[] = [
   'Send a message mid-task to steer Cosmew',
   'Press shift+tab to cycle the permission mode',
@@ -42,7 +42,7 @@ const VIETNAMESE_SPINNER_TIPS = [
   'Dùng /agents để xem tác nhân phụ và tác nhân tùy chỉnh',
   'Dùng /rename để dễ tìm phiên trong /resume',
 ] as const;
-/** Elapsed seconds before the spinner adds its `(7s · ↓ 279 tokens)` detail; Needs verification against Claude Code. */
+/** Số giây trôi qua trước khi spinner thêm chi tiết `(7s · ↓ 279 tokens)`; Needs verification với Claude Code. */
 export const SPINNER_DETAIL_AFTER_SECONDS = 2;
 function hash(seed: string | number | undefined): number {
   const text = String(seed ?? 0);
@@ -50,7 +50,7 @@ function hash(seed: string | number | undefined): number {
   for (let index = 0; index < text.length; index++) value = Math.imul(value ^ text.charCodeAt(index), 16777619);
   return value >>> 0;
 }
-/** The same seed gives the same verb pair, so the spinner and the finished line agree. */
+/** Cùng một seed cho ra cùng cặp động từ, giúp spinner và dòng hoàn tất khớp nhau. */
 export function turnVerb(seed?: string | number): {present: string; past: string} {
   const [present, past] = TURN_VERBS[hash(seed) % TURN_VERBS.length]!;
   return {present, past};

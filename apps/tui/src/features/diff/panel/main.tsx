@@ -13,7 +13,7 @@ import {DiffFileList} from '../views/file-list';
 import {formatPanelPair} from './helpers';
 import {useDiffPanel} from './use-diff-panel';
 
-/** Read-only current workspace pane. It never presents staged/unstaged layers as comparison bases. */
+/** Khung workspace hiện tại chỉ đọc. Không bao giờ hiển thị tầng staged/unstaged làm mốc so sánh. */
 export function DiffSidePanel(input: DiffSidePanelProps) {
   const {color} = useTheme();
   const ui = useUiTheme();

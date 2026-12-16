@@ -34,7 +34,7 @@ function* substringMatches(source: string, search: string, replacement: string, 
   }
 }
 
-/** Knuth–Morris–Pratt over line keys, including overlapping windows. */
+/** Thuật toán Knuth–Morris–Pratt trên khóa dòng, bao gồm cả các cửa sổ chồng lấn. */
 function* lineStarts(source: string[], search: string[], limit: number): Generator<number> {
   const prefixes = new Uint32Array(search.length);
   let length = 0;
@@ -67,7 +67,7 @@ function commonPrefixLength(left: string, right: string): number {
 function baseIndent(lines: string[]): string {
   let base: string | undefined;
   for (const line of lines) {
-    if (!line) continue; // Input lines have already been trimmed on the right.
+    if (!line) continue; // Các dòng input đã được cắt khoảng trắng bên phải.
     const leading = indent(line);
     base = base === undefined ? leading : base.slice(0, commonPrefixLength(base, leading));
     if (!base) break;
@@ -82,7 +82,7 @@ function reindent(replacement: string, from: string, to: string): string {
     .map(line => {
       if (!line.trim()) return line;
       const shared = commonPrefixLength(line, from);
-      // A line may start inside the base indent, for example when the replacement adds an outdent.
+      // Một dòng có thể bắt đầu bên trong mức thụt lề gốc, vd khi đoạn thay thế giảm thụt lề.
       const missing = shared === indent(line).length ? from.length - shared : 0;
       return to.slice(0, Math.max(0, to.length - missing)) + line.slice(shared);
     })
@@ -92,7 +92,7 @@ function reindent(replacement: string, from: string, to: string): string {
 function similarity(left: string, right: string): number {
   if (left === right) return 1;
   const length = Math.max(left.length, right.length);
-  // Shared edges do not contribute to edit distance, which keeps small typos cheap even on long lines.
+  // Phần đầu/cuối giống nhau không tính vào khoảng cách chỉnh sửa, giúp lỗi gõ nhỏ tốn ít chi phí kể cả trên dòng dài.
   const prefix = commonPrefixLength(left, right);
   let leftEnd = left.length;
   let rightEnd = right.length;
@@ -158,7 +158,7 @@ function blockAnchor(source: string[], search: string[], limit: number): number 
   );
 }
 
-/** Find ordered spans in an LF view. A raw view is supported when exactOnly is set. */
+/** Tìm các đoạn theo thứ tự trên góc nhìn LF. Hỗ trợ góc nhìn thô khi bật exactOnly. */
 export function findEditMatches(
   source: string,
   search: string,
@@ -179,7 +179,7 @@ export function findEditMatches(
 
   const includesEnding = search.endsWith('\n');
   const searchLines = search.split('\n').map(line => line.trimEnd());
-  if (includesEnding) searchLines.pop(); // The final LF terminates the last line in the span.
+  if (includesEnding) searchLines.pop(); // Ký tự LF cuối cùng kết thúc dòng cuối trong đoạn.
   const sourceLines = source.split('\n');
   const offsets = [0];
   for (const line of sourceLines) offsets.push(offsets.at(-1)! + line.length + 1);

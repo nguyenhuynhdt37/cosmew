@@ -14,7 +14,7 @@ export const ScrollCoordinates = createContext<ScrollCoordinatesValue | null>(nu
 export function rowWithin(element: {y: number}, root: {y: number}): number {
   return element.y - root.y;
 }
-/** Preserve logical height while mounting only prewrapped rows near the native scroll viewport. */
+/** Bảo toàn chiều cao logic trong khi chỉ mount các hàng đã ngắt sẵn gần viewport cuộn gốc. */
 export function WindowedRows(props: {
   count: number;
   children?(start: number, end: number): JSX.Element;
@@ -27,9 +27,9 @@ export function WindowedRows(props: {
       const root = scroll?.content();
       if (root) setTop(rowWithin(node, root));
     };
-    // Measure the window origin after size/content layout changes, then derive
-    // visible rows from that cache and the scroll offset. Never poll row y on
-    // lifecycle passes or ordinary scroll updates.
+    // Đo gốc cửa sổ sau khi kích thước/bố cục nội dung đổi, rồi suy ra
+    // các hàng hiển thị từ cache đó và offset cuộn. Không bao giờ thăm dò toạ độ y
+    // của hàng trong lượt vòng đời hay các cập nhật cuộn thông thường.
     node.onSizeChange = update;
     createEffect(() => {
       scroll?.layoutRevision?.();

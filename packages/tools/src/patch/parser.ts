@@ -1,6 +1,6 @@
 import {MAX_PATCH_FILE_BYTES} from '@cosmew/workspace';
 
-/** Codex patch grammar. Parsing never reads or writes the workspace. */
+/** Ngữ pháp patch kiểu Codex. Quá trình phân tích không bao giờ đọc hay ghi workspace. */
 export interface Chunk {
   context?: string;
   old: string[];

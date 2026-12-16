@@ -27,8 +27,8 @@ function waitForBackgroundMcp(mcpConnect: Promise<unknown>, waitSignal?: AbortSi
 }
 
 /**
- * Interactive TUI opens immediately while user MCP servers connect in the background.
- * Avoids blocking the alternate screen on slow remote servers and avoids writing raw stderr over Ink.
+ * TUI tương tác mở ngay lập tức trong lúc các MCP server của người dùng kết nối ngầm.
+ * Tránh chặn alternate screen vì server từ xa chậm và tránh ghi stderr thô đè lên Ink.
  */
 export async function runTuiWithBackgroundMcp(
   app: Application,
@@ -77,8 +77,8 @@ export async function runTuiWithBackgroundMcp(
 }
 
 /**
- * Default split-process interactive TUI (`COSMEW_BACKEND_PROCESS=0` opts out; ADR 0129 §2.2).
- * Connects the UI to the local workspace backend or to a standalone Bun IPC child.
+ * TUI tương tác tách tiến trình mặc định (`COSMEW_BACKEND_PROCESS=0` để tắt; ADR 0129 §2.2).
+ * Kết nối UI với backend workspace cục bộ hoặc tiến trình con Bun IPC độc lập.
  */
 export async function runTuiWithBackendProcess(
   options: CliOptions,

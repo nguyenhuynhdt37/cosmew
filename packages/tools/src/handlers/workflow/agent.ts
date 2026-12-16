@@ -29,7 +29,7 @@ const agentTarget = (value: unknown, key: string): string => {
   return typeof raw === 'string' ? raw.slice(0, 120) : '';
 };
 
-/** Shared shape of `agent_message`, `agent_wait` and `agent_close` (Codex send_input / wait / close_agent). */
+/** Cấu trúc chung của `agent_message`, `agent_wait` và `agent_close` (tương ứng send_input / wait / close_agent của Codex). */
 function agentControlHandler(
   options: ToolDispatcherOptions,
   spec: {
@@ -48,9 +48,9 @@ function agentControlHandler(
       description: spec.description,
       inputSchema: spec.inputSchema,
     },
-    // Keep subagent control tools registered whenever subagents are enabled instead of toggling
-    // them on `hasChildren()`. Toggling tools mid-turn mutates `tools[]` and `instructions`,
-    // invalidating the entire prompt cache on the first subagent spawn.
+    // Giữ các tool điều khiển subagent luôn đăng ký khi bật subagent thay vì bật/tắt theo
+    // `hasChildren()`. Bật/tắt tool giữa turn sẽ làm thay đổi `tools[]` và `instructions`,
+    // gây vô hiệu hoá toàn bộ prompt cache ngay lần đầu spawn subagent.
     available: () => !!options.subagents?.[spec.method] && options.subagents.available?.() !== false,
     unavailable: {
       status: 'error',

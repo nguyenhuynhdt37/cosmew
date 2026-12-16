@@ -69,8 +69,8 @@ import type {SessionTurnState, SessionTurnStatusView, SessionTurnsHost} from './
 export type {RequestContext, SessionTurnStatusView, SessionTurnsHost};
 
 /**
- * Owns active session state, turn execution, streaming buffers, undo/redo/rewind,
- * steering/queueing, compaction, usage summaries, and context budget estimation.
+ * Quản lý trạng thái session hiện tại, thực thi turn, buffer streaming, hoàn tác/làm lại/quay lui,
+ * steering/hàng đợi, compaction, tóm tắt mức dùng và ước lượng ngân sách ngữ cảnh.
  */
 export class SessionTurnsController {
   private readonly state: SessionTurnState;

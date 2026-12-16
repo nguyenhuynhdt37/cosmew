@@ -5,22 +5,11 @@ import type {
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {FutrynError} from '@cosmew/contracts';
-import {pinnedMcpOAuthFetch, validateMcpOAuthFetchTarget} from '../oauth/network';
-import {coordinateMcpRefresh, extractOAuthRefreshToken, runWithMcpAuthContext} from '../oauth/refresh-coordinator';
-import {
-  discoverPrompts,
-  discoverResources,
-  discoverResourceTemplates,
-  discoverTools,
-  getRemotePrompt,
-  readRemoteResource,
-} from './discovery';
-import {
-  buildMcpClientCapabilities,
-  createSseEventByteTracker,
-  linkAbortSignals,
-  registerMcpClientHandlers,
-} from './handlers';
+import {runWithMcpAuthContext} from '../oauth/refresh-coordinator';
+import {createBoundedMcpFetch} from './bounded-fetch';
+import {getRemotePrompt, readRemoteResource} from './content-reader';
+import {discoverPrompts, discoverResources, discoverResourceTemplates, discoverTools} from './discovery';
+import {buildMcpClientCapabilities, registerMcpClientHandlers} from './handlers';
 import {abortable, normalizeResult} from './result-normalizer';
 import {
   MAX_MCP_RESPONSE_BYTES,
@@ -57,10 +46,10 @@ function isTlsFailure(error: unknown): boolean {
 }
 
 /**
- * One SDK Streamable HTTP session per configured endpoint. OAuth and opt-in roots, sampling, and
- * elicitation handlers are injected and authorized by the host; default capability set is `{}`.
- * This client is a transport adapter; callers must authorize capabilities through ToolDispatcher
- * or host policy before calling it (ADR 0044, ADR 0168, ADR 0169).
+ * Một session SDK Streamable HTTP cho mỗi endpoint cấu hình. OAuth cùng các handler tuỳ chọn roots,
+ * sampling và elicitation do host tiêm vào và cấp quyền; tập capability mặc định là `{}`.
+ * Client này chỉ là transport adapter; caller phải duyệt capability qua ToolDispatcher
+ * hoặc policy của host trước khi gọi (ADR 0044, ADR 0168, ADR 0169).
  */
 export class McpClient {
   readonly warnings: string[] = [];
@@ -99,130 +88,28 @@ export class McpClient {
       );
       registerMcpClientHandlers(client, this.options, this.lifetime.signal);
       this.pendingClient = client;
-      const fetchImpl = this.options.fetch ?? fetch;
-      const maxResponseBytes = this.options.maxResponseBytes ?? MAX_MCP_RESPONSE_BYTES;
       const failOversize = () => {
         const error = new FutrynError('PROTOCOL');
         session.oversize ??= error;
         if (this.session === session) this.session = undefined;
         attempt.abort(error);
-        // Close the transport so SSE-backed requests reject immediately instead of idling until MCP_TIMEOUT_MS.
+        // Đóng transport để các request chạy trên SSE reject ngay thay vì chờ rỗi tới MCP_TIMEOUT_MS.
         void transport.close().catch(() => undefined);
         return error;
       };
-      const boundedFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-        const linked = linkAbortSignals([this.lifetime.signal, attempt.signal, ...(init?.signal ? [init.signal] : [])]);
-        const signal = linked.controller.signal;
-        const timeoutMs = this.options.timeoutMs ?? MCP_TIMEOUT_MS;
-        let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-        const clearTimeoutTimer = () => {
-          if (timeoutTimer !== undefined) {
-            clearTimeout(timeoutTimer);
-            timeoutTimer = undefined;
-          }
-        };
-        const cleanupFetchControl = () => {
-          clearTimeoutTimer();
-          linked.unlink();
-        };
-        if (!signal.aborted) {
-          timeoutTimer = setTimeout(() => {
-            linked.controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
-          }, timeoutMs);
-          timeoutTimer.unref?.();
-        }
-        try {
-          const target = new URL(input instanceof Request ? input.url : input);
-          const sameOrigin = target.origin === this.options.endpoint.origin;
-          if (!sameOrigin)
-            await validateMcpOAuthFetchTarget(this.options.endpoint, target, this.options.oauthLookup, signal);
-          // Configured headers never enter SDK requestInit: that wrapper reuses them for OAuth discovery.
-          const headers = new Headers(sameOrigin ? this.options.headers : undefined);
-          new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).forEach((value, key) =>
-            headers.set(key, value),
-          );
-          // The SDK must never follow redirects, leak credentials cross-origin or use ambient cookies.
-          const requestInit: RequestInit = {
-            ...init,
-            headers,
-            redirect: 'error',
-            credentials: 'omit',
-            signal,
-          };
-          const refreshToken = extractOAuthRefreshToken(requestInit);
-          const dispatchFetch = (fetchSignal: AbortSignal) => {
-            const nextInit: RequestInit = {...requestInit, signal: fetchSignal};
-            return !sameOrigin && !this.options.fetch
-              ? pinnedMcpOAuthFetch(this.options.endpoint, target, nextInit, this.options.oauthLookup)
-              : fetchImpl(input, nextInit);
-          };
-          const response =
-            refreshToken !== undefined && this.options.authProvider
-              ? await coordinateMcpRefresh(this.options.authProvider, signal, dispatchFetch, refreshToken)
-              : await dispatchFetch(signal);
-          if (!response.body) {
-            cleanupFetchControl();
-            return response;
-          }
-          const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-          const acceptHeader = headers.get('accept')?.toLowerCase() ?? '';
-          const contentType = response.headers.get('content-type')?.toLowerCase().split(';', 1)[0]?.trim() ?? '';
-          const isSseResponse =
-            contentType === 'text/event-stream' ||
-            (!contentType && method === 'GET' && acceptHeader.includes('text/event-stream'));
-          if (isSseResponse) {
-            // Long-lived SSE streams only enforce timeout during connect/response headers.
-            clearTimeoutTimer();
-          }
-          const reader = response.body.getReader();
-          const trackSseEvent = isSseResponse ? createSseEventByteTracker(maxResponseBytes) : undefined;
-          let total = 0;
-          const stream = new ReadableStream<Uint8Array>({
-            async pull(controller) {
-              try {
-                const chunk = await reader.read();
-                if (chunk.done) {
-                  cleanupFetchControl();
-                  controller.close();
-                  return;
-                }
-                if (trackSseEvent) {
-                  if (!trackSseEvent(chunk.value)) {
-                    cleanupFetchControl();
-                    await reader.cancel();
-                    controller.error(failOversize());
-                    return;
-                  }
-                } else {
-                  total += chunk.value.byteLength;
-                  if (total > maxResponseBytes) {
-                    cleanupFetchControl();
-                    await reader.cancel();
-                    controller.error(failOversize());
-                    return;
-                  }
-                }
-                controller.enqueue(chunk.value);
-              } catch (error) {
-                cleanupFetchControl();
-                controller.error(error);
-              }
-            },
-            cancel: reason => {
-              cleanupFetchControl();
-              return reader.cancel(reason);
-            },
-          });
-          return new Response(stream, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers,
-          });
-        } catch (error) {
-          cleanupFetchControl();
-          throw error;
-        }
-      };
+      const boundedFetch = createBoundedMcpFetch({
+        endpoint: this.options.endpoint,
+        headers: this.options.headers,
+        timeoutMs: this.options.timeoutMs ?? MCP_TIMEOUT_MS,
+        maxResponseBytes: this.options.maxResponseBytes ?? MAX_MCP_RESPONSE_BYTES,
+        fetchImpl: this.options.fetch ?? fetch,
+        hasCustomFetch: Boolean(this.options.fetch),
+        authProvider: this.options.authProvider,
+        oauthLookup: this.options.oauthLookup,
+        lifetimeSignal: this.lifetime.signal,
+        attemptSignal: attempt.signal,
+        onOversize: failOversize,
+      });
       const transport = new Transport(this.options.endpoint, {
         fetch: boundedFetch,
         authProvider: this.options.authProvider,
@@ -284,8 +171,8 @@ export class McpClient {
         throw new FutrynError('TIMEOUT');
       if (error instanceof FutrynError) throw error;
       if (error instanceof UnauthorizedError) throw new FutrynError('AUTH');
-      // Session-bearing HTTP 404 means the server no longer recognizes this session.
-      // Discard it before any later request; the current operation is never replayed.
+      // HTTP 404 kèm session nghĩa là server không còn nhận diện session này nữa.
+      // Huỷ bỏ nó trước mọi request sau; thao tác hiện tại không bao giờ được phát lại.
       if (
         session &&
         session === this.session &&
@@ -302,7 +189,7 @@ export class McpClient {
       if (HttpError && error instanceof HttpError && (error.code === 401 || error.code === 403 || error.code === 404))
         throw new McpHttpFailure(`HTTP ${error.code}`);
       if (isTlsFailure(error)) throw new McpHttpFailure('TLS certificate error');
-      // SDK errors may embed endpoint query credentials or remote response bodies. Never return them.
+      // Lỗi SDK có thể chứa thông tin xác thực trong query endpoint hoặc thân phản hồi từ xa; cấm trả về.
       throw new FutrynError('TRANSPORT');
     } finally {
       this.activeCalls--;
@@ -320,7 +207,7 @@ export class McpClient {
     });
   }
 
-  /** Tool names and schemas. Same deadlines and error mapping as `call`. */
+  /** Tên tool và schema; áp dụng cùng hạn thời gian và ánh xạ lỗi như `call`. */
   async listTools(
     signal?: AbortSignal,
   ): Promise<{name: string; description?: string; inputSchema?: Record<string, unknown>; readOnlyHint?: boolean}[]> {

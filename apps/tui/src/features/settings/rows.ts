@@ -8,7 +8,7 @@ import {
   type SettingsClient,
 } from './schema';
 
-/** The rows shown in /config, in the order the controller's index maps to. */
+/** Các dòng hiển thị trong /config, theo đúng thứ tự ánh xạ chỉ số của controller. */
 export function settingsRows(appearance: AppearanceConfig, effectiveMode: 'dark' | 'light'): SettingRow[] {
   const a = appearance.animations;
   return [
@@ -20,7 +20,7 @@ export function settingsRows(appearance: AppearanceConfig, effectiveMode: 'dark'
     },
     {
       label: 'Color Mode',
-      // While synced the mode is the terminal's; Enter opens the theme slots instead of silently ending sync.
+      // Khi đang đồng bộ thì chế độ theo terminal; nhấn Enter mở các khe giao diện thay vì âm thầm tắt đồng bộ.
       value: appearance.syncWithSystem
         ? `SYNC (resolved: ${effectiveMode}, Enter to choose themes)`
         : `${appearance.mode === 'system' ? 'AUTO' : appearance.mode.toUpperCase()} (resolved: ${effectiveMode})`,

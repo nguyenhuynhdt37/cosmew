@@ -6,8 +6,19 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thêm
+
+- **`COSMEW_DEBUG_LOG=<đường dẫn tuyệt đối>` để debug luồng chạy:** ghi thêm một dòng JSON (đã redact, file `0600`) cho mỗi quyết định/kết quả tool qua ToolDispatcher (cùng bản ghi với `tool_audit`, gồm cả subagent); xem trực tiếp bằng `tail -f`. Chỉ là chẩn đoán, không cấp quyền, lỗi ghi file bị bỏ qua. Chưa có panel `/debug` trong TUI.
+
+### Sửa lỗi
+
+- **Hiển thị kết quả lệnh shell nhất quán giữa chế độ thu gọn và mở rộng trong TUI:** hai chế độ dùng chung `parseShellEnvelope` nên không còn rò rỉ các dòng metadata (`Exit code:`, `Wall time:`, `Output:`) khi thiếu phần `Output capture:` và không cắt nhầm nội dung chương trình chứa metadata giả.
+- **Chuyển tab bằng `Tab` trong `/mcp` (nhúng trong Extensions Studio):** các tab `Browse` và `Import` giờ nhận đầy đủ `yieldTabToParent()` và `embeddedTabStrip()` như tab `Installed`, nên phím `Tab` chuyển thẻ cha mượt mà trên cả ba tab.
+
 ### Thay đổi
 
+- **Tái cấu trúc sạch mã nguồn và kiến trúc toàn monorepo (14 workspace packages):** phân rã `TurnProjector` (1.674 dòng → điều phối 5 domain modules) và `PruneRecall`, hợp nhất SSOT kiểm tra địa chỉ IPv4/IPv6 & nhận diện media vào `@cosmew/contracts`, làm rõ các pha bảo mật của `ToolOrchestrator`, dọn các tầng forwarding/stub thừa ở CLI (gỡ sạch `legacyBarrels`), tách rạch ròi logic thuần khỏi view/hook trong TUI và giảm số cảnh báo kích thước file xuống 1 ngoại lệ danh mục dữ liệu tĩnh duy nhất (`templates-catalog.ts`). Không thay đổi public contract hay hành vi bảo mật/sandbox.
+- **Việt hóa toàn bộ comment mã nguồn production:** chuyển toàn bộ 4.252 khối comment tiếng Anh trên 971 file thuộc 13 workspace packages (`packages/*`, `apps/cli`, `apps/tui`) sang tiếng Việt kỹ thuật chuẩn mực với kiểm chứng tương đương cây AST 100%, giữ nguyên mọi directive bắt buộc, JSDoc tags và tên symbol.
 - **macOS không còn hỏi mật khẩu Keychain hàng chục lần mỗi lần mở (ADR 0198):** mọi secret (khoá API, token OAuth, giá trị MCP) gộp vào một file mã hoá `~/.cosmew/vault.v1.enc`, chỉ khoá master 32 byte còn nằm trong Keychain nên chỉ có một hộp thoại và "Always Allow" giữ được. Các mục Keychain cũ tự di trú khi đọc lần đầu (lần đó vẫn hỏi từng mục, một lần duy nhất) rồi bị xoá khỏi Keychain. `COSMEW_VAULT_BACKEND=keyring` quay lại kiểu cũ. Linux và Windows không đổi. Chưa kiểm chứng trên macOS thật với Keychain thật.
 - **Ctrl+R (Tìm lời nhắc) gọn như `/resume`:** ô lọc nằm trên cùng, mỗi prompt một dòng, phần xem trước không còn khung viền 5 dòng mà chỉ hiện (không viền) khi prompt nhiều dòng hoặc dài hơn một dòng. Chưa kiểm tra bằng PTY thật.
 

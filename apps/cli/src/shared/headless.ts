@@ -14,7 +14,7 @@ export function headlessSelectionFailure(failure: AccountVerificationFailure): H
   };
 }
 
-/** Validate the current SDK selection with the same small provider request for exec and ACP. */
+/** Xác thực lựa chọn SDK hiện tại bằng cùng một yêu cầu gọn tới provider cho cả exec và ACP. */
 export async function verifyHeadlessSelection(
   client: FutrynClient,
   signal?: AbortSignal,
@@ -29,7 +29,7 @@ export async function verifyHeadlessSelection(
   return verification.ok ? verification : headlessSelectionFailure(verification);
 }
 
-/** Stop waiting on cancellation without interrupting a refresh shared by other consumers. */
+/** Ngừng chờ khi bị hủy mà không làm gián đoạn tác vụ làm mới đang dùng chung với consumer khác. */
 export async function waitForHeadlessMetadata(
   metadata: Promise<void> | undefined,
   signal?: AbortSignal,

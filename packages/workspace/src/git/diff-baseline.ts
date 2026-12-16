@@ -9,7 +9,7 @@ export interface WorkspaceDiffSnapshot {
   reason?: string;
 }
 
-/** Inventory only: descriptor-relative directories, bounded, no Git configuration or symlink traversal. */
+/** Chỉ kiểm kê: duyệt thư mục tương đối theo descriptor, có giới hạn, không dùng cấu hình Git hay theo symlink. */
 export function workspaceDiffPaths(
   root: string,
   canRead: (path: string) => boolean,
@@ -39,7 +39,7 @@ export function workspaceDiffPaths(
   }
 }
 
-/** Before any session execution, seal the approved workspace, including files Bash can later change. */
+/** Trước khi session thực thi, niêm phong workspace đã phê duyệt, gồm cả file Bash có thể sửa sau đó. */
 export function captureWorkspaceDiffSnapshot(
   root: string,
   canRead: (path: string) => boolean,

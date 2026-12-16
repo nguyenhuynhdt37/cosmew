@@ -13,9 +13,9 @@ import {ReadLedger, type HydratedWorkspaceFile} from './read-ledger';
 import {readTextPage, type TextReadInput} from '../reading/read-text-page';
 import {ReadCursor} from '../reading/read-cursor';
 
-/** Filesystem operations on workspace-checked targets; invoked after orchestration. */
+/** Các thao tác filesystem trên đích đã kiểm tra workspace; chỉ gọi sau bước điều phối. */
 export class FileSystemRuntime {
-  /** File versions the model has seen; edit/write require it (ADR 0038). */
+  /** Các phiên bản file model đã thấy; edit/write bắt buộc có bản ghi này (ADR 0038). */
   readonly readElision = readOptimizationFlags().readElision;
   readonly ledger = new ReadLedger(this.readElision);
   private readonly cursor: ReadCursor;
@@ -27,7 +27,7 @@ export class FileSystemRuntime {
     if (options?.clear) this.ledger.clear();
     if (!messages.length) return;
     const byRawPath = new Map<string, HydratedWorkspaceFile | null>();
-    // Cache disk reads and hashes per canonical ledger key so repeated reads in long histories hash once.
+    // Cache kết quả đọc đĩa và hash theo khoá sổ cái chuẩn hoá để đọc lặp trong lịch sử dài chỉ băm một lần.
     const byKey = new Map<string, HydratedWorkspaceFile>();
     const resolveWorkspaceFile = (rawPath: string): HydratedWorkspaceFile | undefined => {
       if (byRawPath.has(rawPath)) return byRawPath.get(rawPath) ?? undefined;
@@ -50,7 +50,7 @@ export class FileSystemRuntime {
       return undefined;
     }
     if (file.kind !== 'file') return undefined;
-    // Never bypass readPolicy, secret-file protections, or working-directory boundaries during hydration.
+    // Không bao giờ bỏ qua readPolicy, bảo vệ file bí mật hoặc ranh giới thư mục làm việc khi nạp lại.
     if (readTargetDecision(this.options, file).effect !== 'allow') return undefined;
     const cached = byKey.get(file.relative);
     if (cached) return cached;
@@ -154,7 +154,7 @@ export class FileSystemRuntime {
     try {
       return this.options.readVisibility?.(callId, sessionId);
     } catch {
-      // A missing or unavailable context attestation means the model needs the page.
+      // Thiếu hoặc không lấy được chứng thực ngữ cảnh nghĩa là model cần nhận lại trang nội dung.
       return undefined;
     }
   }
@@ -171,7 +171,7 @@ export class FileSystemRuntime {
       : this.grepBuiltIn(base, input, deadline, signal);
   }
 
-  /** Trusted ripgrep, resolved once; null selects the built-in search. */
+  /** ripgrep đáng tin, phân giải một lần; null chọn bộ tìm kiếm tích hợp sẵn. */
   get ripgrep(): string | null {
     if (this.ripgrepPath === undefined)
       this.ripgrepPath =

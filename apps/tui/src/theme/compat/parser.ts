@@ -8,11 +8,11 @@ import {
 import {BUILTIN_IDS, convertClaudeDesktopTheme, convertOpenCodeTheme, type ThemeImportResult} from './mapper';
 
 /**
- * Inspect and import a theme from JSON string or parsed object.
- * Supports:
- * 1. Native COSMEW ThemeManifest JSON (`schemaVersion: 1`, `dark`, `light`)
- * 2. OpenCode Theme JSON (`defs` + `theme`)
- * 3. Claude Desktop Themes JSON (`id`, `name`, `bg`, `text`, `accent`, `vars`, etc.)
+ * Kiểm tra và nhập theme từ chuỗi JSON hoặc đối tượng đã phân tích.
+ * Hỗ trợ:
+ * 1. JSON ThemeManifest gốc của COSMEW (`schemaVersion: 1`, `dark`, `light`)
+ * 2. JSON Theme OpenCode (`defs` + `theme`)
+ * 3. JSON Claude Desktop Themes (`id`, `name`, `bg`, `text`, `accent`, `vars`, v.v.)
  */
 export function importThemeManifest(
   input: string | unknown,
@@ -68,7 +68,7 @@ export function importThemeManifest(
 
   const obj = parsed as Record<string, unknown>;
 
-  // Reject any object with prototype pollution or executable script fields
+  // Từ chối mọi đối tượng có prototype pollution hoặc trường script thực thi được
   if (
     Object.prototype.hasOwnProperty.call(obj, '__proto__') ||
     Object.prototype.hasOwnProperty.call(obj, 'constructor') ||
@@ -88,7 +88,7 @@ export function importThemeManifest(
     };
   }
 
-  // Case 1: Native COSMEW Theme Manifest (`dark` and `light` token objects)
+  // Trường hợp 1: Theme Manifest gốc của COSMEW (đối tượng token `dark` và `light`)
   if (obj.dark && typeof obj.dark === 'object' && obj.light && typeof obj.light === 'object') {
     if (obj.schemaVersion !== undefined && obj.schemaVersion !== 1) {
       return {
@@ -153,12 +153,12 @@ export function importThemeManifest(
     };
   }
 
-  // Case 2: OpenCode Theme JSON (`theme` object with dark/light mappings and optional `defs`)
+  // Trường hợp 2: JSON Theme OpenCode (đối tượng `theme` ánh xạ dark/light kèm `defs` tuỳ chọn)
   if (obj.theme && typeof obj.theme === 'object' && !Array.isArray(obj.theme)) {
     return convertOpenCodeTheme(obj, options?.suggestedId);
   }
 
-  // Case 3: Claude Desktop Themes JSON (`bg`, `text`, `accent`)
+  // Trường hợp 3: JSON Claude Desktop Themes (`bg`, `text`, `accent`)
   if ('bg' in obj || 'text' in obj || 'accent' in obj || 'vars' in obj || 'tagline' in obj) {
     return convertClaudeDesktopTheme(obj, options?.externalCss, options?.hasExternalSceneJs);
   }

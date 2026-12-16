@@ -17,7 +17,7 @@ import {
   connectOrSpawnDetachedBackend,
   daemonPaths,
   type DetachedBackendHandle,
-} from '../../apps/cli/src/backend-daemon';
+} from '../../apps/cli/src/backend/daemon';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {interactiveLaunch} from '../../apps/cli/src/commands/launch-options';
 import {memoryVault} from '../fixtures';

@@ -8,14 +8,14 @@ import type {
 } from '@cosmew/contracts';
 
 /**
- * Claude Code style settings (ADR 0061): `~/.cosmew/settings.json` (user), `<project>/.cosmew/settings.json`
- * (project, shared) and `<project>/.cosmew/settings.local.json` (local). Precedence is local > project > user
- * (a `--permission-mode`/`--allowedTools` launch overlay is the highest). Pure: parsing, merging, trust
- * and the pieces of the sandbox derived from rules. File access belongs to the composition root.
+ * Settings theo kiểu Claude Code (ADR 0061): `~/.cosmew/settings.json` (user), `<project>/.cosmew/settings.json`
+ * (project, chia sẻ) và `<project>/.cosmew/settings.local.json` (local). Thứ tự ưu tiên là local > project > user
+ * (lớp cờ khởi chạy `--permission-mode`/`--allowedTools` cao nhất). Thuần logic: phân tích, gộp, tin cậy
+ * và phần sandbox suy từ rule. Truy cập tệp thuộc về composition root.
  *
- * Cosmew addition: a file inside the repository is untrusted data. Until the user approved its exact
- * content (a hash), it can only TIGHTEN: deny and ask rules apply, but allow rules, a looser default
- * mode, a disabled sandbox, excluded commands, extra domains and extra directories are ignored.
+ * Bổ sung của Cosmew: tệp trong repository là dữ liệu không tin cậy. Trước khi người dùng duyệt đúng nội dung
+ * (theo mã băm), tệp chỉ được SIẾT CHẶT: áp dụng rule deny/ask, còn rule allow, chế độ mặc định lỏng hơn,
+ * tắt sandbox, lệnh loại trừ, tên miền phụ và thư mục bổ sung đều bị bỏ qua.
  */
 
 export type SettingsScope = 'user' | 'project' | 'local' | 'cli';
@@ -60,16 +60,16 @@ export interface ParsedHookSnippetResult {
 export interface SettingsLayer {
   scope: SettingsScope;
   file: SettingsFile;
-  /** User-owned input (user settings, CLI flags) or a repository file the user approved by hash. */
+  /** Đầu vào của người dùng (user settings, cờ CLI) hoặc tệp repository đã được người dùng duyệt theo mã băm. */
   trusted: boolean;
-  /** Directory relative `additionalDirectories` resolve against. */
+  /** Thư mục gốc để phân giải các đường dẫn tương đối trong `additionalDirectories`. */
   baseDir: string;
 }
 
 export interface EffectiveSettings {
   rules: PermissionRuleSet;
   defaultMode?: PermissionMode;
-  /** Absolute directories whose files commands and edits may change besides the working directory. */
+  /** Các thư mục tuyệt đối mà lệnh và thao tác sửa được phép thay đổi ngoài thư mục làm việc. */
   additionalDirectories: string[];
   sandbox: {
     enabled: boolean;
@@ -78,7 +78,7 @@ export interface EffectiveSettings {
     allowUnsandboxedCommands: boolean;
     allowedDomains: string[];
   };
-  /** Trusted lifecycle hooks merged in execution order (user -> project -> local). */
+  /** Các lifecycle hook đã tin cậy được gộp theo thứ tự thực thi (user -> project -> local). */
   hooks: ConfiguredHook[];
 }
 

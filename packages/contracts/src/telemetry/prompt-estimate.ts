@@ -1,7 +1,7 @@
 import type {Selection} from '../core/primitives';
 import type {Message, ModelEvent, ProviderReplay} from '../models/messages';
 
-/** Shared conservative estimate for UTF-8 text and JSON. Provider usage remains authoritative. */
+/** Ước lượng thận trọng dùng chung cho văn bản UTF-8 và JSON. Mức dùng từ provider vẫn là chuẩn cuối. */
 const UTF8_BYTES_PER_TOKEN = 3;
 export const estimateUtf8Tokens = (bytes: number): number => Math.ceil(bytes / UTF8_BYTES_PER_TOKEN);
 export const estimateTextTokens = (text: string): number => estimateUtf8Tokens(Buffer.byteLength(text, 'utf8'));
@@ -21,11 +21,11 @@ export interface PromptReplayProfile extends Selection {
 export interface PromptCacheEconomics {
   readRate: number;
   writeRate: number;
-  /** Set only for a cache with a known maximum idle lifetime. */
+  /** Chỉ đặt cho cache đã biết thời gian nhàn rỗi tối đa. */
   ttlMs?: number;
 }
 
-/** Internal metadata on the existing completion event. Symbol keys stay off JSONL and IPC. */
+/** Metadata nội bộ trên sự kiện hoàn tất hiện có. Khóa kiểu Symbol không lọt ra JSONL và IPC. */
 export const SAMPLED_PROMPT = Symbol('sampled prompt');
 export type SampledPromptEvent = Extract<ModelEvent, {type: 'completed'}> & {
   [SAMPLED_PROMPT]?: {
@@ -37,8 +37,8 @@ export type SampledPromptEvent = Extract<ModelEvent, {type: 'completed'}> & {
 };
 
 /**
- * Whether a Responses API replay contains only `commentary` text (no `final_answer` or unphased
- * answer text).
+ * Kiểm tra replay của Responses API có chỉ chứa văn bản `commentary` (không có `final_answer` hay
+ * văn bản trả lời không phân pha) hay không.
  */
 export function isCommentaryOnlyReplay(replay?: ProviderReplay): boolean {
   if (!replay || replay.protocol !== 'responses' || !Array.isArray(replay.parts) || replay.parts.length === 0) {
@@ -55,7 +55,7 @@ export function isCommentaryOnlyReplay(replay?: ProviderReplay): boolean {
   return hasCommentary;
 }
 
-/** Project only the assistant fields that can enter the wire input, with no duplicate replay text. */
+/** Chỉ trích chiếu các trường của assistant có thể đi vào wire input, không lặp văn bản replay. */
 export function estimateAssistantInput(
   message: Message,
   profile: PromptReplayProfile,
@@ -75,8 +75,8 @@ export function estimateAssistantInput(
         (binding.protocol !== 'chat' || profile.replayReasoning)))
   ) {
     const {content: _content, ...envelope} = base;
-    // Ciphertext and signatures are transport metadata. Their encoded length is not a tokenizer
-    // input. Budget a bounded allowance while keeping all plaintext parts and tool arguments.
+    // Bản mã và chữ ký là metadata truyền tải. Độ dài đã mã hóa của chúng không phải đầu vào
+    // tokenizer. Cấp một khoản dự phòng giới hạn trong khi vẫn giữ đủ phần văn bản rõ và tham số tool.
     let metadataBytes = 0;
     const parts = providerReplay.parts.map(({metadata, ...part}) => {
       if (metadata)

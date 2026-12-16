@@ -26,7 +26,7 @@ async function authorizeCommand(
   const {command, file, runtime: cmdRuntime, label} = prepared;
   let pathReview: CommandPathReview | undefined;
   if (!prepared.stdin) {
-    // Codex-style classification (ADR 0040); a parser that cannot load fails closed.
+    // Phân loại kiểu Codex (ADR 0040); nếu không nạp được bộ phân tích thì đóng an toàn (fail closed).
     const ready = await ensureShellParser();
     signal?.throwIfAborted();
     prepared.classification = classifyCommand(
@@ -36,7 +36,7 @@ async function authorizeCommand(
       ready,
       options.workspace.root,
     );
-    // A command excluded from the sandbox runs unsandboxed under the normal permission flow.
+    // Lệnh được loại trừ khỏi sandbox chạy ngoài sandbox theo luồng xin quyền bình thường.
     if (excludedFromSandbox(options, prepared) && prepared.sandbox) {
       prepared.excluded = true;
       prepared.sandbox.mode = 'danger-full-access';
@@ -46,7 +46,7 @@ async function authorizeCommand(
       delete prepared.sandbox.denyRead;
       delete prepared.sandbox.denyWrite;
     }
-    // Do not use the rule classification's unwrapped shell for an implicit approval.
+    // Không dùng shell đã bóc tách từ bước phân loại rule để tự động duyệt ngầm.
     const plain = ready && !prepared.login ? shellParsers.plain(command) : null;
     prepared.programLaunch =
       prepared.sandbox?.unsandboxed &&
@@ -66,8 +66,8 @@ async function authorizeCommand(
   }
   const decision: PermissionDecision = commandDecision(runtime, prepared, file, pathReview);
   prepared.authorizedEffect = decision.effect;
-  // After exclusions and escape selection, reject an impossible sandboxed launch before asking.
-  // Keep policy denials (including plan/read-only) on their existing permission path.
+  // Sau khi xét loại trừ và vượt sandbox, từ chối sớm lệnh không thể chạy trong sandbox trước khi hỏi.
+  // Giữ các từ chối policy (gồm plan/chỉ đọc) đi theo nhánh quyền hiện hành.
   if (
     !prepared.stdin &&
     !prepared.sandbox?.unsandboxed &&
@@ -107,9 +107,9 @@ async function authorizeCommand(
       sandbox = `${cmdRuntime.label} · ${prepared.sandbox.mode === 'read-only' ? 'read-only' : 'sandboxed'}`;
     }
   }
-  return gateway.permission(
+  return gateway.permission({
     decision,
-    {
+    request: {
       tool: prepared.toolName ?? 'exec_command',
       capability: 'process.execute',
       target: command,
@@ -121,7 +121,7 @@ async function authorizeCommand(
         ...(prepared.justification ? {justification: options.redact(prepared.justification).slice(0, 2048)} : {}),
       },
       ...(commandSandbox ? {commandSandbox} : {}),
-      // The approval is bound to exactly this command, directory and sandbox (ADR 0055).
+      // Quyết định duyệt gắn chặt đúng lệnh, thư mục và cấu hình sandbox này (ADR 0055).
       scopeKey: grant,
       reason: decision.reason,
       ...(prepared.escapeRequested || prepared.escalation || stdinUnsandboxedEscape ? {unsandboxed: true} : {}),
@@ -135,18 +135,19 @@ async function authorizeCommand(
           : {commands: null}),
     },
     grant,
-    label,
+    target: label,
     audit,
-    decision.reason === 'stdin-policy-tightened'
-      ? 'This terminal was launched with broader permissions than the current sandbox allows; start a new command instead. Nothing was sent.'
-      : decision.reason === 'unsandboxed-forbidden'
-        ? 'Running a command without the sandbox is not allowed (sandbox.allowUnsandboxedCommands is false). Nothing was run. Work inside the sandbox or ask the user to change the setting.'
-        : `Command denied by policy (${decision.reason}). Nothing was run.`,
-    prepared.escalation
+    deniedByPolicy:
+      decision.reason === 'stdin-policy-tightened'
+        ? 'This terminal was launched with broader permissions than the current sandbox allows; start a new command instead. Nothing was sent.'
+        : decision.reason === 'unsandboxed-forbidden'
+          ? 'Running a command without the sandbox is not allowed (sandbox.allowUnsandboxedCommands is false). Nothing was run. Work inside the sandbox or ask the user to change the setting.'
+          : `Command denied by policy (${decision.reason}). Nothing was run.`,
+    deniedByUser: prepared.escalation
       ? 'The user denied running this command without the sandbox. Nothing was run.'
       : 'The user denied running this command. Nothing was run.',
     signal,
-  );
+  });
 }
 
 function revalidateCommand(
@@ -180,7 +181,7 @@ function revalidateCommand(
   }
   const pathReview = prepared.safeCommands && reviewKnownSafePaths(options, prepared.safeCommands, again.absolute);
   const current = commandDecision(runtime, prepared, again, pathReview);
-  // The configured sandbox is part of the approval: a change before launch voids it (no retrofit).
+  // Cấu hình sandbox là một phần của chấp thuận: thay đổi trước lúc chạy sẽ làm vô hiệu nó (không áp bù).
   const config = sandboxConfig(options);
   const expectedWritableRoots =
     prepared.sandbox && !prepared.sandbox.unsandboxed && prepared.sandbox.mode === 'workspace-write'

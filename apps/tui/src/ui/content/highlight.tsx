@@ -5,7 +5,7 @@ import {createCodeHighlighter} from './code-highlight';
 import {useTheme} from '../../contexts/theme';
 import {Text} from '../primitives/primitives';
 
-/** The shared highlighter emits foreground SGR only. Translate it to native spans. */
+/** Bộ tô sáng dùng chung chỉ phát SGR màu chữ. Chuyển đổi nó sang các span gốc. */
 export function highlightedRuns(source: string): {text: string; color?: string}[] {
   const colors = [
     '#000000',
@@ -56,7 +56,7 @@ export function highlightedRuns(source: string): {text: string; color?: string}[
   if (at < source.length) runs.push({text: source.slice(at), color});
   return runs;
 }
-/** Split a highlighted source line into physical rows, retaining SGR spans. */
+/** Tách dòng mã đã tô sáng thành các hàng vật lý, bảo toàn các span SGR. */
 export function wrapHighlightedLine(line: string, width: number): ReturnType<typeof highlightedRuns>[] {
   const runs = highlightedRuns(line);
   let runIndex = 0;

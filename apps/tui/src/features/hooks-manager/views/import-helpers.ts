@@ -2,7 +2,7 @@ import type {HookImportSource} from '@cosmew/contracts';
 import {safeText} from '../../../ui/primitives/text-layout';
 import {englishHookText, type HookText} from '../copy';
 import type {ImportCandidateRow} from '../types';
-import {shortHookPath} from './configured-helpers';
+import {shortHookPath} from '../configured-helpers';
 import {formatDefinitionSummary} from './templates-helpers';
 
 export function isRowUntrusted(row: ImportCandidateRow): boolean {

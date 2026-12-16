@@ -10,7 +10,7 @@ import {modelLimitsLabel} from '../../models/logic';
 import type {ConnectProviderState} from '../types';
 import {customAuthLabel, customProtocolLabel, customStepProgress} from '../constants';
 
-/** Live read-only summary card for Custom Provider Wizard. Never renders raw secret values. */
+/** Thẻ tóm tắt trực tiếp chỉ đọc cho Custom Provider Wizard. Không bao giờ hiển thị giá trị bí mật thô. */
 export function CustomProviderSummaryCard(props: {
   state: ConnectProviderState;
   width: number;

@@ -20,7 +20,7 @@ export interface RemoteReverseRpcDeps {
   deletePendingCall(id: string): void;
 }
 
-/** Owns client-side reverse-RPC callbacks, UI prompt handlers, and executor registrations. */
+/** Quản lý callback reverse-RPC phía client, UI prompt handler và đăng ký bộ thực thi. */
 export class RemoteReverseRpc {
   private callbackSeq = 0;
   readonly callbacks = new Map<string, (...args: unknown[]) => unknown>();
@@ -64,7 +64,7 @@ export class RemoteReverseRpc {
         plan: typeof handlers.onPlanApproval === 'function',
       });
     } catch {
-      // Transport may already be closing during teardown.
+      // Transport có thể đang đóng trong quá trình dọn dẹp.
     }
   }
 
@@ -98,7 +98,7 @@ export class RemoteReverseRpc {
         try {
           this.deps.send({type: 'reverse-result', id: message.id, value: encodeWireValue(value)});
         } catch {
-          // Transport may already be closing during teardown.
+          // Transport có thể đang đóng trong quá trình dọn dẹp.
         }
       }
     } catch (error) {
@@ -106,7 +106,7 @@ export class RemoteReverseRpc {
         try {
           this.deps.send({type: 'reverse-error', id: message.id, error: serializeError(error)});
         } catch {
-          // Transport may already be closing during teardown.
+          // Transport có thể đang đóng trong quá trình dọn dẹp.
         }
       }
     } finally {

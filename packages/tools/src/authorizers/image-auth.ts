@@ -50,7 +50,7 @@ function evaluateImageWrite(options: ToolDispatcherOptions, tool: string, destin
   } else if (editRule === 'deny' || toolRule === 'deny') {
     decision = {effect: 'deny', reason: toolRule === 'deny' ? 'tool-policy' : 'project-write-rule'};
   } else if (base.reason === 'secret-file-write') {
-    // Allow rules and acceptEdits never waive prompts for secret-named files (ADR 0191).
+    // Rule allow và acceptEdits không bao giờ bỏ qua hỏi duyệt cho tệp có tên bí mật (ADR 0191).
     decision = base;
   } else if (editRule === 'ask' || toolRule === 'ask') {
     decision = {
@@ -58,7 +58,7 @@ function evaluateImageWrite(options: ToolDispatcherOptions, tool: string, destin
       reason: base.reason === 'outside-writable-roots' ? 'outside-writable-roots' : 'project-write-rule',
     };
   } else if (base.reason === 'outside-writable-roots') {
-    // Only an explicit Edit allow rule for the external target can waive outside-workspace prompts.
+    // Chỉ rule allow Edit tường minh cho đích bên ngoài mới bỏ qua được hỏi duyệt ngoài workspace.
     decision = editRule === 'allow' ? {effect: 'allow', reason: 'project-write-rule'} : base;
   } else if (editRule === 'allow' || toolRule === 'allow') {
     decision = {effect: 'allow', reason: 'project-write-rule'};
@@ -252,9 +252,9 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
       toolRule: evaluated.toolRule,
     };
 
-    return gateway.permission(
-      evaluated.decision,
-      {
+    return gateway.permission({
+      decision: evaluated.decision,
+      request: {
         tool: state.call.name,
         capability: 'fs.write',
         target: prepared.target,
@@ -263,13 +263,13 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
         ...(evaluated.outsideWorkspace ? {review: {outsideWorkspace: true}} : {}),
         diffPreview: buildDiffPreview(options, prepared),
       },
-      scopeKey,
-      prepared.target,
-      state.audit,
-      POLICY_DENIED_MESSAGE,
-      USER_DENIED_MESSAGE,
-      state.signal,
-    );
+      grant: scopeKey,
+      target: prepared.target,
+      audit: state.audit,
+      deniedByPolicy: POLICY_DENIED_MESSAGE,
+      deniedByUser: USER_DENIED_MESSAGE,
+      signal: state.signal,
+    });
   },
 
   revalidate(runtime, state, prepared, authorization) {
@@ -284,7 +284,7 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
     );
     if (failure) return denyRevalidation(state, prepared, failure.auditReason, failure.output);
 
-    // Guard against mode/policy/grant tightening that happens while waiting for the remote image provider.
+    // Phòng vệ trường hợp chế độ/policy/grant bị siết chặt hơn trong lúc chờ provider tạo ảnh từ xa.
     const snapshot = state.imageAuth;
     const toolName = state.call.name;
     const viaSession = authorization.viaSession;

@@ -82,7 +82,7 @@ function startLoginTracking(ctx: McpManagerContext, name: string): {controller: 
     const spec = ctx.read().servers.find(server => server.name === name);
     if (spec?.transport === 'http') url = spec.url;
   } catch {
-    /* Config problems are handled by loginServer. */
+    /* Lỗi cấu hình sẽ do loginServer xử lý. */
   }
   ctx.loginControllers.set(name, {controller, url, done});
   return {

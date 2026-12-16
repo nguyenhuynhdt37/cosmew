@@ -71,8 +71,8 @@ function formatMatches(matches: readonly McpSearchMatch[], totalAvailable: numbe
 }
 
 /**
- * Deferred MCP catalog search (ADR 0119). Offered only when connected MCP tools exceed the
- * deferral threshold and the current mode permits MCP usage.
+ * Tìm kiếm danh mục MCP hoãn tải (ADR 0119). Chỉ cung cấp khi số tool MCP đang kết nối vượt
+ * ngưỡng hoãn tải và chế độ hiện tại cho phép dùng MCP.
  */
 export function toolSearchHandler(options: ToolDispatcherOptions, mcpTools: McpToolSource): ToolHandler {
   const isPermittedMode = () => {

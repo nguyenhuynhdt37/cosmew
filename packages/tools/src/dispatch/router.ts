@@ -3,7 +3,7 @@ import {clonePlainJson, type ToolOutput} from '../context/main';
 import type {McpToolSource} from '../handlers/mcp/mcp-handler';
 import type {ToolHandler} from '../handlers/types';
 
-/** Composition-owned registrations. Exposure is discovery metadata, never permission. */
+/** Đăng ký thuộc sở hữu tầng composition. Mức lộ diện chỉ là metadata khám phá, không phải quyền. */
 export class ToolRegistry {
   private readonly entries = new Map<string, {handler: ToolHandler; exposed: boolean}>();
   register(handler: ToolHandler, exposed = true): void {
@@ -33,7 +33,7 @@ export class ToolRegistry {
   }
 }
 
-/** Exact names only: no native-runtime aliases, fallbacks or unregistered handlers. */
+/** Chỉ khớp tên chính xác: không có bí danh native-runtime, fallback hay handler chưa đăng ký. */
 const TOOL_NAME_HINTS: Readonly<Record<string, string>> = {
   bash: 'exec_command',
   shell: 'exec_command',

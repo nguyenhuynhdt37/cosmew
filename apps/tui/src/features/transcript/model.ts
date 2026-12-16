@@ -12,7 +12,7 @@ import type {ContextBlock} from '../usage/logic';
 import {storedResult, turnModelsForMessages} from './state/turn-models';
 import {formatMcpToolName} from './tool-display';
 
-/** `at` is the arrival time (ms) of a text/reasoning part; the detailed transcript prints it with the model. */
+/** `at` là thời điểm đến (ms) của phần text/reasoning; bản ghi chi tiết in nó kèm theo model. */
 export type TranscriptPart =
   | {kind: 'text'; text: string; at?: number}
   | {kind: 'reasoning'; text: string; at?: number}
@@ -31,20 +31,20 @@ export interface TranscriptItem {
   streaming?: boolean;
   awaitingModel?: boolean;
   startedAt?: number;
-  /** Wall-clock end of the turn (ms); with `durationMs` it drives `✻ <verb> for 8s · done 11:00 PM`. */
+  /** Thời điểm đồng hồ kết thúc turn (ms); cùng với `durationMs` tạo dòng `✻ <verb> for 8s · done 11:00 PM`. */
   finishedAt?: number;
-  /** Model that answered, for the detailed transcript header. */
+  /** Model đã trả lời, dùng cho tiêu đề bản ghi chi tiết. */
   model?: string;
-  /** The user stopped the turn: `⎿  Interrupted · What should Cosmew do instead?`. */
+  /** Người dùng đã dừng turn: `⎿  Interrupted · What should Cosmew do instead?`. */
   interrupted?: boolean;
   usage?: Usage | null;
   durationMs?: number;
-  /** Start of the whole turn when this item continues it after a steer (the done line covers the turn). */
+  /** Mốc bắt đầu của cả turn khi mục này nối tiếp sau một lượt điều hướng (dòng done tính cho cả turn). */
   turnStartedAt?: number;
   errorText?: string;
   notices?: string[];
   commandPending?: boolean;
-  /** `/context` output: drawn as the coloured grid under the `❯ /context` line. */
+  /** Đầu ra `/context`: vẽ dưới dạng lưới màu bên dưới dòng `❯ /context`. */
   context?: ContextBlock;
 }
 
@@ -71,9 +71,9 @@ export type TranscriptAction =
   | {type: 'commandResult'; id: string; lines: string[]};
 
 /**
- * Background-command (`<task-notification>`) and background-subagent (`<subagent ...>`) completions
- * are delivered to the model as synthetic `user` messages. The transcript shows only their one-line
- * summary, never the raw payload, and not as a user prompt.
+ * Thông báo hoàn tất lệnh chạy nền (`<task-notification>`) và subagent nền (`<subagent ...>`)
+ * được chuyển cho model dưới dạng tin nhắn `user` tổng hợp. Bản ghi chỉ hiện dòng tóm tắt một dòng,
+ * không bao giờ hiện payload thô hay hiển thị như prompt người dùng.
  */
 export function taskNotificationSummary(content: string): string | undefined {
   return syntheticNotificationSummary(content);
@@ -153,19 +153,19 @@ export function messagesToTranscript(
   return items;
 }
 
-/** True while the live response is in a reasoning block: the spinner then adds `thinking with <effort> effort`. */
+/** Đúng khi phản hồi trực tiếp đang ở trong khối reasoning: spinner lúc đó thêm `thinking with <effort> effort`. */
 export function isThinking(item: TranscriptItem | undefined): boolean {
   return !!item?.streaming && transcriptParts(item).at(-1)?.kind === 'reasoning';
 }
 
-/** Only a settled prefix may enter Static. Keep a bounded live tail for focus/expansion. */
+/** Chỉ phần đầu đã ổn định mới vào Static. Giữ một phần đuôi trực tiếp có giới hạn cho focus/mở rộng. */
 export function transcriptWindow(items: readonly TranscriptItem[], liveItems = 8) {
   const running = items.findIndex(item => item.streaming || item.commandPending);
   const split = Math.min(Math.max(0, items.length - Math.max(1, liveItems)), running < 0 ? items.length : running);
   return {settled: items.slice(0, split), live: items.slice(split)};
 }
 
-/** Plain text of the conversation for `v` (open in $EDITOR) and `[` (write to the terminal scrollback). */
+/** Văn bản thuần của hội thoại cho phím `v` (mở bằng $EDITOR) và `[` (ghi vào scrollback terminal). */
 export function transcriptPlainText(items: readonly TranscriptItem[]): string {
   const blocks: string[] = [];
   for (const item of items) {

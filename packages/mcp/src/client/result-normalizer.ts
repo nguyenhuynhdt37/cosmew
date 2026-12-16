@@ -47,7 +47,7 @@ export function clip(text: string, maximum: number): string {
   return sliceUtf8Bytes(bytes, limit - TRUNCATED_OUTPUT_SUFFIX_BYTES) + TRUNCATED_OUTPUT_SUFFIX;
 }
 
-/** Redact decoded JSON leaves, never serialized JSON syntax. Keys are data too. */
+/** Redact các nút lá JSON đã giải mã, không tác động cú pháp JSON tuần tự hoá; cả khoá cũng là dữ liệu. */
 export function redactJson(value: unknown, redact: (text: string) => string, depth = 0): unknown {
   if (depth > 64) return '[nested output truncated]';
   if (typeof value === 'string') return safeText(value, redact);
@@ -60,13 +60,13 @@ export function redactJson(value: unknown, redact: (text: string) => string, dep
 }
 
 export function safeText(value: string, redact: (text: string) => string): string {
-  // Text can itself contain JSON. Decode it before redaction so escaped registered secrets match.
+  // Bản thân văn bản có thể chứa JSON; giải mã trước khi redact để khớp các bí mật đăng ký đã escape.
   try {
     const parsed: unknown = JSON.parse(value);
     if (parsed !== null && typeof parsed === 'object') return JSON.stringify(redactJson(parsed, redact));
     if (typeof parsed === 'string') return JSON.stringify(redact(parsed));
   } catch {
-    /* Ordinary text. */
+    /* Văn bản thông thường. */
   }
   return redact(value);
 }

@@ -1,5 +1,5 @@
 import {
-  FutrynError,
+  CosmewError,
   GENERATION_LIMITS,
   budgetEfforts,
   readOptimizationFlags,
@@ -13,7 +13,8 @@ import {
 } from '@cosmew/contracts';
 import type {ProviderTransport} from '../transport/main';
 import {resolveThinkingWire, thinkingProtocolFor} from '../wire/effort-wire';
-import {createWireLanguageModel, resolveWireConfiguration} from '../wire/main';
+import {createWireLanguageModel} from '../wire/main';
+import {resolveWireConfiguration} from '../wire/wire-config';
 import {
   ANTHROPIC_WRITE_RATE,
   applyAnthropicCacheControl,
@@ -60,8 +61,8 @@ export function resolveProbeEffort(
     try {
       resolveThinkingWire(provider, protocol, info, effort, maxOutputTokens, 'minimum');
     } catch (error) {
-      // A budget model may have no room for thinking under the probe's small output cap.
-      if (error instanceof FutrynError && error.code === 'UNSUPPORTED') return undefined;
+      // Model giá rẻ có thể không đủ chỗ cho suy luận dưới trần output nhỏ của lệnh thăm dò.
+      if (error instanceof CosmewError && error.code === 'UNSUPPORTED') return undefined;
       throw error;
     }
   } else if (
@@ -70,7 +71,7 @@ export function resolveProbeEffort(
     (effort === 'minimal' ||
       (provider.reasoning?.models?.[modelId]?.budgets?.[effort] ?? provider.reasoning?.budgets?.[effort]) !== undefined)
   ) {
-    // Bedrock's configured budgets do not describe a provider minimum.
+    // Các mức ngân sách cấu hình của Bedrock không đại diện cho ngưỡng tối thiểu của provider.
     return undefined;
   }
   return effort;
@@ -84,9 +85,9 @@ function isCappedGateway(provider: Provider): boolean {
 }
 
 /**
- * Output cap sent to the provider. OpenAI Responses, OAuth, and direct OpenAI Chat omit a default
- * cap unless the caller asked for one; Anthropic requires `max_tokens`; Gemini, Bedrock, and
- * third-party Chat gateways receive a safe headroom-aware cap when the model declares `outputLimit`.
+ * Trần output gửi tới provider. OpenAI Responses, OAuth và OpenAI Chat trực tiếp bỏ qua trần mặc định
+ * trừ khi caller yêu cầu; Anthropic bắt buộc có `max_tokens`; Gemini, Bedrock và các
+ * gateway Chat bên thứ ba nhận trần an toàn có dự phòng khi model khai báo `outputLimit`.
  */
 function outputCap(
   provider: Provider,
@@ -109,6 +110,42 @@ function outputCap(
     return Math.floor(cap);
   }
   return undefined;
+}
+
+function assertRequestBudget(params: {
+  request: ModelRequest;
+  info: ModelInfo | undefined;
+  maxOutputTokens: number | undefined;
+  extendedAnthropicCache: boolean;
+  getInputEstimate: () => number;
+}): void {
+  const {request, info, maxOutputTokens, extendedAnthropicCache, getInputEstimate} = params;
+  if (request.maxEstimatedCostUSD === undefined) return;
+  const prices = info?.pricing;
+  if (!prices) throw new CosmewError('BUDGET');
+  // Cố ý chỉ là ngưỡng ước lượng bảo vệ, không phải bộ tách token chính xác hay trần tính phí của provider.
+  const inputEstimate = getInputEstimate();
+  const outputEstimate = maxOutputTokens ?? info?.outputLimit ?? GENERATION_LIMITS.anthropicFallbackOutputTokens;
+  const estimatedCost =
+    (inputEstimate * prices.inputPerMillion * (extendedAnthropicCache ? ANTHROPIC_WRITE_RATE['1h'] : 1) +
+      outputEstimate * prices.outputPerMillion) /
+    1_000_000;
+  if (estimatedCost > request.maxEstimatedCostUSD) throw new CosmewError('BUDGET');
+}
+
+function createIdleAbortController(streamIdleTimeoutMs: number | undefined, signal?: AbortSignal) {
+  // Codex stream_idle_timeout_ms: timeout của provider chỉ giới hạn thời gian im lặng (chờ header hoặc
+  // giữa các chunk), không giới hạn toàn bộ phản hồi, nên câu trả lời hay tệp stream dài không bao giờ bị cắt.
+  const idle = idleDeadline(streamIdleTimeoutMs ?? GENERATION_LIMITS.streamIdleTimeoutMs);
+  const controller = new AbortController();
+  const cleanup = () => {
+    idle.stop();
+    signal?.removeEventListener('abort', cleanup);
+  };
+  const abortSignal = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), idle.signal]);
+  controller.signal.addEventListener('abort', cleanup, {once: true});
+  signal?.addEventListener('abort', cleanup, {once: true});
+  return {idle, controller, abortSignal, cleanup};
 }
 
 export interface AdapterOptionsContext {
@@ -137,9 +174,9 @@ export async function buildAdapterOptions(
   try {
     request = requestSchema.parse(input);
   } catch {
-    throw new FutrynError('INVALID_INPUT');
+    throw new CosmewError('INVALID_INPUT');
   }
-  if (request.modelId !== ctx.modelId) throw new FutrynError('INVALID_INPUT');
+  if (request.modelId !== ctx.modelId) throw new CosmewError('INVALID_INPUT');
   const p = ctx.transport.provider;
   const flags = readOptimizationFlags();
   const useAnthropicCache = isAnthropicWire(p.protocol) && !ctx.compatState.promptCacheUnsupported;
@@ -172,26 +209,19 @@ export async function buildAdapterOptions(
   const maxOutputTokens =
     thinking?.maxOutputTokens ??
     outputCap(p, ctx.info, request, needsHeadroomEstimate ? getInputEstimate() : undefined);
-  // The Anthropic SDK adds the budget back to max_tokens. Keep the wire cap
-  // within the request/model ceiling and reserve at least one output token.
+  // Anthropic SDK tự cộng ngược phần ngân sách vào max_tokens. Giữ trần truyền tải
+  // trong giới hạn của yêu cầu/model và chừa ít nhất một output token.
   const sdkMaxOutputTokens =
     maxOutputTokens === undefined ? undefined : maxOutputTokens - (thinking?.thinkingBudget ?? 0);
-  // Unknown capability is tried (ADR 0017); only a model known to reject tools is refused up front.
-  if (request.tools.length && ctx.info?.capabilities.tools === 'unsupported') throw new FutrynError('UNSUPPORTED');
-  if (request.maxEstimatedCostUSD !== undefined) {
-    const prices = ctx.info?.pricing;
-    if (!prices) throw new FutrynError('BUDGET');
-    // Deliberately an estimate guard, not an exact tokenizer or provider billing ceiling.
-    const inputEstimate = getInputEstimate();
-    const outputEstimate = maxOutputTokens ?? ctx.info?.outputLimit ?? GENERATION_LIMITS.anthropicFallbackOutputTokens;
-    if (
-      (inputEstimate * prices.inputPerMillion * (extendedAnthropicCache ? ANTHROPIC_WRITE_RATE['1h'] : 1) +
-        outputEstimate * prices.outputPerMillion) /
-        1000000 >
-      request.maxEstimatedCostUSD
-    )
-      throw new FutrynError('BUDGET');
-  }
+  // Khả năng chưa rõ sẽ được thử (ADR 0017); chỉ từ chối trước với model đã biết không hỗ trợ tool.
+  if (request.tools.length && ctx.info?.capabilities.tools === 'unsupported') throw new CosmewError('UNSUPPORTED');
+  assertRequestBudget({
+    request,
+    info: ctx.info,
+    maxOutputTokens,
+    extendedAnthropicCache,
+    getInputEstimate,
+  });
   const wire = resolveWireConfiguration({
     provider: p,
     modelId: ctx.modelId,
@@ -212,21 +242,16 @@ export async function buildAdapterOptions(
   });
   const key = await ctx.transport.credential(signal);
   const responseHeaders: {value?: Headers} = {};
-  // Adapters convert, never decide (ADR 0029): a call with wrong arguments or an unknown name is
-  // passed to the Cosmew ToolRouter, which answers the model with INVALID_INPUT / UNKNOWN_TOOL, as
-  // Codex responds-to-model. Only genuine wire faults (duplicate ids, >32 calls, oversize) fail here.
+  // Adapter chỉ chuyển đổi, không quyết định (ADR 0029): lời gọi sai đối số hoặc tên lạ được chuyển
+  // sang ToolRouter của Cosmew để trả về INVALID_INPUT / UNKNOWN_TOOL cho model, giống cách
+  // Codex phản hồi model. Chỉ lỗi truyền tải thực sự (trùng id, >32 lời gọi, quá cỡ) mới thất bại tại đây.
   const {tools, toolNames} = prepareToolSchemas(request.tools);
-  // Codex stream_idle_timeout_ms: the provider timeout bounds silence (waiting for headers or
-  // between chunks), not the whole response, so a long streamed answer or file is never cut.
-  const idle = idleDeadline(p.streamIdleTimeoutMs ?? GENERATION_LIMITS.streamIdleTimeoutMs);
-  const controller = new AbortController();
-  const cleanupIdle = () => {
-    idle.stop();
-    signal?.removeEventListener('abort', cleanupIdle);
-  };
-  const abortSignal = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), idle.signal]);
-  controller.signal.addEventListener('abort', cleanupIdle, {once: true});
-  signal?.addEventListener('abort', cleanupIdle, {once: true});
+  const {
+    idle,
+    controller,
+    abortSignal,
+    cleanup: cleanupIdle,
+  } = createIdleAbortController(p.streamIdleTimeoutMs, signal);
   let handedOff = false;
   try {
     const model = createWireLanguageModel({

@@ -1,4 +1,4 @@
-// Native Windows pseudoconsole (ConPTY) FFI layouts, encoders and kernel32 loader (ADR 0153).
+// Bố cục FFI, bộ mã hóa và trình nạp kernel32 cho pseudoconsole Windows gốc (ConPTY) (ADR 0153).
 import {dlopen} from 'bun:ffi';
 import {existsSync} from 'node:fs';
 import {win32} from 'node:path';
@@ -39,7 +39,7 @@ export class WindowsConPtyError extends Error {
 
 export type WindowsArch = 'x64' | 'arm64';
 
-// Windows x64 and arm64 are both LLP64: pointers, HANDLE, SIZE_T and HPCON are 8 bytes aligned to 8.
+// Windows x64 và arm64 đều theo LLP64: con trỏ, HANDLE, SIZE_T và HPCON dài 8 byte, căn lề 8.
 export const LLP64 = {
   pointerSize: 8,
   hpconSize: 8,
@@ -112,7 +112,7 @@ export const WINDOWS_CONPTY_LAYOUT = {
 } as const;
 
 const COORD_MAX = 32767;
-const MAX_COMMAND_LINE = 32767; // Characters, including the terminating NUL.
+const MAX_COMMAND_LINE = 32767; // Số ký tự, gồm cả ký tự NUL kết thúc.
 const PIPE_BUFFER_BYTES = 64 * 1024;
 
 function coordPart(value: number): number {
@@ -120,7 +120,7 @@ function coordPart(value: number): number {
   return Math.min(COORD_MAX, Math.max(1, Math.trunc(value)));
 }
 
-/** Win32 `COORD {SHORT X; SHORT Y}` passed by value is one 32-bit register value: X low, Y high. */
+/** Win32 `COORD {SHORT X; SHORT Y}` truyền theo giá trị là một thanh ghi 32-bit: X thấp, Y cao. */
 export function packCoord(cols: number, rows: number): number {
   return (((coordPart(rows) & 0xffff) << 16) | (coordPart(cols) & 0xffff)) >>> 0;
 }
@@ -134,17 +134,17 @@ function quoteArgument(arg: string): string {
       backslashes++;
       continue;
     }
-    // Backslashes are literal unless they precede a quote: double them, then escape the quote.
+    // Dấu gạch chéo ngược giữ nguyên trừ khi đứng trước dấu ngoặc kép: nhân đôi chúng, rồi escape ngoặc kép.
     quoted += '\\'.repeat(char === '"' ? backslashes * 2 + 1 : backslashes) + char;
     backslashes = 0;
   }
-  // Trailing backslashes precede the closing quote, so they are doubled too.
+  // Các dấu gạch chéo ngược ở cuối đứng trước ngoặc kép đóng nên cũng phải nhân đôi.
   return quoted + '\\'.repeat(backslashes * 2) + '"';
 }
 
 /**
- * Builds a command line that `CommandLineToArgvW` (and the MSVC runtime) splits back into exactly `argv`.
- * The program name follows the simpler argv[0] rule: no escapes, quotes only toggle, so it cannot hold `"`.
+ * Tạo dòng lệnh sao cho `CommandLineToArgvW` (và MSVC runtime) tách lại đúng thành `argv`.
+ * Tên chương trình theo quy tắc argv[0] đơn giản hơn: không escape, ngoặc kép chỉ bật/tắt nên không thể chứa `"`.
  */
 export function quoteWindowsArgv(argv: string[]): string {
   const [program, ...args] = argv;
@@ -157,13 +157,13 @@ export function quoteWindowsArgv(argv: string[]): string {
 }
 
 function compareEnvNames(left: string, right: string): number {
-  // Windows sorts environment blocks by name, case-insensitively and without regard to locale.
+  // Windows sắp xếp khối biến môi trường theo tên, không phân biệt hoa/thường và không phụ thuộc locale.
   const a = left.toUpperCase();
   const b = right.toUpperCase();
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** UTF-16LE `KEY=VALUE\0...\0\0` block for `CREATE_UNICODE_ENVIRONMENT`. */
+/** Khối UTF-16LE `KEY=VALUE\0...\0\0` cho `CREATE_UNICODE_ENVIRONMENT`. */
 export function encodeWindowsEnvBlock(env: Record<string, string>): Uint8Array {
   const entries = Object.entries(env);
   const seen = new Set<string>();
@@ -172,7 +172,7 @@ export function encodeWindowsEnvBlock(env: Record<string, string>): Uint8Array {
       throw new WindowsConPtyError('Environment names cannot be empty or contain "=" or NUL.');
     if (typeof value !== 'string' || value.includes('\0'))
       throw new WindowsConPtyError('Environment values must be strings without NUL.');
-    // Windows names are case-insensitive. Two spellings would make the child's value ambiguous.
+    // Tên biến Windows không phân biệt hoa/thường. Hai cách viết sẽ làm giá trị của tiến trình con bị mơ hồ.
     const folded = name.toUpperCase();
     if (seen.has(folded)) throw new WindowsConPtyError('Environment names must be unique ignoring case.');
     seen.add(folded);
@@ -184,7 +184,7 @@ export function encodeWindowsEnvBlock(env: Record<string, string>): Uint8Array {
 
 function windowsSystemRoot(value: string | undefined): string | undefined {
   const root = value?.replace(/[\\/]+$/, '');
-  // A local drive path of ordinary components. Rejects relative, drive-relative, UNC and device paths.
+  // Đường dẫn ổ đĩa cục bộ gồm các thành phần thông thường. Từ chối đường dẫn tương đối, tương đối theo ổ, UNC và thiết bị.
   if (
     !root ||
     !/^[A-Za-z]:[\\/](?:[^\\/:*?"<>|\x00-\x1f]+[\\/])*[^\\/:*?"<>|\x00-\x1f]+$/.test(root) ||
@@ -206,7 +206,7 @@ export function supportedArch(arch: string): arch is WindowsArch {
   return arch === 'x64' || arch === 'arm64';
 }
 
-/** Never relies on the DLL search order: only `%SystemRoot%\System32\kernel32.dll` on a local drive. */
+/** Không dựa vào thứ tự tìm DLL: chỉ dùng `%SystemRoot%\System32\kernel32.dll` trên ổ đĩa cục bộ. */
 export function canLoadWindowsConPty(
   platform: string,
   arch: string,
@@ -227,7 +227,7 @@ export function windowsSecurityAttributes(arch: WindowsArch): Buffer {
   const {securityAttributes: layout} = layoutFor(arch);
   const buffer = Buffer.alloc(layout.size);
   buffer.writeUInt32LE(layout.size, layout.nLength);
-  buffer.writeUInt32LE(0, layout.bInheritHandle); // Never inheritable: the child only gets ConPTY's handles.
+  buffer.writeUInt32LE(0, layout.bInheritHandle); // Không kế thừa: tiến trình con chỉ nhận handle của ConPTY.
   return buffer;
 }
 
@@ -235,8 +235,8 @@ export function windowsStartupInfoEx(arch: WindowsArch, attributeList: bigint): 
   const {startupInfo, startupInfoEx} = layoutFor(arch);
   const buffer = Buffer.alloc(startupInfoEx.size);
   buffer.writeUInt32LE(startupInfoEx.size, startupInfo.cb);
-  // Null std handles with STARTF_USESTDHANDLES keep the parent's redirected stdio (CI pipes, log files)
-  // out of the child so the console client binds to the pseudoconsole. Needs verification on windows-latest.
+  // Đặt std handle bằng null kèm STARTF_USESTDHANDLES để tách stdio chuyển hướng của cha (pipe CI, file log)
+  // khỏi tiến trình con, giúp console client gắn vào pseudoconsole. Cần xác minh trên windows-latest.
   buffer.writeUInt32LE(STARTF_USESTDHANDLES, startupInfo.dwFlags);
   buffer.writeBigUInt64LE(attributeList, startupInfoEx.lpAttributeList);
   return buffer;
@@ -267,7 +267,7 @@ export function readWindowsProcessInformation(arch: WindowsArch, buffer: Buffer)
   };
 }
 
-// HANDLE and HPCON are opaque pointer-sized integers (u64), distinct from Bun FFI memory pointers.
+// HANDLE và HPCON là số nguyên mờ kích thước con trỏ (u64), khác với con trỏ bộ nhớ FFI của Bun.
 const kernelSymbols = {
   CreatePipe: {args: ['buffer', 'buffer', 'buffer', 'u32'], returns: 'i32'},
   CreatePseudoConsole: {args: ['u32', 'u64', 'u64', 'u32', 'buffer'], returns: 'i32'},
@@ -307,7 +307,7 @@ export function loadKernel(): Kernel | null {
   const path = kernelPath(process.env.SystemRoot ?? process.env.SYSTEMROOT);
   if (!path || !canLoadWindowsConPty(process.platform, process.arch)) return null;
   try {
-    // dlopen resolves every symbol up front: a host without the ConPTY exports fails here, closed.
+    // dlopen phân giải sẵn mọi symbol: host không export ConPTY sẽ fail-closed ngay tại đây.
     library = dlopen(path, kernelSymbols);
   } catch {
     library = null;
@@ -315,7 +315,7 @@ export function loadKernel(): Kernel | null {
   return library?.symbols ?? null;
 }
 
-/** Cached probe: win32 x64/arm64, System32 kernel32.dll present and exporting the ConPTY API. */
+/** Kết quả dò đã cache: win32 x64/arm64, có kernel32.dll trong System32 và export API ConPTY. */
 export function isWindowsConPtyAvailable(): boolean {
   return loadKernel() !== null;
 }

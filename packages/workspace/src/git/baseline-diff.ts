@@ -6,7 +6,7 @@ import {WorkspaceRoot} from '../fs/paths';
 import {SecureFiles} from '../fs/secure-files';
 import {workspaceDiffPaths} from './diff-baseline';
 
-/** Limits apply to the displayed report; totals always describe that report, never unseen data. */
+/** Giới hạn áp cho báo cáo hiển thị; tổng số luôn mô tả báo cáo đó, không phải dữ liệu chưa xem. */
 export const MAX_FILES = 200;
 export const MAX_LINES = 2000;
 export const MAX_BYTES = 1024 * 1024;
@@ -28,16 +28,16 @@ export interface GitRequest {
 
 export interface GitDiffOptions {
   base?: WorkspaceDiffBase;
-  /** Cancel asynchronous collection and stop scheduling Git processes. */
+  /** Huỷ quá trình thu thập bất đồng bộ và ngừng lập lịch tiến trình Git. */
   signal?: AbortSignal;
-  /** Host policy, including deny/ask/secret rules; called before and after collection. */
+  /** Policy của host gồm các rule deny/ask/secret; được gọi trước và sau khi thu thập. */
   canRead?: (path: string) => boolean;
   redact?: (text: string) => string;
-  /** Earliest retained preimage per path, supplied only by the session checkpoint store. */
+  /** Bản gốc (preimage) giữ lại sớm nhất theo từng đường dẫn, chỉ do kho checkpoint session cung cấp. */
   sessionFiles?: readonly {path: string; before: string | null}[];
   sessionUnavailableReason?: string;
   sessionWholeWorkspace?: boolean;
-  /** Only filenames, never content, may be projected for policy-ask paths. */
+  /** Chỉ được hiển thị tên file, tuyệt đối không nội dung, cho các đường dẫn policy-ask. */
   metadataOnly?: (path: string) => boolean;
 }
 
@@ -152,7 +152,7 @@ export function withoutGit(
   return result;
 }
 
-/** Descriptor-relative reads reject symlinks at every component, hardlinks, FIFOs and stale data. */
+/** Đọc tương đối theo descriptor từ chối symlink ở mọi cấp, hardlink, FIFO và dữ liệu cũ. */
 function readCurrentSnapshot(root: string, path: string): {bytes: Buffer; mode: number} | null {
   try {
     const workspace = new WorkspaceRoot(root);

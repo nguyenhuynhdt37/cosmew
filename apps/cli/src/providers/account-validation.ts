@@ -78,7 +78,7 @@ async function runProbeGenerate(
   try {
     await adapter.generate(probe, probeSignal);
   } catch (error) {
-    // Gateways such as 9Router may always respond with SSE even for non-streaming requests.
+    // Các gateway như 9Router có thể luôn phản hồi bằng SSE ngay cả với yêu cầu không streaming.
     const recoverable =
       error instanceof CosmewError &&
       (error.code === 'PROTOCOL' ||
@@ -89,7 +89,7 @@ async function runProbeGenerate(
   }
 }
 
-/** A minimal, possibly billable generation that proves the account can use the model. */
+/** Lượt sinh tối giản (có thể tính phí) nhằm chứng minh tài khoản có thể sử dụng model. */
 export async function generateProviderProbe(
   deps: ProbeDeps,
   account: Account,
@@ -235,7 +235,7 @@ export async function validateProviderAccount(
       try {
         deps.accountVerifications.record(deps.verificationKey(account, modelId));
       } catch {
-        // The probe succeeded. A cache write is optional and a future exec can probe again.
+        // Bước thăm dò đã thành công. Việc ghi cache là tùy chọn và lần chạy sau có thể thăm dò lại.
       }
     }
     const validation = generates

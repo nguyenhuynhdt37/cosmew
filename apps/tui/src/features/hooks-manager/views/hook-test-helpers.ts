@@ -2,7 +2,7 @@ import type {HookEventName, HookInput, HookTestResult} from '@cosmew/contracts';
 import {safeText} from '../../../ui/primitives/text-layout';
 import {englishHookText, type HookText} from '../copy';
 import type {HookTestTarget} from '../types';
-import {formatHookScope, isHookUntrusted} from './configured-helpers';
+import {formatHookScope, isHookUntrusted} from '../configured-helpers';
 import {formatDefinitionSummary} from './templates-helpers';
 
 export interface HookTestMeta {

@@ -182,6 +182,6 @@ export function refreshUpdateCacheBestEffort(ctx: UpdateContext, checkedLatestVe
       registry: ctx.registry,
     });
   } catch {
-    /* Cache refresh is best-effort. */
+    /* Làm mới cache theo cơ chế best-effort. */
   }
 }

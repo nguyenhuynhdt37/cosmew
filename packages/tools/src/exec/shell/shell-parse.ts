@@ -5,19 +5,19 @@ import runtimeWasmAsset from 'web-tree-sitter/web-tree-sitter.wasm' with {type: 
 import bashWasmAsset from 'tree-sitter-bash/tree-sitter-bash.wasm' with {type: 'file'};
 
 /**
- * Bash parsing with tree-sitter, ported from Codex `shell-command/src/bash.rs` (openai/codex
- * 090be4df0724cdef5758e6a0934ba557af8b6bbe, read 2026-11-17). ADR 0040.
+ * Phân tích cú pháp Bash bằng tree-sitter, chuyển từ Codex `shell-command/src/bash.rs` (openai/codex
+ * 090be4df0724cdef5758e6a0934ba557af8b6bbe, đọc ngày 2026-11-17). ADR 0040.
  *
- * - `parsePlainCommands` = `try_parse_word_only_commands_sequence`: an allowlist. Only plain words
- *   joined by `&&`, `||`, `;` and `|` parse; anything else (subshells, redirects, heredocs,
- *   expansions, substitutions, assignments, control flow, functions…) makes the whole script
- *   unparsed, and an unparsed script is treated as one opaque command.
- * - `parseLiteralCommands` = `parse_shell_lc_literal_commands`: the statically known words of every
- *   command node of a valid tree. It feeds only the dangerous-command heuristic and must never be
- *   used to prove a command safe.
+ * - `parsePlainCommands` = `try_parse_word_only_commands_sequence`: cơ chế allowlist. Chỉ các từ
+ *   thuần nối bằng `&&`, `||`, `;` và `|` mới được phân tích; mọi cấu trúc khác (subshell, redirect,
+ *   heredoc, expansion, substitution, phép gán, luồng điều khiển, hàm…) làm toàn bộ script không phân
+ *   tích được, và script không phân tích được bị coi là một lệnh mờ duy nhất.
+ * - `parseLiteralCommands` = `parse_shell_lc_literal_commands`: các từ biết tĩnh của mọi nút lệnh
+ *   trong cây hợp lệ. Chỉ dùng làm đầu vào cho heuristic lệnh nguy hiểm và không bao giờ dùng để
+ *   chứng minh lệnh an toàn.
  *
- * The WASM runtime and grammar load once from this package's own dependencies, never from the
- * workspace. A parser that cannot load parses nothing (callers fail closed).
+ * Runtime WASM và ngữ pháp chỉ nạp một lần từ dependency nội tại của gói này, không bao giờ từ
+ * workspace. Bộ phân tích nạp lỗi sẽ không phân tích gì (bên gọi fail-closed).
  */
 
 type Node = {
@@ -48,7 +48,7 @@ async function readWasmBytes(assetPath: string, fallbackSpec: string): Promise<U
   }
 }
 
-/** Load the parser once; resolves false (and stays unavailable) when the WASM cannot be loaded. */
+/** Nạp bộ phân tích một lần; trả về false (và giữ trạng thái không khả dụng) khi không nạp được WASM. */
 export function ensureShellParser(): Promise<boolean> {
   if (parser) return Promise.resolve(true);
   return (loading ??= (async () => {
@@ -77,7 +77,7 @@ export function ensureShellParser(): Promise<boolean> {
   })());
 }
 
-/** Longest script handed to the parser; a longer one is unparsed. */
+/** Độ dài script tối đa đưa vào bộ phân tích; dài hơn sẽ không phân tích. */
 const MAX_SCRIPT_CHARS = 64 * 1024;
 
 function withTree<T>(script: string, use: (root: Node) => T | null): T | null {
@@ -91,7 +91,7 @@ function withTree<T>(script: string, use: (root: Node) => T | null): T | null {
   }
 }
 
-/** Codex ALLOWED_KINDS of a word-only command sequence. */
+/** Danh sách ALLOWED_KINDS của Codex cho chuỗi lệnh chỉ gồm từ thuần. */
 const ALLOWED_KINDS = new Set([
   'program',
   'list',
@@ -105,7 +105,7 @@ const ALLOWED_KINDS = new Set([
   'number',
   'concatenation',
 ]);
-/** Codex ALLOWED_PUNCT_TOKENS. */
+/** Danh sách token dấu câu ALLOWED_PUNCT_TOKENS của Codex. */
 const ALLOWED_PUNCT_TOKENS = new Set(['&&', '||', ';', '|', '"', "'"]);
 
 /** Codex `is_literal_word_or_number`. */
@@ -188,7 +188,7 @@ function plainCommand(command: Node): string[] | null {
   return words;
 }
 
-/** LRU parse cache keyed by command script to avoid redundant tree-sitter parses. */
+/** Cache phân tích LRU theo khóa script lệnh để tránh chạy lại tree-sitter dư thừa. */
 const PARSE_CACHE_LIMIT = 64;
 const parseCache = new Map<string, {plain: string[][] | null; literal: string[][] | null}>();
 
@@ -229,7 +229,7 @@ function extractLiteralCommands(root: Node): string[][] | null {
   while (stack.length) {
     const node = stack.pop()!;
     if (node.type === 'command') {
-      // Codex `parse_literal_command_from_node`: dynamic words are omitted.
+      // Hàm `parse_literal_command_from_node` của Codex: các từ động bị bỏ qua.
       const words: string[] = [];
       let named = false;
       let valid = true;
@@ -277,7 +277,7 @@ function parseScriptCached(script: string): {plain: string[][] | null; literal: 
   return analyzed;
 }
 
-/** Codex `try_parse_word_only_commands_sequence` on a parsed script; null = unparsed. */
+/** Hàm `try_parse_word_only_commands_sequence` của Codex trên script đã phân tích; null = không phân tích được. */
 export function parsePlainCommands(script: string): string[][] | null {
   const analyzed = parseScriptCached(script);
   return analyzed ? cloneCommands(analyzed.plain) : null;
@@ -307,11 +307,11 @@ function literalWord(node: Node): string | null {
   }
 }
 
-/** Codex `parse_shell_lc_literal_commands` on a script: literal words of every command node. */
+/** Hàm `parse_shell_lc_literal_commands` của Codex trên script: các từ nguyên văn của mọi nút lệnh. */
 export function parseLiteralCommands(script: string): string[][] | null {
   const analyzed = parseScriptCached(script);
   return analyzed ? cloneCommands(analyzed.literal) : null;
 }
 
-/** The parsers `@cosmew/security` uses for command classification. */
+/** Các bộ phân tích mà `@cosmew/security` dùng để phân loại lệnh. */
 export const shellParsers: ShellParsers = {plain: parsePlainCommands, literal: parseLiteralCommands};

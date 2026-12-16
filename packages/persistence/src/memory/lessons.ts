@@ -34,7 +34,7 @@ const emptyStats = (at: string): Lesson['stats'] => ({
   lastSeen: at,
 });
 
-/** A separate private sibling of the normal memory directory, serialized by its own kernel lock. */
+/** Thư mục riêng tư cùng cấp tách biệt với thư mục bộ nhớ thường, tuần tự hóa bằng khóa kernel riêng. */
 export class FileLessons implements LessonsPort {
   private readonly root: string;
   private readonly workspaceId: string;

@@ -15,7 +15,7 @@ export interface BoxProps extends Omit<NativeBoxProps, 'borderStyle'> {
   borderRight?: boolean;
 }
 
-/** Presentation adapter only: layout and text are native OpenTUI renderables. */
+/** Chỉ là adapter trình bày: bố cục và văn bản là các renderable gốc của OpenTUI. */
 export function Box(props: BoxProps) {
   const [local, rest] = splitProps(props, [
     'borderStyle',
@@ -53,7 +53,7 @@ export interface TextProps extends Omit<NativeTextProps, 'children'> {
   strikethrough?: boolean;
   dimColor?: boolean;
   inverse?: boolean;
-  /** Preserve leading and trailing whitespace for all content (enabled by default). */
+  /** Giữ nguyên khoảng trắng đầu và cuối cho mọi nội dung (bật mặc định). */
   preserveWhitespace?: boolean;
   wrap?: TextWrapMode;
 }
@@ -78,7 +78,7 @@ export function Text(props: TextProps) {
     'onSizeChange',
     'preserveWhitespace',
   ]);
-  // Also sanitise string children before they reach the native node, so no frame can paint them raw.
+  // Cũng làm sạch các chuỗi con trước khi tới node gốc, để không khung hình nào vẽ thô chúng.
   const children = () => {
     const value = local.children;
     if (typeof value === 'string') return safeText(value);

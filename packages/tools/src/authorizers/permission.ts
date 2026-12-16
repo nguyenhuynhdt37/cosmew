@@ -1,15 +1,8 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash} from 'node:crypto';
-import type {PermissionDecision} from '@cosmew/contracts';
 import {PROTECTED_STATE_READ_REASON} from '@cosmew/security';
-import {
-  sandboxConfig,
-  type ApprovalDecision,
-  type ApprovalRequest,
-  type Audit,
-  type ToolDispatcherOptions,
-} from '../context/main';
-import type {ActiveHookTurnContext, Authorization, PermissionGateway} from './types';
+import {sandboxConfig, type ApprovalDecision, type ApprovalRequest, type ToolDispatcherOptions} from '../context/main';
+import type {ActiveHookTurnContext, Authorization, PermissionCheckParams, PermissionGateway} from './types';
 
 export function readDenialMessage(reason: string): string {
   return reason === PROTECTED_STATE_READ_REASON
@@ -17,7 +10,7 @@ export function readDenialMessage(reason: string): string {
     : `Access denied by policy (${reason}).`;
 }
 
-/** Shared approval and permission gate preserving PermissionRequest hook and session grant invariants. */
+/** Cổng duyệt và kiểm quyền dùng chung bảo toàn bất biến của hook PermissionRequest và session grant. */
 export class PermissionService implements PermissionGateway {
   readonly activeHookContext = new AsyncLocalStorage<ActiveHookTurnContext>();
 
@@ -55,23 +48,14 @@ export class PermissionService implements PermissionGateway {
       }
       if (permOutcome.additionalContext) ctx.addPermissionContext(permOutcome.additionalContext);
     }
-    // Security invariant (AGENTS.md): PermissionRequest hooks NEVER grant approvals; even when a hook
-    // outputs "allow", execution proceeds to normal user approval and policy revalidation.
+    // Bất biến bảo mật (AGENTS.md): hook PermissionRequest KHÔNG BAO GIỜ tự cấp duyệt; ngay cả khi hook
+    // trả về "allow", luồng vẫn đi tiếp tới bước người dùng duyệt và tái xác thực policy.
     const answer = await this.options.approve(request, signal, onPromptUnavailable);
     return {answer};
   }
 
-  async permission(
-    decision: PermissionDecision,
-    request: ApprovalRequest,
-    grant: string,
-    target: string,
-    audit: Audit,
-    deniedByPolicy: string,
-    deniedByUser: string,
-    signal?: AbortSignal,
-    allowPrompt = true,
-  ): Promise<Authorization> {
+  async permission(params: PermissionCheckParams): Promise<Authorization> {
+    const {decision, request, grant, target, audit, deniedByPolicy, deniedByUser, signal, allowPrompt = true} = params;
     const generation = this.options.grants.generationFor(request.capability);
     const scopeHash = createHash('sha256')
       .update(JSON.stringify([request.capability, grant]))
@@ -120,8 +104,8 @@ export class PermissionService implements PermissionGateway {
       };
     }
     audit({target, phase: 'decided', decision: answer, reason: 'user', scopeHash});
-    // Fail closed even if an injected approval adapter returns an unexpected value. `always` was
-    // saved as a project rule by the adapter; it authorizes this call like `once` (ADR 0055).
+    // Đóng an toàn ngay cả khi approval adapter được tiêm trả về giá trị lạ. `always` đã được adapter
+    // lưu thành rule dự án; nó cấp quyền cho lệnh gọi hiện tại tương đương `once` (ADR 0055).
     if (answer !== 'once' && answer !== 'session' && answer !== 'always')
       return {
         gate: {status: 'denied', code: 'DENIED', content: deniedByUser, target},

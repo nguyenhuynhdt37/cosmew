@@ -20,7 +20,7 @@ export interface ContextBlockViewProps {
   showHint?: boolean;
 }
 
-/** The `/context` grid and legend; also drawn inside the transcript, as Claude Code does. */
+/** Lưới và chú giải `/context`; cũng được vẽ bên trong bản ghi, giống như Claude Code. */
 export function ContextBlockView(props: ContextBlockViewProps) {
   const theme = useTheme();
   const tr = useTranslateText();

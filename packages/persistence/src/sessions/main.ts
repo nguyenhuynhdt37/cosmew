@@ -82,7 +82,7 @@ export class SqliteConversations implements ConversationStore {
     };
   }
 
-  /** A durable inbox, consumed only by beginExecution's user-acceptance transaction. */
+  /** Hộp thư bền vững, chỉ được tiêu thụ bởi transaction chấp nhận người dùng của beginExecution. */
   enqueueNextTurn(id: string, content: string): {id: string; content: string} {
     return enqueueNextTurn(this.ctx, id, content);
   }
@@ -91,12 +91,12 @@ export class SqliteConversations implements ConversationStore {
     return listNextTurn(this.ctx.db, id);
   }
 
-  /** Atomic transfer for send-now: a crash sees either the old steering or its inbox replacement. */
+  /** Chuyển giao nguyên tử cho send-now: khi gặp sự cố chỉ thấy steering cũ hoặc bản thay thế trong inbox. */
   moveQueuedInputToInbox(id: string, live: readonly {steerId: string; content: string}[]): void {
     moveQueuedInputToInbox(this.ctx, id, live);
   }
 
-  /** Linearizes with beginExecution; live ids are exclusively owned by Conversation. */
+  /** Tuần tự hoá cùng beginExecution; các id đang chạy thuộc quyền sở hữu độc quyền của Conversation. */
   retractQueuedInput(
     id: string,
     live: readonly {steerId: string; content: string}[] = [],
@@ -128,8 +128,8 @@ export class SqliteConversations implements ConversationStore {
   }
 
   /**
-   * Media of one tool result (ADR 0041). Bounded per conversation: when the total passes
-   * `MAX_SESSION_ATTACHMENT_BYTES` the oldest results lose their media (their text stays).
+   * Tệp đa phương tiện của một kết quả tool (ADR 0041). Giới hạn theo hội thoại: khi tổng dung lượng vượt
+   * `MAX_SESSION_ATTACHMENT_BYTES`, các kết quả cũ nhất mất phần media (vẫn giữ văn bản).
    */
   saveAttachments(id: string, callId: string, attachments: Attachment[]): void {
     saveAttachments(this.ctx, id, callId, attachments);
@@ -170,7 +170,7 @@ export class SqliteConversations implements ConversationStore {
     return listSubagentSessions(this.ctx, parentConversationId);
   }
 
-  /** Remember a nested AGENTS.md directory for this session (ADR 0041); at most 64 per session. */
+  /** Ghi nhớ thư mục chứa AGENTS.md lồng nhau cho session này (ADR 0041); tối đa 64 mỗi session. */
   addInstructionDirectory(id: string, directory: string): void {
     addInstructionDirectory(this.ctx.db, id, directory);
   }
@@ -199,7 +199,7 @@ export class SqliteConversations implements ConversationStore {
     return forkSession(this.ctx, id, selection);
   }
 
-  /** Copied/synthetic context is not a new prompt submission and must not enter prompt history. */
+  /** Ngữ cảnh sao chép hoặc tổng hợp không phải lượt gửi prompt mới và không được vào lịch sử prompt. */
   copyContextPrefix(id: string, fromId: string, prefix: readonly Message[]): number {
     return copyContextPrefix(this.ctx, id, fromId, prefix);
   }
@@ -222,7 +222,7 @@ export class SqliteConversations implements ConversationStore {
     completeTurn(this.ctx, id, revision, message, receipt, intermediate);
   }
 
-  /** Fold into an agent receipt when available; otherwise retain separate session billing. */
+  /** Gộp vào biên nhận agent khi có; ngược lại giữ riêng hạch toán của session. */
   addUsage(id: string, usage: Usage): void {
     addUsage(this.ctx, id, usage);
   }
@@ -235,25 +235,25 @@ export class SqliteConversations implements ConversationStore {
     interruptTurn(this.ctx, id, revision, receipt, appliedSteps);
   }
 
-  /** Immutable workspace identity; resuming elsewhere never relabels old prompts. */
+  /** Danh tính workspace bất biến; khôi phục ở nơi khác không bao giờ gắn nhãn lại prompt cũ. */
   bindWorkspace(id: string, workspace: string): void {
     bindWorkspace(this.ctx, id, workspace);
   }
 
   /**
-   * A project-independent chat (ADR 0196) that gained workspace tools before its first message becomes a
-   * project session. A session with history keeps its identity.
+   * Cuộc trò chuyện độc lập dự án (ADR 0196) được cấp tool workspace trước tin nhắn đầu tiên sẽ chuyển thành
+   * session dự án. Session đã có lịch sử giữ nguyên danh tính.
    */
   promoteEmptyGlobalSession(id: string, workspace: string): boolean {
     return promoteEmptyGlobalSession(this.ctx, id, workspace);
   }
 
-  /** A new chat-only session is created under the launch workspace and retagged before it has any message. */
+  /** Session chỉ chat mới được tạo dưới workspace khởi chạy và gắn nhãn lại trước khi có tin nhắn. */
   demoteEmptyToGlobal(id: string, workspace: string): boolean {
     return demoteEmptyToGlobal(this.ctx, id, workspace);
   }
 
-  /** Read identity without triggering conversation recovery or loading its history. */
+  /** Đọc danh tính mà không kích hoạt phục hồi hội thoại hay nạp lịch sử của nó. */
   workspace(id: string): string | null | undefined {
     return getSessionWorkspace(this.ctx.db, id);
   }
@@ -267,12 +267,12 @@ export class SqliteConversations implements ConversationStore {
     return queryPromptHistory(this.ctx, input);
   }
 
-  /** `includeOthers` keeps sessions of other projects (labelled by `workspace`/`scope`) for grouped history. */
+  /** `includeOthers` giữ các session của dự án khác (gắn nhãn theo `workspace`/`scope`) cho lịch sử theo nhóm. */
   list(workspace?: string, options: {includeOthers?: boolean} = {}): SessionSummary[] {
     return projectedSessions(this.ctx, workspace, options.includeOthers === true);
   }
 
-  /** Read quota-bearing sources without loading transcripts, attachments, or recovery journals. */
+  /** Đọc các nguồn tính hạn mức mà không nạp bản ghi hội thoại, tệp đính kèm hay journal phục hồi. */
   listQuotaSources(workspace: string): Pick<UsageBreakdown, 'accountId' | 'providerId' | 'modelId' | 'quota'>[] {
     return listQuotaSources(this.ctx.db, workspace);
   }

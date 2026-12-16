@@ -8,15 +8,16 @@ import {createDialogStack} from '../../../ui/dialog/dialog-stack';
 import type {OpenDialogStatusNotice} from '../../../ui/dialog/open-dialog';
 import {useDialogSize, useDialogTask, type DialogProps} from '../../../ui/dialog/picker-dialog';
 import {useMcpImportSources} from '../discovery';
-import {buildMcpOpenTabs, type McpOpenTab, type McpStudioTab} from '../views/mcp-studio-tabs';
+import {buildMcpOpenTabs, initialRootTab, type McpOpenTab, type McpStudioTab} from '../logic/studio-tabs';
 import {serverStatus} from '../presentation';
-import {initialRootTab, type InstalledOptionValue, type McpStep} from '../types';
+import type {InstalledOptionValue, McpStep} from '../types';
 import {useMcpManagerActions} from './use-mcp-actions';
 import {useMcpFormFlow} from './use-mcp-form-flow';
+import {useMcpRootHandlers} from './use-mcp-root-handlers';
 import {createMcpSettlement} from './use-mcp-settlement';
-import {buildBrowseOptions} from '../views/catalog-helpers';
-import {buildImportOptions} from '../views/import-options';
-import {buildInstalledOptions, importNewCountFromSources} from '../views/installed-options';
+import {buildBrowseOptions} from '../logic/catalog-helpers';
+import {buildImportOptions} from '../logic/import-options';
+import {buildInstalledOptions, importNewCountFromSources} from '../logic/installed-options';
 
 export interface UseMcpManagerInput extends DialogProps {
   fallback?: unknown;
@@ -134,7 +135,7 @@ export function useMcpManager(props: UseMcpManagerInput) {
     }
   });
 
-  // Auto-pop server-scoped views if the server disappears from snapshot (e.g. removed externally).
+  // Tự pop các view theo server nếu server biến mất khỏi snapshot (vd bị xóa ngoài).
   createEffect(() => {
     const step = stack.current();
     if (
@@ -215,8 +216,33 @@ export function useMcpManager(props: UseMcpManagerInput) {
     ),
   );
 
-  // When embedded at root Installed, render inner tabs via subheader so Tab yields to parent ExtensionsDialog (or stays locked while filtering).
-  const yieldTabToParent = () => Boolean(props.embedded && stack.depth() === 1 && rootTab() === 'Installed');
+  // Khi nhúng ở root, render tab con qua subheader để Tab nhường nhất quán cho ExtensionsDialog cha.
+  const yieldTabToParent = () => Boolean(props.embedded && stack.depth() === 1);
+
+  const rootHandlers = useMcpRootHandlers({
+    tr,
+    stack,
+    servers,
+    serverByName,
+    pendingServers: actions.pendingServers,
+    browseQuery,
+    setBrowseQuery,
+    lastQuery,
+    nextCursor,
+    importNewCount,
+    setMessage,
+    setReturnServerName,
+    switchRootTab,
+    triggerQuickPaste: flow.triggerQuickPaste,
+    openPaste: flow.openPaste,
+    openImportReview: flow.openImportReview,
+    chooseCatalogEntry: flow.chooseCatalogEntry,
+    handleSpaceToggleServer: flow.handleSpaceToggleServer,
+    handleEnterServer: flow.handleEnterServer,
+    rescan,
+    refresh: () => actions.refresh(),
+    runAction: actions.run,
+  });
 
   const installedOptions = createMemo(() =>
     buildInstalledOptions(
@@ -249,7 +275,7 @@ export function useMcpManager(props: UseMcpManagerInput) {
 
   const importOptions = createMemo(() => buildImportOptions(sources(), tr));
 
-  // Focus the returning server automatically when it is connected (keeps ● marker semantically true).
+  // Tự focus lại server khi nó đã kết nối (giữ dấu ● đúng ngữ nghĩa).
   const rootCurrentConnected = createMemo<InstalledOptionValue | undefined>(() => {
     const name = returnServerName();
     if (!name) return undefined;
@@ -305,6 +331,7 @@ export function useMcpManager(props: UseMcpManagerInput) {
     importOptions,
     rootCurrentConnected,
     ...flow,
+    ...rootHandlers,
   };
 }
 

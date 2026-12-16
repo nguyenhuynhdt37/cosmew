@@ -21,7 +21,7 @@ import {estimateUsageCost} from './usage-pricing';
 
 type ChatUsageConverter = NonNullable<Parameters<typeof createOpenAICompatible>[0]['convertUsage']>;
 
-/** Provider usage fields are user supplied JSON. Invalid/negative counters are unknown, never zero. */
+/** Các trường usage từ provider là JSON đầu vào ngoài. Bộ đếm lỗi/âm được xem là không rõ, không coi là 0. */
 const tokenCount = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 
@@ -45,8 +45,8 @@ const firstMoneyAmount = (...values: unknown[]): number | undefined => {
 };
 
 /**
- * OpenAI-compatible usage with DeepSeek's cache counters: `prompt_cache_hit_tokens` counts as cache
- * reads when the standard `prompt_tokens_details.cached_tokens` is absent (ADR 0048).
+ * Usage tương thích OpenAI kèm bộ đếm cache của DeepSeek: `prompt_cache_hit_tokens` tính là lượt đọc
+ * cache khi trường chuẩn `prompt_tokens_details.cached_tokens` vắng mặt (ADR 0048).
  */
 export const chatUsage: ChatUsageConverter = usage => {
   if (usage == null) {
@@ -96,9 +96,9 @@ export const chatUsage: ChatUsageConverter = usage => {
     raw.input_token_details?.no_cache_tokens,
     raw.inputTokenDetails?.noCacheTokens,
   );
-  // Anthropic-style proxies report `input_tokens` as uncached input alongside top-level
-  // `cache_read_input_tokens` / `cache_creation_input_tokens` (distinct from OpenAI `prompt_tokens`
-  // or Responses `input_tokens` + `input_token_details`, which already include cached tokens).
+  // Các proxy kiểu Anthropic báo `input_tokens` là phần input chưa cache kèm theo
+  // `cache_read_input_tokens` / `cache_creation_input_tokens` cấp cao nhất (khác OpenAI `prompt_tokens`
+  // hay Responses `input_tokens` + `input_token_details` vốn đã tính gộp cached token).
   const isAnthropicStyleInput =
     promptTokens === undefined &&
     inputTokens !== undefined &&
@@ -141,7 +141,7 @@ export function normalizeWireUsage(
       noCacheTokens?: number;
     };
     outputTokenDetails?: {reasoningTokens?: number; textTokens?: number};
-    /** AI SDK 4/5 compatibility fields retained by some provider adapters. */
+    /** Các trường tương thích AI SDK 4/5 vẫn được một số provider adapter giữ lại. */
     cachedInputTokens?: number;
     reasoningTokens?: number;
     raw?: unknown;
@@ -155,7 +155,7 @@ export function normalizeWireUsage(
   const cacheWriteTokens = tokenCount(u.inputTokenDetails?.cacheWriteTokens);
   const reasoningTokens = firstTokenCount(u.outputTokenDetails?.reasoningTokens, u.reasoningTokens);
   const raw = u.raw && typeof u.raw === 'object' ? (u.raw as Record<string, unknown>) : undefined;
-  // Some gateways return an exact USD amount. Trust it only when the field is explicitly named in USD.
+  // Một số gateway trả về đúng số tiền USD. Chỉ tin dùng khi trường được đặt tên rõ theo USD.
   const reportedCost = firstMoneyAmount(raw?.costUSD, raw?.cost_usd);
   const pricing = info?.pricing;
   const estimatedCost =
@@ -179,16 +179,16 @@ export function normalizeWireUsage(
   };
 }
 
-/** Unparseable or non-object arguments still reach the router, which rejects them as INVALID_INPUT. */
+/** Đối số không phân tích được hoặc không phải object vẫn chuyển tới router để từ chối bằng INVALID_INPUT. */
 const objectInput = (input: unknown): Record<string, unknown> =>
   input && typeof input === 'object' && !Array.isArray(input)
     ? (input as Record<string, unknown>)
     : {invalidArguments: String(JSON.stringify(input) ?? input).slice(0, 1000)};
 
 /**
- * Provider SDKs type tool names and ids as arbitrary strings.  Keep the wire boundary strict so a
- * malformed call cannot enter the core journal (the tool router still owns unknown, but well-formed,
- * tool names).  Invalid arguments deliberately remain data for the router to reject.
+ * SDK của provider định kiểu tên tool và ID là chuỗi tùy ý. Giữ ranh giới wire chặt chẽ để lời gọi
+ * sai cấu trúc không lọt vào nhật ký core (tool router vẫn xử lý tên tool lạ nhưng hợp lệ cú pháp).
+ * Đối số không hợp lệ cố ý giữ nguyên làm dữ liệu để router tự từ chối.
  */
 export const normalizeToolCall = (id: unknown, name: unknown, input: unknown): ToolCall => {
   const call = {
@@ -200,7 +200,7 @@ export const normalizeToolCall = (id: unknown, name: unknown, input: unknown): T
   return call;
 };
 
-/** Aborts with a TimeoutError after `ms` without `touch()`; `stop()` disarms it. */
+/** Hủy bằng TimeoutError sau `ms` nếu không gọi `touch()`; gọi `stop()` để gỡ hẹn giờ. */
 export function idleDeadline(ms: number): {signal: AbortSignal; touch: () => void; stop: () => void} {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -236,7 +236,7 @@ export function idleDeadline(ms: number): {signal: AbortSignal; touch: () => voi
   return {signal: controller.signal, touch, stop};
 }
 
-/** SDK content is authoritative for ordering and final signatures; deltas are display-only. */
+/** Nội dung SDK là nguồn chuẩn cho thứ tự và chữ ký cuối; delta chỉ dùng để hiển thị. */
 export function captureProviderReplay(
   provider: Provider,
   binding: Pick<ProviderReplay, 'providerId' | 'accountId' | 'protocol' | 'modelId' | 'endpointHash'>,

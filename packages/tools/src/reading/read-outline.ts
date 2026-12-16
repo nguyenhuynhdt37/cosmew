@@ -64,8 +64,8 @@ function addEntry(selected: SymbolEntry[], candidate: SymbolEntry): void {
 }
 
 /**
- * Summarize exported and key top-level declarations in the truncated tail of a source file when
- * reading from line 1. Keeps small or non-source files untouched and drops output if redacted.
+ * Tóm tắt các khai báo export và khai báo cấp cao chính ở phần đuôi bị cắt của file mã nguồn khi
+ * đọc từ dòng 1. Giữ nguyên file nhỏ hoặc không phải mã nguồn và bỏ output nếu bị redact.
  */
 export function summarizeRemainingSymbols(
   path: string,
@@ -146,7 +146,7 @@ export function summarizeRemainingSymbols(
   if (!selected.length) return '';
   selected.sort((a, b) => a.line - b.line);
 
-  // Drop lower-priority entries first if the serialized symbol list would exceed the byte cap.
+  // Loại bỏ các mục ưu tiên thấp trước nếu danh sách symbol tuần tự hoá vượt trần byte.
   const kept = [...selected];
   const format = (items: readonly SymbolEntry[]) =>
     items.map(item => `L${item.line} ${item.exported ? 'export ' : ''}${item.name}`).join(', ');

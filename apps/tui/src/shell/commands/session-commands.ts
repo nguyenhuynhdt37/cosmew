@@ -1,7 +1,8 @@
 import {parseMemoryCitations} from '@cosmew/sdk';
 import {callClient} from '../../platform/client-call';
 import {safeText} from '../../ui/primitives/text-layout';
-import {saveCommandText, type CommandAction, type CommandChoice, type CommandHost} from './types';
+import {saveCommandText} from './helpers';
+import type {CommandAction, CommandChoice, CommandHost} from './types';
 
 const INIT_PROMPT = [
   'Analyze this repository and initialize a concise AGENTS.md at the current project root.',
@@ -88,14 +89,14 @@ function resolveCopyResponse(host: CommandHost, index: number): string | undefin
   const fromSession = sessionResponses(host);
   if (!fromSession.length) return fromHost;
   const hostFirst = host.responseText?.(1);
-  // If the shell host skipped a settled/interrupted reply that is present in session messages, prefer session order.
+  // Nếu shell host bỏ qua câu trả lời đã chốt/bị ngắt có trong tin nhắn phiên, ưu tiên thứ tự phiên.
   if (!hostFirst || (hostFirst !== fromSession[0] && fromSession.includes(hostFirst))) {
     return fromSession[index - 1];
   }
   return fromHost;
 }
 
-/** One line for the transcript (ADR 0054); token counts are estimates. */
+/** Một dòng cho transcript (ADR 0054); số token là ước lượng. */
 export function compactionNotice(event: {
   strategy: 'model' | 'excerpt';
   tokensBefore: number;
@@ -215,7 +216,7 @@ export const sessionHandlers = {
       try {
         renamed = await client.renameCurrentSession(args, host.signal);
       } catch {
-        /* keep clearing even if the previous session cannot be renamed */
+        /* tiếp tục xoá dù không thể đổi tên phiên trước đó */
       }
     }
     await callClient(client, 'clearSessionView');

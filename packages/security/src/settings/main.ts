@@ -12,7 +12,7 @@ const MODE_STRICTNESS: Record<PermissionMode, number> = {
 };
 const unique = (items: string[]) => [...new Set(items)];
 
-/** Merge layers: deny/ask always, everything that loosens only from trusted layers. */
+/** Gộp các tầng cấu hình: luôn áp dụng deny/ask, mọi mục nới lỏng chỉ lấy từ tầng tin cậy. */
 export function mergeSettings(layers: readonly SettingsLayer[], home: string): EffectiveSettings {
   const ordered = [...layers].sort((a, b) => PRECEDENCE[b.scope] - PRECEDENCE[a.scope]);
   const trusted = ordered.filter(layer => layer.trusted);
@@ -89,8 +89,8 @@ export function mergeSettings(layers: readonly SettingsLayer[], home: string): E
 }
 
 /**
- * Split a `--allowedTools` / `--disallowedTools` value (comma or space separated, as Claude Code)
- * into rules, keeping `Bash(git log:*)` together. Invalid entries are returned separately.
+ * Tách giá trị `--allowedTools` / `--disallowedTools` (ngăn cách bằng dấu phẩy hoặc khoảng trắng như Claude Code)
+ * thành các rule, giữ nguyên cụm `Bash(git log:*)`. Mục không hợp lệ được trả về riêng.
  */
 export function splitRuleList(values: readonly string[]): {rules: string[]; invalid: string[]} {
   const rules: string[] = [];
@@ -124,7 +124,7 @@ function canonicalVariants(base: string): string[] {
     const real = realpathSync.native(base).replace(/\\/g, '/').replace(/\/+$/, '') || '/';
     if (!variants.includes(real)) variants.push(real);
   } catch {
-    /* non-existent path in unit tests keeps its logical base */
+    /* đường dẫn chưa tồn tại trong unit test giữ nguyên gốc logic */
   }
   return variants;
 }
@@ -134,7 +134,7 @@ function normalizeAbsoluteGlob(raw: string): string {
   return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
 }
 
-/** Absolute filesystem globs the OS sandbox must hide or protect, from `Read(...)`/`Edit(...)` rules. */
+/** Các mẫu glob đường dẫn tuyệt đối mà OS sandbox phải ẩn hoặc bảo vệ, rút từ rule `Read(...)`/`Edit(...)`. */
 export function sandboxPathGlobs(
   rules: readonly string[],
   tool: 'Read' | 'Edit',

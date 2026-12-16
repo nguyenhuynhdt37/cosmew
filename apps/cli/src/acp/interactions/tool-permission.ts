@@ -120,7 +120,7 @@ export async function requestToolPermission(
     client.resolvePermission(request.approvalId, request.scopeHash, signal.aborted ? 'deny' : decision);
     allowed = !signal.aborted && decision !== 'deny';
   } catch {
-    // Expired, rejected or revoked requests cannot authorize a tool.
+    // Các yêu cầu đã hết hạn, bị từ chối hoặc đã thu hồi không thể cấp quyền cho tool.
     try {
       client.dismissPermissionDialog(request.approvalId);
     } catch {}

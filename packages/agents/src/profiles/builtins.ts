@@ -124,7 +124,7 @@ export function listBuiltinAgentProfiles(roleOverrides: Record<string, HostAgent
   return BUILTIN_SUBAGENT_TYPES.map(type => applyRoleOverride(BUILTIN_PROFILES[type], roleOverrides[type]));
 }
 
-/** True when `name` is a built-in role id or alias; a custom definition with such a name never replaces it. */
+/** True khi `name` là id hoặc bí danh vai trò tích hợp; định nghĩa tuỳ chỉnh trùng tên không bao giờ thay thế nó. */
 export function isBuiltinAgentName(name: string): boolean {
   const normalized = name.trim().toLowerCase();
   return (Object.values(BUILTIN_PROFILES) as AgentProfile[]).some(

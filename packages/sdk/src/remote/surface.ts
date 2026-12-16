@@ -5,13 +5,13 @@ export type RemoteSurfaceCategory =
 
 export interface RemoteSurfaceEntry {
   readonly category: RemoteSurfaceCategory;
-  /** Whether calling this method via `RemoteCosmewClient.call()` over IPC is allowed. */
+  /** Có cho phép gọi phương thức này qua `RemoteCosmewClient.call()` trên IPC hay không. */
   readonly rpcCallable: boolean;
-  /** Whether this RPC mutates backend state and requires a fresh snapshot push before resolving. */
+  /** RPC này có thay đổi trạng thái backend và cần đẩy snapshot mới trước khi hoàn tất không. */
   readonly mutatesState?: boolean;
-  /** Named async alternative reported in `UNSUPPORTED_REMOTE` errors. */
+  /** Tên hàm bất đồng bộ thay thế được báo trong lỗi `UNSUPPORTED_REMOTE`. */
   readonly asyncAlternative?: string;
-  /** Short rationale for maintainers and docs. */
+  /** Lý do ngắn gọn cho người bảo trì và tài liệu. */
   readonly note: string;
 }
 
@@ -42,21 +42,21 @@ const unsupportedRead = (method: string, note: string, alt?: string) =>
   mk('unsupported-remote', true, note, false, alt ?? `client.call('${method}', ...args)`);
 
 /**
- * Exhaustive classification of every public member of `FutrynClient` across the
- * UI <-> backend IPC boundary (ADR 0129 §2.2).
+ * Phân loại đầy đủ mọi thành viên công khai của `FutrynClient` qua ranh giới
+ * IPC giữa UI <-> backend (ADR 0129 §2.2).
  *
- * Adding a new public member to `FutrynClient` without adding it here fails
- * both `bun run typecheck` and the remote surface completeness test.
+ * Thêm thành viên công khai mới vào `FutrynClient` mà không khai báo ở đây sẽ
+ * làm lỗi cả `bun run typecheck` lẫn bài test đầy đủ bề mặt remote.
  */
 export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurfaceEntry> = {
-  // --- Attachments & prompt staging ---
+  // --- Đính kèm & chuẩn bị prompt ---
   stagePromptAttachments: unsupported('stagePromptAttachments', 'Mutates pending prompt attachments on backend'),
   clearPromptAttachments: unsupported('clearPromptAttachments', 'Clears pending prompt attachments on backend'),
   attachImage: rpc('Prepares and stages an image attachment on backend', true),
   imageAttachments: snap('Reads staged image attachments from snapshot'),
   removeImageAttachment: unsupported('removeImageAttachment', 'Removes a staged image attachment on backend'),
 
-  // --- Permissions, sandbox & workspace trust ---
+  // --- Quyền, sandbox & tin cậy workspace ---
   initialPermissionMode: snap('Reads launch/configured initial permission mode from snapshot'),
   permissionMode: snap('Reads active session permission mode from snapshot'),
   setPermissionMode: unsupported('setPermissionMode', 'Mutates permission mode and revokes grants on backend'),
@@ -103,7 +103,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
     'Safely denies/dismisses a pending permission on backend',
   ),
 
-  // --- Turn budget, mode & instructions ---
+  // --- Hạn mức turn, chế độ & chỉ dẫn ---
   currentTurnId: snap('Reads current running turn ID from snapshot'),
   defaultTurnBudget: snap('Reads default turn budget from snapshot'),
   setDefaultTurnBudget: unsupported('setDefaultTurnBudget', 'Persists user default turn budget on backend'),
@@ -116,7 +116,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   cycleMode: unsupported('cycleMode', 'Cycles active agent mode on backend'),
   isSending: snap('Reads whether a turn is currently running from snapshot'),
 
-  // --- Appearance, themes & preferences ---
+  // --- Giao diện, chủ đề & tuỳ chọn ---
   appearanceSource: snap('Reads appearance key provenance from snapshot'),
   appearanceNotices: snap('Reads appearance notices from snapshot'),
   getAppearance: snap('Reads resolved global or project appearance from snapshot'),
@@ -132,7 +132,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   setEditorMode: unsupported('setEditorMode', 'Persists prompt editor mode on backend'),
   subscribeEditorMode: sub('Subscribes to editor mode change notifications in order'),
 
-  // --- Memories, skills, project context & workspace ---
+  // --- Bộ nhớ, kỹ năng, ngữ cảnh dự án & workspace ---
   memories: snap('Reads workspace memory index from snapshot'),
   lessons: snap('Reads learned lessons for the canonical workspace'),
   disableLesson: rpc('Marks a learned lesson dormant', true),
@@ -159,7 +159,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   refreshWorkspaceDiff: rpc('Computes fresh workspace git diff asynchronously on backend'),
   reviewEvidence: unsupportedRead('reviewEvidence', 'Applies backend read policy redaction to diff files'),
 
-  // --- Plugins, hooks, scheduled jobs, batch & side question ---
+  // --- Plugin, hook, tác vụ theo lịch, chạy lô & câu hỏi phụ ---
   plugins: snap('Reads plugin host snapshot'),
   managePlugin: rpc('Executes a plugin lifecycle action on backend', true),
   reloadPlugins: rpc('Reloads configured plugins on backend', true),
@@ -200,7 +200,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   invalidateMcpPermissions: unsupported('invalidateMcpPermissions', 'Revokes MCP permission grants on backend'),
   notifyMcpStatusChanged: unsupported('notifyMcpStatusChanged', 'Triggers MCP status refresh notification on backend'),
 
-  // --- Capabilities, reactive & interaction events ---
+  // --- Năng lực, sự kiện phản ứng & tương tác ---
   availableTools: snap('Reads currently offered Cosmew tool names from snapshot'),
   capabilities: snap('Reads backend capabilities report from snapshot'),
   currentReactiveEvent: snap('Reads latest reactive agent event from snapshot'),
@@ -208,7 +208,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   onReactiveEvent: sub('Subscribes to reactive agent events in order'),
   onInteractionEvent: sub('Subscribes to permission/question interaction events in order'),
 
-  // --- Plans, user questions, subagents & background tasks ---
+  // --- Kế hoạch, hỏi người dùng, subagent & tác vụ nền ---
   plan: snap('Reads active session plan state from snapshot'),
   planUpdated: unsupported('planUpdated', 'Notifies backend that plan state changed'),
   pendingPlanApproval: snap('Reads pending plan proposal from snapshot'),
@@ -242,7 +242,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   onDesktopNotification: sub('Subscribes to deduplicated desktop notifications'),
   onBackgroundTaskEvent: sub('Subscribes to background task lifecycle events in order'),
 
-  // --- Providers, accounts & models ---
+  // --- Provider, tài khoản & model ---
   status: snap('Reads current status summary (default or project-scoped) from snapshot'),
   beginProviderAuth: rpc('Starts provider OAuth/auth challenge on backend', true),
   cancelProviderAuth: rpc('Cancels an active provider auth challenge on backend', true),
@@ -279,7 +279,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   setFastMode: unsupported('setFastMode', 'Updates session Fast Mode on backend'),
   switchAccount: rpc('Switches account/model cleanly on backend', true),
 
-  // --- Sessions, turns, steering, queue, compaction & telemetry ---
+  // --- Session, turn, điều hướng, hàng đợi, compaction & đo lường ---
   listSessions: snap('Reads session summaries from snapshot'),
   listAllSessions: snap('Reads session summaries of every project from snapshot'),
   getSession: unsupportedRead('getSession', 'Reads full durable session record from SQLite on backend'),

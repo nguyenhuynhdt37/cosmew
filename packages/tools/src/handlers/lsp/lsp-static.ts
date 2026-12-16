@@ -40,7 +40,7 @@ export function staticWorkspaceSymbolRoot(options: ToolDispatcherOptions, file: 
         const resolved = resolveWorkspacePath(options, candidate);
         if (resolved.kind === 'directory') return resolved;
       } catch {
-        /* try next candidate */
+        /* thử ứng viên tiếp theo */
       }
     }
     return file;
@@ -53,8 +53,8 @@ function staticCanRead(options: ToolDispatcherOptions, root: ResolvedPath): (fil
   return file => {
     const decision = readTargetDecision(options, file);
     if (decision.effect === 'allow') return true;
-    // When the caller explicitly authorized scanning an outside directory, allow ordinary source
-    // files inside that approved directory while still refusing secrets, .git, and deny rules.
+    // Khi bên gọi cấp quyền tường minh cho việc quét thư mục bên ngoài, cho phép các tệp mã nguồn
+    // thông thường trong thư mục đã duyệt đó nhưng vẫn từ chối tệp bí mật, .git và quy tắc deny.
     return rootOutside && decision.effect === 'ask' && decision.reason === 'outside-working-directories';
   };
 }

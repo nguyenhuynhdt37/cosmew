@@ -34,9 +34,9 @@ export function classifyStreamToolCall(
   toolNames: ReadonlySet<string>,
 ): ClassifiedStreamToolCall {
   const invalid = 'invalid' in part && part.invalid;
-  // The SDK emits a synthetic tool-error for a runtime-available tool withheld from `tools`
-  // by policy/deferral. Pass only those well-formed calls to the router/dispatcher
-  // (UNKNOWN_TOOL / DENIED); truly unadvertised capabilities stay PROTOCOL.
+  // SDK phát tool-error tổng hợp cho tool có sẵn ở runtime nhưng bị policy/deferral giữ lại
+  // khỏi `tools`. Chỉ chuyển các lời gọi hợp lệ đó sang router/dispatcher
+  // (UNKNOWN_TOOL / DENIED); khả năng thực sự chưa quảng bá vẫn giữ lỗi PROTOCOL.
   const allowedHidden = reportHiddenTools?.includes(part.toolName) ?? false;
   const unknown =
     Boolean(allowedHidden) &&
@@ -71,9 +71,9 @@ export function classifyStreamToolCall(
 }
 
 /**
- * Drop the SDK replay envelope whenever its tool-call sequence diverges from emitted calls
- * (e.g. when recoverable invalid calls were held until finish) so subsequent requests / `--resume`
- * never hit `INVALID_INPUT`.
+ * Bỏ phong bì phát lại của SDK mỗi khi chuỗi tool call lệch khỏi các lời gọi đã phát
+ * (vd khi các lời gọi lỗi có thể phục hồi bị giữ đến lúc kết thúc) để yêu cầu sau / `--resume`
+ * không bao giờ dính `INVALID_INPUT`.
  */
 export function filterStreamReplay(
   rawReplay: ProviderReplay | undefined,

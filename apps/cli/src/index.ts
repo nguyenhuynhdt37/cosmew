@@ -22,7 +22,7 @@ const VERSION_FLAGS = new Set(['--version', '-v', '-V', 'version']);
 const HELP_FLAGS = new Set(['--help', '-h', 'help']);
 
 try {
-  // A backend never loads the terminal renderer, JSX compiler or administration CLI.
+  // Backend không bao giờ nạp bộ dựng terminal, trình biên dịch JSX hay CLI quản trị.
   const rawArgs = process.argv.slice(2);
   const isBareVersion = rawArgs.length === 1 && VERSION_FLAGS.has(rawArgs[0]!);
   const isVersionJson = rawArgs.length === 2 && rawArgs.includes('--json') && rawArgs.some(a => VERSION_FLAGS.has(a));

@@ -1,11 +1,11 @@
-import {parseArgs} from 'node:util';
-import {FutrynError, permissionModeSchema, type PermissionMode} from '@cosmew/contracts';
+import {CosmewError, permissionModeSchema, type PermissionMode} from '@cosmew/contracts';
 import {splitRuleList} from '@cosmew/security';
+import {parseArgs} from 'node:util';
 
 /**
- * Claude Code launch flags shared by the interactive TUI/CLI entry points and `cosmew exec`
+ * Các cờ khởi chạy chuẩn Claude Code dùng chung cho điểm vào TUI/CLI tương tác và `cosmew exec`
  * (`claude --permission-mode`, `--dangerously-skip-permissions`, `--allowedTools`, `--disallowedTools`;
- * ADR 0061). They apply to the launched session only and never touch a settings file.
+ * ADR 0061). Chúng chỉ áp dụng cho session vừa khởi chạy và không bao giờ đụng vào tệp settings.
  */
 export const PERMISSION_CLI_OPTIONS = {
   'permission-mode': {type: 'string' as const},
@@ -18,13 +18,13 @@ export const PERMISSION_CLI_OPTIONS = {
 
 export interface LaunchPermissionFlags {
   mode?: PermissionMode;
-  /** Rules from `--allowedTools`. */
+  /** Các rule từ `--allowedTools`. */
   allow?: string[];
-  /** Rules from `--disallowedTools`. */
+  /** Các rule từ `--disallowedTools`. */
   deny?: string[];
 }
 
-/** Validate and resolve parsed CLI permission flags (ADR 0061). */
+/** Kiểm tra hợp lệ và phân giải các cờ quyền CLI đã parse (ADR 0061). */
 export function resolvePermissionFlags(values: {
   'permission-mode'?: unknown;
   'dangerously-skip-permissions'?: unknown;
@@ -37,11 +37,11 @@ export function resolvePermissionFlags(values: {
   let mode: PermissionMode | undefined;
   if (values['permission-mode'] !== undefined) {
     const parsed = permissionModeSchema.safeParse(values['permission-mode']);
-    if (!parsed.success) throw new FutrynError('INVALID_INPUT');
+    if (!parsed.success) throw new CosmewError('INVALID_INPUT');
     mode = parsed.data;
   }
-  // The skip flag is the bypassPermissions mode; naming another mode as well is a contradiction.
-  if (skip && mode !== undefined && mode !== 'bypassPermissions') throw new FutrynError('INVALID_INPUT');
+  // Cờ bỏ qua chính là chế độ bypassPermissions; chỉ định thêm chế độ khác sẽ gây mâu thuẫn.
+  if (skip && mode !== undefined && mode !== 'bypassPermissions') throw new CosmewError('INVALID_INPUT');
   if (skip) mode = 'bypassPermissions';
   const list = (...inputs: unknown[]) =>
     inputs.flatMap(input =>
@@ -49,7 +49,7 @@ export function resolvePermissionFlags(values: {
     );
   const allow = splitRuleList(list(values.allowedTools, values['allowed-tools']));
   const deny = splitRuleList(list(values.disallowedTools, values['disallowed-tools']));
-  if (allow.invalid.length || deny.invalid.length) throw new FutrynError('INVALID_INPUT');
+  if (allow.invalid.length || deny.invalid.length) throw new CosmewError('INVALID_INPUT');
   return {
     ...(mode !== undefined ? {mode} : {}),
     ...(allow.rules.length ? {allow: allow.rules} : {}),
@@ -57,7 +57,7 @@ export function resolvePermissionFlags(values: {
   };
 }
 
-/** Parse raw CLI arguments containing only shared launch permission flags. */
+/** Phân tích danh sách đối số CLI thô chỉ chứa các cờ quyền khởi chạy dùng chung. */
 export function parsePermissionFlags(args: string[]): LaunchPermissionFlags {
   let values: Record<string, unknown>;
   try {
@@ -68,15 +68,15 @@ export function parsePermissionFlags(args: string[]): LaunchPermissionFlags {
       options: PERMISSION_CLI_OPTIONS,
     }));
   } catch {
-    throw new FutrynError('INVALID_INPUT');
+    throw new CosmewError('INVALID_INPUT');
   }
   return resolvePermissionFlags(values);
 }
 
 /**
- * CLI arguments that reproduce resolved launch permissions in a child process (the backend process of
- * ADR 0129). Built from the resolved flags, never from raw option keys, so no alias (`--disallowed-tools`)
- * can be dropped on the way and the child is never more permissive than the parent.
+ * Các đối số CLI tái tạo quyền khởi chạy đã phân giải trong tiến trình con (tiến trình backend theo
+ * ADR 0129). Được dựng từ các cờ đã phân giải chứ không từ khóa tùy chọn thô, để không alias nào
+ * (`--disallowed-tools`) bị rơi rớt dọc đường và tiến trình con không bao giờ có quyền rộng hơn tiến trình cha.
  */
 export function permissionFlagsToCliArgs(flags: LaunchPermissionFlags): string[] {
   const args: string[] = [];

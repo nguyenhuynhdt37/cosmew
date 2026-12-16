@@ -1,20 +1,20 @@
 export interface SpinnerProps {
-  /** Overrides the seeded verb (for example the active plan step). */
+  /** Ghi đè động từ tạo từ seed (ví dụ bước kế hoạch đang chạy). */
   verb?: string;
-  /** Picks the verb and tip; defaults to `startedAt`. */
+  /** Chọn động từ và gợi ý; mặc định lấy `startedAt`. */
   seed?: string | number;
   startedAt?: number;
   elapsedMs?: number;
-  /** The shell's shared animation clock while the transcript is streaming. */
+  /** Đồng hồ hoạt ảnh dùng chung của shell trong khi transcript đang streaming. */
   animationTime?: () => number;
-  /** Real output tokens from the SDK; omitted when unknown. */
+  /** Số token đầu ra thực từ SDK; bỏ qua khi chưa rõ. */
   tokens?: number;
-  /** Reasoning effort label; shown as `thinking with <effort> effort` only while `thinking` is true. */
+  /** Nhãn mức độ suy luận; chỉ hiển thị dạng `thinking with <effort> effort` khi `thinking` là true. */
   effort?: string;
   thinking?: boolean;
-  /** Shows a tip beside the activity when both fit on one row. */
+  /** Hiển thị gợi ý cạnh hoạt động khi cả hai vừa trên một hàng. */
   tip?: string;
-  /** Static waiting label shown with a pause glyph instead of an animated spinner. */
+  /** Nhãn chờ tĩnh hiển thị cùng ký hiệu tạm dừng thay vì spinner động. */
   waitingLabel?: string;
   width?: number;
   animate?: boolean;

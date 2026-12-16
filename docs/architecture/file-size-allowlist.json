@@ -44,24 +44,7 @@
       "category": "state-machine",
       "maxLines": 500,
       "reason": "Terminal frame diffing and escape-sequence output state machine."
-    },
-    {
-      "path": "packages/core/src/agent/turn-projector.ts",
-      "category": "legacy-ratchet",
-      "maxLines": 1750,
-      "reason": "Legacy turn event projector held under line-count ratchet pending decomposition."
-    },
-    {
-      "path": "packages/core/src/context/prune-recall.ts",
-      "category": "legacy-ratchet",
-      "maxLines": 520,
-      "reason": "Pruned-output recall context module held under line-count ratchet pending decomposition."
     }
   ],
-  "legacyBarrels": [
-    {
-      "path": "apps/cli/src/updater/index.ts",
-      "reason": "Imported by unstaged dirty apps/cli/src/interactive-entry.ts; remove in Phase 7A."
-    }
-  ]
+  "legacyBarrels": []
 }

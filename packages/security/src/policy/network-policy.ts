@@ -39,7 +39,7 @@ export class ConfiguredNetworkPolicy implements NetworkPolicy {
   }
 }
 
-/** Explicit CLI advisory-catalog capability. Never accepts credentials or prompts. */
+/** Quyền truy cập danh mục khuyến nghị CLI tường minh. Không bao giờ nhận thông tin xác thực hay prompt. */
 export async function fetchModelsDev(signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<unknown> {
   const target = validateEndpoint('https://models.dev/api.json');
   const combined = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15000)]);

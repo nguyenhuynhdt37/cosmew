@@ -77,8 +77,8 @@ export function buildTranscriptEntries(input: {
       });
     }
     if (hasTailScroll && !detailed && current.streaming && !transcriptParts(current).length) {
-      // The turn owns its first answer renderable before text arrives. It
-      // stays hidden while waiting, and a reasoning/tool event may replace it.
+      // Turn sở hữu phần tử render câu trả lời đầu tiên trước khi có văn bản. Nó
+      // vẫn ẩn trong lúc chờ, và sự kiện reasoning/tool có thể thay thế nó.
       list.push({key: 'text:0', kind: 'text', block: {kind: 'text', index: 0, text: ''}, waitingForText: true});
     }
     if (detailed && presentation.postHooks) add('hook-count', true);
@@ -153,8 +153,8 @@ export function createTailStreamSource(input: {
       input.tailStream.subscribe(input.itemId, input.partIndex, next => {
         const part = transcriptParts(next)[input.partIndex];
         if ((part?.kind !== 'text' && part?.kind !== 'reasoning') || part.kind !== input.partKind) return false;
-        // Ordinary prose has no citation syntax. Keep citation parsing
-        // for potential tags and return to the snapshot when files change.
+        // Văn xuôi thông thường không có cú pháp trích dẫn. Chỉ giữ bước phân tích trích dẫn
+        // cho các thẻ tiềm năng và quay về snapshot khi tệp thay đổi.
         let value = part.kind === 'reasoning' ? part.text : part.text.trimEnd();
         if (part.kind === 'text' && next.content.includes('<')) {
           const projected = itemPresentation(next);
@@ -167,8 +167,8 @@ export function createTailStreamSource(input: {
           }
         }
         const {shown, offset} = input.tailSlice(value, true);
-        // A truncated first response uses the normal
-        // snapshot so its source offset and row estimate agree.
+        // Phản hồi đầu bị cắt ngắn sẽ dùng snapshot bình thường
+        // để offset nguồn và ước lượng số dòng khớp nhau.
         if (offset && input.isWaitingForText()) return false;
         const answer = input.getAnswer();
         if (answer && !answer.isDestroyed && shown) answer.visible = true;

@@ -32,23 +32,25 @@ export interface ActiveHookTurnContext {
   addPermissionContext: (text: string) => void;
 }
 
+export interface PermissionCheckParams {
+  decision: PermissionDecision;
+  request: ApprovalRequest;
+  grant: string;
+  target: string;
+  audit: Audit;
+  deniedByPolicy: string;
+  deniedByUser: string;
+  signal?: AbortSignal;
+  allowPrompt?: boolean;
+}
+
 export interface PermissionGateway {
   requestUserApproval(
     request: ApprovalRequest,
     signal?: AbortSignal,
     onPromptUnavailable?: () => void,
   ): Promise<{answer: ApprovalDecision; blockedReason?: string}>;
-  permission(
-    decision: PermissionDecision,
-    request: ApprovalRequest,
-    grant: string,
-    target: string,
-    audit: Audit,
-    deniedByPolicy: string,
-    deniedByUser: string,
-    signal?: AbortSignal,
-    allowPrompt?: boolean,
-  ): Promise<Authorization>;
+  permission(params: PermissionCheckParams): Promise<Authorization>;
 }
 
 export interface AuthRuntime {

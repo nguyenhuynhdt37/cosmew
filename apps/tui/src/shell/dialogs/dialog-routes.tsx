@@ -5,8 +5,7 @@ import type {useClientState} from '../../contexts/client';
 import {useOverlay} from '../../contexts/overlay';
 import {sessionOnlyLanguageNotice} from '../../contexts/ui-language';
 import {PermissionRulesDialog} from '../../features/permissions/main';
-import {ImageModelDialog, ModelsDialog} from '../../features/models/main';
-import {EffortDialog} from '../../features/models/views/effort-dialog';
+import {EffortDialog, ImageModelDialog, ModelsDialog} from '../../features/models/main';
 import {DiffDialog} from '../../features/diff/main';
 import {ConnectDialog} from '../../features/connect/main';
 import {SettingsDialog} from '../../features/settings/main';
@@ -21,14 +20,64 @@ import {ExtensionsDialog, type ExtensionTab} from '../../features/extensions/mai
 import {SkillsDialog} from '../../features/skills/main';
 import {MemoryDialog} from '../../features/memory/main';
 import {HooksDialog} from '../../features/hooks-manager/dialog/main';
+import type {HooksStudioTab} from '../../features/hooks-manager/types';
 import {McpDialog} from '../../features/mcp-manager/mcp-dialog';
+import type {McpStudioTab} from '../../features/mcp-manager/logic/studio-tabs';
 import {PluginsDialog} from '../../features/plugins/main';
+import type {PluginStudioTab} from '../../features/plugins/types';
 import {RewindDialog} from '../../features/rewind/main';
 import {UndoDialog} from '../../features/undo/main';
 import {Usage, useUsage} from '../../features/usage/main';
 import type {SettingsSection} from '../../features/settings/logic';
 
 const INLINE_ROUTES = new Set(['effort', 'context', 'undo', 'themes', 'theme', 'language']);
+
+const TAB_ALIASES = {
+  extensions: {
+    plugins: 'Plugins',
+    plugin: 'Plugins',
+    hooks: 'Hooks',
+    hook: 'Hooks',
+    skills: 'Skills',
+    skill: 'Skills',
+    agents: 'Agents',
+    agent: 'Agents',
+  } as Readonly<Record<string, ExtensionTab>>,
+  mcp: {
+    add: 'Add',
+    browse: 'Browse',
+    import: 'Import',
+  } as Readonly<Record<string, McpStudioTab>>,
+  plugins: {
+    browse: 'Browse',
+    search: 'Browse',
+    install: 'Install',
+    add: 'Install',
+    import: 'Import',
+    marketplaces: 'Marketplaces',
+    marketplace: 'Marketplaces',
+  } as Readonly<Record<string, PluginStudioTab>>,
+  hooks: {
+    templates: 'Templates',
+    browse: 'Templates',
+    search: 'Templates',
+    add: 'Add',
+    import: 'Import',
+    events: 'Events',
+  } as Readonly<Record<string, HooksStudioTab>>,
+  settings: {
+    settings: 'Config',
+    status: 'Status',
+    stats: 'Stats',
+    cost: 'Stats',
+    usage: 'Usage',
+  } as Readonly<Record<string, 'Config' | 'Status' | 'Stats' | 'Usage'>>,
+} as const;
+
+function lookupAlias<T extends string>(table: Readonly<Record<string, T>>, key: string | undefined, fallback: T): T {
+  if (!key) return fallback;
+  return Object.hasOwn(table, key) ? table[key]! : fallback;
+}
 
 function ContextDialog(props: {width: number}) {
   const overlay = useOverlay();
@@ -103,7 +152,7 @@ export function createFeatureDialogOpener(deps: {
         return show('models', () => (
           <ModelsDialog
             width={options.width()}
-            accountId={route === 'models' && args ? accountId : undefined}
+            accountId={args ? accountId : undefined}
             onChanged={options.changed}
             isStreaming={options.busy()}
           />
@@ -116,6 +165,7 @@ export function createFeatureDialogOpener(deps: {
       case 'effort':
         return show(route, () => <EffortDialog width={options.width()} />);
       case 'themes':
+      case 'theme':
         return show('theme', () => <ThemesDialog width={options.width()} />);
       case 'language':
         return show(route, () => (
@@ -147,17 +197,7 @@ export function createFeatureDialogOpener(deps: {
       case 'background-tasks':
         return show(route, () => <BackgroundTasksDialog width={options.width()} initialTaskId={args} />);
       case 'extensions': {
-        const sub = args?.trim().toLowerCase();
-        const initialTab: ExtensionTab =
-          sub === 'plugins' || sub === 'plugin'
-            ? 'Plugins'
-            : sub === 'hooks' || sub === 'hook'
-              ? 'Hooks'
-              : sub === 'skills' || sub === 'skill'
-                ? 'Skills'
-                : sub === 'agents' || sub === 'agent'
-                  ? 'Agents'
-                  : 'MCP';
+        const initialTab = lookupAlias(TAB_ALIASES.extensions, args?.trim().toLowerCase(), 'MCP');
         resetSkillOverrides();
         return show(route, () => (
           <ExtensionsDialog
@@ -174,8 +214,7 @@ export function createFeatureDialogOpener(deps: {
       }
       case 'mcp': {
         const sub = args?.trim().toLowerCase();
-        const initialTab =
-          sub === 'add' ? 'Add' : sub === 'browse' ? 'Browse' : sub === 'import' ? 'Import' : 'Installed';
+        const initialTab = lookupAlias(TAB_ALIASES.mcp, sub, 'Installed');
         return show(route, () => (
           <McpDialog
             width={options.width()}
@@ -186,19 +225,9 @@ export function createFeatureDialogOpener(deps: {
         ));
       }
       case 'plugins': {
-        const trimmed = args?.trim() ?? '';
-        const [first = '', ...rest] = trimmed.split(/\s+/);
+        const [first = '', ...rest] = (args?.trim() ?? '').split(/\s+/);
         const sub = first.toLowerCase();
-        const initialTab =
-          sub === 'browse' || sub === 'search'
-            ? 'Browse'
-            : sub === 'install' || sub === 'add'
-              ? 'Install'
-              : sub === 'import'
-                ? 'Import'
-                : sub === 'marketplaces' || sub === 'marketplace'
-                  ? 'Marketplaces'
-                  : 'Installed';
+        const initialTab = lookupAlias(TAB_ALIASES.plugins, sub, 'Installed');
         const initialBrowseQuery =
           (sub === 'browse' || sub === 'search') && rest.length > 0 ? rest.join(' ') : undefined;
         return show(route, () => (
@@ -214,17 +243,7 @@ export function createFeatureDialogOpener(deps: {
         ));
       }
       case 'hooks': {
-        const sub = args?.trim().toLowerCase();
-        const initialTab =
-          sub === 'templates' || sub === 'browse' || sub === 'search'
-            ? 'Templates'
-            : sub === 'add'
-              ? 'Add'
-              : sub === 'import'
-                ? 'Import'
-                : sub === 'events'
-                  ? 'Events'
-                  : 'Configured';
+        const initialTab = lookupAlias(TAB_ALIASES.hooks, args?.trim().toLowerCase(), 'Configured');
         return show(route, () => (
           <HooksDialog
             width={options.width()}
@@ -283,19 +302,12 @@ export function createFeatureDialogOpener(deps: {
       case 'settings':
       case 'status':
       case 'usage':
-      case 'stats':
+      case 'stats': {
+        const initialTab = lookupAlias(TAB_ALIASES.settings, route, 'Usage');
         return show(route, () => (
           <SettingsDialog
             width={options.width()}
-            initialTab={
-              route === 'settings'
-                ? 'Config'
-                : route === 'status'
-                  ? 'Status'
-                  : route === 'stats' || route === 'cost'
-                    ? 'Stats'
-                    : 'Usage'
-            }
+            initialTab={initialTab}
             initialSection={section()}
             onSectionChange={setSection}
             isStreaming={options.busy()}
@@ -304,6 +316,7 @@ export function createFeatureDialogOpener(deps: {
             }}
           />
         ));
+      }
       default:
         return false;
     }

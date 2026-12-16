@@ -15,7 +15,7 @@ import {
   type ReadOutcome,
 } from './read-utf16';
 
-// Up to three UTF-8 bytes per UTF-16 code unit, with room for a BOM and a split code point.
+// Tối đa ba byte UTF-8 cho mỗi đơn vị mã UTF-16, chừa chỗ cho BOM và điểm mã bị tách.
 const LINE_PREFIX_BYTES = (LIMITS.lineChars + 2) * 3 + 3;
 
 export function readLargeText(
@@ -63,7 +63,7 @@ export function readLargeText(
   });
 }
 
-/** Find the first complete line of a suffix without retaining the scanned chunks. */
+/** Tìm dòng hoàn chỉnh đầu tiên của phần hậu tố mà không giữ lại các mảnh đã quét. */
 function findTail(
   fd: number,
   size: number,
@@ -78,7 +78,7 @@ function findTail(
     const length = end - position;
     if (readAt(fd, chunk, length, position) !== length) return undefined;
     const bytes = chunk.subarray(0, length);
-    // A terminal LF ends the last line. Only earlier LFs mark the start of a following line.
+    // Ký tự LF cuối cùng kết thúc dòng cuối; chỉ các LF trước đó mới đánh dấu đầu dòng kế tiếp.
     let cursor = length - 1;
     if (end === size && bytes[cursor] === 0x0a) cursor--;
     while (cursor >= 0) {
@@ -91,7 +91,7 @@ function findTail(
     end = position;
   }
   if (floor === 0) return {position: 0, lines: size ? lines + 1 : 0, limited: false};
-  // A window starting mid-line may also start mid-code-point. Only emit complete lines.
+  // Cửa sổ bắt đầu giữa dòng cũng có thể rơi vào giữa một điểm mã. Chỉ xuất các dòng hoàn chỉnh.
   return {position: start, lines, limited: true};
 }
 
@@ -141,7 +141,7 @@ function streamTextPage(
     }
     if (!keep) return '';
     if (newline >= 0 && completePrefix && prefix[used - 1] === 0x0d) used--;
-    // A scan cut can land inside a code point. At real EOF, preserve the normal decoder's behavior.
+    // Điểm cắt quét có thể rơi vào giữa điểm mã. Tại EOF thực, giữ nguyên hành vi bộ giải mã thường.
     const text = decoder.decode(prefix.subarray(0, used), {stream: newline < 0 && scanLimited() && completePrefix});
     return first ? text.replace(/^\uFEFF/, '') : text;
   };
@@ -194,6 +194,6 @@ function streamTextPage(
   else if (more) notes.push(`continue with offset ${offset + rows.length}`);
   const footer = notes.length ? `\n\n[${notes.join('; ')}]` : '';
   const content = rows.map((text, index) => `${String(offset + index).padStart(width)}\t${text}`).join('\n');
-  // A partial read provides no whole-file bytes for the edit freshness ledger.
+  // Đọc một phần không cung cấp trọn byte tệp cho sổ theo dõi độ mới khi chỉnh sửa.
   return {ok: true, content: content + footer, truncated: more || lineClipped || limited || tailLimited};
 }

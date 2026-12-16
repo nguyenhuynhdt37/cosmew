@@ -121,9 +121,9 @@ async function authorizeWeb(
     masked ||= visible !== value;
   }
   if (masked) target.search = previewQuery.toString();
-  const result = await gateway.permission(
-    {effect: 'ask', reason: search ? 'web-search' : 'web-fetch'},
-    {
+  const result = await gateway.permission({
+    decision: {effect: 'ask', reason: search ? 'web-search' : 'web-fetch'},
+    request: {
       tool,
       capability: search ? 'network.search' : 'network.connect',
       target: origin,
@@ -134,13 +134,13 @@ async function authorizeWeb(
         ...(query === undefined ? {} : {arguments: options.redact(query).slice(0, 4096)}),
       },
     },
-    origin,
-    origin,
+    grant: origin,
+    target: origin,
     audit,
-    'Web access was denied by policy.',
-    'The user denied web access.',
+    deniedByPolicy: 'Web access was denied by policy.',
+    deniedByUser: 'The user denied web access.',
     signal,
-  );
+  });
   if (result.gate) return result;
   const revalidated = revalidateWeb(options, tool, origin, search, result.viaSession, audit);
   if (revalidated) return {gate: revalidated, viaSession: false, scopeHash: result.scopeHash};

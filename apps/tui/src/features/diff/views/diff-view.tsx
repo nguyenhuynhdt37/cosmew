@@ -13,9 +13,9 @@ import {MouseRow} from '../mouse';
 import type {DiffProps} from '../types';
 import {DiffFileHeader} from './diff-header';
 import {DiffFileList} from './file-list';
-import {useDiffView} from './use-diff-view';
+import {useDiffView} from '../hooks/use-diff-view';
 
-/** Workspace /diff view; host owns clipboard and overlay lifecycle. */
+/** Khung xem /diff workspace; host sở hữu clipboard và vòng đời overlay. */
 export function Diff(input: DiffProps) {
   const {color} = useTheme();
   const ui = useUiTheme();

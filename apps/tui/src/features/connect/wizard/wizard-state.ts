@@ -184,7 +184,7 @@ export async function saveCustomProvider(
           secret: draft.authChoice === 'api-key' ? secret : undefined,
           reauthenticateAccountId: existingAccount?.id,
           activate: !ctx.onConnected,
-          // Models were either fetched via non-billable GET /models or entered manually; never run a billable probe here.
+          // Danh sách model đã lấy qua GET /models không tốn phí hoặc nhập tay; không bao giờ chạy probe tính phí ở đây.
           validate: false,
         },
         signal,

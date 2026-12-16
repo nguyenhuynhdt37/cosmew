@@ -14,12 +14,12 @@ export interface CheckpointView {
   files: number;
   restorable: boolean;
 }
-/** Private contents cross only injected host/store/tool ports, never SDK views or tool results. */
+/** Nội dung riêng tư chỉ đi qua các port host/store/tool được tiêm vào, không bao giờ qua SDK view hay kết quả tool. */
 export interface CheckpointFile {
   path: string;
-  /** Canonical working root that authorized the original patch. */
+  /** Thư mục làm việc chuẩn hóa đã cấp quyền cho bản patch gốc. */
   root?: string;
-  /** Absent for secret files. Null represents a path that did not exist. */
+  /** Vắng mặt đối với tệp bí mật. Giá trị null biểu thị đường dẫn trước đó không tồn tại. */
   before?: string | null;
   unrestorable?: 'secret-file';
   beforeMode: number;
@@ -44,7 +44,7 @@ export interface RewindOutcome {
   fallback?: boolean;
 }
 
-/** Metadata for the confirmation dialog. Snapshot contents stay in the backend. */
+/** Metadata cho hộp thoại xác nhận. Nội dung snapshot luôn giữ lại ở backend. */
 export interface UndoPreview {
   checkpointId: string;
   files: string[];
@@ -52,7 +52,7 @@ export interface UndoPreview {
 }
 
 export interface UndoInput {
-  /** Binds the confirmation to the displayed turn. Omit for a direct one-step call. */
+  /** Gắn xác nhận với turn đang hiển thị. Bỏ trống khi gọi trực tiếp một bước. */
   checkpointId?: string;
   scope?: 'both' | 'conversation';
 }
@@ -60,7 +60,7 @@ export interface UndoInput {
 export interface UndoRedoOutcome {
   restored: boolean;
   sessionId?: string;
-  /** Redacted text of the undone user message. */
+  /** Nội dung đã redact của tin nhắn người dùng vừa hoàn tác. */
   draft?: string;
   learnedLesson?: LessonLearnedEvent;
   code?: string;

@@ -8,7 +8,7 @@ import {useUiTheme} from '../../../ui/tokens/ui-theme';
 import {isBashDraft} from '../logic';
 import type {ComposerViewProps} from '../types';
 
-/** Reactive presentation view-model for `ComposerView`; preserves Solid prop tracking without destructuring props. */
+/** View-model hiển thị reactive cho `ComposerView`; giữ nguyên theo dõi prop của Solid mà không destructure. */
 export function useComposerViewModel(props: ComposerViewProps) {
   const terminal = useTerminalSize();
   const theme = useTheme();
@@ -40,7 +40,7 @@ export function useComposerViewModel(props: ComposerViewProps) {
           : tr('Type a message', 'Nhập tin nhắn'))
     );
   };
-  // `#` is only a dispatch prefix now: it keeps the normal prompt and rules (spec 2).
+  // `#` giờ chỉ là tiền tố điều phối: vẫn giữ nguyên prompt và các rule thông thường (spec 2).
   const mode = () => (isBashDraft(props.controller.draft) ? ('bash' as const) : ('prompt' as const));
   const promptColor = () =>
     mode() === 'bash' ? ui.color('bashMode') : theme.color(props.controller.busy ? 'foregroundMuted' : 'foreground');

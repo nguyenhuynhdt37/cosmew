@@ -48,14 +48,14 @@ function sameChunks(clipped: readonly TextChunk[], previous: readonly TextChunk[
   );
 }
 
-/** Attach source-cached measurement, wrapping, and truncation to a native CosmewText node. */
+/** Gắn đo đạc, ngắt dòng và cắt ngắn có cache theo nguồn vào node CosmewText gốc. */
 export function attachTextChunkController(node: TextRenderable, options: TextChunkControllerOptions): void {
-  // Measure the source, rather than the soft-broken paint buffer. Native word
-  // wrapping omits boundary spaces from its intrinsic width; retaining them
-  // here keeps flex layout and later reflows consistent across terminal widths.
+  // Đo trực tiếp nguồn thay vì buffer vẽ đã ngắt mềm. Ngắt từ gốc bỏ qua
+  // khoảng trắng ranh giới khỏi độ rộng nội tại; giữ chúng tại đây giúp
+  // bố cục flex và các lần dàn trang sau nhất quán qua mọi độ rộng terminal.
   let measuredWidth: number | undefined;
-  // Native measurement may acknowledge dirty flags before paint. Track source
-  // mutation independently so measuring never hides a text/style update.
+  // Đo đạc gốc có thể ghi nhận cờ dirty trước khi vẽ. Theo dõi thay đổi
+  // nguồn độc lập để bước đo không bao giờ che giấu cập nhật văn bản/kiểu.
   let sourceRevision = 0;
   const requestText = node.textNode.requestRender.bind(node.textNode);
   node.textNode.requestRender = () => {
@@ -72,8 +72,8 @@ export function attachTextChunkController(node: TextRenderable, options: TextChu
   const sourceChunks = () => {
     if (cachedRevision !== sourceRevision) {
       cachedRevision = sourceRevision;
-      // Untrusted text (paths, branch names, tool output) must never carry terminal control
-      // sequences to the screen; runs only when the source changes, not per frame.
+      // Văn bản không tin cậy (đường dẫn, tên nhánh, đầu ra tool) không được mang chuỗi điều khiển
+      // terminal lên màn hình; chỉ chạy khi nguồn thay đổi, không chạy mỗi khung hình.
       cachedChunks = node.textNode.toChunks().map(chunk => {
         const text = safeText(chunk.text);
         return text === chunk.text ? chunk : {...chunk, text};
@@ -112,9 +112,9 @@ export function attachTextChunkController(node: TextRenderable, options: TextChu
   let paintedRevision = -1;
   let previousWrap: TextWrapMode | undefined;
   let previousWhitespace: boolean | undefined;
-  // A source mutation schedules exactly one composition. Keeping a custom
-  // lifecycle hook installed permanently bypasses TextRenderable's dormant
-  // built-in optimization, even when the source and width have not changed.
+  // Mỗi thay đổi nguồn chỉ lập lịch đúng một lượt ghép. Giữ cài sẵn
+  // hook vòng đời tuỳ chỉnh vĩnh viễn sẽ bỏ qua tối ưu ngủ đông sẵn có
+  // của TextRenderable, ngay cả khi nguồn và độ rộng không đổi.
   const schedule = () => {
     node.onLifecyclePass = clip;
   };
@@ -130,8 +130,8 @@ export function attachTextChunkController(node: TextRenderable, options: TextChu
     previousWrap = wrap;
     previousWhitespace = preserveWhitespace;
     const chunks = sourceChunks();
-    // Yoga and paint share the same source/width cache; unrelated frame work
-    // never gathers or clips this string again. Keep only four recent widths.
+    // Yoga và bước vẽ dùng chung cùng một cache nguồn/độ rộng; tác vụ khung không liên quan
+    // không bao giờ gom hay cắt lại chuỗi này. Chỉ giữ bốn độ rộng gần nhất.
     const wrapWidth =
       measuredWidth !== undefined && measuredWidth >= width && measuredWidth <= width + 1 ? measuredWidth : width;
     const cacheKey = `${width}:${wrapWidth}:${wrap}:${preserveWhitespace}`;
@@ -148,8 +148,8 @@ export function attachTextChunkController(node: TextRenderable, options: TextChu
       node.content = new StyledText(clipped);
     }
   };
-  // Overriding onResize opts this text into completed-size notifications;
-  // ordinary native text bypasses the JS onSizeChange callback.
+  // Ghi đè onResize đăng ký văn bản này nhận thông báo kích thước hoàn tất;
+  // văn bản gốc thông thường bỏ qua callback JS onSizeChange.
   node.onSizeChange = () => {
     clip();
     options.onSizeChange()?.call(node);

@@ -9,12 +9,12 @@ const UNSUPPORTED_IMAGE_PROTOCOLS = new Set<Provider['protocol']>(['anthropic', 
 
 const isGoogle = (p: Provider): boolean => p.protocol === 'gemini' || p.protocol === 'vertex';
 
-/** Return true when `provider` uses a protocol capable of image generation (excludes Anthropic/Bedrock/Vertex-Anthropic). */
+/** Trả về true khi `provider` dùng giao thức có thể tạo ảnh (loại trừ Anthropic/Bedrock/Vertex-Anthropic). */
 export function isImageSupportedProvider(provider: Provider): boolean {
   return !UNSUPPORTED_IMAGE_PROTOCOLS.has(provider.protocol);
 }
 
-/** Return true when `provider` targets OpenRouter (by provider ID or openrouter.ai host). */
+/** Trả về true khi `provider` trỏ tới OpenRouter (theo ID provider hoặc host openrouter.ai). */
 export function isOpenRouter(provider: Provider): boolean {
   if (provider.id === 'openrouter') return true;
   try {
@@ -30,7 +30,7 @@ export const cmpText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1
 export const matchesScope = (a: {id: string; alias: string; providerId: string}, scope: string): boolean =>
   a.id === scope || a.alias === scope || a.providerId === scope;
 
-/** Classify a known image model ID to the wire adapter supported by `provider`. */
+/** Phân loại model ID tạo ảnh đã biết vào wire adapter mà `provider` hỗ trợ. */
 export function inferImageWire(provider: Provider, modelId: string): ImageWireKind | null {
   if (!isImageSupportedProvider(provider)) return null;
   const google = isGoogle(provider);
@@ -50,7 +50,7 @@ export function inferImageWire(provider: Provider, modelId: string): ImageWireKi
   return null;
 }
 
-/** Classify an explicitly requested model ID for `provider`, falling back to its default image wire. */
+/** Phân loại model ID được yêu cầu tường minh cho `provider`, fallback về wire tạo ảnh mặc định. */
 export function inferExplicitImageWire(provider: Provider, modelId: string): ImageWireKind | null {
   const detected = inferImageWire(provider, modelId);
   if (detected || !isImageSupportedProvider(provider)) return detected;
@@ -59,7 +59,7 @@ export function inferExplicitImageWire(provider: Provider, modelId: string): Ima
   return 'openai-images';
 }
 
-/** Compute deterministic 4-tier priority ranking `(tier, score)` for an image model on `provider`. */
+/** Tính thứ hạng ưu tiên 4 tầng tất định `(tier, score)` cho một model tạo ảnh trên `provider`. */
 export function scoreAndTier(provider: Provider, id: string): {tier: number; score: number} {
   if (isGoogle(provider)) {
     if (/gemini-[3-9][^/]*pro[^/]*image/i.test(id)) return {tier: 1, score: 100};
@@ -84,7 +84,7 @@ export function scoreAndTier(provider: Provider, id: string): {tier: number; sco
   return {tier: 3, score: GATEWAY_RE.test(id) ? 68 : 65};
 }
 
-/** Return official fallback image model presets for well-known providers when catalogs have no entries. */
+/** Trả về preset model tạo ảnh fallback chính thức cho các provider quen thuộc khi danh mục trống. */
 export function officialPresetsFor(provider: Provider): readonly (readonly [string, string])[] {
   if (isGoogle(provider)) {
     return [
@@ -103,7 +103,7 @@ export function officialPresetsFor(provider: Provider): readonly (readonly [stri
   return [];
 }
 
-/** Deterministic total-order comparator for ranked image generation candidates. */
+/** Bộ so sánh thứ tự toàn phần tất định cho các ứng viên tạo ảnh đã xếp hạng. */
 export function compareCandidates(a: ImageModelCandidate, b: ImageModelCandidate): number {
   return (
     b.score - a.score ||

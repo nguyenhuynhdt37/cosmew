@@ -1,47 +1,16 @@
-import {batch, createEffect, createMemo, onCleanup, type Accessor, type Setter} from 'solid-js';
-import type {MouseEvent, Renderable, ScrollBoxRenderable} from '@opentui/core';
-import type {useRenderer} from '@opentui/solid';
-import {taskNotificationSummary, type TranscriptItem} from '../model';
-import type {SearchIndex, SearchMatch} from '../search';
+import {batch, createEffect, createMemo, onCleanup} from 'solid-js';
+import type {MouseEvent, ScrollBoxRenderable} from '@opentui/core';
+import {taskNotificationSummary} from '../model';
+import type {SearchMatch} from '../search';
 import {notifyViewportShift} from '../../../platform/frame-output';
-import type {ActivityAnchor} from '../activity';
 import {rowWithin} from '../../../ui/primitives/windowed-rows';
 import {captureScrollAnchor, computeMatchRelativeRow, resolveAnchorTarget, type ScrollAnchor} from './scroll-helpers';
-import type {useTranscriptViewport} from './use-virtual-window';
+import type {ViewportScrollInput} from './types';
 
-export interface ViewportScrollInput {
-  renderer: ReturnType<typeof useRenderer>;
-  sourceItems: Accessor<readonly TranscriptItem[]>;
-  width: Accessor<number>;
-  rows: Accessor<number>;
-  detailed: Accessor<boolean>;
-  verbose: Accessor<boolean>;
-  showTurnDuration: Accessor<boolean | undefined>;
-  isActive: Accessor<boolean>;
-  onScrollBack: () => ((rows: number) => void) | undefined;
-  onScrollInput: () => (() => void) | undefined;
-  window: ReturnType<typeof useTranscriptViewport>;
-  anchors: Map<string, Renderable>;
-  prompts: Map<string, Renderable>;
-  activities: Map<string, ActivityAnchor>;
-  leadingRows: Accessor<number>;
-  scroll: Accessor<ScrollBoxRenderable | undefined>;
-  setScroll: Setter<ScrollBoxRenderable | undefined>;
-  top: Accessor<number>;
-  setTop: Setter<number>;
-  viewRows: Accessor<number>;
-  setViewRows: Setter<number>;
-  setBack: Setter<number>;
-  setLayoutRevision: Setter<number>;
-  focused: Accessor<string | undefined>;
-  setFocused: Setter<string | undefined>;
-  query: Accessor<string>;
-  highlight: Accessor<{id: string; start: number; end: number; text: string} | undefined>;
-  match: Accessor<SearchMatch | undefined>;
-  index: Accessor<SearchIndex>;
-}
+export type {ViewportScrollInput};
 
 export function useViewportScroll(input: ViewportScrollInput) {
+  const {renderer, window, viewport, scrollState, anchors, selection, search, callbacks} = input;
   let wheelBatch = false;
   let syncQueued = false;
   let lastTop: number | undefined;
@@ -59,20 +28,20 @@ export function useViewportScroll(input: ViewportScrollInput) {
 
   onCleanup(() => {
     disposed = true;
-    input.anchors.clear();
-    input.prompts.clear();
-    input.activities.clear();
+    anchors.items.clear();
+    anchors.prompts.clear();
+    anchors.activities.clear();
     packedWindows.clear();
   });
 
   const captureAnchor = () => {
     scrollAnchor = captureScrollAnchor({
-      node: input.scroll(),
-      leadingRows: input.leadingRows(),
-      items: input.sourceItems(),
-      virtualEnabled: input.window.enabled(),
-      offsets: input.window.offsets(),
-      anchors: input.anchors,
+      node: scrollState.scroll(),
+      leadingRows: viewport.leadingRows(),
+      items: viewport.sourceItems(),
+      virtualEnabled: window.enabled(),
+      offsets: window.offsets(),
+      anchors: anchors.items,
     });
   };
 
@@ -81,11 +50,11 @@ export function useViewportScroll(input: ViewportScrollInput) {
     const resolved = resolveAnchorTarget({
       node,
       anchor: scrollAnchor,
-      leadingRows: input.leadingRows(),
-      items: input.sourceItems(),
-      virtualEnabled: input.window.enabled(),
-      offsets: input.window.offsets(),
-      anchors: input.anchors,
+      leadingRows: viewport.leadingRows(),
+      items: viewport.sourceItems(),
+      virtualEnabled: window.enabled(),
+      offsets: window.offsets(),
+      anchors: anchors.items,
     });
     if (!resolved.valid) {
       scrollAnchor = undefined;
@@ -109,35 +78,35 @@ export function useViewportScroll(input: ViewportScrollInput) {
       measurementQueued = false;
       const dirty = dirtyItems;
       dirtyItems = new Set();
-      if (!disposed) input.window.measure(dirty);
+      if (!disposed) window.measure(dirty);
     });
   };
-  const measurements = {enabled: input.window.enabled, measure: measureItem};
+  const measurements = {enabled: window.enabled, measure: measureItem};
 
-  // A new width, mode or visible range may mount rows with cached native
-  // heights. Actual size changes also submit just the affected item's id.
+  // Độ rộng, chế độ hoặc vùng hiển thị mới có thể gắn các dòng đã có sẵn chiều cao native
+  // trong cache. Khi kích thước thực đổi cũng chỉ gửi riêng id của mục bị ảnh hưởng.
   createEffect(() => {
-    if (!input.window.enabled()) return;
-    input.width();
-    input.detailed();
-    input.verbose();
-    input.showTurnDuration();
-    input.query();
-    input.highlight();
-    for (const item of input.window.shown()) measureItem(item.id);
+    if (!window.enabled()) return;
+    viewport.width();
+    viewport.detailed();
+    viewport.verbose();
+    viewport.showTurnDuration();
+    search.query();
+    search.highlight();
+    for (const item of window.shown()) measureItem(item.id);
   });
 
   const sync = (fromLayout = false) => {
     if (wheelBatch || adjustingScroll) return;
-    const node = input.scroll();
+    const node = scrollState.scroll();
     if (!node || node.isDestroyed) return;
     const height = node.viewport.height;
-    const nextRows = height || input.rows();
+    const nextRows = height || viewport.rows();
     const scrollHeight = node.scrollHeight;
     const resized = lastHeight !== undefined && scrollHeight !== lastHeight;
     lastHeight = scrollHeight;
-    // Native scroll notifications precede the size callbacks in the same
-    // layout. A changed extent identifies that sticky-scroll notification.
+    // Thông báo cuộn native chạy trước các callback kích thước trong cùng một lượt
+    // layout. Tổng kích thước thay đổi giúp nhận diện thông báo cuộn bám đuôi đó.
     const composing = fromLayout || resized;
     if (composing && !userScrolling) restoreAnchor(node);
     const nextTop = node.scrollTop;
@@ -150,9 +119,9 @@ export function useViewportScroll(input: ViewportScrollInput) {
       for (const update of packedWindows) update(nextTop, nextRows, composing);
     }
     if (nextTop === lastTop && nextRows === lastRows && behind === lastBehind) return;
-    if (composing && input.window.enabled()) {
-      // Replacing placeholders inside a size notification can alternate two
-      // item ranges before either has delivered its measured heights.
+    if (composing && window.enabled()) {
+      // Thay placeholder ngay trong thông báo kích thước có thể làm dao động qua lại hai
+      // phạm vi mục trước khi một trong hai kịp trả về chiều cao đo thực tế.
       if (!syncQueued) {
         syncQueued = true;
         queueMicrotask(() => {
@@ -163,13 +132,13 @@ export function useViewportScroll(input: ViewportScrollInput) {
       }
       return;
     }
-    if (lastTop !== undefined && nextTop !== lastTop) notifyViewportShift(input.renderer, nextTop - lastTop);
+    if (lastTop !== undefined && nextTop !== lastTop) notifyViewportShift(renderer, nextTop - lastTop);
     batch(() => {
-      if (lastTop !== nextTop) input.setTop((lastTop = nextTop));
-      if (lastRows !== nextRows) input.setViewRows((lastRows = nextRows));
+      if (lastTop !== nextTop) scrollState.setTop((lastTop = nextTop));
+      if (lastRows !== nextRows) scrollState.setViewRows((lastRows = nextRows));
       if (lastBehind !== behind) {
-        input.setBack((lastBehind = behind));
-        input.onScrollBack()?.(behind);
+        scrollState.setBack((lastBehind = behind));
+        callbacks.onScrollBack()?.(behind);
       }
     });
   };
@@ -178,10 +147,10 @@ export function useViewportScroll(input: ViewportScrollInput) {
     lastTop = lastRows = lastBehind = lastHeight = undefined;
     scrollAnchor = undefined;
     userScrolling = adjustingScroll = syncFromComposing = false;
-    input.setScroll(node);
+    scrollState.setScroll(node);
     node.verticalScrollBar.onChange = () => sync();
     node.content.onSizeChange = () => {
-      input.setLayoutRevision(value => value + 1);
+      scrollState.setLayoutRevision(value => value + 1);
       sync(true);
     };
     node.viewport.onSizeChange = () => sync(true);
@@ -200,28 +169,29 @@ export function useViewportScroll(input: ViewportScrollInput) {
   };
 
   const move = (delta: number) => {
-    runUserScroll(() => input.scroll()?.scrollBy(delta));
+    runUserScroll(() => scrollState.scroll()?.scrollBy(delta));
   };
   const scrollTop = () => {
-    runUserScroll(() => input.scroll()?.scrollTo(0));
+    runUserScroll(() => scrollState.scroll()?.scrollTo(0));
   };
   const bottom = () => {
-    runUserScroll(() => input.scroll()?.scrollTo(Infinity));
+    runUserScroll(() => scrollState.scroll()?.scrollTo(Infinity));
   };
 
   const jump = (itemIndex: number) => {
-    const item = input.sourceItems()[itemIndex];
+    const item = viewport.sourceItems()[itemIndex];
     if (!item) return;
     runUserScroll(() => {
-      const node = input.anchors.get(item.id);
-      if (node && !node.isDestroyed && input.scroll())
-        input.scroll()!.scrollTo(rowWithin(node, input.scroll()!.content));
-      else input.scroll()?.scrollTo((input.window.offsets()[itemIndex] ?? 0) + input.leadingRows());
+      const node = anchors.items.get(item.id);
+      const root = scrollState.scroll();
+      if (node && !node.isDestroyed && root) root.scrollTo(rowWithin(node, root.content));
+      else root?.scrollTo((window.offsets()[itemIndex] ?? 0) + viewport.leadingRows());
     });
-    input.scroll()?.afterLayout(() => {
-      const fresh = input.anchors.get(item.id);
-      if (fresh && !fresh.isDestroyed && input.scroll()) {
-        runUserScroll(() => input.scroll()!.scrollTo(rowWithin(fresh, input.scroll()!.content)));
+    scrollState.scroll()?.afterLayout(() => {
+      const fresh = anchors.items.get(item.id);
+      const root = scrollState.scroll();
+      if (fresh && !fresh.isDestroyed && root) {
+        runUserScroll(() => root.scrollTo(rowWithin(fresh, root.content)));
       } else sync();
     });
   };
@@ -229,20 +199,20 @@ export function useViewportScroll(input: ViewportScrollInput) {
   const revealMatch = (found: SearchMatch) => {
     jump(found.itemIndex);
     const reveal = () => {
-      if (input.match() !== found) return;
-      const item = input.sourceItems()[found.itemIndex];
-      const node = item && input.anchors.get(item.id);
-      const root = input.scroll();
+      if (search.match() !== found) return;
+      const item = viewport.sourceItems()[found.itemIndex];
+      const node = item && anchors.items.get(item.id);
+      const root = scrollState.scroll();
       if (!node || node.isDestroyed || !root) return;
       if (!node.height) {
         root.afterLayout(reveal);
         return;
       }
       const relativeRow = computeMatchRelativeRow(
-        input.index()[found.itemIndex] ?? '',
+        search.index()[found.itemIndex] ?? '',
         found,
         node.height,
-        input.width(),
+        viewport.width(),
       );
       const row = rowWithin(node, root.content) + relativeRow;
       if (row < root.scrollTop) runUserScroll(() => root.scrollTo(row));
@@ -250,34 +220,34 @@ export function useViewportScroll(input: ViewportScrollInput) {
         runUserScroll(() => root.scrollTo(Math.max(0, row - root.viewport.height + 2)));
       else sync();
     };
-    input.scroll()?.afterLayout(reveal);
+    scrollState.scroll()?.afterLayout(reveal);
   };
 
   const prompt = (delta: number) => {
-    const list = input.sourceItems();
+    const list = viewport.sourceItems();
     const positions = list.flatMap((item, at) =>
       item.role === 'user' && !taskNotificationSummary(item.content) ? [at] : [],
     );
     const y = (at: number) => {
-      const node = input.prompts.get(list[at]!.id);
-      const root = input.scroll()?.content;
-      return node && root ? rowWithin(node, root) : (input.window.offsets()[at] ?? 0) + input.leadingRows();
+      const node = anchors.prompts.get(list[at]!.id);
+      const root = scrollState.scroll()?.content;
+      return node && root ? rowWithin(node, root) : (window.offsets()[at] ?? 0) + viewport.leadingRows();
     };
     const next =
       delta < 0
-        ? positions.filter(at => y(at) < input.top() - 1).at(-1)
-        : positions.find(at => y(at) > input.top() + 1);
+        ? positions.filter(at => y(at) < scrollState.top() - 1).at(-1)
+        : positions.find(at => y(at) > scrollState.top() + 1);
     if (next !== undefined) jump(next);
   };
 
   const focusActivity = (delta: number) => {
-    const root = input.scroll()?.content;
-    const order = [...input.activities]
+    const root = scrollState.scroll()?.content;
+    const order = [...anchors.activities]
       .map(([id, entry]) => ({id, node: entry.node, row: root ? rowWithin(entry.node, root) : 0}))
       .sort((a, b) => a.row - b.row);
-    const index = order.findIndex(entry => entry.id === input.focused());
+    const index = order.findIndex(entry => entry.id === selection.focused());
     const current = order[index];
-    const inView = (row: number) => row >= input.top() && row < input.top() + input.viewRows();
+    const inView = (row: number) => row >= scrollState.top() && row < scrollState.top() + scrollState.viewRows();
     const target =
       current && inView(current.row)
         ? order[index + delta]
@@ -285,31 +255,31 @@ export function useViewportScroll(input: ViewportScrollInput) {
           ? order.findLast(entry => inView(entry.row))
           : order.find(entry => inView(entry.row));
     if (!target) return;
-    input.setFocused(target.id);
-    const node = input.activities.get(target.id)?.node;
-    const content = input.scroll()?.content;
+    selection.setFocused(target.id);
+    const node = anchors.activities.get(target.id)?.node;
+    const content = scrollState.scroll()?.content;
     if (node && !node.isDestroyed && content) {
       const y = rowWithin(node, content);
-      if (y < input.top()) runUserScroll(() => input.scroll()?.scrollTo(y));
-      else if (y + node.height > input.top() + input.viewRows())
-        runUserScroll(() => input.scroll()?.scrollTo(Math.max(0, y - input.viewRows() + 2)));
+      if (y < scrollState.top()) runUserScroll(() => scrollState.scroll()?.scrollTo(y));
+      else if (y + node.height > scrollState.top() + scrollState.viewRows())
+        runUserScroll(() => scrollState.scroll()?.scrollTo(Math.max(0, y - scrollState.viewRows() + 2)));
       else sync();
     } else sync();
   };
 
   const handleWheelScroll = (event: MouseEvent) => {
-    if (!event.scroll || !input.isActive()) return;
+    if (!event.scroll || !viewport.isActive()) return;
     const direction = event.scroll.direction;
     if (direction !== 'up' && direction !== 'down') return;
-    input.onScrollInput()?.();
-    // Native hit testing describes the last painted frame. Keep its
-    // row nodes alive until this input burst has finished, otherwise
-    // subsequent wheel reports can target an already disposed row.
+    callbacks.onScrollInput()?.();
+    // Hit testing native mô tả khung hình vừa vẽ gần nhất. Giữ các node dòng
+    // của nó sống đến khi đợt sự kiện nhập này kết thúc, nếu không các sự kiện
+    // cuộn chuột tiếp theo có thể nhắm vào một dòng đã bị hủy.
     if (!wheelBatch) {
       wheelBatch = true;
       queueMicrotask(() => {
         wheelBatch = false;
-        if (!input.scroll()?.isDestroyed) sync();
+        if (!scrollState.scroll()?.isDestroyed) sync();
       });
     }
     move((direction === 'up' ? -1 : 1) * Math.max(1, event.scroll.delta) * 3);
@@ -318,15 +288,15 @@ export function useViewportScroll(input: ViewportScrollInput) {
   };
 
   const windowGeometry = createMemo(() => {
-    const {first, end, before, after} = input.window.range();
+    const {first, end, before, after} = window.range();
     return `${first}:${end}:${before}:${after}`;
   });
   createEffect(() => {
-    input.detailed();
-    // A text checkpoint replaces item metadata without necessarily moving
-    // the window. Native size/scroll notifications handle real row changes.
+    viewport.detailed();
+    // Checkpoint văn bản thay metadata của mục mà không nhất thiết làm dịch
+    // cửa sổ. Thông báo kích thước/cuộn native sẽ xử lý các thay đổi dòng thực sự.
     windowGeometry();
-    input.scroll()?.afterLayout(() => sync(true));
+    scrollState.scroll()?.afterLayout(() => sync(true));
   });
 
   return {

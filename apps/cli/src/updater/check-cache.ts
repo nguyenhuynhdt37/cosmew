@@ -75,8 +75,8 @@ export function isAllowedRegistryUrl(raw: string): boolean {
 }
 
 /**
- * Read update preferences strictly from user-owned `~/.cosmew/settings.json`.
- * Repository settings files are untrusted and are never consulted for updater URLs or channels.
+ * Chỉ đọc cấu hình cập nhật từ tệp `~/.cosmew/settings.json` của người dùng.
+ * Tệp cài đặt trong repository không đáng tin cậy và không bao giờ dùng cho URL hay kênh cập nhật.
  */
 export function readUserUpdatePreferences(
   stateDirectory = defaultStateDirectory(),
@@ -108,7 +108,7 @@ export function readUserUpdatePreferences(
         }
       }
     } catch {
-      /* Ignore unreadable/corrupt user settings and keep safe defaults. */
+      /* Bỏ qua cài đặt người dùng không đọc được/hỏng và giữ giá trị mặc định an toàn. */
     }
   }
 
@@ -171,7 +171,7 @@ export function writeUpdateCache(stateDirectory: string, record: UpdateCacheReco
     try {
       unlinkSync(temp);
     } catch {
-      /* Ignore cleanup failure. */
+      /* Bỏ qua lỗi dọn dẹp. */
     }
     throw error;
   }

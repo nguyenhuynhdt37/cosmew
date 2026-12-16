@@ -20,23 +20,23 @@ export interface StoredMessage extends Message {
 }
 
 /**
- * Durable `conversations.workspace` marker for project-independent chats (ADR 0196). Never a valid
- * canonical path, so it cannot collide with a real workspace. NULL stays "unknown legacy owner".
+ * Dấu đánh dấu bền vững trong `conversations.workspace` cho cuộc trò chuyện độc lập dự án (ADR 0196). Không bao giờ
+ * là đường dẫn chuẩn hóa hợp lệ nên không thể đụng độ workspace thật. NULL giữ nguyên nghĩa "chủ sở hữu cũ không rõ".
  */
 export const GLOBAL_WORKSPACE_ID = 'cosmew:global' as const;
 
-/** `project`: bound to `workspace`; `global`: chat-only, resumable from any project; `unknown`: legacy NULL owner. */
+/** `project`: gắn với `workspace`; `global`: chỉ trò chuyện, tiếp tục được từ mọi dự án; `unknown`: chủ sở hữu NULL cũ. */
 export type SessionScope = 'project' | 'global' | 'unknown';
 
-/** Live execution state of a saved session. Optional: older hosts omit it. */
+/** Trạng thái thực thi trực tiếp của session đã lưu. Tùy chọn: host cũ hơn có thể bỏ qua. */
 export interface SessionActivity {
-  /** `running`: a turn is executing. `waiting`: the turn is blocked on a permission prompt. `idle`: nothing executing. */
+  /** `running`: đang chạy một turn. `waiting`: turn đang chờ hộp thoại xin quyền. `idle`: không có gì đang chạy. */
   state: 'running' | 'waiting' | 'idle';
-  /** ISO start of the executing turn, when known. */
+  /** Thời điểm bắt đầu chuẩn ISO của turn đang chạy, nếu biết. */
   startedAt?: string;
-  /** Background shell commands and dev servers still running for this session. */
+  /** Các lệnh shell chạy nền và dev server vẫn đang chạy cho session này. */
   shellTasks: number;
-  /** Background subagents still running for this session. */
+  /** Các subagent chạy nền vẫn đang hoạt động cho session này. */
   agentTasks: number;
 }
 
@@ -48,11 +48,11 @@ export interface SessionSummary {
   messageCount: number;
   lastState: 'idle' | 'pending' | 'committed' | 'interrupted';
   preview: string;
-  /** Canonical workspace path; present only when `scope === 'project'`. */
+  /** Đường dẫn workspace chuẩn hóa; chỉ có mặt khi `scope === 'project'`. */
   workspace?: string;
-  /** Older hosts omit this; treat a missing scope as `project`. */
+  /** Host cũ bỏ qua trường này; coi phạm vi vắng mặt là `project`. */
   scope?: SessionScope;
-  /** Set by the host for project sessions: true when the session belongs to the client's own canonical workspace. */
+  /** Do host thiết lập cho session dự án: bằng true khi session thuộc đúng workspace chuẩn hóa của client. */
   local?: boolean;
   activity?: SessionActivity;
 }
@@ -62,14 +62,14 @@ export function sessionScopeFromWorkspace(raw: string | null | undefined): Sessi
   return raw ? 'project' : 'unknown';
 }
 
-/** Sessions this client may resume: its own project plus project-independent chats. */
+/** Các session client này có thể tiếp tục: thuộc dự án của nó cùng các cuộc trò chuyện độc lập dự án. */
 export function isSessionInScope(
   session: Pick<SessionSummary, 'scope' | 'workspace' | 'local'>,
   workspace: string,
 ): boolean {
   if (session.scope === 'global') return true;
   if (session.scope === 'unknown') return false;
-  // `local` is computed against the host's canonical path; `workspace` may be an unresolved symlink path.
+  // `local` được tính theo đường dẫn chuẩn hóa của host; `workspace` có thể là đường dẫn symlink chưa phân giải.
   if (session.local !== undefined) return session.local;
   return session.workspace === undefined || session.workspace === workspace;
 }
@@ -77,7 +77,7 @@ export function isSessionInScope(
 export interface SessionRecord extends SessionSummary {
   messages: StoredMessage[];
   turns?: TurnReceipt[];
-  /** Billed requests with no agent turn receipt (e.g. summarizing a newly forked session). */
+  /** Các yêu cầu tính phí không có biên nhận agent turn (vd tóm tắt một session vừa fork). */
   additionalUsage?: Usage;
   recovery?: RecoveredConversation;
 }
@@ -112,7 +112,7 @@ export interface WorkspaceDiffCapability {
   reason?: string;
 }
 export interface WorkspaceDiffReport {
-  /** Effective comparison; Current in the TUI means session. Older hosts may omit this. */
+  /** Phép so sánh hiệu lực; Current trong TUI ứng với session. Host cũ có thể bỏ qua trường này. */
   base?: WorkspaceDiffBase;
   capabilities?: Record<WorkspaceDiffBase, WorkspaceDiffCapability>;
   workspace: string;
@@ -127,14 +127,14 @@ export interface WorkspaceDiffReport {
 }
 
 /**
- * Answer to steering input (Codex `TurnInputSubmission` / `NotSubmittedReason`, ADR 0033). Accepted
- * input is durable and is delivered to the model before the active turn's next request.
+ * Phản hồi cho đầu vào điều hướng (Codex `TurnInputSubmission` / `NotSubmittedReason`, ADR 0033). Đầu vào
+ * được chấp nhận sẽ lưu bền vững và giao cho model trước yêu cầu tiếp theo của turn đang chạy.
  */
 export type SteerOutcome =
   | {accepted: true; turnId: string; steerId: string}
   | {accepted: false; reason: 'no_active_turn' | 'turn_mismatch' | 'not_steerable' | 'empty_input'};
 
-/** Result of a manual `/compact` (ADR 0054). `compacted: false` leaves the model-visible context unchanged. */
+/** Kết quả của lệnh `/compact` thủ công (ADR 0054). `compacted: false` giữ nguyên ngữ cảnh model nhìn thấy. */
 export interface CompactionOutcome {
   compacted: boolean;
   strategy?: 'model' | 'excerpt';
@@ -142,7 +142,7 @@ export interface CompactionOutcome {
   tokensAfter: number;
   usage: Usage | null;
   fallback?: boolean;
-  /** Why nothing changed (`empty`, `not_needed`, or the failing error code). */
+  /** Lý do không có thay đổi (`empty`, `not_needed`, hoặc mã lỗi thất bại). */
   reason?: string;
 }
 
@@ -155,9 +155,9 @@ export interface PromptHistoryEntry {
 }
 export interface RetractQueuedOptions {
   includeShell?: boolean;
-  /** Shell is eligible only when it is the sole queued entry (checked atomically). */
+  /** Lệnh shell chỉ đủ điều kiện khi là mục duy nhất trong hàng đợi (kiểm tra nguyên tử). */
   shellOnlyWhenAlone?: boolean;
-  /** Include host-generated synthetic notifications (`<subagent>`, `<task-notification>`); false for user retraction. */
+  /** Bao gồm thông báo tổng hợp do host tạo (`<subagent>`, `<task-notification>`); false khi người dùng rút lại. */
   includeSynthetic?: boolean;
 }
 export interface QueuedInputEntry {
@@ -168,12 +168,12 @@ export interface QueuedInputEntry {
 
 export interface ConversationStore {
   create(selection: Selection): string;
-  /** Update the active model/account selection of an idle conversation in place (ADR 0112). */
+  /** Cập nhật tại chỗ lựa chọn model/tài khoản đang dùng của một cuộc hội thoại nhàn rỗi (ADR 0112). */
   updateSelection?(id: string, selection: Selection): void;
-  /** Optional v4 durable execution journal. Production SQLite implements this boundary. */
-  /** `carried` lists undelivered steering (by steerId) that this turn consumes as input before `user`. */
+  /** Nhật ký thực thi bền vững v4 tùy chọn. SQLite trên production triển khai ranh giới này. */
+  /** `carried` liệt kê các điều hướng chưa giao (theo steerId) mà turn này tiêu thụ làm đầu vào trước `user`. */
   beginExecution?(id: string, user: Message, receipt: TurnReceipt, carried?: string[], queuedInputId?: string): number;
-  /** User input accepted after the active turn stopped accepting steering. Never grants execution authority. */
+  /** Đầu vào người dùng được nhận sau khi turn đang chạy ngừng nhận điều hướng. Không bao giờ cấp quyền thực thi. */
   enqueueNextTurn?(id: string, content: string): {id: string; content: string};
   moveQueuedInputToInbox?(id: string, live: readonly {steerId: string; content: string}[]): void;
   retractQueuedInput?(
@@ -183,22 +183,22 @@ export interface ConversationStore {
   ): {steerId: string; content: string}[];
   listNextTurn?(id: string): readonly {id: string; content: string}[];
   recordExecution?(id: string, turnId: string, event: ExecutionEventData): number;
-  /** Explicit host action; ids are scoped to this conversation. */
+  /** Hành động tường minh từ host; các id có phạm vi giới hạn trong cuộc hội thoại này. */
   supersedeRequirement?(id: string, requirementId: string, byId: string): void;
   recover?(id: string): RecoveredConversation;
   saveTask?(id: string, task: ActiveTaskCheckpoint): void;
   saveContextSnapshot?(id: string, snapshot: ContextSnapshot): void;
-  /** Media of one tool result (ADR 0041), stored apart from messages and the journal, bounded per session. */
+  /** Media của một kết quả tool (ADR 0041), lưu tách khỏi tin nhắn và journal, có giới hạn theo từng session. */
   saveAttachments?(id: string, callId: string, attachments: Attachment[]): void;
-  /** Workspace-relative directories whose nested AGENTS.md this session loaded (ADR 0041); durable. */
+  /** Các thư mục tương đối trong workspace có tệp AGENTS.md lồng nhau mà session đã nạp (ADR 0041); lưu bền vững. */
   addInstructionDirectory?(id: string, directory: string): void;
   listInstructionDirectories?(id: string): string[];
-  /** The session's current plan (`update_plan`, ADR 0042); durable, replaced as a whole. */
+  /** Kế hoạch hiện tại của session (`update_plan`, ADR 0042); lưu bền vững và thay thế trọn gói. */
   savePlan?(id: string, plan: PlanState): void;
   savePlanProposal?(id: string, proposal: PlanProposal): PlanProposal | void;
   loadPlanProposal?(id: string): PlanProposal | null;
   loadPlan?(id: string): PlanState | null;
-  /** Durable subagent metadata linked to a parent conversation (Wave 2 S5). */
+  /** Metadata bền vững của subagent được liên kết với một cuộc hội thoại cha (Wave 2 S5). */
   saveSubagentSession?(record: SubagentSessionRecord): void;
   updateSubagentSession?(
     id: string,
@@ -212,11 +212,11 @@ export interface ConversationStore {
   listSubagentSessions?(parentConversationId: string): SubagentSessionRecord[];
   append(id: string, message: Message, state: 'pending' | 'committed', receipt?: TurnReceipt): number;
   appendContext?(id: string, message: Message, source?: InheritedContinuation): number;
-  /** Commit the pending user message, any tool rounds of this turn (`intermediate`) and the final answer atomically. */
+  /** Ghi nhận nguyên tử tin nhắn người dùng đang chờ, các vòng gọi tool của turn (`intermediate`) và câu trả lời cuối. */
   complete(id: string, revision: number, message: Message, receipt?: TurnReceipt, intermediate?: Message[]): void;
   interrupt(id: string, revision: number, receipt?: TurnReceipt, appliedSteps?: Message[]): void;
   observeTurn?(id: string, revision: number, receipt: TurnReceipt): void;
-  /** Add the usage of a manual compaction call to the latest agent turn's receipt (session usage, ADR 0054). */
+  /** Cộng mức dùng của lời gọi compaction thủ công vào biên nhận turn agent mới nhất (mức dùng session, ADR 0054). */
   addUsage?(id: string, usage: Usage): void;
   list?(): SessionSummary[];
   get?(id: string): SessionRecord | undefined;

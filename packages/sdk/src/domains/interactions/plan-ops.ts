@@ -15,7 +15,7 @@ interface PendingPlanApproval {
   cleanup: () => void;
 }
 
-/** Owns plan mode transitions, Markdown plan drafts, and plan approval dialogs (ADR 0042, ADR 0166). */
+/** Quản lý chuyển đổi chế độ kế hoạch, bản nháp kế hoạch Markdown và hộp thoại duyệt kế hoạch (ADR 0042, ADR 0166). */
 export class PlanOperations {
   private readonly pendingPlanTitle = new Map<string, string>();
   private planApproval: PendingPlanApproval | undefined;
@@ -31,7 +31,7 @@ export class PlanOperations {
     if (this.planApproval?.request.sessionId === sessionId) this.cancelPlanApproval();
   }
 
-  /** The active session's plan (`update_plan`, ADR 0042), or null. */
+  /** Kế hoạch của session hiện tại (`update_plan`, ADR 0042), hoặc null. */
   plan(): PlanState | null {
     const id = this.host.currentSessionId();
     return id ? (this.host.ports.getPlan?.(id) ?? null) : null;
@@ -41,7 +41,7 @@ export class PlanOperations {
     return this.planApproval ? structuredClone(this.planApproval.request) : null;
   }
 
-  /** Durable review history; unlike pendingPlanApproval it may survive restart. */
+  /** Lịch sử rà soát bền vững; khác với pendingPlanApproval, dữ liệu này tồn tại qua lần khởi động lại. */
   planProposal(): PlanProposal | null {
     const id = this.host.currentSessionId();
     const proposal = id ? this.host.ports.getPlanProposal?.(id) : null;
@@ -62,7 +62,7 @@ export class PlanOperations {
     );
   }
 
-  /** Transitions an active interactive session into read-only Plan mode mid-turn (ADR 0166). */
+  /** Chuyển session tương tác đang chạy sang chế độ Plan chỉ đọc ngay giữa turn (ADR 0166). */
   enterPlanMode(options?: {reason?: string; title?: string}): {mode: 'plan'; path?: string} {
     const sessionId = this.host.currentSessionId();
     if (!this.canEnterPlanMode() || !sessionId) throw new CosmewError('POLICY');
@@ -85,7 +85,7 @@ export class PlanOperations {
     );
   }
 
-  /** Saves or updates a durable Markdown plan draft without requesting approval yet (ADR 0166). */
+  /** Lưu hoặc cập nhật bản nháp kế hoạch Markdown bền vững mà chưa yêu cầu phê duyệt (ADR 0166). */
   savePlanDraft(text: string, options?: {title?: string; source?: 'agent' | 'user'}): PlanProposal {
     const source = options?.source ?? 'agent';
     const sessionId = this.host.currentSessionId();
@@ -119,7 +119,7 @@ export class PlanOperations {
     return structuredClone(saved);
   }
 
-  /** Called only through the dispatcher; approval does not replay any tool. */
+  /** Chỉ gọi qua dispatcher; việc phê duyệt không chạy lại bất kỳ tool nào. */
   proposePlan(plan: string, signal?: AbortSignal, title?: string): Promise<PlanApprovalOutcome> {
     if (!this.canProposePlan()) return Promise.reject(new CosmewError('POLICY'));
     if (!this.userInputReady())
@@ -176,13 +176,13 @@ export class PlanOperations {
         try {
           listener(structuredClone(request));
         } catch {
-          /* observers have no authority */
+          /* bên quan sát không có thẩm quyền */
         }
       }
     });
   }
 
-  /** Update only a live pending review. Editing never changes permission mode or grants tools. */
+  /** Chỉ cập nhật bản rà soát đang chờ. Việc sửa không bao giờ đổi chế độ quyền hay cấp quyền tool. */
   editPlanProposal(text: string, expected?: {id: string; expectedRevision: number}): PlanProposal {
     const pending = this.requirePlanApproval();
     if (typeof text !== 'string' || !text.trim() || text.length > 32000) throw new CosmewError('INVALID_INPUT');
@@ -204,7 +204,7 @@ export class PlanOperations {
       try {
         listener(structuredClone(saved));
       } catch {
-        /* observers have no authority */
+        /* bên quan sát không có thẩm quyền */
       }
     }
     return structuredClone(saved);
@@ -254,7 +254,7 @@ export class PlanOperations {
       ...(cleanFeedback !== undefined ? {feedback: cleanFeedback} : {}),
       ...(outcome.kind === 'approved' ? {resolution: outcome.mode} : {}),
     };
-    // Persist before granting a mode transition. Storage failure leaves the dialog pending.
+    // Lưu bền vững trước khi cấp chuyển chế độ. Nếu lưu lỗi thì giữ nguyên hộp thoại đang chờ.
     this.host.ports.savePlanProposal?.(record.sessionId, record);
     if (this.requirePlanApproval() !== pending) throw new CosmewError('POLICY');
     if (outcome.kind === 'approved') this.host.rememberSessionMode(record.sessionId, 'chat');
@@ -283,7 +283,7 @@ export class PlanOperations {
     this.host.notify('plan.resolved');
   }
 
-  /** Called by the composition root after `update_plan` stored a new plan. */
+  /** Được composition root gọi sau khi `update_plan` lưu kế hoạch mới. */
   planUpdated(): void {
     this.host.notify('plan.updated');
   }

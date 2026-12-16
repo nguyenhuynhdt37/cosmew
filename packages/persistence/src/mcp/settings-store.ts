@@ -10,7 +10,7 @@ export interface McpSettingsRead {
   document: McpSettingsDocument;
   revision: string;
 }
-/** User-only MCP file. Mutations preserve unrelated fields and compare the exact original bytes. */
+/** Tệp MCP cấp người dùng. Thao tác sửa giữ nguyên các trường không liên quan và so khớp đúng byte gốc. */
 export class FileMcpSettings {
   constructor(private readonly directory: string) {}
   private access<T>(run: (directory: MemoryDirectory) => T): T {

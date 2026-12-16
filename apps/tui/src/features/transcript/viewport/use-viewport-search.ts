@@ -42,8 +42,8 @@ export function useViewportSearch(input: {
   createEffect(() => {
     const refresh = input.onScrollInput();
     if (!refresh || !input.detailed() || !input.working() || (!searching() && !query())) return;
-    // An open search still indexes newly painted text. A closed search never
-    // needs a periodic transcript snapshot.
+    // Tìm kiếm đang mở vẫn lập chỉ mục văn bản vừa vẽ. Khi tìm kiếm đã đóng thì không
+    // bao giờ cần chụp snapshot bản ghi định kỳ.
     const timer = setInterval(refresh, 500);
     onCleanup(() => clearInterval(timer));
   });

@@ -1,7 +1,7 @@
 # ADR 0159 — Lightweight runtime
 
 Accepted 2026-12-03. Covers P04 findings F18–F23 and part of F15 in
-[P01_TOKEN_RUNTIME_AUDIT.md](../../P01_TOKEN_RUNTIME_AUDIT.md). Builds on
+[P01_TOKEN_RUNTIME_AUDIT.md](../audits/P01_TOKEN_RUNTIME_AUDIT.md). Builds on
 `beb385e8`. The changes use the default-on `runtime` optimization flag.
 `COSMEW_OPT_MODE=off` or `COSMEW_OPT_RUNTIME=off` selects the legacy paths,
 subject to the existing precedence for explicit flags. IPC version, schema

@@ -17,12 +17,12 @@ import {visibleMessage} from '../types/helpers';
 import {rememberSessionMode} from './turn-state-and-mode';
 import type {SessionTurnState, SessionTurnsHost} from './types';
 
-/** This project's sessions plus project-independent General chats; the sessions this client can resume. */
+/** Các session của dự án này cùng cuộc chat Chung độc lập dự án; tập session mà client có thể tiếp tục. */
 export function listSessions(host: SessionTurnsHost): SessionSummary[] {
   return listAllSessions(host).filter(session => isSessionInScope(session, host.ports.workspace));
 }
 
-/** Every saved session with its `scope`/`workspace`, for grouped history. Foreign-project rows are not resumable. */
+/** Mọi session đã lưu kèm `scope`/`workspace` cho lịch sử theo nhóm. Các dòng thuộc dự án khác không thể tiếp tục. */
 export function listAllSessions(host: SessionTurnsHost): SessionSummary[] {
   return host.ports.listSessions();
 }
@@ -98,7 +98,7 @@ export function resumeSession(
   };
 }
 
-/** Copy committed conversation history; the persistence port never replays tools or grants. */
+/** Sao chép lịch sử hội thoại đã commit; cổng persistence không bao giờ phát lại tool hay grant. */
 export function forkSession(
   host: SessionTurnsHost,
   state: SessionTurnState,
@@ -109,7 +109,7 @@ export function forkSession(
   if (!id) throw new CosmewError('NOT_FOUND');
   const source = host.ports.getSession(id);
   if (!source) throw new CosmewError('NOT_FOUND');
-  // Validate/create the copy first, so an invalid target leaves the active conversation intact.
+  // Kiểm tra và tạo bản sao trước để mục tiêu không hợp lệ vẫn giữ nguyên hội thoại hiện tại.
   const mode =
     id === state.currentSessionState?.id
       ? state.currentModeValue

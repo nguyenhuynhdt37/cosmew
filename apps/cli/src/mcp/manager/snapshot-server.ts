@@ -137,7 +137,7 @@ function formatServerValueViews(
 ): McpManagedValue[] {
   const items = mcpValueView(entries, text => terminalText(ctx.options.redact(text)));
   if (spec.configurationOrigin !== 'plugin') return items;
-  // Plugin-declared ${VAR} references without a user override are missing until configured by the user.
+  // Các tham chiếu ${VAR} do plugin khai báo mà chưa có ghi đè từ người dùng sẽ coi là thiếu cho tới khi người dùng cấu hình.
   return items.map(item =>
     item.kind === 'host-env' && !(userKeys && Object.hasOwn(userKeys, item.key))
       ? {...item, kind: 'missing' as const}

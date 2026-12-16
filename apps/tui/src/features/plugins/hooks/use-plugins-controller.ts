@@ -82,19 +82,19 @@ export function usePluginsController(props: PluginsDialogProps) {
     refresh,
   });
 
-  // Per-tab search queries so switching tabs or stepping back preserves context cleanly.
+  // Truy vấn tìm kiếm riêng theo từng tab để chuyển tab hoặc quay lại vẫn giữ nguyên ngữ cảnh.
   const [installedQuery, setInstalledQuery] = createSignal('');
   const [browseQuery, setBrowseQuery] = createSignal(initialQuery);
   const [importQuery, setImportQuery] = createSignal('');
   const [marketplacesQuery, setMarketplacesQuery] = createSignal('');
 
-  // Browse catalog state (274+ recommended plugins + registered marketplaces).
+  // Trạng thái duyệt catalog (274+ plugin gợi ý + các marketplace đã đăng ký).
   const [browseMarketplace, setBrowseMarketplace] = createSignal<string>('All');
   const [recommendedEntries, setRecommendedEntries] = createSignal<PluginCatalogItem[]>([]);
   const [recommendedLoaded, setRecommendedLoaded] = createSignal(false);
   const [browseLoading, setBrowseLoading] = createSignal(false);
 
-  // Background import discovery (runs once when supported, never blocks UI).
+  // Khám phá nguồn nhập chạy nền (chạy một lần khi được hỗ trợ, không bao giờ chặn UI).
   const importScan = usePluginImportSources({
     supported: () => snapshot().supported,
     installedIds,

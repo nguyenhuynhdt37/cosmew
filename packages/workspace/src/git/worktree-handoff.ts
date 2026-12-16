@@ -4,7 +4,7 @@ import {WorkspaceRoot} from '../fs/paths';
 import {SecureFiles, contentHash, writePath} from '../fs/secure-files';
 import type {WorktreeGitRunner, WorktreeInfo} from './worktree-types';
 
-/** Small exact-context hunk; full preimage hashes guard the whole file, including omitted lines. */
+/** Hunk ngữ cảnh chính xác nhỏ gọn; hash bản gốc (preimage) đầy đủ bảo vệ cả file, gồm cả các dòng lược bỏ. */
 function handoffHunk(before: string, after: string): string[] {
   const lines = (text: string) => (text === '' ? [] : text.slice(0, -1).split('\n'));
   const a = lines(before),
@@ -17,8 +17,8 @@ function handoffHunk(before: string, after: string): string[] {
   let context = 3,
     from: number,
     to: number;
-  // The parser searches exact context first. A unique old slice (or EOF anchor) prevents a repeated
-  // nearby block from selecting the wrong occurrence despite a valid whole-file preimage hash.
+  // Trình phân tích tìm ngữ cảnh chính xác trước. Đoạn cũ duy nhất (hoặc neo EOF) ngăn khối lặp lại
+  // gần đó chọn nhầm vị trí dù hash preimage toàn file vẫn khớp.
   const source = '\n' + a.join('\n') + '\n';
   for (;;) {
     from = Math.max(0, start - context);
@@ -37,14 +37,14 @@ function handoffHunk(before: string, after: string): string[] {
   ];
 }
 
-/** Read-only, bounded review. Integration is an ordinary guarded apply_patch call by the parent. */
+/** Xem lại ở chế độ chỉ đọc và có giới hạn. Tích hợp diễn ra qua lời gọi apply_patch được bảo vệ thông thường từ cha. */
 export function buildWorktreeHandoff(
   info: WorktreeInfo,
   workspaceRoot: string,
   git: WorktreeGitRunner,
   filterOverrides: (cwd: string) => string[],
 ): string {
-  // Background notifications XML-escape their body. Keep JSON lossless even for source containing <, > or &.
+  // Thông báo nền thoát XML cho phần thân. Giữ JSON nguyên vẹn ngay cả với mã nguồn chứa <, > hoặc &.
   const json = (value: unknown) =>
     JSON.stringify(value).replace(/[<>&]/g, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
   const overrides = filterOverrides(info.path);

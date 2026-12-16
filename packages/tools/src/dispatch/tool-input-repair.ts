@@ -1,9 +1,9 @@
 /**
- * Safe, schema-guided input repair for common model parameter mistakes (aliases, stringified
- * primitives, null optionals) before Zod validation and policy evaluation.
+ * Sửa lỗi input an toàn theo schema cho các nhầm lẫn tham số phổ biến của model (bí danh, kiểu
+ * nguyên thủy bị chuỗi hóa, trường tùy chọn null) trước khi Zod kiểm tra và đánh giá policy.
  *
- * Security-sensitive fields are never coerced, synthesized or stripped, and raw inputs are
- * never mutated in place.
+ * Các trường nhạy cảm bảo mật không bao giờ bị ép kiểu, tự tạo hay lược bỏ, và input gốc
+ * không bao giờ bị thay đổi tại chỗ.
  */
 
 const NEVER_COERCE_FIELDS = new Set(['dangerouslyDisableSandbox', 'sandbox_permissions', 'test_auth']);
@@ -37,14 +37,14 @@ const SAFE_TOOL_ALIASES: Readonly<Record<string, ReadonlyArray<readonly [alias: 
 };
 
 export function repairToolInput(toolName: string, rawInput: unknown, inputSchema?: Record<string, unknown>): unknown {
-  // Never coerce or rewrite arguments for remote/third-party MCP tools; their advertised schemas validate strictly.
+  // Không bao giờ ép kiểu hay viết lại đối số cho tool MCP từ xa/bên thứ ba; schema của chúng phải kiểm tra nghiêm ngặt.
   if (toolName.startsWith('mcp__')) return rawInput;
   if (rawInput === null || typeof rawInput !== 'object' || Array.isArray(rawInput)) return rawInput;
   if ('__cosmew_invalid_json__' in rawInput) return rawInput;
 
   const copy: Record<string, unknown> = {...(rawInput as Record<string, unknown>)};
 
-  // Rule 1: safe alias mapping for known built-in tools (never overwrite an existing target).
+  // Quy tắc 1: ánh xạ bí danh an toàn cho tool tích hợp đã biết (không bao giờ ghi đè đích sẵn có).
   const aliases = Object.hasOwn(SAFE_TOOL_ALIASES, toolName) ? SAFE_TOOL_ALIASES[toolName] : undefined;
   if (aliases) {
     for (const [alias, target] of aliases) {
@@ -56,7 +56,7 @@ export function repairToolInput(toolName: string, rawInput: unknown, inputSchema
     }
   }
 
-  // Rule 2: schema-guided coercion of stringified numbers/booleans and stripping of optional nulls.
+  // Quy tắc 2: ép kiểu theo schema cho số/boolean dạng chuỗi và lược bỏ giá trị null tùy chọn.
   const rawProperties = inputSchema?.properties;
   if (rawProperties && typeof rawProperties === 'object' && !Array.isArray(rawProperties)) {
     const properties = rawProperties as Record<string, unknown>;

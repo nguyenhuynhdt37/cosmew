@@ -4,8 +4,8 @@ import {pluginCli} from '../plugins/cli/main';
 import {extractSubcommand} from './launch-options';
 
 /**
- * Route standalone top-level subcommands before main option parsing.
- * Returns `true` when the invocation was handled.
+ * Điều hướng các subcommand cấp cao nhất độc lập trước khi phân tích tùy chọn chính.
+ * Trả về `true` khi lệnh gọi đã được xử lý.
  */
 export async function routeStandaloneSubcommand(argv: string[], controller: AbortController): Promise<boolean> {
   if (argv[0] === '__backend') {

@@ -59,7 +59,7 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
   const {menu, items, selected, context, canComplete, completionActive, acceptStartupSuggestion, acceptCompletion} =
     completions;
 
-  /** Every composer binding first closes the `?` table and is ignored while the history search owns the keys. */
+  /** Mọi phím tắt composer đều đóng bảng `?` trước và bị bỏ qua khi chế độ tìm lịch sử đang giữ phím. */
   const guarded = (fn: (stroke: Keystroke) => void) => (stroke: Keystroke) => {
     if (dismissShortcuts() || historySearch.isOpen()) return;
     fn(stroke);
@@ -69,7 +69,7 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
     fn();
   };
 
-  /** Everything no binding wants: typing, cursor keys and the readline-style editing keys. Returns true when consumed. */
+  /** Mọi phím không gắn lệnh nào: gõ chữ, phím điều hướng và phím sửa kiểu readline. Trả về true nếu đã xử lý. */
   const onKey = (text: string, key: Key): boolean => {
     if (key.eventType === 'release') return true;
     if (hasShortcutsRef()) {
@@ -87,8 +87,8 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
       !key.ctrl &&
       !key.meta
     ) {
-      // The router has already tried remappable commands. Only character arguments
-      // and coalesced text that cannot represent a single key reach this fallback.
+      // Router đã thử các lệnh cho phép gán lại phím. Chỉ tham số ký tự
+      // và văn bản gộp không biểu diễn được thành một phím đơn mới rơi vào nhánh fallback này.
       const pending = draftBuffer.vim.pending?.kind;
       const cleanText = safeText(text);
       if (pending === 'replace' || pending === 'find') draftBuffer.applyVim(cleanText);
@@ -201,7 +201,7 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
           images.setSelectedImage(null);
           return;
         }
-        // Down on an empty input with nothing to scroll to moves focus to the footer's agent entry.
+        // Nhấn Xuống khi ô nhập rỗng và không còn gì để cuộn sẽ chuyển focus sang mục agent ở chân trang.
         if (!draftBuffer.current.value && !historySearch.isNavigating() && controls.runningTasks().length)
           controls.setFooter(0);
         else historySearch.navigate(1);
@@ -261,14 +261,14 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
     });
     createComputed(() => {
       if (!searchEnabled()) return;
-      // Register on open so this modal layer outranks outer shell bindings (Shift+Tab, Ctrl+O) in the same context.
+      // Đăng ký khi mở để lớp modal này ưu tiên hơn phím tắt shell bên ngoài (Shift+Tab, Ctrl+O) trong cùng ngữ cảnh.
       const reg = sharedRouter.register({
         active: true,
         rawFirst: true,
         handlers: searchHandlers,
         onKey: (text, key) => historySearch.handleSearchKey(text, key),
       });
-      // Non-printable unbound keys (Backspace, Ctrl+U) skip rawFirst and fall through to standard raws().
+      // Phím không in được chưa gán lệnh (Backspace, Ctrl+U) bỏ qua rawFirst và rơi về raws() chuẩn.
       const fallback = sharedRouter.register({
         active: true,
         handlers: {},
@@ -301,7 +301,7 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
     renderer.keyInput.prependListener('keypress', swallowCtrlX);
     onCleanup(() => renderer?.keyInput?.off('keypress', swallowCtrlX));
   }
-  // OpenTUI separates bracketed paste from keystrokes. Respect the input scope.
+  // OpenTUI tách dán có ngoặc (bracketed paste) khỏi phím gõ. Cần tôn trọng phạm vi ô nhập.
   const pasteEnabled = useInputEnabled();
   usePaste(event => {
     if (!pasteEnabled() || event.defaultPrevented || event.propagationStopped) return;

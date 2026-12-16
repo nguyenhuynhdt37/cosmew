@@ -65,8 +65,8 @@ export function startCallbackServer(params: {
     fetch: request => {
       const url = new URL(request.url);
       if (url.pathname !== '/auth/callback') return new Response('Not found', {status: 404});
-      // Only a request carrying this login's state may decide it; anything else (another local
-      // process, a web page) gets 400 and cannot abort or complete the pending sign-in.
+      // Chỉ yêu cầu mang đúng state của lần đăng nhập này mới được quyết định kết quả; mọi yêu cầu khác
+      // (tiến trình cục bộ khác, trang web) nhận mã 400 và không thể hủy hay hoàn tất phiên đăng nhập đang chờ.
       const given = Buffer.from(url.searchParams.get('state') ?? '');
       const expected = Buffer.from(params.state);
       if (given.length !== expected.length || !timingSafeEqual(given, expected))
@@ -80,8 +80,8 @@ export function startCallbackServer(params: {
         setTimeout(() => server.stop(), 0);
         return htmlPage('Sign-in failed. Return to Cosmew and try again.', 400);
       }
-      // Keep the browser response pending until the code exchange and identity verification finish.
-      // Receiving an authorization code alone does not mean the sign-in succeeded.
+      // Giữ phản hồi trình duyệt ở trạng thái chờ cho tới khi đổi mã và xác minh danh tính hoàn tất.
+      // Chỉ riêng việc nhận được mã ủy quyền chưa đồng nghĩa đăng nhập đã thành công.
       return new Promise<Response>(respond => {
         const login = params.getLogin(params.id);
         if (!login) {

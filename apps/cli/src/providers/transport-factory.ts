@@ -62,7 +62,7 @@ export function createMetadataCatalogRuntime(
   const catalog = (account: Account) => new ModelCatalog(deps.settings, transport(account), loadMetadata);
   const cachedModels = (account: Account) =>
     catalog(account).cached(deps.registry.get(account.providerId).source === 'config');
-  /** Re-read on every use, so a model marked 'unsupported' or with new limits takes effect at once. */
+  /** Đọc lại mỗi lần sử dụng để model bị đánh dấu 'unsupported' hoặc đổi giới hạn có hiệu lực ngay. */
   const cachedModel = (account: Account, modelId: string): ModelInfo | undefined =>
     cachedModels(account).find(model => model.id === modelId);
 

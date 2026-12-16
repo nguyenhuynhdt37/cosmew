@@ -8,7 +8,7 @@ export interface SearchMatch {
   start: number;
   end: number;
 }
-/** Visible body text, never terminal escape bytes or hidden tool JSON. */
+/** Văn bản nội dung hiển thị được, không bao gồm byte điều khiển terminal hay JSON tool ẩn. */
 export function searchableText(item: TranscriptItem): string {
   if (item.role !== 'assistant') return safeText([item.content, ...(item.notices ?? [])].join('\n'));
   const lines: string[] = [];
@@ -36,7 +36,7 @@ export function searchableText(item: TranscriptItem): string {
 export function buildSearchIndex(items: TranscriptItem[]): SearchIndex {
   return items.map(searchableText);
 }
-/** A revision is warmed only on demand; bounded chunks let terminal input run between batches. */
+/** Chỉ làm ấm phiên bản khi có nhu cầu; chia nhỏ từng khối để đầu vào terminal vẫn chạy chen giữa các lô. */
 export async function buildSearchIndexAsync(
   items: readonly TranscriptItem[],
   signal?: AbortSignal,
@@ -100,7 +100,7 @@ function collectMatches(
     }
     return;
   }
-  // Map folded UTF-16 offsets back to the original text (e.g. capital dotted I and combining sequences).
+  // Ánh xạ offset UTF-16 đã chuẩn hóa chữ thường ngược về văn bản gốc (ví dụ chữ I hoa có chấm và chuỗi dấu tổ hợp).
   let folded = '';
   const offsets: number[] = [];
   let original = 0;
@@ -130,7 +130,7 @@ function collectMatches(
     for (const match of found) matches.push(match);
     return;
   }
-  // Also match across NFC/NFD normalization boundaries by grouping base characters with their combining marks.
+  // Khớp xuyên ranh giới chuẩn hóa NFC/NFD bằng cách gom ký tự gốc cùng các dấu tổ hợp đi kèm.
   let clusterFolded = '';
   const clusterStarts: number[] = [];
   const clusterEnds: number[] = [];
@@ -195,7 +195,7 @@ export function searchStatus(state: {
   return state.query ? 'no matches' : null;
 }
 
-/** Query scans yield as well: changing text must never synchronously scan the entire history. */
+/** Quá trình quét truy vấn cũng nhường nhịp: thay đổi văn bản không bao giờ quét đồng bộ toàn bộ lịch sử. */
 export async function findMatchesAsync(
   index: SearchIndex,
   query: string,
@@ -217,14 +217,14 @@ export async function findMatchesAsync(
   return matches;
 }
 
-/** Keep highlight and measured prefix bounded even when a match is in a huge tool result. */
+/** Giữ phạm vi tô sáng và tiền tố cần đo trong giới hạn ngay cả khi kết quả khớp nằm trong đầu ra tool khổng lồ. */
 export function searchExcerpt(text: string, match: SearchMatch, width: number): SearchMatch & {text: string} {
   const budget = Math.max(120, width * 4);
   const head = Math.max(0, match.start - budget);
   let tail = Math.min(text.length, match.end + budget);
   const firstNewline = text.indexOf('\n', head);
   let start = head && firstNewline >= 0 && firstNewline < match.start ? firstNewline + 1 : head;
-  // An excerpt must not start or end halfway through a surrogate pair or combining mark sequence.
+  // Đoạn trích không được bắt đầu hoặc kết thúc giữa chừng một cặp surrogate hay chuỗi dấu tổ hợp.
   if (/[\udc00-\udfff]/.test(text[start] ?? '')) start--;
   while (start > 0 && text[start - 1] !== '\n' && isCombiningMarkAt(text, start))
     start = stepBackCodePoint(text, start);
@@ -267,7 +267,7 @@ export function splitSearchHighlights(text: string, query: string): Array<{text:
   return parts;
 }
 
-/** Extract a single-line summary snippet around `[start, end)` without splitting surrogate pairs or combining marks. */
+/** Trích một đoạn tóm tắt một dòng quanh `[start, end)` mà không cắt đôi cặp surrogate hay dấu tổ hợp. */
 export function singleLineSearchExcerpt(
   text: string,
   start: number,

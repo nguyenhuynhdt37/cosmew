@@ -61,7 +61,7 @@ export function usePlanApproval(input: PlanApprovalDialogProps) {
       return;
     }
     void task.run(async () => {
-      // Resolve only the live proposal rendered here; a replacement cannot inherit a stale click.
+      // Chỉ xử lý đề xuất hiện hành đang hiển thị ở đây; đề xuất thay thế không thể kế thừa thao tác cũ.
       if (client.pendingPlanApproval()?.id !== current.id) return;
       await callClient(
         client,

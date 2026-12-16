@@ -11,7 +11,7 @@ import {useViewportController} from './use-viewport-controller';
 
 export type {TranscriptViewportProps};
 
-/** Native sticky scroll, logical placeholders and the detailed viewer share one central keymap. */
+/** Cuộn bám đuôi native, placeholder logic và trình xem chi tiết dùng chung một keymap trung tâm. */
 export function TranscriptViewport(props: TranscriptViewportProps) {
   const ctrl = useViewportController(props);
 

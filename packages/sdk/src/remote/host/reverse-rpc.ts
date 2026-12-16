@@ -31,7 +31,7 @@ function isWireCallback(value: WireValue | undefined): value is {__cosmewWire: '
   );
 }
 
-/** Owns host -> UI reverse-RPC calls, UI prompt dispatches, and executor callback bindings. */
+/** Quản lý lệnh gọi reverse-RPC host -> UI, điều phối prompt UI và gắn callback bộ thực thi. */
 export class HostReverseRpc {
   private reverseSeq = 0;
   private readonly pendingReverse = new Map<string, PendingReverseCall>();
@@ -108,7 +108,7 @@ export class HostReverseRpc {
       try {
         this.deps.client.dismissPermissionDialog(request.approvalId);
       } catch {
-        // Already resolved or expired.
+        // Đã xử lý hoặc đã hết hạn.
       }
     } finally {
       this.deps.scheduleSnapshot();
@@ -124,7 +124,7 @@ export class HostReverseRpc {
       try {
         this.deps.client.dismissQuestion(request.questionId);
       } catch {
-        // Already answered or dismissed.
+        // Đã trả lời hoặc đã bỏ qua.
       }
     } finally {
       this.deps.scheduleSnapshot();
@@ -137,7 +137,7 @@ export class HostReverseRpc {
         PlanApprovalResolution | undefined;
       if (resolution) this.deps.client.resolvePlanApproval(resolution);
     } catch {
-      // Leave proposal resolution to explicit UI cancel/fallback.
+      // Để việc xử lý đề xuất cho thao tác huỷ hoặc fallback tường minh từ UI.
     } finally {
       this.deps.scheduleSnapshot();
     }
@@ -163,7 +163,7 @@ export class HostReverseRpc {
     return {args, controllers};
   }
 
-  /** Handles `setScheduledTurnExecutor` / `setGoalTurnExecutor` reverse-RPC callback registration calls. */
+  /** Xử lý lệnh gọi đăng ký callback reverse-RPC `setScheduledTurnExecutor` / `setGoalTurnExecutor`. */
   handleExecutorCall(connection: ClientConnection, message: Extract<RemoteClientMessage, {type: 'call'}>): boolean {
     if (message.method !== 'setScheduledTurnExecutor' && message.method !== 'setGoalTurnExecutor') return false;
 

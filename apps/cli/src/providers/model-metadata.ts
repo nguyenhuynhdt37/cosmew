@@ -1,6 +1,6 @@
 import type {ModelInfo} from '@cosmew/contracts';
 
-/** Fresh advisory metadata without levels is a completed lookup, not a reason to retry. */
+/** Metadata khuyến nghị mới không có danh sách mức vẫn là tra cứu hoàn tất, không phải lý do để thử lại. */
 export function needsEffortMetadata(model: ModelInfo, now = Date.now()): boolean {
   return (
     model.capabilities.reasoning !== 'unsupported' &&
@@ -12,7 +12,7 @@ export function needsEffortMetadata(model: ModelInfo, now = Date.now()): boolean
   );
 }
 
-/** One bounded request per application. A cancelled caller releases its share of the request. */
+/** Mỗi ứng dụng chỉ giữ một yêu cầu có giới hạn. Bên gọi bị hủy sẽ giải phóng phần chia sẻ của mình. */
 export function sharedModelMetadata(fetchMetadata: (signal: AbortSignal) => Promise<unknown>, signal: AbortSignal) {
   function start() {
     const controller = new AbortController();
@@ -48,7 +48,7 @@ export function sharedModelMetadata(fetchMetadata: (signal: AbortSignal) => Prom
   };
 }
 
-/** Settle on abort even if an injected fetch does not observe its signal. */
+/** Kết thúc ngay khi bị hủy ngay cả khi hàm fetch được truyền vào không theo dõi signal. */
 async function fetchUntilAbort<T>(fetch: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   let abort = () => {};

@@ -19,7 +19,7 @@ const MAX_INLINED_BYTES = 16384;
 
 export interface CompiledMcpSchema {
   validate: ValidateFunction;
-  /** Dereferenced, vendor-extension-sanitized schema shared with ToolDescriptor and ProviderAdapter. */
+  /** Schema đã giải tham chiếu và làm sạch phần mở rộng hãng thứ ba, dùng chung giữa ToolDescriptor và ProviderAdapter. */
   schema: Record<string, unknown>;
 }
 
@@ -60,13 +60,13 @@ function hasSchemaIdentityKeyword(value: unknown): boolean {
 
 function ajvFor(schema: SchemaMap, is2020: boolean): Ajv | Ajv2020 {
   const Dialect = is2020 ? Ajv2020 : Ajv;
-  // Keep schema IDs and anchors isolated from meta-schemas and other tools.
+  // Giữ ID và anchor của schema tách biệt khỏi meta-schema và các tool khác.
   if (hasSchemaIdentityKeyword(schema)) return new Dialect(AJV_OPTIONS);
 
   const draft = is2020 ? 'draft2020' : 'draft7';
   let shared = sharedAjv[draft];
-  // Ajv also keeps generated functions and schema objects in its code-generation scope.
-  // removeSchema does not clear that scope, so rotate the shared instance to bound retention.
+  // Ajv cũng giữ các hàm sinh ra và đối tượng schema trong phạm vi sinh mã của nó.
+  // removeSchema không xóa phạm vi đó, nên cần xoay vòng thực thể dùng chung để giới hạn bộ nhớ giữ lại.
   if (!shared || shared.compilations >= MAX_SHARED_AJV_COMPILATIONS) {
     shared = sharedAjv[draft] = {instance: new Dialect(AJV_OPTIONS), compilations: 0};
   }
@@ -74,7 +74,7 @@ function ajvFor(schema: SchemaMap, is2020: boolean): Ajv | Ajv2020 {
   return shared.instance;
 }
 
-/** Remote schemas are untrusted. Bound compilation, sanitize vendor `x-*` keywords, and refuse costly/recursive features. */
+/** Schema từ xa không đáng tin cậy. Giới hạn biên dịch, lọc bỏ từ khóa `x-*` của hãng và từ chối tính năng tốn kém/đệ quy. */
 export function compileMcpSchema(schema: Record<string, unknown>): CompiledMcpSchema | undefined {
   try {
     if (!isPlainObject(schema) || schema.type !== 'object') return;
@@ -99,7 +99,7 @@ export function compileMcpSchema(schema: Record<string, unknown>): CompiledMcpSc
     assertBounds(inlined, MAX_NODES, MAX_DEPTH);
     checkSchema(inlined, {allowLocalRef: false});
 
-    // Preserve dialect semantics: never strip $schema to compile newer schemas as draft-07.
+    // Bảo toàn ngữ nghĩa dialect: không bao giờ bỏ $schema để biên dịch schema mới hơn theo draft-07.
     const dialect = inlined.$schema;
     const validationSchema =
       dialect === 'https://json-schema.org/draft-07/schema' || dialect === 'https://json-schema.org/draft-07/schema#'
@@ -109,7 +109,7 @@ export function compileMcpSchema(schema: Record<string, unknown>): CompiledMcpSc
     try {
       return {validate: ajv.compile(validationSchema), schema: inlined};
     } finally {
-      // Even with addUsedSchema disabled, Ajv caches by object identity before compilation finishes.
+      // Ngay cả khi tắt addUsedSchema, Ajv vẫn cache theo danh tính đối tượng trước khi biên dịch xong.
       ajv.removeSchema(validationSchema);
       for (const id of [validationSchema.$id, validationSchema.id]) {
         if (typeof id === 'string' && id) ajv.removeSchema(id);
@@ -120,7 +120,7 @@ export function compileMcpSchema(schema: Record<string, unknown>): CompiledMcpSc
   }
 }
 
-/** Backward-compatible validator wrapper over `compileMcpSchema`. */
+/** Lớp bọc trình xác thực tương thích ngược phía trên `compileMcpSchema`. */
 export function mcpValidator(schema: Record<string, unknown>): ValidateFunction | undefined {
   return compileMcpSchema(schema)?.validate;
 }

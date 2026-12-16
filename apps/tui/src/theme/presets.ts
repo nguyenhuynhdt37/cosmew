@@ -13,7 +13,7 @@ export {
   resolveReadableRuleColor,
 } from './color-math';
 
-/** COSMEW dark/light surfaces with semantic color, exposed as Auto, Dark and Light. */
+/** Bề mặt tối/sáng của COSMEW với màu ngữ nghĩa, hiển thị dưới dạng Auto, Dark và Light. */
 const SYSTEM_THEME: ThemeManifest = themeManifestSchema.parse({
   schemaVersion: 1,
   id: 'auto',

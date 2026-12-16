@@ -117,4 +117,5 @@ export function ModelsDialog(props: ModelsDialogProps) {
   );
 }
 
+export {EffortDialog} from './views/effort-dialog';
 export {ImageModelDialog, type ImageModelDialogProps} from './views/image-model-dialog';

@@ -8,7 +8,7 @@ import {BreadcrumbBar, ClickableFooterBar, PillBar, type FooterActionItem} from 
 import {TextLine} from '../../../ui/primitives/text-line';
 import {Dialog} from '../../../ui/dialog/picker-dialog';
 import {TaskOutput, type TaskOutputControls} from '../output';
-import {taskTone} from '../types';
+import {taskTone} from '../logic';
 import type {BackgroundTasksState} from '../use-background-tasks';
 
 export function TaskOutputView(props: {state: BackgroundTasksState; item: VisibleTask}) {

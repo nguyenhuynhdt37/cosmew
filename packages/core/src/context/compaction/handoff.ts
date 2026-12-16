@@ -18,7 +18,7 @@ function sliceUtf8Prefix(text: string, maxBytes: number): string {
   return bytes.subarray(0, end).toString('utf8');
 }
 
-/** Latest file-change receipts of `messages`, without diffs, as plain lines (Codex keeps tool state). */
+/** Biên nhận đổi file mới nhất của `messages` không kèm diff dưới dạng dòng thuần (Codex giữ trạng thái tool). */
 function changeLines(messages: readonly Message[]): string[] {
   const lines: string[] = [];
   for (const message of messages) {
@@ -36,13 +36,13 @@ function changeLines(messages: readonly Message[]): string[] {
         );
       }
     } catch {
-      /* Plain-text receipts and refusals are not file lists. */
+      /* Biên nhận văn bản thuần và thông báo từ chối không phải danh sách file. */
     }
   }
   return [...new Set(lines)].slice(-100);
 }
 
-/** Parts the model cannot be trusted to reproduce are appended by the host, not by the summarizer. */
+/** Các phần không thể tin cậy model tái tạo chính xác sẽ do host nối vào, không để bộ tóm tắt sinh. */
 export function assembleHandoff(
   summary: string,
   messages: readonly Message[],
@@ -75,8 +75,8 @@ export function assembleHandoff(
 }
 
 /**
- * Recent user messages, newest first within `maxTokens`, restored to chronological order. The first
- * message that does not fit is cut to the remaining budget (Codex build_compacted_history).
+ * Các tin nhắn user gần đây, lấy từ mới nhất trong hạn mức `maxTokens` rồi khôi phục thứ tự thời gian.
+ * Tin nhắn đầu tiên không vừa sẽ được cắt theo phần ngân sách còn lại (Codex build_compacted_history).
  */
 export function retainRecentUserMessages(
   messages: readonly Message[],
@@ -86,14 +86,14 @@ export function retainRecentUserMessages(
   let remaining = maxTokens;
   for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
     const message = messages[i]!;
-    // An earlier handoff is summarized again, never retained as if the user had written it.
+    // Bản handoff trước đó sẽ được tóm tắt lại, không bao giờ giữ nguyên như lời người dùng viết.
     if (message.role !== 'user' || message.content.startsWith(SUMMARY_PREFIX)) continue;
     const tokens = estimateContextTokens(message.content);
     if (tokens <= remaining) {
       kept.push(message.content);
       remaining -= tokens;
     } else {
-      // Estimate ~3 UTF-8 bytes per token and cut on a valid UTF-8 code-point boundary.
+      // Ước lượng ~3 byte UTF-8 mỗi token và cắt đúng ranh giới code-point UTF-8 hợp lệ.
       const suffixBytes = Buffer.byteLength(TRUNCATED_USER_SUFFIX, 'utf8');
       const maxBytes = Math.max(1, remaining * 3 - suffixBytes - 4);
       kept.push(sliceUtf8Prefix(message.content, maxBytes) + TRUNCATED_USER_SUFFIX);
@@ -103,7 +103,7 @@ export function retainRecentUserMessages(
   return kept.reverse();
 }
 
-/** Snapshot that replaces the first `source.length` messages by retained user messages and the handoff. */
+/** Snapshot thay `source.length` tin nhắn đầu bằng các tin nhắn user giữ lại và bản handoff. */
 export function modelSnapshot(source: readonly Message[], handoff: string, retainedUsers: string[]): ContextSnapshot {
   return {
     version: 1,
@@ -116,7 +116,7 @@ export function modelSnapshot(source: readonly Message[], handoff: string, retai
   };
 }
 
-/** Model-visible replacement of a `model` snapshot's span: recent user messages, then the handoff. */
+/** Bản thay thế hiển thị cho model của đoạn snapshot `model`: các tin nhắn user gần đây rồi đến handoff. */
 export function modelSnapshotMessages(snapshot: Pick<ContextSnapshot, 'summary' | 'retainedUserRequests'>): Message[] {
   return [
     ...snapshot.retainedUserRequests.map(content => ({role: 'user' as const, content})),

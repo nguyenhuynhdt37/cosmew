@@ -42,7 +42,7 @@ function isPrimaryClick(event: MouseEvent): boolean {
 
 const singleLine = (text: string) => safeText(text).replace(/[\r\n]/g, ' ');
 
-/** The composer replacement in detailed mode; all hints use the live central keymap. */
+/** Thành phần thay thế khung soạn thảo ở chế độ chi tiết; mọi gợi ý đều lấy từ keymap trung tâm trực tiếp. */
 export function DetailedFooter(props: DetailedFooterProps) {
   const {color} = useTheme();
   const tr = useTranslateText();

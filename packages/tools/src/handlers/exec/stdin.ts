@@ -9,11 +9,11 @@ import {commandOutcomeResult} from '../../runtimes/process';
 import type {ToolHandler} from '../types';
 
 /**
- * Codex `write_stdin` (handlers/unified_exec/write_stdin.rs, pinned 75fc67e8). Session IDs are
- * runtime-owned UUIDs, never PIDs, and are not restored after restart. `signal` is a Cosmew extension.
+ * Hàm `write_stdin` của Codex (handlers/unified_exec/write_stdin.rs, ghim tại 75fc67e8). Session ID
+ * là UUID do runtime sở hữu, không bao giờ là PID, và không khôi phục sau khi khởi động lại. `signal` là phần mở rộng của Cosmew.
  */
 
-/** Input longer than this cannot be shown in full in the approval prompt, so it is refused. */
+/** Input dài hơn mức này không thể hiển thị đầy đủ trên hộp thoại duyệt nên sẽ bị từ chối. */
 const MAX_REVIEWABLE_INPUT = 900;
 
 const input = z.strictObject({
@@ -66,7 +66,7 @@ function isSessionEnded(session: CommandSessionInfo, runtime: CommandRuntime, id
 const SESSION_ENDED_MESSAGE =
   'Session has already ended; cannot send input or signals. Poll with empty chars to collect any remaining output.';
 
-/** Transport targets the running process and uses its canonical launch path for policy. */
+/** Lớp truyền dẫn nhắm tới tiến trình đang chạy và dùng đường dẫn khởi chạy chuẩn hóa cho policy. */
 function transportFile(options: ToolDispatcherOptions, cwd: string): ResolvedPath {
   if (!isAbsolute(cwd)) throw new Error('Expected a canonical session cwd');
   const relative = options.workspace.relativeOf(cwd);
@@ -82,8 +82,8 @@ function transportFile(options: ToolDispatcherOptions, cwd: string): ResolvedPat
 export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
   return {
     descriptor,
-    // Session transport uses its original launch sandbox, not the health of a new sandbox launch.
-    // prepare and dispatcher revalidation still require this runtime to own the live session.
+    // Truyền dẫn session dùng sandbox lúc khởi chạy ban đầu, không phụ thuộc trạng thái khởi tạo sandbox mới.
+    // Bước prepare và kiểm tra lại của dispatcher vẫn đòi hỏi runtime này sở hữu session đang sống.
     available: () => {
       const runtime = options.commands;
       return (
@@ -107,7 +107,7 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
       const session = ownedStdinSession(options, runtime, data.session_id);
       if (!session) return refuse('SESSION_NOT_FOUND', 'No owned session with this ID; nothing was replayed.');
       if (data.signal && data.chars) return refuse('INVALID_INPUT', 'Send input or a signal, not both.');
-      // Consent covers exactly what is sent: input the approval prompt cannot show in full is refused.
+      // Sự đồng ý chỉ bao phủ đúng dữ liệu được gửi: input mà hộp thoại duyệt không hiển thị hết sẽ bị từ chối.
       if (JSON.stringify(data.chars).length > MAX_REVIEWABLE_INPUT)
         return refuse(
           'INVALID_INPUT',
@@ -140,7 +140,7 @@ export function stdinHandler(options: ToolDispatcherOptions): ToolHandler {
         runtime,
         runtimeId: runtime.id,
         sessionId: data.session_id,
-        // A "session" approval covers input to this one session only, never other sessions or launches.
+        // Phê duyệt cấp "session" chỉ bao phủ input cho duy nhất session này, không áp cho session hay lần chạy khác.
         grantCommand: `stdin ${data.session_id}`,
         observedCommand: session.command,
         executionKey: JSON.stringify({session: data.session_id, launch}),

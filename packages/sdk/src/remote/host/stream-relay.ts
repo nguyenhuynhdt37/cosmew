@@ -66,7 +66,7 @@ export interface HostStreamRelayDeps {
   pushSnapshotNow(refresh?: boolean): void;
 }
 
-/** Owns streaming turns, delta batching, detached replay buffers, and stream attach/cancel lifecycle. */
+/** Quản lý turn streaming, gom lô delta, buffer phát lại khi tách và vòng đời gắn/huỷ luồng. */
 export class HostStreamRelay {
   private readonly activeStreams = new Map<string, ActiveStream>();
   private streamPhase?: {kind: 'streaming' | 'reasoning'; detail?: string};
@@ -85,7 +85,7 @@ export class HostStreamRelay {
     for (const stream of this.activeStreams.values()) stream.flush();
   }
 
-  /** Deduplicates repeated streaming/reasoning phase labels while a stream is active. */
+  /** Khử trùng lặp các nhãn pha streaming/suy luận lặp lại khi luồng đang hoạt động. */
   shouldSuppressDeltaPhase(kind: ReactiveAgentEventKind, detail?: string): boolean {
     const deltaPhase = (kind === 'streaming' || kind === 'reasoning') && detail !== 'state-changed';
     if (deltaPhase && this.activeStreams.size) {
@@ -179,10 +179,10 @@ export class HostStreamRelay {
           signal: controller.signal,
         }),
       )) {
-        // The backend owns the iterator. Events are published by forwardStream.
+        // Backend sở hữu iterator; các sự kiện được xuất bản qua forwardStream.
       }
     } catch {
-      // The error was already delivered to stream subscribers.
+      // Lỗi đã được gửi tới các subscriber của luồng.
     }
   }
 

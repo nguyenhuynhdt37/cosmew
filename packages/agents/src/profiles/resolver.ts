@@ -2,7 +2,7 @@ import type {CustomAgentDefinition, HostAgentRoleConfig} from '@cosmew/contracts
 import {BUILTIN_PROFILES, applyRoleOverride} from './builtins';
 import {MUTATING_TOOLS, type AgentProfile} from './types';
 
-/** Claude Code tool names (and Cosmew names) a custom agent may list; anything else is ignored with a warning. */
+/** Tên tool Claude Code (và tên Cosmew) mà agent tuỳ chỉnh được liệt kê; mọi tên khác bị bỏ qua kèm cảnh báo. */
 const TOOL_NAME_MAP: Record<string, readonly string[]> = {
   read: ['read'],
   grep: ['grep'],
@@ -30,7 +30,7 @@ const TOOL_NAME_MAP: Record<string, readonly string[]> = {
   tool_output: ['tool_output'],
 };
 
-/** Tools that exist but can never be granted to a custom agent (the host withholds them from every child). */
+/** Các tool có tồn tại nhưng không bao giờ cấp cho agent tuỳ chỉnh (host luôn giữ lại với mọi con). */
 const NEVER_GRANTED = new Set([
   'task',
   'agent',
@@ -55,9 +55,9 @@ export function normalizeCustomTools(listed: readonly string[]): {tools: string[
 }
 
 /**
- * Build a profile from a custom definition. It starts from the `general` capabilities and can only be narrowed by
- * `tools` (the final tool set is additionally intersected with the parent's offered tools). Its text is
- * kept in `custom.guidance` for the child's user-context channel; `developerInstructions` stays host-written.
+ * Dựng hồ sơ từ định nghĩa tuỳ chỉnh. Bắt đầu từ năng lực của `general` và chỉ được thu hẹp bằng
+ * `tools` (tập tool cuối còn lấy giao với tool cha cung cấp). Nội dung của nó lưu ở
+ * `custom.guidance` cho kênh ngữ cảnh người dùng của con; `developerInstructions` vẫn do host viết.
  */
 export function profileFromDefinition(definition: CustomAgentDefinition): AgentProfile {
   const base = BUILTIN_PROFILES.general;

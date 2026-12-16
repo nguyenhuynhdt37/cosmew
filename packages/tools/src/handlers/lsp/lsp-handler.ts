@@ -56,7 +56,7 @@ export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
         return refuse('INVALID_INPUT', 'workspaceSymbol needs a query.');
       const file = resolveWorkspacePath(options, input.path);
 
-      // Static Repo Map works on directories and single files with zero subprocesses.
+      // Repo Map tĩnh chạy trên cả thư mục lẫn tệp đơn mà không cần tiến trình con.
       if (input.operation === 'repoMap') {
         if (file.kind !== 'directory' && file.kind !== 'file')
           return refuse('INVALID_INPUT', `${file.relative} is not a file or directory.`);
@@ -66,7 +66,7 @@ export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
           : {kind: 'read', file, execute};
       }
 
-      // Directory-scoped workspaceSymbol uses fast static symbol search under full search policy.
+      // workspaceSymbol phạm vi thư mục dùng tìm kiếm symbol tĩnh tốc độ cao dưới đầy đủ policy tìm kiếm.
       if (input.operation === 'workspaceSymbol' && file.kind === 'directory') {
         return {
           kind: 'search',
@@ -81,7 +81,7 @@ export function lspHandler(options: ToolDispatcherOptions): ToolHandler {
       const manager = lsp();
       const serverReady = manager.available() && manager.status(file).ok;
 
-      // Static fallback for documentSymbol / workspaceSymbol when no language server is available.
+      // Fallback tĩnh cho documentSymbol / workspaceSymbol khi không có language server khả dụng.
       if (!serverReady) {
         if (input.operation === 'documentSymbol') {
           return {

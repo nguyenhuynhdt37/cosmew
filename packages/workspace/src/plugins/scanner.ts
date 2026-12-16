@@ -29,7 +29,7 @@ export function isValidPluginId(value: string): boolean {
   return PLUGIN_ID_PATTERN.test(value) && !FORBIDDEN_KEYS.has(value);
 }
 
-/** Resolves a safe relative subpath inside a plugin/repository root without allowing escape or symlinks. */
+/** Phân giải đường dẫn con tương đối an toàn trong gốc plugin/repository mà không cho phép thoát ra ngoài hay dùng symlink. */
 export function resolveSafePluginSubpath(rootDir: string, rawPath: string): string | undefined {
   if (!rawPath || typeof rawPath !== 'string' || rawPath.includes('\0') || isAbsolute(rawPath)) return undefined;
   const canonicalRoot = realpathSync(rootDir);
@@ -242,8 +242,8 @@ export function isRealEntry(abs: string, kind: 'file' | 'dir'): boolean {
 }
 
 /**
- * Resolves a plugin file path to its canonical real path if it is a regular file (or an in-root
- * file symlink when `rejectAllSymlinks` is false) staying strictly inside `canonicalRoot`.
+ * Phân giải đường dẫn file plugin sang đường dẫn thực chuẩn hoá nếu là file thường (hoặc symlink
+ * file trong gốc khi `rejectAllSymlinks` là false) nằm chặt bên trong `canonicalRoot`.
  */
 export function resolveSafePluginFile(
   canonicalRoot: string,
@@ -271,7 +271,7 @@ export function resolveSafePluginFile(
   }
 }
 
-/** Computes a deterministic SHA-256 digest over sorted scanned plugin files and contents. */
+/** Tính digest SHA-256 tất định trên danh sách file plugin đã quét và nội dung đã sắp xếp. */
 export function hashScannedPluginFiles(files: readonly ScannedFile[]): string {
   const hasher = createHash('sha256');
   for (const file of files) {
@@ -285,7 +285,7 @@ export function hashScannedPluginFiles(files: readonly ScannedFile[]): string {
   return hasher.digest('hex');
 }
 
-/** Deterministic SHA-256 over the full sorted file tree and file contents of a plugin directory. */
+/** Hash SHA-256 tất định trên toàn bộ cây file đã sắp xếp và nội dung file của thư mục plugin. */
 export function computePluginDirectoryHash(
   pluginRoot: string,
   options?: ParsePluginDirectoryOptions,

@@ -34,8 +34,8 @@ function sanitizeId(raw: unknown, fallback = 'imported-theme'): string {
 }
 
 /**
- * Convert an OpenCode theme JSON (`{ defs?: Record<string, string>, theme: Record<string, string | { dark: string, light: string }> }`)
- * into a native COSMEW `ThemeManifest` with a detailed `CompatibilityReport`.
+ * Chuyển đổi JSON theme OpenCode (`{ defs?: Record<string, string>, theme: Record<string, string | { dark: string, light: string }> }`)
+ * sang `ThemeManifest` gốc của COSMEW kèm `CompatibilityReport` chi tiết.
  */
 export function convertOpenCodeTheme(raw: Record<string, unknown>, suggestedId?: string): ThemeImportResult {
   const defs = (raw.defs && typeof raw.defs === 'object' ? raw.defs : {}) as Record<string, unknown>;
@@ -248,8 +248,8 @@ function inspectClaudeCssAndScene(
 }
 
 /**
- * Convert a Claude Desktop Themes JSON (`{ id, name, tagline, bg, text, accent, font?, vars?, deco?, wallpaper?, css? }`)
- * into a native COSMEW `ThemeManifest` with explicit compatibility reporting.
+ * Chuyển đổi JSON Claude Desktop Themes (`{ id, name, tagline, bg, text, accent, font?, vars?, deco?, wallpaper?, css? }`)
+ * sang `ThemeManifest` gốc của COSMEW kèm báo cáo tương thích tường minh.
  */
 export function convertClaudeDesktopTheme(
   raw: Record<string, unknown>,

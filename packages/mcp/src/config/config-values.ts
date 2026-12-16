@@ -12,14 +12,14 @@ export function mcpKeyringId(value: string): string | undefined {
   return OPAQUE_ID.test(id) ? id : undefined;
 }
 
-// PAT/AUTH only as whole name parts: PATH, AUTHOR or OAUTH_CALLBACK_PORT are not secrets.
+// Chỉ khớp PAT/AUTH khi là thành phần trọn vẹn trong tên: PATH, AUTHOR hay OAUTH_CALLBACK_PORT không phải bí mật.
 const SECRET_NAME =
   /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|SESSION|AUTHORIZATION|(?:^|[_-])(?:PAT|AUTH)(?:[_-]|$)/i;
 
 /**
- * A placeholder (`<YOUR_KEY>`, `${input:x}`, `your-token-here`) always needs a value. An empty value
- * needs one only for a credential-named key: tools ship deliberately empty settings such as
- * `NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = ""`, and refusing them would stop the server starting.
+ * Placeholder (`<YOUR_KEY>`, `${input:x}`, `your-token-here`) luôn cần giá trị thực. Giá trị rỗng chỉ cần
+ * điền khi khóa có tên dạng thông tin xác thực: nhiều tool cố tình đặt cấu hình rỗng như
+ * `NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = ""`, nên từ chối chúng sẽ khiến server không khởi động được.
  */
 export function mcpValueNeedsInput(value: string, key: string): boolean {
   const normalized = value.trim();
@@ -49,7 +49,7 @@ export function hasMcpHostReference(value: string): boolean {
 export function mcpValueNeedsVault(key: string, value: string): boolean {
   if (mcpValueNeedsInput(value, key)) return false;
   if (!hasMcpHostReference(value)) return mcpValueLooksSecret(key, value);
-  // A reference can include literal credentials in its fallback or beside the variable.
+  // Một tham chiếu có thể chứa thông tin xác thực dạng chuỗi trực tiếp ở nhánh fallback hoặc cạnh biến.
   const literal = value.replace(HOST_ENV, '');
   if (
     literal.trim() &&
@@ -66,7 +66,7 @@ export class MissingMcpValue extends Error {
   }
 }
 
-/** Resolves values using host-owned inputs. Callers opt in only for the user's Cosmew configuration. */
+/** Phân giải giá trị từ đầu vào do host quản lý. Caller chỉ bật cho cấu hình Cosmew của người dùng. */
 export async function resolveMcpValues(
   entries: Record<string, string>,
   environment: Readonly<Record<string, string | undefined>>,

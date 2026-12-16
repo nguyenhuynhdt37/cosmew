@@ -1,6 +1,6 @@
 import type {LspManager} from '@cosmew/code-intel';
 import type {
-  FutrynError,
+  CosmewError,
   GoalView,
   HookPort,
   Message,
@@ -68,22 +68,22 @@ export type CreateConversationForSelection = (
 
 export interface StartupServices {
   vault?: CredentialVault;
-  /** Advisory metadata is disabled offline and in tests unless explicitly injected. */
+  /** Metadata khuyến nghị bị tắt khi ngoại tuyến và trong test trừ khi được truyền vào tường minh. */
   offline?: boolean;
   modelsDevFetch?: typeof fetch;
   fetch?: typeof fetch;
-  /** Test seams for the ChatGPT sign-in (issuer, browser opener, clock). */
+  /** Điểm móc test (test seams) cho luồng đăng nhập ChatGPT (issuer, trình mở trình duyệt, đồng hồ). */
   chatgpt?: ChatGPTOAuthOptions;
-  /** Test seam for user skill discovery; production uses the OS home directory. */
+  /** Điểm móc test cho bước tìm skill người dùng; bản production dùng thư mục home của hệ điều hành. */
   skillsHome?: string;
-  /** Isolated user home for memory fixtures; production uses ~/.cosmew. */
+  /** Thư mục home tách biệt cho fixture bộ nhớ; bản production dùng ~/.cosmew. */
   memoriesHome?: string;
-  /** Host opener for an explicit /memory open action, never a model tool. */
+  /** Trình mở phía host cho thao tác /memory open tường minh, không bao giờ là tool của model. */
   openMemoryFolder?: (path: string) => Promise<void>;
   openMcpURL?: (url: string) => Promise<void>;
   mcpInstallRunner?: ManagedMcpInstallRunner;
   commands?: (workspaceRoot: string, stateDirectory: string) => CommandRuntime;
-  /** Session-only CLI launch permission overrides (ADR 0061). */
+  /** Các ghi đè quyền khởi chạy CLI chỉ có hiệu lực trong phiên hiện tại (ADR 0061). */
   permissions?: LaunchPermissionFlags;
   execTimings?: ExecTimings;
 }
@@ -164,7 +164,7 @@ export interface CreateClientOptions {
   deferWorkspaceDiscovery?: boolean;
   migrateLegacyRules?: 'overlay';
   waitForMcp?: (signal?: AbortSignal) => Promise<void>;
-  exec?: {onFirstModelFailure: (failure: AccountVerificationFailure) => FutrynError | undefined};
+  exec?: {onFirstModelFailure: (failure: AccountVerificationFailure) => CosmewError | undefined};
 }
 
 export interface WorkspaceSecurityState {

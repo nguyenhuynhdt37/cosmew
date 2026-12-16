@@ -7,7 +7,7 @@ import {McpStepRouter} from './views/step-router';
 
 export type {McpManagerDialogProps} from './types';
 
-/** Presentation only: all operations use the injected SDK manager, never a process launcher. */
+/** Chỉ phục vụ hiển thị: mọi thao tác đều gọi qua SDK manager được tiêm vào, không tự chạy tiến trình. */
 export function McpManagerDialog(props: McpManagerDialogProps) {
   const manager = useMcpManager(props);
 

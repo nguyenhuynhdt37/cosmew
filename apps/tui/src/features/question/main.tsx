@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {Show, createMemo} from 'solid-js';
-import {useClient as useFutrynClient, useClientState} from '../../contexts/client';
+import {useClient, useClientState} from '../../contexts/client';
 import {useTranslateText} from '../../contexts/ui-language';
 import {ClickableFooterBar} from '../../ui/layout/action-bar';
 import {DialogFrame} from '../../ui/dialog/dialog-layout';
@@ -13,7 +13,7 @@ import {QuestionBodyView} from './views/body-view';
 import {QuestionOptionsView} from './views/options-view';
 
 export function QuestionDialog(props: QuestionDialogProps) {
-  const client = useFutrynClient();
+  const client = useClient();
   const tr = useTranslateText();
   const state = useClientState();
   const pending = createMemo(() => {

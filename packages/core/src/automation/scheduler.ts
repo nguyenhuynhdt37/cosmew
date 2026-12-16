@@ -1,6 +1,6 @@
 import {
   AUTOMATION_LIMITS,
-  FutrynError,
+  CosmewError,
   formatDurationMs,
   parseDurationMs,
   parseLoopCommand,
@@ -9,9 +9,17 @@ import {
   type ParsedAutomationCommand,
   type ScheduledJobEvent,
   type ScheduledJobSpec,
-  type ScheduledJobStatus,
   type ScheduledJobView,
 } from '@cosmew/contracts';
+import {
+  computeNextScheduleDelay,
+  isScheduledJobBudgetExceeded,
+  isTerminalJobStatus,
+  toScheduledJobView,
+  validateScheduledJobSpec,
+  type InternalScheduledJob,
+  type TerminalJobStatus,
+} from './scheduler-validation';
 
 export {
   formatDurationMs,
@@ -27,11 +35,11 @@ const MAX_TERMINAL_JOBS_PER_SESSION = 50;
 const MAX_TERMINAL_JOBS_TOTAL = 200;
 
 export interface SessionSchedulerOptions {
-  /** Return true when the session currently has an active turn or pending interaction prompt. */
+  /** Trả về true khi session đang có turn hoạt động hoặc prompt tương tác chờ xử lý. */
   isBusy(sessionId: string): boolean;
-  /** Execute one scheduled iteration on the session; returns last response text and incremental USD cost. */
+  /** Chạy một lượt theo lịch trên session; trả về văn bản phản hồi cuối và chi phí USD tăng thêm. */
   execute(job: ScheduledJobView, iteration: number, signal: AbortSignal): Promise<{text?: string; costUSD?: number}>;
-  /** Optional cumulative cost reader for budget enforcement across turns. */
+  /** Hàm đọc chi phí cộng dồn tuỳ chọn để áp dụng trần ngân sách xuyên suốt các turn. */
   getSessionCostUSD?(sessionId: string): number;
   onEvent?(event: ScheduledJobEvent): void;
   now?(): number;
@@ -41,32 +49,12 @@ export interface SessionSchedulerOptions {
   busyRecheckMs?: number;
 }
 
-interface InternalJob {
-  id: string;
-  sessionId: string;
-  spec: ScheduledJobSpec;
-  status: ScheduledJobStatus;
-  completedIterations: number;
-  consecutiveErrors: number;
-  createdAt: string;
-  lastRunAt?: string;
-  nextRunAt?: string;
-  stopReason?: string;
-  baselineCostUSD: number;
-  cumulativeCostUSD: number;
-  timer?: unknown;
-  abortController: AbortController;
-  waitingForIdle: boolean;
-  anchorAt?: number;
-  terminalSeq?: number;
-}
-
 /**
- * In-session autonomous loop and recurring scheduler (ADR 0125).
- * Enforces hard iteration/cost/error caps, zero re-entrancy while busy, and clean cancellation on stop/Esc/close.
+ * Vòng lặp tự hành và bộ lập lịch định kỳ trong session (ADR 0125).
+ * Áp trần cứng lượt chạy/chi phí/lỗi, chống chạy chồng khi bận và huỷ sạch khi stop/Esc/đóng.
  */
 export class SessionScheduler {
-  private readonly jobs = new Map<string, InternalJob>();
+  private readonly jobs = new Map<string, InternalScheduledJob>();
   private readonly listeners = new Set<(event: ScheduledJobEvent) => void>();
   private nextId = 1;
   private nextTerminalSeq = 1;
@@ -90,142 +78,16 @@ export class SessionScheduler {
     return () => this.listeners.delete(listener);
   }
 
-  private toView(job: InternalJob): ScheduledJobView {
-    return {
-      id: job.id,
-      sessionId: job.sessionId,
-      kind: job.spec.kind,
-      prompt: job.spec.prompt,
-      intervalMs: job.spec.intervalMs,
-      maxIterations: job.spec.maxIterations,
-      completedIterations: job.completedIterations,
-      consecutiveErrors: job.consecutiveErrors,
-      ...(job.spec.maxEstimatedCostUSD !== undefined ? {maxEstimatedCostUSD: job.spec.maxEstimatedCostUSD} : {}),
-      ...(job.spec.untilSubstring !== undefined ? {untilSubstring: job.spec.untilSubstring} : {}),
-      ...(job.spec.oneShot ? {oneShot: true} : {}),
-      status: job.status,
-      createdAt: job.createdAt,
-      ...(job.lastRunAt ? {lastRunAt: job.lastRunAt} : {}),
-      ...(job.nextRunAt ? {nextRunAt: job.nextRunAt} : {}),
-      ...(job.stopReason ? {stopReason: job.stopReason} : {}),
-    };
-  }
-
-  private emit(type: ScheduledJobEvent['type'], job: InternalJob, message?: string): void {
-    const event: ScheduledJobEvent = {type, job: this.toView(job), ...(message ? {message} : {})};
-    try {
-      this.options.onEvent?.(event);
-    } catch {
-      /* observers cannot break scheduler */
-    }
-    for (const listener of [...this.listeners]) {
-      try {
-        listener(event);
-      } catch {
-        /* observers cannot break scheduler */
-      }
-    }
-  }
-
-  private clearJobTimer(job: InternalJob): void {
-    if (job.timer !== undefined) {
-      this.clearTimer(job.timer);
-      job.timer = undefined;
-    }
-  }
-
-  private isTerminal(status: ScheduledJobStatus): boolean {
-    return status !== 'active' && status !== 'running';
-  }
-
-  private hasRunningJobForSession(sessionId: string): boolean {
-    for (const job of this.jobs.values()) {
-      if (job.sessionId === sessionId && job.status === 'running') return true;
-    }
-    return false;
-  }
-
-  private markTerminal(
-    job: InternalJob,
-    status: Exclude<ScheduledJobStatus, 'active' | 'running'>,
-    stopReason: string,
-  ): void {
-    this.clearJobTimer(job);
-    job.waitingForIdle = false;
-    job.status = status;
-    job.nextRunAt = undefined;
-    job.stopReason = stopReason;
-    job.terminalSeq = this.nextTerminalSeq++;
-  }
-
-  private pruneTerminalJobs(sessionId: string): void {
-    const sessionTerminal: InternalJob[] = [];
-    const allTerminal: InternalJob[] = [];
-    for (const job of this.jobs.values()) {
-      if (!this.isTerminal(job.status)) continue;
-      allTerminal.push(job);
-      if (job.sessionId === sessionId) sessionTerminal.push(job);
-    }
-    if (sessionTerminal.length > MAX_TERMINAL_JOBS_PER_SESSION) {
-      sessionTerminal.sort((a, b) => (a.terminalSeq ?? 0) - (b.terminalSeq ?? 0));
-      const excess = sessionTerminal.length - MAX_TERMINAL_JOBS_PER_SESSION;
-      for (let i = 0; i < excess; i++) {
-        const victim = sessionTerminal[i]!;
-        this.clearJobTimer(victim);
-        this.jobs.delete(victim.id);
-      }
-    }
-    const remainingTerminal = allTerminal.filter(job => this.jobs.has(job.id));
-    if (remainingTerminal.length > MAX_TERMINAL_JOBS_TOTAL) {
-      remainingTerminal.sort((a, b) => (a.terminalSeq ?? 0) - (b.terminalSeq ?? 0));
-      const excess = remainingTerminal.length - MAX_TERMINAL_JOBS_TOTAL;
-      for (let i = 0; i < excess; i++) {
-        const victim = remainingTerminal[i]!;
-        this.clearJobTimer(victim);
-        this.jobs.delete(victim.id);
-      }
-    }
-  }
-
   start(sessionId: string, spec: ScheduledJobSpec): ScheduledJobView {
-    if (this.closed) throw new FutrynError('UNSUPPORTED');
-    if (!sessionId || !spec.prompt.trim() || spec.prompt.length > AUTOMATION_LIMITS.maxPromptChars) {
-      throw new FutrynError('INVALID_INPUT');
-    }
-    if (
-      !Number.isFinite(spec.intervalMs) ||
-      spec.intervalMs < this.minIntervalMs ||
-      spec.intervalMs > AUTOMATION_LIMITS.maxIntervalMs
-    ) {
-      throw new FutrynError('INVALID_INPUT');
-    }
-    if (
-      !Number.isInteger(spec.maxIterations) ||
-      spec.maxIterations < 1 ||
-      spec.maxIterations > AUTOMATION_LIMITS.maxIterationsCap
-    ) {
-      throw new FutrynError('INVALID_INPUT');
-    }
-    if (
-      spec.maxEstimatedCostUSD !== undefined &&
-      (!Number.isFinite(spec.maxEstimatedCostUSD) || spec.maxEstimatedCostUSD <= 0)
-    ) {
-      throw new FutrynError('INVALID_INPUT');
-    }
-
-    const activeForSession = [...this.jobs.values()].filter(
-      j => j.sessionId === sessionId && !this.isTerminal(j.status),
-    );
-    if (activeForSession.length >= AUTOMATION_LIMITS.maxJobsPerSession) {
-      throw new FutrynError('POLICY');
-    }
+    if (this.closed) throw new CosmewError('UNSUPPORTED');
+    validateScheduledJobSpec(sessionId, spec, this.minIntervalMs, this.activeCount(sessionId));
 
     const prefix = spec.kind === 'loop' ? 'loop' : 'sched';
     const id = `${prefix}-${this.nextId++}`;
     const baselineCostUSD = this.options.getSessionCostUSD?.(sessionId) ?? 0;
     const now = this.now();
     const firstDelay = spec.runImmediately ? 0 : spec.intervalMs;
-    const job: InternalJob = {
+    const job: InternalScheduledJob = {
       id,
       sessionId,
       spec: {...spec, prompt: spec.prompt.trim()},
@@ -242,14 +104,14 @@ export class SessionScheduler {
     this.jobs.set(id, job);
     this.scheduleNext(job, firstDelay);
     this.emit('scheduled.started', job);
-    return this.toView(job);
+    return toScheduledJobView(job);
   }
 
   list(sessionId?: string): ScheduledJobView[] {
     const out: ScheduledJobView[] = [];
     for (const job of this.jobs.values()) {
       if (sessionId && job.sessionId !== sessionId) continue;
-      out.push(this.toView(job));
+      out.push(toScheduledJobView(job));
     }
     return out;
   }
@@ -258,7 +120,7 @@ export class SessionScheduler {
     let count = 0;
     for (const job of this.jobs.values()) {
       if (sessionId && job.sessionId !== sessionId) continue;
-      if (!this.isTerminal(job.status)) count++;
+      if (!isTerminalJobStatus(job.status)) count++;
     }
     return count;
   }
@@ -269,10 +131,10 @@ export class SessionScheduler {
     for (const job of this.jobs.values()) {
       if (sessionId && job.sessionId !== sessionId) continue;
       if (idOrAll !== 'all' && job.id !== idOrAll) continue;
-      if (this.isTerminal(job.status)) continue;
+      if (isTerminalJobStatus(job.status)) continue;
       this.markTerminal(job, 'stopped', reason);
       job.abortController.abort();
-      stopped.push(this.toView(job));
+      stopped.push(toScheduledJobView(job));
       affectedSessions.add(job.sessionId);
       this.emit('scheduled.stopped', job, reason);
     }
@@ -284,7 +146,7 @@ export class SessionScheduler {
     return this.stop('all', sessionId, reason);
   }
 
-  /** Trigger any active job waiting on a busy session to re-evaluate immediately once the turn settles. */
+  /** Đánh thức ngay các tác vụ đang đợi session rảnh để kiểm tra lại sau khi turn kết thúc. */
   notifyIdle(sessionId: string): void {
     if (this.closed || this.hasRunningJobForSession(sessionId)) return;
     for (const job of this.jobs.values()) {
@@ -301,8 +163,84 @@ export class SessionScheduler {
     this.stop('all', undefined, 'Scheduler shutdown');
   }
 
-  private scheduleNext(job: InternalJob, delayMs: number): void {
-    if (this.closed || this.isTerminal(job.status)) return;
+  private emit(type: ScheduledJobEvent['type'], job: InternalScheduledJob, message?: string): void {
+    const event: ScheduledJobEvent = {type, job: toScheduledJobView(job), ...(message ? {message} : {})};
+    try {
+      this.options.onEvent?.(event);
+    } catch {
+      /* observer không được làm hỏng bộ lập lịch */
+    }
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch {
+        /* observer không được làm hỏng bộ lập lịch */
+      }
+    }
+  }
+
+  private clearJobTimer(job: InternalScheduledJob): void {
+    if (job.timer !== undefined) {
+      this.clearTimer(job.timer);
+      job.timer = undefined;
+    }
+  }
+
+  private hasRunningJobForSession(sessionId: string): boolean {
+    for (const job of this.jobs.values()) {
+      if (job.sessionId === sessionId && job.status === 'running') return true;
+    }
+    return false;
+  }
+
+  private markTerminal(job: InternalScheduledJob, status: TerminalJobStatus, stopReason: string): void {
+    this.clearJobTimer(job);
+    job.waitingForIdle = false;
+    job.status = status;
+    job.nextRunAt = undefined;
+    job.stopReason = stopReason;
+    job.terminalSeq = this.nextTerminalSeq++;
+  }
+
+  private finalizeJob(
+    job: InternalScheduledJob,
+    status: TerminalJobStatus,
+    eventType: ScheduledJobEvent['type'],
+    stopReason: string,
+  ): void {
+    this.markTerminal(job, status, stopReason);
+    this.emit(eventType, job, job.stopReason);
+    this.pruneTerminalJobs(job.sessionId);
+  }
+
+  private evictExcessTerminal(candidates: InternalScheduledJob[], limit: number): void {
+    if (candidates.length <= limit) return;
+    candidates.sort((a, b) => (a.terminalSeq ?? 0) - (b.terminalSeq ?? 0));
+    const excess = candidates.length - limit;
+    for (let i = 0; i < excess; i++) {
+      const victim = candidates[i]!;
+      this.clearJobTimer(victim);
+      this.jobs.delete(victim.id);
+    }
+  }
+
+  private pruneTerminalJobs(sessionId: string): void {
+    const sessionTerminal: InternalScheduledJob[] = [];
+    const allTerminal: InternalScheduledJob[] = [];
+    for (const job of this.jobs.values()) {
+      if (!isTerminalJobStatus(job.status)) continue;
+      allTerminal.push(job);
+      if (job.sessionId === sessionId) sessionTerminal.push(job);
+    }
+    this.evictExcessTerminal(sessionTerminal, MAX_TERMINAL_JOBS_PER_SESSION);
+    this.evictExcessTerminal(
+      allTerminal.filter(job => this.jobs.has(job.id)),
+      MAX_TERMINAL_JOBS_TOTAL,
+    );
+  }
+
+  private scheduleNext(job: InternalScheduledJob, delayMs: number): void {
+    if (this.closed || isTerminalJobStatus(job.status)) return;
     this.clearJobTimer(job);
     job.nextRunAt = new Date(this.now() + Math.max(0, delayMs)).toISOString();
     job.timer = this.setTimer(
@@ -314,41 +252,21 @@ export class SessionScheduler {
     );
   }
 
-  private scheduleNextIteration(job: InternalJob): void {
-    if (job.spec.kind !== 'schedule') {
-      this.scheduleNext(job, job.spec.intervalMs);
-      return;
-    }
-    const now = this.now();
-    const interval = job.spec.intervalMs;
-    const anchor = job.anchorAt;
-    if (anchor === undefined || now < anchor) {
-      job.anchorAt = now + interval;
-      this.scheduleNext(job, interval);
-      return;
-    }
-    const steps = Math.floor((now - anchor) / interval) + 1;
-    const nextAnchor = anchor + steps * interval;
-    job.anchorAt = nextAnchor;
-    this.scheduleNext(job, Math.max(0, nextAnchor - now));
+  private scheduleNextIteration(job: InternalScheduledJob): void {
+    const {delayMs, nextAnchor} = computeNextScheduleDelay(job, this.now());
+    if (nextAnchor !== undefined) job.anchorAt = nextAnchor;
+    this.scheduleNext(job, delayMs);
   }
 
-  private budgetExceeded(job: InternalJob): boolean {
-    if (job.spec.maxEstimatedCostUSD === undefined) return false;
-    const sessionDelta =
-      this.options.getSessionCostUSD !== undefined
-        ? Math.max(0, this.options.getSessionCostUSD(job.sessionId) - job.baselineCostUSD)
-        : 0;
-    const spent = Math.max(job.cumulativeCostUSD, sessionDelta);
-    return spent >= job.spec.maxEstimatedCostUSD;
-  }
-
-  private async tick(job: InternalJob): Promise<void> {
-    if (this.closed || this.isTerminal(job.status) || job.status === 'running') return;
-    if (this.budgetExceeded(job)) {
-      this.markTerminal(job, 'budget_exceeded', `Cost cap $${job.spec.maxEstimatedCostUSD!.toFixed(4)} reached.`);
-      this.emit('scheduled.completed', job, job.stopReason);
-      this.pruneTerminalJobs(job.sessionId);
+  private async tick(job: InternalScheduledJob): Promise<void> {
+    if (this.closed || isTerminalJobStatus(job.status) || job.status === 'running') return;
+    if (isScheduledJobBudgetExceeded(job, this.options.getSessionCostUSD)) {
+      this.finalizeJob(
+        job,
+        'budget_exceeded',
+        'scheduled.completed',
+        `Cost cap $${job.spec.maxEstimatedCostUSD!.toFixed(4)} reached.`,
+      );
       return;
     }
     if (this.options.isBusy(job.sessionId) || this.hasRunningJobForSession(job.sessionId)) {
@@ -365,8 +283,8 @@ export class SessionScheduler {
     this.emit('scheduled.tick', job, `Running iteration ${iteration}/${job.spec.maxIterations}`);
 
     try {
-      const outcome = await this.options.execute(this.toView(job), iteration, job.abortController.signal);
-      if (this.closed || job.abortController.signal.aborted || this.isTerminal(job.status)) return;
+      const outcome = await this.options.execute(toScheduledJobView(job), iteration, job.abortController.signal);
+      if (this.closed || job.abortController.signal.aborted || isTerminalJobStatus(job.status)) return;
 
       job.completedIterations = iteration;
       job.consecutiveErrors = 0;
@@ -379,46 +297,50 @@ export class SessionScheduler {
         typeof outcome.text === 'string' &&
         outcome.text.includes(job.spec.untilSubstring)
       ) {
-        this.markTerminal(job, 'completed', `Matched stop condition "${job.spec.untilSubstring}".`);
-        this.emit('scheduled.completed', job, job.stopReason);
-        this.pruneTerminalJobs(job.sessionId);
-        return;
-      }
-
-      if (this.budgetExceeded(job)) {
-        this.markTerminal(job, 'budget_exceeded', `Cost cap $${job.spec.maxEstimatedCostUSD!.toFixed(4)} reached.`);
-        this.emit('scheduled.completed', job, job.stopReason);
-        this.pruneTerminalJobs(job.sessionId);
-        return;
-      }
-
-      if (job.completedIterations >= job.spec.maxIterations) {
-        this.markTerminal(
+        this.finalizeJob(
           job,
           'completed',
+          'scheduled.completed',
+          `Matched stop condition "${job.spec.untilSubstring}".`,
+        );
+        return;
+      }
+      if (isScheduledJobBudgetExceeded(job, this.options.getSessionCostUSD)) {
+        this.finalizeJob(
+          job,
+          'budget_exceeded',
+          'scheduled.completed',
+          `Cost cap $${job.spec.maxEstimatedCostUSD!.toFixed(4)} reached.`,
+        );
+        return;
+      }
+      if (job.completedIterations >= job.spec.maxIterations) {
+        this.finalizeJob(
+          job,
+          'completed',
+          'scheduled.completed',
           `Completed ${job.completedIterations}/${job.spec.maxIterations} iterations.`,
         );
-        this.emit('scheduled.completed', job, job.stopReason);
-        this.pruneTerminalJobs(job.sessionId);
         return;
       }
 
       job.status = 'active';
       this.scheduleNextIteration(job);
     } catch (error) {
-      if (this.closed || job.abortController.signal.aborted || this.isTerminal(job.status)) return;
-      if (error instanceof FutrynError && error.code === 'CANCELLED') {
-        this.markTerminal(job, 'stopped', 'Cancelled by user.');
-        this.emit('scheduled.stopped', job, job.stopReason);
-        this.pruneTerminalJobs(job.sessionId);
+      if (this.closed || job.abortController.signal.aborted || isTerminalJobStatus(job.status)) return;
+      if (error instanceof CosmewError && error.code === 'CANCELLED') {
+        this.finalizeJob(job, 'stopped', 'scheduled.stopped', 'Cancelled by user.');
         return;
       }
       job.consecutiveErrors += 1;
       const reason = error instanceof Error && error.message ? error.message.slice(0, 160) : 'Scheduled turn failed';
       if (job.consecutiveErrors >= AUTOMATION_LIMITS.maxConsecutiveErrors) {
-        this.markTerminal(job, 'failed', `Stopped after ${job.consecutiveErrors} consecutive errors: ${reason}`);
-        this.emit('scheduled.failed', job, job.stopReason);
-        this.pruneTerminalJobs(job.sessionId);
+        this.finalizeJob(
+          job,
+          'failed',
+          'scheduled.failed',
+          `Stopped after ${job.consecutiveErrors} consecutive errors: ${reason}`,
+        );
         return;
       }
       job.status = 'active';

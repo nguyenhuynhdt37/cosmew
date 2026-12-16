@@ -3,7 +3,8 @@ import type {FooterActionItem} from '../../ui/layout/action-bar';
 import type {InspectorActionItem} from '../../ui/layout/master-detail';
 import type {PickerItem} from '../../ui/input/list-picker';
 import type {StudioOverviewSegment, StudioTabItem} from '../../ui/layout/studio-chrome';
-import {formatLessonScope, formatLessonTitle, formatMemoryUsage, type MemoryStudioTab} from './types';
+import {formatLessonScope, formatLessonTitle, formatMemoryUsage} from './logic';
+import type {MemoryStudioTab} from './types';
 
 export function computeMemoryVisibleRows(
   override: number | undefined,

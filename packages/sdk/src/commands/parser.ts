@@ -2,8 +2,8 @@ import {LEGACY_COMMANDS, SLASH_COMMANDS} from './catalog';
 import type {ParsedSlashCommand, SlashCommandDef} from './types';
 
 /**
- * A leading slash starts a command when the first token has no further slash or backslash.
- * This allows paths in command arguments and sends path-like input and `//` comments to chat.
+ * Dấu gạch chéo đầu dòng mở đầu lệnh khi token đầu không chứa thêm gạch chéo xuôi hay ngược.
+ * Nhờ đó tham số lệnh vẫn nhận đường dẫn, còn đầu vào dạng đường dẫn và bình luận `//` đi vào chat.
  */
 export function isSlashCommandInput(raw: string): boolean {
   const trimmed = raw.trim();
@@ -41,14 +41,14 @@ export function parseSlashCommand(raw: string): ParsedSlashCommand {
   return {definition: entry.definition, args, input: entry.definition.command + (args ? ' ' + args : '')};
 }
 
-/** Match command-menu separators the same way Claude Code does. */
+/** Khớp ký tự phân tách trong menu lệnh giống hệt cách của Claude Code. */
 export function normalizeSlashCommandName(value: string): string {
   return value.toLowerCase().replace(/^\//, '').replace(/[-_:]/g, '');
 }
 
 /**
- * Enter accepts a literal command prefix; explicit arguments and unknown
- * subcommands are parsed as typed rather than being replaced by fuzzy matches.
+ * Phím Enter chấp nhận tiền tố lệnh theo nghĩa đen; tham số tường minh và
+ * lệnh con lạ được giữ nguyên như đã gõ thay vì thay bằng kết quả khớp mờ.
  */
 export function acceptSlashSelection(input: string, chosen?: SlashCommandDef): string {
   const raw = input.trim();
@@ -61,7 +61,7 @@ export function acceptSlashSelection(input: string, chosen?: SlashCommandDef): s
   return prefix ? chosen.command : raw;
 }
 
-/** Canonical shortcut lookup used by the application, with no second command table. */
+/** Bảng tra cứu phím tắt chuẩn của ứng dụng, không duy trì bảng lệnh thứ hai. */
 export function commandForShortcut(key: string): SlashCommandDef | undefined {
   return SLASH_COMMANDS.find(command => command.shortcut === key);
 }

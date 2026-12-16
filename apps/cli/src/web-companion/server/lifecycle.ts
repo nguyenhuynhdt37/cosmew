@@ -33,8 +33,8 @@ export interface ShutdownParams {
 }
 
 /**
- * Bind Bun.serve before altering client state or starting observers.
- * Any bind or wiring failure rolls back an attached client cleanly.
+ * Bind Bun.serve trước khi đổi trạng thái client hay khởi động observer.
+ * Mọi lỗi bind hoặc đấu nối sẽ rollback client đã gắn một cách sạch sẽ.
  */
 export function startCompanionListener(params: StartListenerParams): {
   server: ReturnType<typeof Bun.serve>;
@@ -79,14 +79,14 @@ function dismissPendingInteractions(client: FutrynClient, cancelPendingPlan: () 
     try {
       client.dismissPermissionDialog(pending.approvalId);
     } catch {
-      // Ignore already dismissed permissions.
+      // Bỏ qua các quyền đã được đóng.
     }
   }
   for (const question of client.listPendingQuestions()) {
     try {
       client.dismissQuestion(question.questionId);
     } catch {
-      // Ignore already settled questions.
+      // Bỏ qua các câu hỏi đã được xử lý xong.
     }
   }
   if (client.pendingPlanApproval()) cancelPendingPlan();

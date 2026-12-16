@@ -2,7 +2,7 @@ import {FutrynError, type Message, type ModelPort, type PlanState, type Selectio
 import {extractiveSummary} from './compaction';
 import {assembleHandoff, SUMMARY_PREFIX, summarizeWithModel} from './model-compaction';
 
-/** Summarize the checkpoint suffix without context writes; the host accounts billing separately. */
+/** Tóm tắt hậu tố checkpoint mà không ghi ngữ cảnh; host tự hạch toán chi phí riêng. */
 export async function summarizeCheckpointSpan(input: {
   model: ModelPort;
   selection: Selection;

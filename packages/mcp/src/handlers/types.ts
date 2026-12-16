@@ -9,7 +9,7 @@ export const MCP_ELICITATION_TIMEOUT_MS = 120_000;
 
 export type McpHandlerErrorCode = 'invalid_request' | 'invalid_params' | 'request_timeout' | 'internal_error';
 
-/** Domain-level JSON-RPC error thrown by host sampling/elicitation handlers without leaking SDK types outside `@cosmew/mcp`. */
+/** Lỗi JSON-RPC tầng nghiệp vụ do handler sampling/elicitation phía host ném ra mà không làm lộ kiểu SDK ra ngoài `@cosmew/mcp`. */
 export class McpHandlerError extends Error {
   constructor(
     readonly code: McpHandlerErrorCode,
@@ -46,11 +46,11 @@ export interface McpSamplingResult {
 }
 
 export interface McpSamplingContext {
-  /** Configured timeout for model execution once user consent has been granted. */
+  /** Timeout đã cấu hình cho việc thực thi model sau khi người dùng đồng ý. */
   readonly timeoutMs: number;
-  /** Pause the sampling timeout while awaiting interactive user approval. */
+  /** Tạm dừng timeout sampling trong lúc chờ người dùng duyệt tương tác. */
   beginApproval(): void;
-  /** Start the sampling execution deadline after user approval and return its signal. */
+  /** Bắt đầu đếm hạn mức thực thi sampling sau khi người dùng duyệt và trả về signal tương ứng. */
   beginExecution(): AbortSignal;
 }
 

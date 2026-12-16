@@ -7,8 +7,8 @@ import {MAX_MULTIPART_CHUNKS, MULTIPART_PATTERN} from './vault-migration';
 const MULTIPART_PREFIX = 'cosmew-multipart ';
 const MAX_SECRET_LENGTH = 8192;
 const INVALID_SECRET_CHARS = /[\x00-\x20\x7f]/;
-// Windows Credential Manager enforces CRED_MAX_CREDENTIAL_BLOB_SIZE = 2560 UTF-16LE bytes (1280 code units).
-// Cap each entry at 900 UTF-16 code units / 1800 UTF-8 bytes so every Windows/macOS/Linux store accepts it.
+// Windows Credential Manager giới hạn CRED_MAX_CREDENTIAL_BLOB_SIZE = 2560 byte UTF-16LE (1280 đơn vị mã).
+// Giới hạn mỗi mục ở 900 đơn vị mã UTF-16 / 1800 byte UTF-8 để mọi kho Windows/macOS/Linux đều nhận.
 const MAX_CHUNK_UTF16_UNITS = 900;
 const MAX_CHUNK_UTF8_BYTES = 1800;
 

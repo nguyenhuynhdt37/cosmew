@@ -78,9 +78,9 @@ async function collectMatchingRuleBlocks(params: {
 }
 
 /**
- * Nested AGENTS.md (ADR 0041) & path-scoped `.cosmew/.claude/rules/*.md` (ADR 0124): after a
- * successful read below the working directory chain or matching a rule's `paths:` glob, those
- * instructions are remembered for the session and shown once with the read result as project data.
+ * AGENTS.md lồng nhau (ADR 0041) & rule theo đường dẫn `.cosmew/.claude/rules/*.md` (ADR 0124): sau khi
+ * đọc thành công dưới chuỗi thư mục làm việc hoặc khớp glob `paths:` của một rule, các chỉ dẫn đó
+ * được ghi nhớ cho session và hiển thị một lần kèm kết quả đọc dưới dạng dữ liệu dự án.
  */
 export async function appendNestedInstructions(
   ctx: NestedInstructionsContext,

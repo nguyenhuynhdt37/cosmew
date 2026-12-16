@@ -12,7 +12,7 @@ export interface DialogStack<TStep> {
   back: (onClose?: () => void) => boolean;
 }
 
-/** Manage multi-step dialog navigation with standardized stack and Escape back-navigation semantics. */
+/** Quản lý điều hướng hộp thoại nhiều bước với ngăn xếp chuẩn và ngữ nghĩa lùi bằng phím Escape. */
 export function createDialogStack<TStep>(initialStep: TStep): DialogStack<TStep> {
   const [stack, setStack] = createSignal<readonly TStep[]>([initialStep]);
   const current = () => stack()[stack().length - 1]!;

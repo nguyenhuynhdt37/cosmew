@@ -27,9 +27,9 @@ import {
 export {globToSbplRegex, sbplRegexLiteral, secretPatterns, type SeatbeltOptions, type SecretPatterns};
 
 /**
- * macOS Seatbelt sandbox (ADR 0035), modelled on Codex `sandboxing/src/seatbelt.rs` and its
- * `.sbpl` policies (pinned 75fc67e8). Rules are evaluated in order and the last match wins, so the
- * profile is built from broad allowances first and specific denials last.
+ * Sandbox macOS Seatbelt (ADR 0035), mô phỏng `sandboxing/src/seatbelt.rs` và các policy `.sbpl`
+ * của Codex (ghim tại 75fc67e8). Quy tắc được duyệt tuần tự và quy tắc khớp sau cùng thắng,
+ * nên profile đặt các quyền cho phép rộng trước và các lệnh từ chối cụ thể sau cùng.
  */
 export class SeatbeltSandbox implements NativeSandbox {
   readonly name = 'macos-seatbelt' as const;
@@ -55,8 +55,8 @@ export class SeatbeltSandbox implements NativeSandbox {
   }
 
   /**
-   * Private temp/home always; in workspace-write also the workspace and `additionalDirectories`
-   * (never their `.git`). There is no other writable location (ADR 0061).
+   * Luôn cho ghi temp/home riêng; ở workspace-write thêm workspace và `additionalDirectories`
+   * (không bao giờ gồm `.git`). Không còn vị trí nào khác được phép ghi (ADR 0061).
    */
   private writeRules(sandbox: CommandSandbox): string[] {
     const {workspace, scratch} = this.options;
@@ -67,7 +67,7 @@ export class SeatbeltSandbox implements NativeSandbox {
       const roots = this.writableRoots(sandbox);
       if (roots.length > 0) {
         rules.push(`(allow file-write* ${roots.map(subpath).join(' ')})`);
-        // Codex forbids only WRITING `.git`; reading it stays allowed (git status, next build).
+        // Codex chỉ cấm GHI vào `.git`; quyền đọc vẫn giữ nguyên (git status, next build).
         for (const root of roots) {
           rules.push(
             `(deny file-write* (regex ${sbplRegexLiteral(`^${escapeRegex(root)}/(.*/)?\\.[gG][iI][tT](/|$)`)}))`,
@@ -111,10 +111,10 @@ export class SeatbeltSandbox implements NativeSandbox {
   }
 
   /**
-   * Denied last so they win: Cosmew state and settings inside any writable root, the sensitive
-   * home list, secret-named files under home (and in the project when hidden), the user's deny
-   * rules. `.git/config` stays readable because git cannot run without it (as in Codex); URL
-   * credentials are redacted from output instead.
+   * Đặt quy tắc từ chối sau cùng để thắng: state và settings của Cosmew trong mọi thư mục ghi được,
+   * danh sách home nhạy cảm, tệp mang tên bí mật dưới home (và trong dự án khi bật ẩn), quy tắc deny
+   * của người dùng. `.git/config` vẫn đọc được vì git không chạy được nếu thiếu nó (như Codex);
+   * thông tin xác thực trong URL được redact khỏi output thay thế.
    */
   private protectedPathRules(sandbox: CommandSandbox): string[] {
     const {workspace, state, secrets, denied, home} = this.options;
@@ -146,7 +146,7 @@ export class SeatbeltSandbox implements NativeSandbox {
         }
       } else rules.push(`(deny file-read* file-write* ${statePaths.map(subpath).join(' ')})`);
     }
-    // Always hide backend-daemon fallback socket directories under `/tmp/cosmew-run-*` (ADR 0189).
+    // Luôn ẩn các thư mục socket fallback của backend-daemon dưới `/tmp/cosmew-run-*` (ADR 0189).
     rules.push(
       `(deny file-read* file-write* (regex ${sbplRegexLiteral(DAEMON_TMP_RUN_REGEX)}) (regex ${sbplRegexLiteral(DAEMON_TMP_RUN_CI_REGEX)}))`,
     );
@@ -154,8 +154,8 @@ export class SeatbeltSandbox implements NativeSandbox {
     if (xdgRuntimePaths.length > 0) {
       rules.push(`(deny file-read* file-write* ${xdgRuntimePaths.map(subpath).join(' ')})`);
     }
-    // The default sensitive list. A workspace that lives inside one of these (a repository under
-    // ~/.claude, say) is the user's explicit choice and stays reachable.
+    // Danh sách nhạy cảm mặc định. Nếu workspace nằm bên trong một trong các thư mục này (vd: repo dưới
+    // ~/.claude), đó là lựa chọn tường minh của người dùng nên vẫn truy cập được.
     const realWorkspace = realPath(workspace);
     const realHome = realPath(home);
     const isInsideWorkspace = (target: string) =>
@@ -177,10 +177,10 @@ export class SeatbeltSandbox implements NativeSandbox {
     }
     if (denied?.length)
       rules.push(`(deny file-read* file-write* ${denied.map(path => `(literal ${quote(path)})`).join(' ')})`);
-    // Secret-named files (.env, *.pem, id_rsa, .npmrc ...) anywhere under home except the project:
-    // dev tools read the project's own `.env` themselves, so that one is hidden only on request.
-    // When workspace === home, still guard direct secret files directly under $HOME so user
-    // dotfiles ($HOME/.env, $HOME/.npmrc, ...) are not left wide open.
+    // Tệp mang tên bí mật (.env, *.pem, id_rsa, .npmrc ...) mọi nơi dưới home trừ dự án:
+    // công cụ phát triển tự đọc `.env` của dự án, nên chỉ ẩn tệp đó khi có yêu cầu.
+    // Khi workspace === home, vẫn bảo vệ các tệp bí mật trực tiếp dưới $HOME để không
+    // để hở dotfile của người dùng ($HOME/.env, $HOME/.npmrc, ...).
     const names = secretPatterns();
     const exceptions = names.except.map(r => `(require-not (regex ${sbplRegexLiteral(r)}))`).join(' ');
     const denyPattern = names.deny.map(r => `(regex ${sbplRegexLiteral(r)})`).join(' ');
@@ -273,14 +273,13 @@ export class SeatbeltSandbox implements NativeSandbox {
   }
 
   /**
-   * Only the local machine is reachable: binding any local address (a dev server listens on
-   * 0.0.0.0 by default) and traffic to and from localhost, exactly the three rules Codex emits for
-   * `allow_local_binding` (`sandboxing/src/seatbelt.rs`, pinned 090be4df). Inbound is limited to
-   * localhost, so a bound port is not reachable from other hosts. The Cosmew proxy listens on
-   * loopback, so a command reaches external hosts only through it (ADR 0061); there is no rule that
-   * opens the network. Explicit `remote unix-socket` denials at the end ensure daemon sockets under
-   * `state`, `/tmp/cosmew-run-*`, and `$XDG_RUNTIME_DIR` remain unreachable even if a future rule
-   * opens AF_UNIX (ADR 0189).
+   * Chỉ máy cục bộ có thể truy cập: bind mọi địa chỉ nội bộ (dev server mặc định lắng nghe trên
+   * 0.0.0.0) và lưu lượng đi/đến localhost, đúng ba quy tắc Codex sinh cho `allow_local_binding`
+   * (`sandboxing/src/seatbelt.rs`, ghim tại 090be4df). Lưu lượng vào chỉ giới hạn ở localhost,
+   * nên cổng đã bind không thể truy cập từ máy khác. Proxy Cosmew lắng nghe trên loopback nên lệnh
+   * chỉ ra host ngoài qua proxy này (ADR 0061); không có quy tắc nào mở mạng trực tiếp. Lệnh chặn
+   * `remote unix-socket` tường minh ở cuối đảm bảo các socket daemon dưới `state`, `/tmp/cosmew-run-*`
+   * và `$XDG_RUNTIME_DIR` luôn bị chặn ngay cả khi quy tắc sau này mở AF_UNIX (ADR 0189).
    */
   private networkRules(sandbox: CommandSandbox): string[] {
     const unixSocketDenies = this.daemonUnixSocketDenyRules(sandbox);

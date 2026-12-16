@@ -28,11 +28,11 @@ export interface FetchOptions {
   format?: 'markdown' | 'text' | 'html';
   timeout?: number;
   signal?: AbortSignal;
-  /** Called for every URL, including redirects, by the dispatcher. False means no request. */
+  /** Được dispatcher gọi cho mọi URL, kể cả redirect. Trả về false nghĩa là không gửi request. */
   authorize(url: string, signal?: AbortSignal): Promise<boolean>;
 }
 
-/** URL parser also catches normalized numeric loopback spellings (2130706433, hex, octal). */
+/** Trình phân tích URL cũng bắt cả các cách viết loopback dạng số đã chuẩn hoá (2130706433, hệ 16, hệ 8). */
 export function parseFetchUrl(input: string): URL {
   if (/[\u0000-\u0020\u007f]/.test(input)) throw new FutrynError('POLICY');
   let url: URL;
@@ -59,7 +59,7 @@ export function parseFetchUrl(input: string): URL {
   return url;
 }
 
-/** Only failures before response headers may try another already-approved DNS address. */
+/** Chỉ lỗi xảy ra trước khi nhận header phản hồi mới được thử địa chỉ DNS khác đã duyệt sẵn. */
 class AddressConnectionFailure extends FutrynError {
   constructor() {
     super('TRANSPORT');
@@ -82,9 +82,9 @@ function canTryNextAddress(error: unknown): boolean {
 }
 
 /**
- * One network attempt: DNS has already been checked; lookup is pinned to that exact result and
- * never resolves again. URL hostname still supplies HTTP Host and TLS SNI/certificate validation.
- * No proxy/env configuration, cookies, authentication, redirects or decompression are inherited.
+ * Một lần thử kết nối mạng: DNS đã được kiểm tra; hàm lookup được ghim cứng vào đúng kết quả đó và
+ * không bao giờ phân giải lại. Hostname URL vẫn cấp HTTP Host và kiểm tra TLS SNI/chứng chỉ.
+ * Không kế thừa cấu hình proxy/env, cookie, xác thực, redirect hay giải nén tự động.
  */
 export function requestPinned(
   url: URL,
@@ -129,7 +129,7 @@ export function requestPinned(
         receivedHeaders = true;
         if (connectTimer) clearTimeout(connectTimer);
         const status = response.statusCode ?? 0;
-        // Redirect bodies do not matter and could be endless. Do not read them.
+        // Body của phản hồi redirect không có giá trị và có thể vô tận. Không đọc chúng.
         if ([301, 302, 303, 307, 308].includes(status)) {
           finishResolve({status, headers: response.headers, body: new Uint8Array()});
           response.destroy();
@@ -171,7 +171,7 @@ export function requestPinned(
             : new FutrynError('TRANSPORT'),
       );
     });
-    // A black-holed first family cannot consume the entire operation deadline before IPv4.
+    // Họ địa chỉ đầu tiên bị treo (black-hole) không được nuốt trọn hạn thời gian trước khi thử IPv4.
     connectTimer = setTimeout(
       () => request.destroy(Object.assign(new Error('Connection deadline'), {code: 'ETIMEDOUT'})),
       Math.max(1, Math.ceil(connectTimeoutMs)),
@@ -181,7 +181,7 @@ export function requestPinned(
   });
 }
 
-/** Security policy is fixed; injected transport is an app-owned I/O port, never repository config. */
+/** Policy bảo mật cố định; transport được tiêm là cổng I/O do ứng dụng sở hữu, không bao giờ từ config repo. */
 export class WebFetchRuntime {
   private readonly transport: WebTransport;
   constructor(transport: Partial<WebTransport> = {}) {
@@ -205,8 +205,8 @@ export class WebFetchRuntime {
         const checked = filterPublicResolvedAddresses(host, resolved);
         if (!checked.ok) throw new FutrynError('POLICY');
         const addresses = checked.addresses;
-        // Validate the whole answer set once, then pin each connection attempt to that set.
-        // No new DNS lookup or cross-origin/auth change is allowed during address fallback.
+        // Xác thực trọn tập kết quả DNS một lần, rồi ghim mỗi lần thử kết nối vào tập đó.
+        // Không cho phép tra cứu DNS mới hay đổi origin/xác thực trong quá trình fallback địa chỉ.
         let response: WebResponse | undefined;
         for (let index = 0; index < addresses.length; index++) {
           signal.throwIfAborted();
@@ -241,7 +241,7 @@ export class WebFetchRuntime {
         ))
           throw new FutrynError('UNSUPPORTED');
         const text = new TextDecoder().decode(response.body);
-        // HTML is parsed as inert DOM by turndown; never evaluated, no subresource fetching.
+        // HTML được turndown phân tích như DOM tĩnh; không bao giờ thực thi hay tải tài nguyên con.
         const html = mime === 'text/html' || mime === 'application/xhtml+xml';
         const format = options.format ?? 'markdown';
         const content = html && format !== 'html' ? await convertHtml(text, format, signal) : text;

@@ -124,7 +124,7 @@ export function buildSessionMetaRows(
     },
     {label: translate('Session ID', 'ID phiên'), value: session.id},
   ];
-  // The current project is implied; only chats that live elsewhere need their owner named.
+  // Dự án hiện tại được ngầm hiểu; chỉ các đoạn chat ở nơi khác mới cần nêu tên chủ sở hữu.
   if (session.scope === 'global')
     rows.splice(3, 0, {
       label: translate('Project', 'Dự án'),

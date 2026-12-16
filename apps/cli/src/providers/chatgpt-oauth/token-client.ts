@@ -14,7 +14,7 @@ import {
 } from './types';
 
 async function readGrantErrorReason(response: Response): Promise<string | undefined> {
-  // Read only a bounded error body and expose an allowlisted error name, never its description.
+  // Chỉ đọc phần thân lỗi có giới hạn và lộ tên lỗi nằm trong allowlist, không bao giờ lộ phần mô tả.
   const reader = response.body?.getReader();
   if (!reader) return undefined;
   try {
@@ -32,7 +32,7 @@ async function readGrantErrorReason(response: Response): Promise<string | undefi
     const value = typeof data?.error === 'string' ? data.error : data?.error?.code;
     return GRANT_ERRORS.has(value) ? value : undefined;
   } catch {
-    // The status remains useful even if the error body is absent or malformed.
+    // Mã trạng thái vẫn hữu ích ngay cả khi phần thân lỗi trống hoặc sai định dạng.
     return undefined;
   } finally {
     await reader.cancel().catch(() => {});
@@ -58,7 +58,7 @@ async function parseTokenResponse(response: Response): Promise<TokenResponse> {
   return data as unknown as TokenResponse;
 }
 
-/** OAuth token exchange, cross-process refresh lock, and single-flight access token refresh. */
+/** Đổi token OAuth, khóa làm mới liên tiến trình và làm mới access token kiểu single-flight. */
 export class ChatGPTOAuthTokenClient {
   private readonly refreshing = new Map<string, Promise<TokenRecord>>();
   private readonly invalidated = new Set<string>();
@@ -117,19 +117,19 @@ export class ChatGPTOAuthTokenClient {
       });
     } catch {
       if (signal?.aborted) throw new FutrynError('CANCELLED');
-      // AbortSignal.timeout() is part of the bounded exchange deadline. Preserve that
-      // distinction so callers can offer retry guidance instead of blaming credentials.
+      // AbortSignal.timeout() thuộc hạn mức thời gian đổi token. Giữ rõ sự phân biệt này
+      // để bên gọi hướng dẫn thử lại thay vì quy lỗi cho thông tin xác thực.
       throw new FutrynError(combined.aborted ? 'TIMEOUT' : 'TRANSPORT', true);
     }
     if (!response.ok) {
       const reason = await readGrantErrorReason(response);
-      // A refused grant (revoked, expired or reused refresh token) needs a new sign-in.
+      // Grant bị từ chối (refresh token bị thu hồi, hết hạn hoặc dùng lại) yêu cầu đăng nhập mới.
       throw new OAuthGrantError(response.status, reason);
     }
     return parseTokenResponse(response);
   }
 
-  /** Mark an account's cached access token as rejected (e.g. after HTTP 401) so the next `accessToken()` refreshes it. */
+  /** Đánh dấu access token đang cache của tài khoản đã bị từ chối (vd sau HTTP 401) để lần gọi `accessToken()` tới làm mới. */
   invalidate(account: Account): void {
     if (account.credential.kind !== 'keyring') return;
     this.invalidated.add(account.credential.key);
@@ -143,8 +143,8 @@ export class ChatGPTOAuthTokenClient {
   ): Promise<TokenRecord> {
     const release = await acquireRefreshLock(this.lockDir, key, this.lockStaleMs);
     try {
-      // Re-read the vault under the cross-process lock so a peer's rotation is reused
-      // instead of replaying a spent rotating refresh token.
+      // Đọc lại vault dưới khóa liên tiến trình để tái sử dụng lượt xoay vòng của tiến trình khác
+      // thay vì gửi lại một refresh token xoay vòng đã tiêu thụ.
       const latestRaw = await vault.get(account.credential);
       if (!latestRaw) throw new FutrynError('AUTH');
       const latest = parseTokenRecord(latestRaw);
@@ -165,9 +165,9 @@ export class ChatGPTOAuthTokenClient {
       );
       const merged = {...tokens, refresh_token: tokens.refresh_token ?? latest.refresh};
       const next = this.record(merged, latest.clientID, Boolean(tokens.refresh_token));
-      // Never revive a credential that the user logged out while this refresh was in flight.
+      // Không bao giờ khôi phục thông tin xác thực mà người dùng đã đăng xuất trong lúc lượt làm mới đang chạy.
       if (!(await vault.get(account.credential))) throw new FutrynError('AUTH');
-      // Refresh tokens may rotate: the new record replaces the old one before anything is used.
+      // Refresh token có thể xoay vòng: bản ghi mới thay thế bản cũ trước khi bất kỳ thứ gì được sử dụng.
       await vault.set(key, JSON.stringify(next));
       this.invalidated.delete(key);
       return next;
@@ -176,7 +176,7 @@ export class ChatGPTOAuthTokenClient {
     }
   }
 
-  /** A valid access token for the account, refreshed (single flight) shortly before it expires. */
+  /** Trả về access token hợp lệ của tài khoản, được làm mới (single-flight) ngay trước khi hết hạn. */
   async accessToken(
     account: Account,
     vault: CredentialVault,

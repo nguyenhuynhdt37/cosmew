@@ -41,8 +41,8 @@ export function useSessions(props: SessionsDialogProps) {
 
   const sessions = createMemo(() => {
     revision();
-    // Every project's history; rows of other projects are shown but not resumable.
-    // A backend built before `allSessions` existed sends no such snapshot field.
+    // Lịch sử của mọi dự án; các dòng thuộc dự án khác được hiển thị nhưng không thể tiếp tục.
+    // Backend xây dựng trước khi có `allSessions` sẽ không gửi trường snapshot này.
     return client.listAllSessions() ?? client.listSessions();
   });
 

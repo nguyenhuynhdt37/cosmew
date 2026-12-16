@@ -26,9 +26,9 @@ export interface OpenDialogPromptProps {
   children?: JSX.Element;
   placeholder?: string;
   initialValue?: string;
-  /** Mask rendered characters (for API keys, bearer tokens, env secrets). */
+  /** Che các ký tự hiển thị (dùng cho API key, bearer token, bí mật biến môi trường). */
   masked?: boolean;
-  /** Preserve newlines on paste and allow multi-line snippets (e.g. JSON configs). */
+  /** Giữ nguyên dấu xuống dòng khi dán và cho phép đoạn mã nhiều dòng (vd cấu hình JSON). */
   multiline?: boolean;
   maxLength?: number;
   submitLabel?: string;

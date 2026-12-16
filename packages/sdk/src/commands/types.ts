@@ -65,7 +65,7 @@ export type CommandHandler =
   | 'unavailable';
 
 export interface SlashCommandDef {
-  /** Dispatch key, interpreted by the UI command router; every definition has one handler. */
+  /** Khoá điều phối do bộ định tuyến lệnh UI diễn giải; mỗi định nghĩa có một handler. */
   handler: CommandHandler;
   overlay?: CommandOverlay;
   requires?: 'model' | 'workspace' | 'independent';
@@ -79,7 +79,7 @@ export interface SlashCommandDef {
   shortcut?: string;
   arguments?: 'optional' | 'required';
   duringRequest?: boolean;
-  /** Read-only inspection may be available while mutating arguments remain blocked. */
+  /** Thao tác kiểm tra chỉ đọc có thể khả dụng trong khi các tham số ghi vẫn bị chặn. */
   argumentsDuringRequest?: boolean;
   unavailable?: string;
 }

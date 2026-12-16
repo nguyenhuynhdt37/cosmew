@@ -1,13 +1,13 @@
 import {DEFAULT_BINDINGS, KEY_CONTEXTS, actionsOf, isKeyContext, type KeyContext} from './defaults';
 import {displayChord, formatChord, isReserved, parseChord, type Chord} from './keystroke';
 
-/** Effective bindings: defaults overlaid with the validated user file. */
+/** Phím tắt hiệu lực: mặc định được phủ đè bằng tệp người dùng đã kiểm định. */
 export interface Keymap {
-  /** context -> canonical chord text -> action id */
+  /** context -> chuỗi tổ hợp phím chuẩn -> action id */
   bindings: ReadonlyMap<KeyContext, ReadonlyMap<string, string>>;
-  /** context -> canonical chord prefixes (strictly shorter than a bound chord) */
+  /** context -> các tiền tố tổ hợp phím chuẩn (ngắn hơn hẳn một tổ hợp đã gán) */
   prefixes: ReadonlyMap<KeyContext, ReadonlySet<string>>;
-  /** Validation problems of the user file; defaults stay in effect for everything that failed. */
+  /** Các lỗi kiểm định của tệp người dùng; phím mặc định vẫn giữ hiệu lực cho mọi mục lỗi. */
   warnings: readonly string[];
 }
 export interface UserBindingBlock {
@@ -43,8 +43,8 @@ export function defaultKeymap(): Keymap {
   return {...maps, warnings: []};
 }
 /**
- * Overlay the text of `~/.cosmew/keybindings.json`. Anything invalid is dropped with a warning and the default for that
- * key stays; the rest of the file still applies. Never throws.
+ * Phủ đè nội dung `~/.cosmew/keybindings.json`. Mọi mục không hợp lệ bị bỏ qua kèm cảnh báo và giữ nguyên mặc định
+ * cho phím đó; phần còn lại của tệp vẫn áp dụng. Không bao giờ ném lỗi.
  */
 export function buildKeymap(userText?: string): Keymap {
   const base = defaultKeymap();
@@ -120,20 +120,20 @@ export function lookup(keymap: Keymap, context: KeyContext, chord: Chord): strin
 export function hasPrefix(keymap: Keymap, context: KeyContext, chord: Chord): boolean {
   return keymap.prefixes.get(context)?.has(formatChord(chord)) ?? false;
 }
-/** Chords bound to an action in a context, in table order. */
+/** Các tổ hợp phím được gán cho một hành động trong context, theo thứ tự bảng. */
 export function chordsFor(keymap: Keymap, context: KeyContext, action: string): string[] {
   const found: string[] = [];
   for (const [text, bound] of keymap.bindings.get(context) ?? []) if (bound === action) found.push(text);
   return found;
 }
-/** First chord of an action as help text (`ctrl+x ctrl+k`, `opt+p`), or undefined when unbound. */
+/** Tổ hợp phím đầu tiên của hành động dạng văn bản trợ giúp (`ctrl+x ctrl+k`, `opt+p`), hoặc undefined nếu chưa gán. */
 export function keyLabel(keymap: Keymap, context: KeyContext, action: string): string | undefined {
   const first = chordsFor(keymap, context, action)[0];
   if (!first) return undefined;
   const chord = parseChord(first);
   return chord.ok ? displayChord(chord.value) : first;
 }
-/** Every chord of an action as help text. */
+/** Mọi tổ hợp phím của một hành động dưới dạng văn bản trợ giúp. */
 export function keyLabels(keymap: Keymap, context: KeyContext, action: string): string[] {
   return chordsFor(keymap, context, action).map(text => {
     const chord = parseChord(text);

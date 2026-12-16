@@ -12,7 +12,7 @@ export class SqliteGoalStore implements GoalStorePort {
       const state = this.readGoal(sessionId);
       if (!this.needsRestartPause(state)) return state;
 
-      // Reread with the write lock held so a concurrent update or clear cannot be overwritten.
+      // Đọc lại khi đang giữ khoá ghi để tránh ghi đè thao tác cập nhật hoặc xoá đồng thời.
       const pauseAfterRestart = this.db.transaction(() => {
         const latest = this.readGoal(sessionId);
         if (!this.needsRestartPause(latest)) return latest;

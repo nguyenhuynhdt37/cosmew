@@ -16,7 +16,7 @@ import type {ResolvedPath, WriteTarget} from '@cosmew/workspace';
 import type {PatchPlan, ApplyPatchRuntime} from '../runtimes/apply-patch';
 import type {SettingsViewSection, ToolOutput} from '../context/types';
 
-/** Only the execution shapes needed by the registered built-ins. No plugin or arbitrary runtime port. */
+/** Chỉ giữ các kiểu thực thi cần cho built-in đã đăng ký. Không dùng plugin hay runtime port tuỳ ý. */
 export type PreparedTool = {
   execute(
     signal?: AbortSignal,
@@ -28,17 +28,17 @@ export type PreparedTool = {
 } & (
   | {kind: 'patch'; plan: PatchPlan; runtime: ApplyPatchRuntime}
   | {kind: 'read'; file: ResolvedPath; revalidate?: () => ResolvedPath; readDecision?: PermissionDecision}
-  /** Agent session state (plan): no workspace effect, no approval; audited (ADR 0042). */
+  /** Trạng thái session của agent (plan): không tác động workspace, không cần duyệt; có audit (ADR 0042). */
   | {kind: 'state'}
   | {kind: 'settings-read'; section: SettingsViewSection}
   | {kind: 'output'; source: OutputArchiveSource; valid(): boolean}
-  /** Durable memory mutation; authorized as an edit, never as a workspace path. */
+  /** Thay đổi memory bền vững; cấp quyền như thao tác sửa file, không phải đường dẫn workspace. */
   | {kind: 'state-write'; target: string}
-  /** A question to the user: no workspace effect; the answer is text (ADR 0042). */
+  /** Câu hỏi gửi người dùng: không tác động workspace; câu trả lời là văn bản (ADR 0042). */
   | {kind: 'question'}
-  /** Subagent delegation (Wave 2 S5a): child tools enforce the same dispatcher/policy invariants. */
+  /** Uỷ quyền subagent (Wave 2 S5a): tool con tuân thủ cùng bất biến dispatcher/policy. */
   | {kind: 'agent'; target: string; agentType: string}
-  /** A user-configured MCP tool. The target is `mcp__server__tool`. */
+  /** Tool MCP do người dùng cấu hình. Đích thực thi là `mcp__server__tool`. */
   | {kind: 'mcp'; target: string; identity?: string; reviewArguments?: string}
   | {kind: 'web-search'; target: string; query: string}
   | {kind: 'web-fetch'; url: string; authorize?: (url: string, signal?: AbortSignal) => Promise<boolean>}
@@ -49,10 +49,10 @@ export type PreparedTool = {
       request: ImageGenerationRequest;
       overwrite: boolean;
       preview?: {candidate: ImageModelCandidate; source: ImageSelectionSource} | null;
-      /** Set by `imageWritePolicyHandler` to re-check mode, policy, and grants immediately before writing disk. */
+      /** Do `imageWritePolicyHandler` đặt để kiểm tra lại chế độ, policy và grant ngay trước khi ghi đĩa. */
       revalidateBeforeWrite?: () => ToolOutput | null;
     }
-  /** Resolved asynchronously before policy (LSP rename asks the server first, ADR 0043). */
+  /** Phân giải bất đồng bộ trước bước policy (LSP rename hỏi server trước, ADR 0043). */
   | {kind: 'deferred'; file: ResolvedPath; resolve(signal?: AbortSignal): Promise<PreparedTool | ToolOutput>}
   | {kind: 'search'; file: ResolvedPath; reason: 'listing' | 'search-skips-secrets'}
   | {
@@ -68,21 +68,21 @@ export type PreparedTool = {
       sessionId?: string;
       toolName?: string;
       observedCommand?: string;
-      /** Effective sandbox of a launch; stdin carries its session's launch sandbox instead. */
+      /** Sandbox hiệu lực của lần khởi chạy; stdin dùng lại sandbox khởi chạy của session đó. */
       sandbox?: CommandSandbox;
       justification?: string;
-      /** `dangerouslyDisableSandbox` while the sandbox is enabled (ADR 0061). */
+      /** Bật `dangerouslyDisableSandbox` khi sandbox đang kích hoạt (ADR 0061). */
       escalation?: boolean;
-      /** Set by the orchestrator: the command matched `sandbox.excludedCommands` and runs unsandboxed. */
+      /** Do orchestrator đặt: lệnh khớp `sandbox.excludedCommands` và chạy ngoài sandbox. */
       excluded?: boolean;
       stdin?: {chars: string; interrupt: boolean; tty: boolean; launch: CommandSandbox};
-      /** Text the grant scope binds instead of `command` (stdin: the session, not the input). */
+      /** Chuỗi phạm vi grant gắn vào thay vì `command` (stdin gắn theo session, không theo dữ liệu nhập). */
       grantCommand?: string;
-      /** Shell `exec_command` runs the script with (Codex classifies `<shell> -c <script>`). */
+      /** Shell mà `exec_command` dùng để chạy script (Codex phân loại theo `<shell> -c <script>`). */
       shell?: string;
-      /** Codex-style classification (ADR 0040), computed once at authorization. */
+      /** Phân loại kiểu Codex (ADR 0040), tính một lần ở bước cấp quyền. */
       classification?: CommandClassification;
-      /** Direct, word-only commands eligible for the read policy and guarded runtime launch. */
+      /** Lệnh trực tiếp thuần từ đơn, đủ điều kiện áp dụng policy đọc và khởi chạy runtime có bảo vệ. */
       safeCommands?: string[][];
       safeTargets?: string;
       programLaunch?: boolean;
@@ -94,9 +94,9 @@ export type PreparedTool = {
 export interface ToolHandler {
   readonly descriptor: ToolDescriptor;
   available(): boolean;
-  /** Advisory discovery may defer expensive checks that invocation performs. */
+  /** Bước phát hiện mang tính tham khảo có thể hoãn các kiểm tra tốn kém sang lúc thực thi. */
   discoverable?(): boolean;
-  /** Registered tools may be unavailable without becoming unknown (e.g. the closed exec gate). */
+  /** Tool đã đăng ký có thể tạm không khả dụng nhưng không bị coi là chưa biết (vd cổng exec đang đóng). */
   unavailable?: ToolOutput;
   prepare(input: unknown, userSkill?: boolean): PreparedTool | ToolOutput;
 }

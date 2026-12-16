@@ -7,7 +7,8 @@ import {Box, Text} from '../../../ui/primitives/primitives';
 import {InspectorActions, type InspectorActionItem} from '../../../ui/layout/master-detail';
 import {StudioMetaGrid, StudioProblemCard, StudioSection} from '../../../ui/layout/studio-chrome';
 import {safeText, TextLine} from '../../../ui/primitives/text-line';
-import {buildTaskMetaRows, formatTaskPreviewLines, type TaskStudioTab} from '../types';
+import {buildTaskMetaRows, formatTaskPreviewLines} from '../logic';
+import type {TaskStudioTab} from '../types';
 
 export function TaskInspectorView(props: {
   item: VisibleTask;

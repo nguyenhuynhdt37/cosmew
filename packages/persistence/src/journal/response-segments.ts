@@ -4,13 +4,13 @@ const INCOMPLETE_PREFIX =
   '[incomplete response: the stream ended before the provider completed it; not a final answer]\n';
 
 /**
- * Messages of one model response, kept or dropped as a unit. Text is buffered until the next tool
- * message or commit point. A provisional response (protocol 2) keeps its text only if it completed.
+ * Các tin nhắn của một phản hồi model, được giữ hoặc bỏ theo cả khối. Văn bản được buffer đến tin nhắn
+ * tool kế tiếp hoặc điểm chốt. Phản hồi tạm (protocol 2) chỉ giữ văn bản khi đã hoàn tất.
  */
 export class ResponseSegments {
   private text = '';
   private segment: Message[] = [];
-  /** Text of the current response that is still provisional. */
+  /** Văn bản của phản hồi hiện tại vẫn đang ở trạng thái tạm thời. */
   private provisionalText = '';
   private provisional = false;
   private committed = true;
@@ -21,7 +21,7 @@ export class ResponseSegments {
     private readonly continuation: Message[] = [],
   ) {}
 
-  /** A new model request starts a new response. */
+  /** Một yêu cầu model mới bắt đầu một phản hồi mới. */
   open({provisional}: {provisional: boolean}): void {
     this.responseOpen = true;
     this.provisional = provisional;
@@ -37,7 +37,7 @@ export class ResponseSegments {
     this.segment.push(message);
   }
 
-  /** `model.completed`: the response reached OutputItemDone; its text is history. */
+  /** `model.completed`: phản hồi đã đạt OutputItemDone; văn bản của nó được đưa vào lịch sử. */
   commit(): void {
     this.flushText();
     this.committed = true;
@@ -50,9 +50,9 @@ export class ResponseSegments {
   }
 
   /**
-   * Emit the response. Uncommitted text is dropped when a later request superseded it (retry or
-   * preemption), or kept with an explicit "incomplete" label when the turn ended inside it. Tool
-   * calls and results are always kept.
+   * Phát phản hồi. Văn bản chưa chốt bị bỏ khi có yêu cầu sau thay thế (retry hoặc
+   * preemption), hoặc giữ lại kèm nhãn "incomplete" tường minh khi turn kết thúc giữa chừng.
+   * Tool call và kết quả luôn được giữ lại.
    */
   close({superseded}: {superseded: boolean}): void {
     this.flushText();
@@ -69,9 +69,9 @@ export class ResponseSegments {
 
     let emittedAssistant = false;
     if (this.committed && this.responseOpen) {
-      // The event journal proves completion and tool outcomes; private message.parts owns provider
-      // state. Reattach only to a response with exactly the same visible text and ordered calls.
-      // This keeps signatures out of user-facing event history without trusting a partial response.
+      // Nhật ký sự kiện chứng minh việc hoàn tất và kết quả tool; message.parts riêng tư sở hữu trạng thái
+      // provider. Chỉ gắn lại vào phản hồi có văn bản hiển thị và thứ tự lời gọi khớp hoàn toàn.
+      // Nhờ đó chữ ký không lọt vào lịch sử sự kiện người dùng mà cũng không tin nhầm phản hồi dang dở.
       const index = this.continuation.findIndex(
         message => message.content === text && JSON.stringify(message.toolCalls ?? []) === JSON.stringify(calls),
       );

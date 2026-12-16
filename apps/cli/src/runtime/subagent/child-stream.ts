@@ -25,7 +25,7 @@ function resolveFallbackReasoningEffort(
       return undefined;
     }
   } catch {
-    /* let createConversationForSelection surface parent selection errors if any */
+    /* để createConversationForSelection báo ra lỗi lựa chọn của session cha nếu có */
   }
   return fallbackEffort;
 }
@@ -174,7 +174,7 @@ export async function* runChildTurnStream(params: {
     try {
       deps.conversations.updateSelection(runContext.agentId, fallback.selection);
     } catch {
-      /* best effort: proceed with parent model fallback */
+      /* best-effort: tiếp tục bằng model fallback của session cha */
     }
     yield* streamChildAttempt({
       deps,

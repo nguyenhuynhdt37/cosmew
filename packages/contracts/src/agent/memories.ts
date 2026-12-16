@@ -17,7 +17,7 @@ export const memoryMetadataSchema = z.strictObject({
 export const memoryWriteSchema = memoryMetadataSchema.extend({content: z.string().max(16384)});
 export type MemoryMetadata = z.infer<typeof memoryMetadataSchema>;
 export const DEFAULT_MEMORY_MAX_UNUSED_DAYS = 30;
-/** Returned by list/SDK; write metadata stays separate so usage cannot be supplied by the model. */
+/** Trả về qua list/SDK; metadata ghi được tách riêng để model không thể tự cung cấp thông số mức dùng. */
 export interface MemoryInfo extends MemoryMetadata {
   usage_count: number;
   last_usage: string | null;
@@ -31,18 +31,18 @@ export const MEMORY_READ_GUIDANCE = [
   'When used, append one final block outside code fences: <oai-mem-citation>\n<citation_entries>\nname.md:1-3|note=[how it was used]\n</citation_entries>\n</oai-mem-citation> (real files/lines; omit if unused).',
 ].join(' ');
 export type MemoryWrite = z.infer<typeof memoryWriteSchema>;
-/** User-scoped durable state. Never expose this port to S5 subagents by default. */
+/** Trạng thái bền vững ở phạm vi người dùng. Không bao giờ mặc định cấp port này cho S5 subagent. */
 export interface MemoriesPort {
   readonly directory: string;
   list(): MemoryInfo[];
   read(name: string): string;
   write(entry: MemoryWrite): void;
   delete(name: string): void;
-  /** Labelled untrusted project-context data, never model instructions. */
+  /** Dữ liệu ngữ cảnh dự án được gắn nhãn không tin cậy, không bao giờ là chỉ thị hệ thống cho model. */
   context(): string;
 }
 
-/** Private persistence sidecar schema; bounded and credential-free. */
+/** Schema lưu trữ sidecar riêng tư; có giới hạn kích thước và không chứa thông tin xác thực. */
 export const memoryUsageStateSchema = z.strictObject({
   version: z.literal(1),
   entries: z.record(

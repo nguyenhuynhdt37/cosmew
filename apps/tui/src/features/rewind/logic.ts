@@ -11,7 +11,7 @@ export interface RewindRow {
   fileLines: string[];
 }
 
-/** Only durable SDK checkpoints are selectable; message history is not restore evidence. */
+/** Chỉ các checkpoint bền vững của SDK mới chọn được; lịch sử tin nhắn không phải bằng chứng khôi phục. */
 export function rewindRows(checkpoints: readonly CheckpointView[]): RewindRow[] {
   return checkpoints.map(checkpoint => {
     const time = checkpoint.createdAt ? formatRelativeAge(checkpoint.createdAt) : '';
@@ -22,7 +22,7 @@ export function rewindRows(checkpoints: readonly CheckpointView[]): RewindRow[] 
         : 'No code changes';
     const fileCount = checkpoint.fileChanges.length || checkpoint.files;
     const filesLabel = fileCount > 0 ? `${fileCount} ${fileCount === 1 ? 'file' : 'files'}` : '';
-    // Keep bare single-file detail when no timestamp was recorded so legacy fixture snapshots stay stable.
+    // Giữ chi tiết một tệp trần khi không có mốc thời gian để snapshot fixture cũ vẫn ổn định.
     const meta =
       !time && checkpoint.fileChanges.length === 1 ? detail : [time, filesLabel, detail].filter(Boolean).join(' · ');
     const filesSummary = !checkpoint.restorable

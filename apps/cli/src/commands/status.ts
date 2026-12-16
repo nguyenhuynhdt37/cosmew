@@ -4,8 +4,8 @@ import type {Application} from '../bootstrap/startup';
 import {connectUserMcp, mcpReportView, output, type CliOptions} from './main-options';
 
 /**
- * Non-interactive reporting CLI commands (`usage`, `cost`, `context`, `status`, `doctor`, `mcp`).
- * Returns `true` when `group` was handled.
+ * Các lệnh báo cáo CLI phi tương tác (`usage`, `cost`, `context`, `status`, `doctor`, `mcp`).
+ * Trả về `true` khi `group` đã được xử lý.
  */
 export async function handleStatusCommand(
   app: Application,

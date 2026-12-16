@@ -7,7 +7,7 @@ import {
   type SettingsStore,
 } from '@cosmew/contracts';
 
-/** API-key and OAuth providers keep a credential; `none` and `command` providers have none to store. */
+/** Provider dùng API key và OAuth cần lưu thông tin xác thực; provider `none` và `command` không lưu gì. */
 const holdsCredential = (provider: {auth: string}) => provider.auth === 'api-key' || provider.auth === 'oauth';
 
 type VersionedSettingsStore = SettingsStore & {cacheKey?: () => string};
@@ -104,8 +104,8 @@ export class AccountManager {
     const provider = this.store.read().providers.find(p => p.id === current.providerId)!;
     accountSchema.parse({...current, credential});
     if (holdsCredential(provider) === (credential.kind === 'none')) throw new FutrynError('AUTH');
-    // Stage all user input before fencing the existing identity. A missing key or a keyring
-    // failure must leave the current account usable so a retry does not require a second login.
+    // Chuẩn bị sẵn toàn bộ dữ liệu đầu vào trước khi vô hiệu hóa danh tính hiện tại. Thiếu khóa hoặc lỗi keyring
+    // phải giữ tài khoản hiện có dùng được để lần thử lại không phải đăng nhập lại.
     if (
       credential.kind === 'keyring' &&
       current.credential.kind === 'keyring' &&
@@ -124,8 +124,8 @@ export class AccountManager {
       await this.vault.set(credential.key, secret);
     }
     try {
-      // Logout fences routing and removes the old secret. It is intentionally after staging the
-      // replacement so invalid input or an unavailable keyring cannot strand the account.
+      // Đăng xuất chặn định tuyến và xóa bí mật cũ. Cố tình thực hiện sau khi chuẩn bị bản thay thế
+      // để dữ liệu lỗi hoặc keyring không khả dụng không làm kẹt tài khoản.
       await this.logout(current.id);
       this.store.update(s => {
         const a = s.accounts.find(a => a.id === current.id)!;
@@ -142,7 +142,7 @@ export class AccountManager {
     }
     return this.get(current.id);
   }
-  /** Compare locally saved identity without persisting or logging identity/token data. */
+  /** So sánh danh tính lưu cục bộ mà không ghi xuống đĩa hay đưa dữ liệu danh tính/token vào log. */
   private async rejectDuplicate(
     providerId: string,
     credential: CredentialRef,
@@ -187,7 +187,7 @@ export class AccountManager {
   }
   async logout(id: string, remove = false): Promise<void> {
     const a = this.get(id);
-    // Fence routing first, even if OS vault deletion fails. A retry can complete deletion.
+    // Chặn định tuyến trước kể cả khi xóa trong OS vault thất bại. Lần thử lại sẽ xóa nốt.
     this.store.update(s => {
       s.accounts.find(x => x.id === a.id)!.status = 'logged-out';
       s.accounts.find(x => x.id === a.id)!.authGeneration = (a.authGeneration ?? 1) + 1;

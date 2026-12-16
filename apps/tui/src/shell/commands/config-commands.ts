@@ -2,7 +2,8 @@ import {CosmewError, PERMISSION_MODES, type PermissionMode} from '@cosmew/contra
 import {imageSourceLabel} from '../../features/models/image-model-logic';
 import {callClient} from '../../platform/client-call';
 import {themeSelection} from '../../theme/resolve';
-import {commandTranslator, type CommandAction, type CommandHost} from './types';
+import {commandTranslator} from './helpers';
+import type {CommandAction, CommandHost} from './types';
 
 async function handleImageModelOverlay(
   host: CommandHost,
@@ -163,7 +164,7 @@ export const configHandlers = {
       }
       return;
     }
-    // `/cost` and `/stats` are the Stats tab of the usage panel.
+    // `/cost` và `/stats` là tab Stats của bảng mức sử dụng.
     if (def.overlay === 'settings' && args) {
       await handleSettingsOverlay(host, args);
     } else {

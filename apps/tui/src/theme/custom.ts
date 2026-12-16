@@ -52,8 +52,8 @@ export async function initializeClientThemeState(
     }
   }
 
-  // Preserve user-owned theme files, but migrate every active selection to the
-  // dark/light palette. Correct global and project overrides independently.
+  // Bảo toàn file theme do người dùng sở hữu, nhưng di chuyển mọi lựa chọn đang dùng sang
+  // bảng màu dark/light. Sửa ghi đè toàn cục và cấp dự án độc lập nhau.
   if (client) {
     try {
       const globalPatch = migrateAppearance(client.getAppearance(false), builtInMap);

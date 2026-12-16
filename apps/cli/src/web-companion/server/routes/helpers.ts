@@ -33,8 +33,8 @@ export function decodeRouteId(
 }
 
 /**
- * Check closing/busy guards both before and after reading the request body
- * so concurrent shutdowns or turns cannot slip through TOCTOU windows.
+ * Kiểm tra điều kiện đang đóng/đang bận cả trước và sau khi đọc body yêu cầu
+ * để quá trình tắt máy hoặc turn đồng thời không lọt qua khoảng hở TOCTOU.
  */
 export async function readGuardedJsonBody(
   ctx: WebCompanionContext,

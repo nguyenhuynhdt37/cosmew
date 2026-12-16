@@ -10,13 +10,13 @@ import {SAMPLE_DIFF} from '../../theme/preview-sample';
 export {SAMPLE_DIFF} from '../../theme/preview-sample';
 
 /**
- * Renders under a ThemePreviewScope: every colour comes from the scoped context, never from the engine's
- * active theme, so moving the picker cursor repaints only this box.
+ * Render trong ThemePreviewScope: mọi màu sắc đều lấy từ context cục bộ, không lấy từ theme đang kích hoạt
+ * của engine, nên di chuyển con trỏ bộ chọn chỉ vẽ lại đúng khung này.
  */
 export function ThemePreview(props: {
   width: number;
   compact: boolean;
-  /** Short terminals: keep only the first lines, most telling first (status colours right after the title). */
+  /** Terminal thấp: chỉ giữ các dòng đầu, ưu tiên phần rõ nhất trước (màu trạng thái ngay sau tiêu đề). */
   maxLines?: number;
 }) {
   const theme = useTheme();

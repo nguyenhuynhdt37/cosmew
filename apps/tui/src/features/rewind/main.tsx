@@ -5,7 +5,7 @@ import {useRewind} from './use-rewind';
 import {RewindCheckpointListView} from './views/checkpoint-list-view';
 import {RewindConfirmDialogView, RewindConfirmSplitView} from './views/confirm-view';
 
-/** SDK owns restore policy, conflict checks, dispatcher writes and conversation forks. */
+/** SDK sở hữu policy khôi phục, kiểm tra xung đột, ghi qua dispatcher và phân nhánh hội thoại. */
 export function RewindDialog(props: RewindDialogProps) {
   const controller = useRewind(props);
 

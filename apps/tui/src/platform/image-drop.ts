@@ -59,7 +59,7 @@ export function extractDroppedImagePaths(text: string): {candidates: DroppedImag
     if (path.includes('\0') || !IMAGE_EXTENSION.test(path)) continue;
     candidates.push({raw, path, start, end: start + raw.length});
   }
-  // A candidate's text stays in the paste until the file has been validated.
+  // Văn bản ứng viên vẫn giữ trong nội dung dán cho đến khi tệp được kiểm định xong.
   return {candidates, remainingText: text};
 }
 
@@ -80,7 +80,7 @@ export function readDroppedImageFile(filePath: string): DroppedImage | {rejected
   const resolved = filePath.startsWith('~/') ? homedir() + filePath.slice(1) : filePath;
   let fd: number | undefined;
   try {
-    // A FIFO must not block the terminal before fstat can reject it.
+    // FIFO không được làm treo terminal trước khi fstat kịp từ chối nó.
     fd = openSync(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const file = fstatSync(fd);
     if (!file.isFile() || file.size === 0) return;

@@ -1,6 +1,6 @@
 import {z} from 'zod';
 
-/** A source-owned snapshot; rate limits are distinct from subscription allowance and credits. */
+/** Snapshot thuộc quyền nguồn cấp; giới hạn tốc độ tách biệt khỏi hạn mức gói đăng ký và credit. */
 export const usageQuotaSchema = z.strictObject({
   name: z
     .string()
@@ -39,7 +39,7 @@ export const usageSourceSchema = z.strictObject({
 });
 export type UsageSource = z.infer<typeof usageSourceSchema>;
 
-/** Flat, exclusive source buckets. Missing identity means unknown, never the current selection. */
+/** Các nhóm nguồn phẳng, tách biệt. Thiếu định danh nghĩa là chưa rõ, không bao giờ gán cho lựa chọn hiện tại. */
 export const usageBreakdownSchema = z.strictObject({...usageSourceSchema.shape, ...usageCounters});
 export type UsageBreakdown = z.infer<typeof usageBreakdownSchema>;
 
@@ -48,7 +48,7 @@ export const MAX_USAGE_BREAKDOWN = 4096;
 export const usageSchema = z.strictObject({
   ...usageCounters,
   breakdown: z.array(usageBreakdownSchema).max(MAX_USAGE_BREAKDOWN).optional(),
-  /** Counters are complete, but overflow source buckets were coalesced into unknown provenance. */
+  /** Các bộ đếm đầy đủ, nhưng các nhóm nguồn vượt tràn đã được gom về nguồn gốc chưa rõ. */
   breakdownTruncated: z.boolean().optional(),
 });
 export type Usage = z.infer<typeof usageSchema>;
@@ -65,8 +65,8 @@ const addOptionalCounter = (
 ): number | null | undefined => {
   if (a === undefined && b === undefined) return undefined;
   if (a === null || b === null) return null;
-  // An omitted token counter means 0 only when that request reported primary token usage;
-  // when primary token usage is unknown (null), omitted optional counters remain unknown (null).
+  // Bộ đếm token bị bỏ qua chỉ có nghĩa là 0 khi request đó có báo mức dùng token chính;
+  // khi mức dùng token chính chưa rõ (null), các bộ đếm tùy chọn bị bỏ qua vẫn giữ chưa rõ (null).
   if (a === undefined) return aReported ? b : null;
   if (b === undefined) return bReported ? a : null;
   return a + b;
@@ -146,17 +146,17 @@ const sourceKey = (source: UsageBreakdown) =>
     source.costUSD == null ? 'unknown' : source.costEstimated ? 'estimated' : 'reported',
   ]);
 
-/** Bind only at a known execution boundary. Existing descendant source identities are retained. */
+/** Chỉ gắn kết tại ranh giới thực thi đã biết. Định danh nguồn hiện có của các nhánh con được giữ nguyên. */
 export function attributeUsage(value: UsageValue, source: UsageSource): UsageValue {
   const buckets = value.breakdown ?? [countersOnly(value)];
   return {...value, breakdown: buckets.map(bucket => ({...source, ...bucket}))};
 }
 
-/** Request counters add; usage/completed snapshots of the same response must replace, not add. */
+/** Bộ đếm request cộng dồn; các snapshot usage/completed của cùng một phản hồi phải thay thế, không cộng. */
 export function combineUsage(previous: UsageValue | null, next: UsageValue): UsageValue {
   if (!previous) return next;
   const total: UsageValue = sumCounters(previous, next);
-  // Preserve legacy records as explicitly unknown when they meet attributed usage.
+  // Giữ nguyên các bản ghi cũ là chưa rõ tường minh khi gặp dữ liệu mức dùng đã gắn nguồn.
   if (!previous.breakdown && !next.breakdown) return total;
   const buckets = new Map<string, UsageBreakdown>();
   for (const bucket of [
@@ -186,7 +186,7 @@ export function combineUsage(previous: UsageValue | null, next: UsageValue): Usa
     breakdown = [...breakdown.slice(0, MAX_USAGE_BREAKDOWN - 1), counters];
     truncated = true;
   }
-  // Quota/pricing on a multi-source aggregate would mislabel a child's snapshot as its parent's.
+  // Hạn mức/đơn giá trên tổng hợp đa nguồn sẽ gắn nhầm snapshot của nhánh con thành của cha.
   if (buckets.size > 1) {
     delete total.quota;
     delete total.pricingAt;
@@ -195,7 +195,7 @@ export function combineUsage(previous: UsageValue | null, next: UsageValue): Usa
   return {...total, breakdown, ...(truncated ? {breakdownTruncated: true} : {})};
 }
 
-/** Known cost is a lower bound when unpriced requests keep the aggregate unknown. */
+/** Chi phí đã biết là cận dưới khi các request chưa có đơn giá khiến tổng hợp vẫn ở trạng thái chưa rõ. */
 export function knownCostUSD(usage: UsageValue | null | undefined): number {
   return usage?.costUSD ?? usage?.breakdown?.reduce((sum, source) => sum + (source.costUSD ?? 0), 0) ?? 0;
 }

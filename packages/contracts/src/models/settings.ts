@@ -6,9 +6,9 @@ import {appearanceSchema, partialAppearanceSchema} from '../tui/appearance';
 import {accountSchema, cacheSchema, providerSchema} from './provider';
 
 /**
- * Rules saved by the previous permission model (ADR 0028/0055) may still use forms that no longer
- * exist (`Network(...)`, `Unsandboxed(...)`), so the stored shape stays lenient; the settings
- * migration (ADR 0061) converts them into the local settings file and removes the entry.
+ * Các rule lưu bởi mô hình quyền cũ (ADR 0028/0055) có thể vẫn dùng dạng không còn tồn tại
+ * (`Network(...)`, `Unsandboxed(...)`), nên cấu trúc lưu giữ độ lỏng; bước di trú settings
+ * (ADR 0061) chuyển chúng sang file settings local và xóa mục cũ.
  */
 const legacyRuleList = z.array(z.string().max(520)).max(200);
 const legacyPermissionRuleSetSchema = z.strictObject({
@@ -20,7 +20,7 @@ const legacyPermissionRuleSetSchema = z.strictObject({
 export const settingsSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
-    /** Stable local ChatGPT OAuth host identity, without credentials (ADR 0050). */
+    /** Định danh host cục bộ ổn định cho ChatGPT OAuth, không chứa thông tin xác thực (ADR 0050). */
     chatgptHostID: z.string().uuid().optional(),
     providers: z.array(providerSchema).max(100),
     accounts: z.array(accountSchema).max(200),
@@ -36,18 +36,18 @@ export const settingsSchema = z
       .record(z.string(), z.record(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/), z.enum(SKILL_VISIBILITIES)))
       .optional(),
     projectAppearances: z.record(z.string(), partialAppearanceSchema).optional(),
-    /** Project permission rules by workspace path (ADR 0028); optional, so older files still load. */
+    /** Rule quyền dự án theo đường dẫn workspace (ADR 0028); tùy chọn để các file cũ vẫn nạp được. */
     projectPermissionRules: z.record(z.string(), legacyPermissionRuleSetSchema).optional(),
     /**
-     * Content hashes of repository settings files the user approved (ADR 0061), by absolute path. A
-     * changed file hashes differently and is untrusted again.
+     * Mã băm nội dung của các file settings trong repo đã được người dùng duyệt (ADR 0061), theo đường dẫn
+     * tuyệt đối. File đổi nội dung sẽ có mã băm khác và quay lại trạng thái không tin cậy.
      */
     trustedProjectSettings: z.record(z.string(), z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(50)).optional(),
-    /** Canonical workspaces explicitly trusted for interactive folder access (Claude-style persistent consent). */
+    /** Các workspace chuẩn hóa đã được tin cậy tường minh cho truy cập thư mục tương tác (chấp thuận bền vững kiểu Claude). */
     trustedWorkspaces: z.array(z.string().min(1).max(4096)).max(1000).optional(),
-    /** Most recently selected account+model pairs, newest first (ADR 0135, contract 1.76). */
+    /** Các cặp tài khoản+model được chọn gần nhất, mới nhất trước (ADR 0135, contract 1.76). */
     recentModels: z.array(selectionSchema).max(20).optional(),
-    /** Optional user-pinned account+model pair for built-in image generation (ADR 0200, contract 1.116). */
+    /** Cặp tài khoản+model do người dùng ghim tùy chọn cho tính năng tạo ảnh tích hợp (ADR 0200, contract 1.116). */
     imageSelection: selectionSchema.nullable().optional(),
   })
   .superRefine((settings, ctx) => {
@@ -91,8 +91,8 @@ export interface SettingsStore {
 }
 
 /**
- * Who runs the coding agent (ADR 0029, 0049). Cosmew always owns the loop and every project tool;
- * a provider only answers API requests. `chat-only`: no folder consent, so no project tools.
+ * Bên thực thi coding agent (ADR 0029, 0049). Cosmew luôn nắm vòng lặp và mọi tool dự án;
+ * provider chỉ trả lời request API. `chat-only`: chưa cấp quyền thư mục nên không có tool dự án.
  */
 export type ExecutionBackendKind = 'hannes' | 'chat-only';
 export interface ExecutionBackend {

@@ -28,7 +28,7 @@ export async function runMcpHook(
   try {
     eventPayload = JSON.parse(getPayloadJson());
   } catch {
-    /* fallback empty event payload */
+    /* fallback về payload sự kiện rỗng */
   }
   const args: Record<string, unknown> = {
     ...expandedInput,

@@ -50,9 +50,9 @@ function probeSocketAddress(socketPath: string): string {
 }
 
 /**
- * Directly probe whether any listener accepts connections on `socketPath` (owned by the current user).
- * Used only while holding the launch flock to distinguish a live daemon in the brief listen->chmod
- * window from a dead stale socket left behind after a crash before `chmodSync(0o600)`.
+ * Kiểm tra trực tiếp xem có listener nào đang nhận kết nối trên `socketPath` (thuộc sở hữu người dùng hiện tại) hay không.
+ * Chỉ dùng khi đang giữ khóa launch flock để phân biệt daemon đang chạy trong khoảng ngắn giữa listen->chmod
+ * với socket cũ đã chết còn sót lại sau sự cố trước khi gọi `chmodSync(0o600)`.
  */
 export function probeUnixSocket(
   socketPath: string,
@@ -88,8 +88,8 @@ export function reclaimStaleSocket(socketPath: string, metadataPath: string, bef
   ) {
     return false;
   }
-  // A successful bind owns this inode until close. Reclaim only a dead endpoint
-  // that still has the identity we probed. Remove its metadata before exposing the name.
+  // Bind thành công sẽ giữ quyền sở hữu inode này cho tới khi đóng. Chỉ thu hồi endpoint đã chết
+  // vẫn mang đúng danh tính vừa kiểm tra. Xóa metadata của nó trước khi công khai tên socket.
   const metadata = readDaemonMetadata(metadataPath);
   if (metadata?.dev === before.dev && metadata.ino === before.ino) {
     try {
@@ -106,7 +106,7 @@ export function reclaimStaleSocket(socketPath: string, metadataPath: string, bef
   return true;
 }
 
-/** Keep the lock inode across exits. The kernel releases it even if a launcher is killed. */
+/** Giữ lại inode khóa sau khi thoát. Kernel sẽ tự giải phóng khóa ngay cả khi tiến trình khởi chạy bị kill. */
 export async function lockLaunch(path: string, deadline: number, signal?: AbortSignal): Promise<() => void> {
   const mac = process.platform === 'darwin';
   const library = mac
@@ -159,7 +159,7 @@ export async function lockLaunch(path: string, deadline: number, signal?: AbortS
 
 export function startDaemonProcess(ctx: DaemonLaunchContext, spawned: SpawnedDaemonState): void {
   const entry = ctx.options.cliEntryPath ?? resolve(import.meta.dir, '..', 'index.ts');
-  // Source launches must ignore repo-controlled Bun preloads and environment files.
+  // Khởi chạy từ mã nguồn phải bỏ qua các tệp preload và tệp môi trường Bun do repo kiểm soát.
   const executableArgs =
     !ctx.options.cliEntryPath && isCompiledBunfsPath(import.meta.path)
       ? []

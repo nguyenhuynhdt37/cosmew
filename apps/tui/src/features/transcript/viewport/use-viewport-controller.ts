@@ -13,7 +13,7 @@ import {useViewportScroll} from './use-viewport-scroll';
 import {useViewportSearch} from './use-viewport-search';
 import {useTranscriptViewport} from './use-virtual-window';
 
-/** Owns viewport scroll, virtual window, search, selection and keybinding state without destructuring Solid props. */
+/** Quản lý trạng thái cuộn viewport, cửa sổ ảo, tìm kiếm, vùng chọn và phím tắt mà không destructure props Solid. */
 export function useViewportController(props: TranscriptViewportProps) {
   const terminal = useTerminalSize();
   const tr = useTranslateText();
@@ -31,9 +31,9 @@ export function useViewportController(props: TranscriptViewportProps) {
   createEffect(() => {
     const node = container();
     if (!node || node.isDestroyed) return;
-    // OpenTUI's numeric dimension setter disables shrinking. Reapply it after
-    // a width change so opening a side panel cannot expand this flex child to
-    // the transcript's full content height and paint over the composer.
+    // Hàm gán kích thước số của OpenTUI sẽ tắt khả năng co lại. Áp dụng lại sau khi
+    // đổi độ rộng để việc mở bảng bên không thể kéo giãn phần tử flex con này thành
+    // toàn bộ chiều cao nội dung bản ghi và vẽ đè lên trình soạn thảo.
     node.width = width();
     node.height = props.inline ? 'auto' : (props.rows ?? 'auto');
     node.flexShrink = props.inline ? 0 : 1;
@@ -89,34 +89,46 @@ export function useViewportController(props: TranscriptViewportProps) {
 
   const scrollCtrl = useViewportScroll({
     renderer,
-    sourceItems,
-    width,
-    rows,
-    detailed: () => !!props.detailed,
-    verbose: () => !!props.verbose,
-    showTurnDuration: () => props.showTurnDuration,
-    isActive: () => props.isActive !== false,
-    onScrollBack: () => props.onScrollBack,
-    onScrollInput: () => props.onScrollInput,
     window,
-    anchors,
-    prompts,
-    activities,
-    leadingRows,
-    scroll,
-    setScroll,
-    top,
-    setTop,
-    viewRows,
-    setViewRows,
-    setBack,
-    setLayoutRevision,
-    focused,
-    setFocused,
-    query: search.query,
-    highlight: search.highlight,
-    match: search.match,
-    index: search.index,
+    viewport: {
+      sourceItems,
+      width,
+      rows,
+      detailed: () => !!props.detailed,
+      verbose: () => !!props.verbose,
+      showTurnDuration: () => props.showTurnDuration,
+      isActive: () => props.isActive !== false,
+      leadingRows,
+    },
+    scrollState: {
+      scroll,
+      setScroll,
+      top,
+      setTop,
+      viewRows,
+      setViewRows,
+      setBack,
+      setLayoutRevision,
+    },
+    anchors: {
+      items: anchors,
+      prompts,
+      activities,
+    },
+    selection: {
+      focused,
+      setFocused,
+    },
+    search: {
+      query: search.query,
+      highlight: search.highlight,
+      match: search.match,
+      index: search.index,
+    },
+    callbacks: {
+      onScrollBack: () => props.onScrollBack,
+      onScrollInput: () => props.onScrollInput,
+    },
   });
 
   createEffect(() => {

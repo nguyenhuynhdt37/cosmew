@@ -10,13 +10,13 @@ import type {PreparedTool, ToolHandler} from '../types';
 
 const refuse = (code: string, content: string): ToolOutput => ({status: 'error', code, content});
 
-/** Capabilities assumed for runtimes that predate ADR 0034: pipes only, bash, no network. */
+/** Năng lực mặc định giả định cho các runtime trước ADR 0034: chỉ pipe, bash, không mạng. */
 const LEGACY_CAPABILITIES = {network: false, tty: false, unsandboxed: false, shells: ['bash'] as ('bash' | 'sh')[]};
 
 /**
- * `exec_command` preparation (Codex handlers/unified_exec/preparation.rs, pinned 75fc67e8, under the
- * ADR 0061 settings): validate the arguments, decide the effective sandbox, and build the request.
- * Nothing runs here; the orchestrator authorizes and revalidates before `execute`.
+ * Chuẩn bị `exec_command` (Codex handlers/unified_exec/preparation.rs, ghim tại 75fc67e8, theo
+ * cấu hình ADR 0061): xác thực đối số, quyết định sandbox hiệu lực và tạo yêu cầu.
+ * Không gì chạy tại đây; orchestrator sẽ cấp quyền và kiểm tra lại trước `execute`.
  */
 export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
   const available = (discovery = false) => {
@@ -29,9 +29,9 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
   };
   return {
     descriptor: execDescriptor,
-    // Offered while the backend is healthy, when the sandbox is turned off, or when the user allows
-    // unsandboxed commands (every such run still needs its own approval; sandbox-required commands
-    // fail closed). Only `allowUnsandboxedCommands: false` with a broken backend removes the tool.
+    // Cung cấp khi backend khỏe, khi sandbox đang tắt, hoặc khi người dùng cho phép lệnh ngoài sandbox
+    // (mỗi lần chạy đó vẫn cần duyệt riêng; lệnh bắt buộc sandbox sẽ fail-closed). Chỉ khi
+    // `allowUnsandboxedCommands: false` đi cùng backend lỗi thì mới gỡ bỏ tool.
     available,
     discoverable: () => available(true),
     unavailable: {
@@ -63,8 +63,8 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
       const runtime = options.commands!;
       const config = sandboxConfig(options);
 
-      // With sandboxing off there is nothing to escape from. An explicit escape request still
-      // requires approval, without changing the command's effective sandbox.
+      // Khi sandbox đang tắt thì không có gì để vượt ra. Yêu cầu vượt sandbox tường minh vẫn
+      // cần phê duyệt mà không thay đổi trạng thái sandbox hiệu lực của lệnh.
       const escalated = input.dangerouslyDisableSandbox === true && config.enabled;
       if (input.dangerouslyDisableSandbox && !input.justification)
         return refuse(
@@ -75,7 +75,7 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
       const mode = effectiveSandboxMode(options, runtime);
       if (!mode)
         return refuse('SANDBOX_UNAVAILABLE', 'This runtime cannot enforce the configured sandbox. Nothing was run.');
-      // The escape hatch runs unsandboxed exactly once; the orchestrator asks the user before it can run.
+      // Lối thoát chỉ chạy ngoài sandbox đúng một lần; orchestrator hỏi người dùng trước khi chạy.
       const unsandboxed = escalated || mode === 'danger-full-access';
       const sandbox: CommandSandbox = {
         mode: escalated ? 'danger-full-access' : mode,
@@ -107,12 +107,12 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
       const request = buildRequest(input, file.absolute, sandbox, shell!, sessions);
       if (options.outputArchive) request.captureOutput = true;
       request.taskSessionId = options.sessionId?.();
-      // Seatbelt writable roots stay off an unsandboxed or read-only command. The cwd
-      // roots include the exact external cwd for this invocation and are checked by the runtime.
+      // Các gốc ghi được của Seatbelt không áp cho lệnh ngoài sandbox hoặc chỉ đọc. Danh sách gốc
+      // cwd gồm đúng cwd bên ngoài của lần gọi này và do runtime kiểm tra.
       request.cwdRoots = [...config.additionalDirectories, ...(outsideCwd ? [file.absolute] : [])];
-      // A sandbox denial may be retried unsandboxed only when the settings allow it and the user can still be asked.
+      // Lệnh bị sandbox từ chối chỉ được thử lại ngoài sandbox khi cấu hình cho phép và vẫn hỏi được người dùng.
       const canEscalate = config.enabled && !escalated && config.allowUnsandboxed;
-      // The approval scope binds everything that changes authority or lifetime, not just the text.
+      // Phạm vi phê duyệt ràng buộc mọi thứ ảnh hưởng đến thẩm quyền hoặc vòng đời, không chỉ chuỗi lệnh.
       const executionKey = JSON.stringify({
         timeoutMs: request.timeoutMs,
         session: sessions,
@@ -139,8 +139,8 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
         ...(escalated ? {escalation: true} : {}),
         ...(input.justification ? {justification: input.justification} : {}),
         execute: async (signal, onOutput) => {
-          // The domain-filtering proxy is the only network a sandboxed command has (ADR 0061). The
-          // orchestrator may have switched this command to unsandboxed (excluded command) by now.
+          // Proxy lọc tên miền là đường mạng duy nhất của lệnh trong sandbox (ADR 0061). Lúc này
+          // orchestrator có thể đã chuyển lệnh sang ngoài sandbox (lệnh thuộc danh sách loại trừ).
           if (!sandbox.unsandboxed && config.network && options.proxy) {
             try {
               sandbox.proxyUrl = await options.proxy.ensure();
@@ -166,7 +166,7 @@ export function commandHandler(options: ToolDispatcherOptions): ToolHandler {
   };
 }
 
-/** A request the runtime cannot enforce is refused, never silently downgraded. */
+/** Yêu cầu mà runtime không thể thực thi đúng bị từ chối, không bao giờ âm thầm hạ cấp. */
 function checkCapabilities(
   runtime: CommandRuntime,
   input: ExecInput,
@@ -204,7 +204,7 @@ function buildRequest(
     shell,
     login: input.login === true,
     timeoutMs: input.timeout_ms ?? (sessions ? EXEC_LIMITS.defaultLeaseMs : EXEC_LIMITS.defaultTimeoutMs),
-    // Codex: every launch yields after yield_time_ms; a command still running then is a session, not a timeout.
+    // Codex: mọi lệnh chạy đều yield sau yield_time_ms; lệnh vẫn đang chạy khi đó trở thành session chứ không phải timeout.
     yieldTimeMs: sessions ? clampYield(input.yield_time_ms, EXEC_LIMITS.defaultYieldMs) : undefined,
     maxOutputBytes: (input.max_output_tokens ?? EXEC_LIMITS.defaultOutputTokens) * EXEC_LIMITS.bytesPerToken,
   };

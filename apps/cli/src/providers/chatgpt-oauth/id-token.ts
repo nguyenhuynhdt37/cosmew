@@ -5,8 +5,8 @@ interface JwksPayload {
 }
 
 async function fetchIssuerJwks(issuer: string, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<JwksPayload> {
-  // Key discovery is a network operation, not a credential check. Preserve its failure category
-  // so outages do not send the user through repeated sign-ins, and honour cancellation throughout.
+  // Tra cứu khóa là thao tác mạng chứ không phải kiểm tra thông tin xác thực. Giữ nguyên phân loại lỗi
+  // để sự cố mạng không bắt người dùng đăng nhập lại liên tục, đồng thời tuân thủ tín hiệu hủy xuyên suốt.
   const combined = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]);
   try {
     const response = await fetchImpl(`${issuer}/.well-known/jwks.json`, {
@@ -34,7 +34,7 @@ async function fetchIssuerJwks(issuer: string, fetchImpl: typeof fetch, signal?:
   }
 }
 
-/** RS256 id_token: signature against the issuer's JWKS, issuer, audience, expiry, subject and nonce. */
+/** Xác thực RS256 id_token: chữ ký theo JWKS của issuer, issuer, audience, thời hạn, subject và nonce. */
 export async function verifyChatGPTIdToken(params: {
   token: string;
   clientID: string;

@@ -1,9 +1,9 @@
 /**
- * Host-generated synthetic notifications delivered into a conversation when background commands
- * (`<task-notification>`) or background subagents (`<subagent ...>`) finish.
+ * Thông báo tổng hợp do host tạo ra và đưa vào cuộc hội thoại khi lệnh chạy nền
+ * (`<task-notification>`) hoặc subagent chạy nền (`<subagent ...>`) hoàn tất.
  *
- * They travel as `role: 'user'` messages to the model for provider compatibility, but are NOT
- * user prompts: runtime, persistence and TUI treat them separately from user-authored input.
+ * Chúng đi tới model dưới dạng tin nhắn `role: 'user'` để tương thích provider, nhưng KHÔNG phải
+ * prompt của người dùng: runtime, persistence và TUI xử lý chúng tách biệt khỏi input do người dùng gõ.
  */
 
 export type SyntheticSystemNotification =

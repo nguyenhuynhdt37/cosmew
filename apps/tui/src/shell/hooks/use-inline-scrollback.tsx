@@ -34,13 +34,13 @@ export interface InlineScrollbackOptions {
   model: Accessor<string | undefined>;
   columns: Accessor<number>;
   terminalRows: Accessor<number>;
-  /** Optional custom sink used in unit tests where native split-footer is unavailable. */
+  /** Sink tuỳ chọn dùng trong unit test khi không có split-footer gốc. */
   onCommitTestItem?: (kind: 'welcome' | 'item', id: string) => void;
 }
 
 /**
- * Commits settled welcome and transcript items exactly once into OpenTUI's native
- * terminal scrollback while keeping only active streaming turns inside the live footer.
+ * Đẩy các mục chào mừng và transcript đã chốt đúng một lần vào scrollback gốc
+ * của terminal OpenTUI, chỉ giữ các turn đang streaming trong footer trực tiếp.
  */
 export function useInlineScrollback(options: InlineScrollbackOptions) {
   const display = useDisplayMode();
@@ -106,7 +106,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
         </ThemeProvider>
       ));
     } catch {
-      /* fall back silently if renderer transitioned concurrently */
+      /* fallback âm thầm nếu renderer chuyển trạng thái đồng thời */
     }
   };
 
@@ -142,7 +142,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
         </ThemeProvider>
       ));
     } catch {
-      /* fall back silently if renderer transitioned concurrently */
+      /* fallback âm thầm nếu renderer chuyển trạng thái đồng thời */
     }
   };
 
@@ -153,7 +153,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
       try {
         renderer.resetSplitFooterForReplay({clearSavedLines: false});
       } catch {
-        /* ignore when terminal is not yet active */
+        /* bỏ qua khi terminal chưa hoạt động */
       }
     }
     commitWelcomeBlock();
@@ -176,7 +176,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
     }
   };
 
-  // When switching from Fullscreen -> Inline, replay the current conversation into native scrollback cleanly.
+  // Khi chuyển từ Fullscreen -> Inline, phát lại hội thoại hiện tại vào scrollback gốc một cách sạch sẽ.
   createEffect(
     on(
       () => display.displayMode(),
@@ -189,7 +189,7 @@ export function useInlineScrollback(options: InlineScrollbackOptions) {
     ),
   );
 
-  // Commit settled items whenever Inline surface is active and ready.
+  // Chốt các mục đã hoàn tất bất cứ khi nào bề mặt Inline hoạt động và sẵn sàng.
   createEffect(() => {
     display.inlineActive();
     display.surfaceRevision();

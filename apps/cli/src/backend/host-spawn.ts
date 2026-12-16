@@ -20,7 +20,7 @@ const POST_ACK_EXIT_WAIT_MS = 100;
 const SIGTERM_WAIT_MS = 200;
 const SIGKILL_WAIT_MS = 150;
 
-/** Build launcher arguments for spawning `__backend` from either source or a compiled Bun binary. */
+/** Tạo danh sách đối số khởi chạy để spawn `__backend` từ mã nguồn hoặc từ binary Bun đã biên dịch. */
 export function buildBackendSpawnArgs(options: {
   execPath?: string;
   cliEntryPath?: string;
@@ -77,7 +77,7 @@ function createExitTracker(exitListeners: Set<(event: BackendExitedEvent) => voi
         try {
           listener(exitedEvent);
         } catch {
-          // Ignore listener errors.
+          // Bỏ qua lỗi của listener.
         }
       }
     },
@@ -85,7 +85,7 @@ function createExitTracker(exitListeners: Set<(event: BackendExitedEvent) => voi
 }
 
 function drainChildStderr(stderr: ReadableStream<Uint8Array>, appendStderr: (chunk: string) => void) {
-  // Drain stderr asynchronously so the child never blocks on a full stderr pipe.
+  // Xả stderr bất đồng bộ để tiến trình con không bao giờ bị treo do pipe stderr đầy.
   const reader = stderr.getReader();
   const drained = (async () => {
     const decoder = new TextDecoder();
@@ -96,7 +96,7 @@ function drainChildStderr(stderr: ReadableStream<Uint8Array>, appendStderr: (chu
         appendStderr(decoder.decode(value, {stream: true}));
       }
     } catch {
-      // Ignore stream close errors.
+      // Bỏ qua lỗi khi đóng stream.
     } finally {
       reader.releaseLock();
     }
@@ -182,7 +182,7 @@ async function connectChildClient(params: {
     params.killBackend();
     params.transport.close();
     await params.exited;
-    // A descendant may still have inherited stderr. Stop reading after our child is reaped.
+    // Tiến trình cháu có thể vẫn kế thừa stderr. Dừng đọc sau khi tiến trình con trực tiếp đã được thu dọn.
     await params.stderr.cancel();
     await params.stderr.drained;
     throw error;
@@ -192,8 +192,8 @@ async function connectChildClient(params: {
 }
 
 /**
- * Spawns the Cosmew backend in a separate Bun child process over Bun IPC
- * and returns a connected `RemoteCosmewClient`.
+ * Khởi chạy backend Cosmew trong một tiến trình con Bun riêng biệt qua Bun IPC
+ * và trả về một `RemoteCosmewClient` đã kết nối.
  */
 export async function spawnBackendProcess(options: SpawnBackendProcessOptions): Promise<BackendProcessHandle> {
   const workspace = resolve(options.workspace);
@@ -232,7 +232,7 @@ export async function spawnBackendProcess(options: SpawnBackendProcessOptions): 
     try {
       child.kill(signal);
     } catch {
-      /* Child already exited. */
+      /* Tiến trình con đã thoát. */
     }
   };
   const killBackend = () => sendSignal('SIGKILL');

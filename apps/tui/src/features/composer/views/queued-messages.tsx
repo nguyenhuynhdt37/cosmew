@@ -10,7 +10,7 @@ import {SectionHeader} from '../../../ui/layout/section-header';
 import {safeText} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
 
-/** Keep a compact preview of queued messages so it cannot displace the active prompt. */
+/** Giữ bản xem trước tin nhắn chờ thật gọn để không đẩy lệch prompt đang hoạt động. */
 export function QueuedMessages(props: {messages: readonly string[]; width: number}) {
   const ui = useUiTheme();
   const tr = useTranslateText();

@@ -85,7 +85,7 @@ export function useSettingsMutations(params: SettingsMutationsParams) {
       });
       return;
     }
-    // In-process writes hit settings.json synchronously; paint the optimistic row first, then persist.
+    // Ghi in-process chạm trực tiếp settings.json đồng bộ; vẽ dòng lạc quan trước rồi mới lưu xuống đĩa.
     const timer = setTimeout(() => {
       if (isCurrent(key, token)) execute();
     }, 0);
@@ -110,7 +110,7 @@ export function useSettingsMutations(params: SettingsMutationsParams) {
     mounted = false;
     quotaRequest.current?.abort();
     quotaRequest.current = null;
-    // Flush queued in-process saves so pressing Enter/←/→ then Esc immediately never loses a toggle.
+    // Xả hàng đợi lưu in-process để nhấn Enter/←/→ rồi Esc ngay lập tức không bị mất thao tác bật/tắt.
     for (const entry of [...deferredSaves.values()]) {
       clearTimeout(entry.timer);
       entry.flush();

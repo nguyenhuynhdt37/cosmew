@@ -145,7 +145,7 @@ export function computeStatusParts(input: ComputeStatusPartsInput): StatusPart[]
   }
   if (input.modelId && room >= 7) {
     const width = Math.max(10, Math.floor(input.contentWidth / 2));
-    // Leave room for help in the idle composer if both labels can be identified.
+    // Chừa chỗ cho trợ giúp ở composer khi rảnh nếu cả hai nhãn đều nhận diện được.
     const helpWidth = input.showHelp && !input.busy ? textWidth(tr(' · ? help', ' · ? trợ giúp')) : 0;
     const modelRoom = room - 3 - (room - 3 >= helpWidth + 8 ? helpWidth : 0);
     add('model', [truncateText(text(input.modelId), Math.min(width, modelRoom))]);
@@ -200,7 +200,7 @@ export function buildShortcutListRows(
     return twoColumnShortcutRows(columns, innerWidth);
   }
   const compact = columns.flat().map(compactShortcutLine);
-  // On sub-64 column terminals, promote editor shortcut above suspend on page 1 so common editing keys stay visible.
+  // Trên terminal dưới 64 cột, đẩy phím tắt trình soạn thảo lên trước phím tạm dừng ở trang 1 để giữ phím sửa thông dụng.
   const editIdx = compact.findIndex(line => line.includes(tr('edit', '$EDITOR')));
   const suspendIdx = compact.findIndex(line => line.includes(tr('suspend', 'tạm dừng')));
   if (editIdx > suspendIdx && suspendIdx >= 0) {

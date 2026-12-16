@@ -29,7 +29,7 @@ import {
 } from './posix-native';
 import {WriteBoundaryError} from './secure-files-shared';
 
-/** Default hard limit (20 MiB) on binary image writes; aliases the canonical `@cosmew/contracts` cap. */
+/** Giới hạn cứng mặc định (20 MiB) cho thao tác ghi ảnh nhị phân; alias của trần chuẩn trong `@cosmew/contracts`. */
 export const MAX_BINARY_IMAGE_BYTES = MAX_IMAGE_GENERATION_BYTES;
 export {sniffImageMimeType};
 
@@ -110,7 +110,7 @@ function publishPosixExclusive(parentFd: number, tempBuf: Buffer, fileNameBuf: B
   if (symbols.linkat(parentFd, tempBuf, parentFd, fileNameBuf, 0) === 0) return;
   const err = posixErrno();
   if (err === POSIX_EEXIST) throw new WriteBoundaryError('STALE_CONTENT');
-  // Filesystems without hardlink support (e.g. exFAT/FAT32): use Darwin RENAME_EXCL when available.
+  // Filesystem không hỗ trợ hardlink (vd exFAT/FAT32): dùng Darwin RENAME_EXCL khi khả dụng.
   if ((err === POSIX_EPERM || err === POSIX_ENOTSUP) && 'renameatx_np' in symbols) {
     if (symbols.renameatx_np(parentFd, tempBuf, parentFd, fileNameBuf, DARWIN_RENAME_EXCL) === 0) return;
     throw mapPosixErrno(posixErrno(), 'WRITE_FAILED');
@@ -239,7 +239,7 @@ function writeBinaryFallback(
     try {
       unlinkSync(tempPath);
     } catch {
-      /* ignore cleanup error */
+      /* bỏ qua lỗi dọn dẹp */
     }
     throw mapNodeErrno(error, 'WRITE_FAILED');
   } finally {
@@ -258,15 +258,15 @@ function writeBinaryFallback(
     try {
       unlinkSync(tempPath);
     } catch {
-      /* ignore cleanup error */
+      /* bỏ qua lỗi dọn dẹp */
     }
     throw mapNodeErrno(error, 'WRITE_FAILED');
   }
 }
 
 /**
- * Preflights a binary write destination inside `baseRoot` without creating directories or modifying files.
- * Rejects symlink ancestors, symlink/non-regular targets, and existing files when `overwrite` is `false`.
+ * Kiểm tra tiền điều kiện đích ghi nhị phân bên trong `baseRoot` mà không tạo thư mục hay sửa file.
+ * Từ chối thư mục cha symlink, đích symlink/không phải file thường, và file hiện hữu khi `overwrite` là `false`.
  */
 export function assertBinaryWriteTargetAvailable(options: BinaryWriteTargetOptions): void {
   const {baseRoot, targetPath, overwrite = true} = options;
@@ -286,8 +286,8 @@ export function assertBinaryWriteTargetAvailable(options: BinaryWriteTargetOptio
 }
 
 /**
- * Atomically writes bounded binary data inside `baseRoot` while refusing symlinks on every ancestor
- * and on the destination itself. Uses descriptor-relative `openat`/`linkat`/`renameat` on POSIX.
+ * Ghi nguyên tử dữ liệu nhị phân có giới hạn bên trong `baseRoot`, từ chối symlink ở mọi thư mục cha
+ * và chính đích ghi. Dùng `openat`/`linkat`/`renameat` tương đối theo descriptor trên POSIX.
  */
 export function writeBinaryFileSecure(options: WriteBinaryFileOptions): {bytesWritten: number; existed: boolean} {
   const {

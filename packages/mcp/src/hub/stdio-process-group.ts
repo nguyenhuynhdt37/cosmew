@@ -12,7 +12,7 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(-pid, signal);
   } catch {
-    // The process group may have already exited.
+    // Nhóm tiến trình có thể đã thoát từ trước.
   }
 }
 
@@ -21,7 +21,7 @@ export function killMcpProcessGroups(): void {
   groups.clear();
 }
 
-/** POSIX stdio transport. Retain the process group independently of the SDK connection lifetime. */
+/** Transport stdio trên POSIX. Giữ quyền kiểm soát nhóm tiến trình độc lập với vòng đời kết nối SDK. */
 export class ProcessGroupStdioTransport implements Transport {
   onclose?: Transport['onclose'];
   onerror?: Transport['onerror'];
@@ -63,7 +63,7 @@ export class ProcessGroupStdioTransport implements Transport {
       });
       child.once('exit', code => {
         this.onExitCode(code);
-        // A descendant can inherit stdout and keep 'close' from firing after the leader exits.
+        // Tiến trình con cháu có thể kế thừa stdout và ngăn sự kiện 'close' kích hoạt sau khi tiến trình dẫn đầu thoát.
         this.killGroup();
         this.exited.resolve();
       });

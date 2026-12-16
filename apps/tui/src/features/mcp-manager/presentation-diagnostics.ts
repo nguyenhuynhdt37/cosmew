@@ -2,7 +2,7 @@ import {englishMcpText, type McpTranslate} from './copy';
 import type {McpManagedServer} from '@cosmew/sdk';
 import {describeMcpProblem} from './diagnose';
 import type {OpenDialogErrorLine} from '../../ui/dialog/open-dialog-error';
-import {shortPath} from './types';
+import {shortPath} from './logic/studio-tabs';
 import {
   estimateToolTokens,
   mcpAuthLabel,
@@ -12,7 +12,7 @@ import {
   type ServerStatusKind,
 } from './presentation';
 
-/** Concise one-line status summary for dialog subtitles or detail strips. */
+/** Tóm tắt trạng thái một dòng gọn cho phụ đề hộp thoại hoặc dải chi tiết. */
 export function formatMcpOverviewSummary(
   servers: readonly McpManagedServer[],
   staged: readonly string[] = [],
@@ -45,7 +45,7 @@ export function formatMcpOverviewSummary(
   return `${servers.length} ${noun}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
 }
 
-/** Structured diagnostic lines for OpenDialogErrorDetails when inspecting a failed or misconfigured server. */
+/** Các dòng chẩn đoán có cấu trúc cho OpenDialogErrorDetails khi kiểm tra máy chủ lỗi hoặc sai cấu hình. */
 export function buildServerErrorLines(
   server: McpManagedServer,
   configPath: string,

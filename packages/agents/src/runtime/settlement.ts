@@ -89,8 +89,8 @@ export async function settleChildRun(
   const closed = background && (task?.cancelReason === 'close' || task?.cancelReason === 'shutdown');
 
   if (continues && task) {
-    // Keep `task.status === 'running'` across inbox turns so `agent_wait` never observes a
-    // transient terminal state before turn 2 resets it to `'running'`.
+    // Giữ `task.status === 'running'` xuyên suốt các inbox turn để `agent_wait` không bao giờ thấy
+    // trạng thái kết thúc tạm thời trước khi turn 2 đặt lại về `'running'`.
     task.status = 'running';
     task.abortController = new AbortController();
     state.terminalSummaryCache.delete(agentId);
@@ -107,7 +107,7 @@ export async function settleChildRun(
         ...(errorCode ? {errorCode} : {}),
       });
     } catch {
-      /* keep the in-memory outcome / preserve original error */
+      /* giữ kết quả trong bộ nhớ / bảo toàn lỗi gốc */
     }
   }
 

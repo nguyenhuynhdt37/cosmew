@@ -94,9 +94,9 @@ function scoreCatalogItem(
 }
 
 /**
- * Searches and deduplicates plugins across registered marketplaces, the official Claude marketplace
- * (soft-fetched with memory + disk cache and offline graceful fallback), the curated catalog,
- * and optionally public GitHub repositories tagged as plugins.
+ * Tìm kiếm và lọc trùng plugin trên các marketplace đã đăng ký, marketplace chính thức của Claude
+ * (tải mềm kèm cache bộ nhớ + đĩa và fallback an toàn khi ngoại tuyến), danh mục tuyển chọn,
+ * và tùy chọn tìm trên các kho GitHub công khai gắn nhãn plugin.
  */
 export async function searchPluginCatalog(options: {
   query: string;
@@ -126,7 +126,7 @@ export async function searchPluginCatalog(options: {
     }
   };
 
-  // 1. Registered marketplaces
+  // 1. Các marketplace đã đăng ký
   const registeredNames = new Set<string>();
   for (const mkt of options.registeredMarketplaces) {
     registeredNames.add(mkt.name.toLowerCase());
@@ -152,7 +152,7 @@ export async function searchPluginCatalog(options: {
     }
   }
 
-  // 2. Soft auto-fetch of `anthropics/claude-plugins-official` when not already registered
+  // 2. Tự động tải mềm `anthropics/claude-plugins-official` khi chưa được đăng ký
   const mktFilter = options.marketplace?.trim().toLowerCase();
   const shouldFetchOfficial =
     !registeredNames.has(OFFICIAL_CLAUDE_MARKETPLACE_NAME) &&
@@ -190,12 +190,12 @@ export async function searchPluginCatalog(options: {
     }
   }
 
-  // 3. Curated catalog (always enriches matching official entries & provides offline fallback)
+  // 3. Danh mục tuyển chọn (luôn bổ sung chi tiết cho các mục chính thức khớp & làm fallback ngoại tuyến)
   for (const curated of CURATED_PLUGINS) {
     putItem(curated);
   }
 
-  // 4. Optional live GitHub repository search (metadata only, never executed)
+  // 4. Tùy chọn tìm kiếm trực tiếp kho GitHub (chỉ đọc metadata, không bao giờ thực thi)
   const trimmedQuery = options.query.trim();
   if (options.includeGitHub === true && trimmedQuery.length >= 2 && !mktFilter) {
     const gh = await searchGithubPluginRepositories(trimmedQuery, {
@@ -215,7 +215,7 @@ export async function searchPluginCatalog(options: {
     }
   }
 
-  // Filter, tag installed status, and rank
+  // Lọc, gắn trạng thái đã cài đặt và xếp hạng
   const queryLower = trimmedQuery.toLowerCase();
   const queryTokens = queryLower ? queryLower.split(/\s+/).filter(Boolean) : [];
   const catFilter = options.category?.trim().toLowerCase();

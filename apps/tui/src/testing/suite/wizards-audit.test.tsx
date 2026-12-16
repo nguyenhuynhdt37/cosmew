@@ -23,7 +23,7 @@ import type {McpForm} from '../../features/mcp-manager/types';
 import {SkillsDialog} from '../../features/skills/main';
 import {SandboxDialog} from '../../features/sandbox/main';
 import {AgentConversation} from '../../features/background-tasks/conversation/main';
-import {formatAgentComposeLine} from '../../features/background-tasks/conversation/types';
+import {formatAgentComposeLine} from '../../features/background-tasks/conversation/helpers';
 import {SessionsDialog} from '../../features/sessions/main';
 import {MemoryDialog} from '../../features/memory/main';
 import {Usage, useUsage} from '../../features/usage/main';

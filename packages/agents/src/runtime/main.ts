@@ -47,12 +47,12 @@ export class SubagentManager implements SubagentExecutionPort {
     }
   }
 
-  /** Agent types offered to the model/UI: built-ins first, then custom definitions in precedence order. */
+  /** Các loại agent cung cấp cho model/UI: tích hợp trước, rồi định nghĩa tuỳ chỉnh theo thứ tự ưu tiên. */
   agentTypes(): AgentTypesReport {
     return buildAgentTypesReport(this.state);
   }
 
-  /** Model-facing catalog of custom agents; delivered as untrusted project context, never instructions. */
+  /** Danh mục agent tuỳ chỉnh cho model; truyền dạng ngữ cảnh dự án không tin cậy, không bao giờ là chỉ dẫn. */
   catalogInstructions(): string {
     return buildCatalogInstructions(this.state);
   }
@@ -66,32 +66,32 @@ export class SubagentManager implements SubagentExecutionPort {
     return executeRunSubagent(this.state, callId, rawInput, signal, onEvent);
   }
 
-  /** `agent_message` (Codex send_input): steer a running child, or start a new turn on a finished one. */
+  /** `agent_message` (Codex send_input): điều hướng con đang chạy, hoặc mở turn mới trên con đã kết thúc. */
   message(rawInput: unknown, signal?: AbortSignal): Promise<SubagentToolOutcome> {
     return executeMessageSubagent(this.state, rawInput, signal);
   }
 
-  /** `agent_wait` (Codex wait): return as soon as any listed child is final; timeout is clamped 10 s .. 1 h. */
+  /** `agent_wait` (Codex wait): trả về ngay khi bất kỳ con nào trong danh sách kết thúc; timeout kẹp 10 s .. 1 h. */
   wait(rawInput: unknown, signal?: AbortSignal): Promise<SubagentToolOutcome> {
     return executeWaitSubagents(this.state, rawInput, signal);
   }
 
-  /** `agent_close` (Codex close_agent): stop the child, release its slot and forget it; returns the previous status. */
+  /** `agent_close` (Codex close_agent): dừng con, giải phóng slot và quên nó; trả về trạng thái trước đó. */
   close(rawInput: unknown, signal?: AbortSignal): Promise<SubagentToolOutcome> {
     return executeCloseSubagent(this.state, rawInput, signal);
   }
 
-  /** User-initiated stop (`/agents`): abort a running child; it stays resumable and the parent is told. */
+  /** Dừng do người dùng yêu cầu (`/agents`): ngắt con đang chạy; nó vẫn tiếp tục được và cha được báo tin. */
   stopSubagent(agentId: string): boolean {
     return stopSubagent(this.state, agentId);
   }
 
-  /** Session close: abort every running child (including background ones) and wait for their loops. */
+  /** Đóng phiên: ngắt mọi con đang chạy (kể cả con chạy nền) và chờ vòng lặp của chúng kết thúc. */
   shutdown(): Promise<void> {
     return shutdownSubagents(this.state);
   }
 
-  /** Reconstruct a subagent's durable summary and transcript from the conversation store. */
+  /** Dựng lại bản tóm tắt bền vững và transcript của subagent từ kho hội thoại. */
   inspectSubagent(agentId: string): SubagentSummaryView | undefined {
     return inspectSubagent(this.state, agentId);
   }

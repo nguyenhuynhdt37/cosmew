@@ -15,8 +15,8 @@ import {
 import {FutrynError} from '@cosmew/contracts';
 import {WindowsMemoryDirectory} from './directory-win32';
 
-// Same trusted-libc traversal primitives as workspace SecureFiles, kept private to durable storage.
-/** Trusted system libc only. No shell, user-selected library or native helper. */
+// Cùng phép duyệt libc tin cậy như SecureFiles của workspace, giữ riêng cho lưu trữ bền vững.
+/** Chỉ dùng libc hệ thống tin cậy. Không dùng shell, thư viện người dùng chọn hay helper bản địa. */
 const load = () => {
   if (process.platform !== 'darwin' && process.platform !== 'linux') return null;
   const library =
@@ -59,7 +59,7 @@ const temporaryName = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const fail = (): never => {
   throw new FutrynError('STORAGE');
 };
-/** Descriptor-relative operations; directory swaps cannot redirect reads or writes. */
+/** Thao tác tương đối theo descriptor; tráo đổi thư mục không thể chuyển hướng đọc hay ghi. */
 class PosixMemoryDirectory implements MemoryDirectory {
   private lockFd: number | undefined;
   private lockIdentity: string | undefined;
@@ -85,7 +85,7 @@ class PosixMemoryDirectory implements MemoryDirectory {
           }
           if (i < rootParts.length - 1) return fail();
           const created = native.symbols.mkdirat(fd, name, 0o700);
-          if (created !== 0 && errno() !== 17) return fail(); // Another process can create this directory first.
+          if (created !== 0 && errno() !== 17) return fail(); // Tiến trình khác có thể tạo thư mục này trước.
           next = native.symbols.openat(fd, name, directoryFlags, 0);
         }
         if (next < 0) return fail();
@@ -103,7 +103,7 @@ class PosixMemoryDirectory implements MemoryDirectory {
       throw error;
     }
   }
-  /** Private descriptor for sibling persistence stores; never follows directory symlinks. */
+  /** Descriptor riêng cho các store persistence cùng cấp; không bao giờ theo symlink thư mục. */
   static openPrivate(root: string): PosixMemoryDirectory {
     if (!native) return fail();
     const original = lstatSync(root);
@@ -200,8 +200,8 @@ class PosixMemoryDirectory implements MemoryDirectory {
         if (!entry) break;
         const name = new CString(Number(entry) + (process.platform === 'darwin' ? 21 : 19)).toString();
         if (name === '.' || name === '..') continue;
-        // Stream cleanup rather than collecting abandoned files into the bounded
-        // memory list. A huge directory still makes progress before failing closed.
+        // Dọn dẹp dạng stream thay vì gom tệp bỏ hoang vào danh sách bộ nhớ có giới hạn.
+        // Thư mục rất lớn vẫn tiến triển được trước khi fail closed.
         if (++visited > 4096) return fail();
         if (cleanTemporaryFiles && temporaryName.test(name)) {
           this.delete(name);
@@ -218,8 +218,8 @@ class PosixMemoryDirectory implements MemoryDirectory {
   lock(name = '.lock', waitMs = 250): boolean {
     if (!/^\.[a-z][a-z0-9.-]*$/.test(name)) return fail();
     if (this.lockFd !== undefined) return fail();
-    // Never unlink this inode: flock is released by the kernel even after SIGKILL.
-    // There is no PID/timeout ownership inference, so PID reuse cannot steal a lock.
+    // Không bao giờ unlink inode này: kernel tự nhả flock ngay cả sau SIGKILL.
+    // Không suy đoán chủ sở hữu theo PID/timeout nên tái dùng PID không thể cướp khóa.
     const fd = native!.symbols.openat(
       this.fd,
       c(name),
@@ -239,7 +239,7 @@ class PosixMemoryDirectory implements MemoryDirectory {
       const stat = fstatSync(fd);
       if (!stat.isFile() || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid())) return fail();
       const identity = `${stat.dev}:${stat.ino}`;
-      // Synchronous ports cannot let another holder on this JS thread progress.
+      // Các port đồng bộ không cho phép bên giữ khóa khác trên cùng luồng JS tiến triển.
       if (heldLocks.has(identity)) {
         if (waitMs === 0) return false;
         return fail();
@@ -278,7 +278,7 @@ class PosixMemoryDirectory implements MemoryDirectory {
     this.lockFd = undefined;
     if (this.lockIdentity) heldLocks.delete(this.lockIdentity);
     this.lockIdentity = undefined;
-    // close also releases the lock if flock itself fails.
+    // close cũng nhả khóa nếu bản thân flock thất bại.
     try {
       if (native!.symbols.flock(fd, 8) !== 0) return fail();
     } finally {
@@ -291,7 +291,7 @@ class PosixMemoryDirectory implements MemoryDirectory {
     fsyncSync(this.fd);
   }
   atomic(name: string, text: string): void {
-    this.size(name); // Reject symlinks/hardlinks, including dangling links, before replace.
+    this.size(name); // Từ chối symlink/hardlink (kể cả liên kết treo) trước khi thay thế.
     const temp = c(`.${crypto.randomUUID()}.tmp`);
     const fd = native!.symbols.openat(
       this.fd,

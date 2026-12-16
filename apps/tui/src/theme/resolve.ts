@@ -15,7 +15,7 @@ export type ThemePickerTab = 'featured' | 'colors' | 'live' | 'my-themes' | 'all
 
 const FEATURED_THEME_IDS = new Set(['auto', 'dark', 'light', 'github-light', 'github-dark']);
 
-/** Ids removed in contract 1.72 (ADR 0127) and the GitHub theme that replaces each. */
+/** Các ID đã gỡ ở contract 1.72 (ADR 0127) và theme GitHub thay thế tương ứng. */
 const REPLACED_THEME_IDS: Record<string, string> = {
   midnight: 'github-dark-dimmed',
   parchment: 'github-light',
@@ -35,14 +35,14 @@ export const THEME_MODES: Record<string, ThemeMode> = {
 };
 
 /**
- * GitHub themes paint their own canvas instead of using the terminal background, except where the terminal
- * would only approximate it (16 colours fall back to ANSI tokens) or has no colour at all.
+ * Theme GitHub tự tô nền riêng thay vì dùng nền terminal, trừ khi terminal chỉ
+ * xấp xỉ được (16 màu fallback sang token ANSI) hoặc hoàn toàn không có màu.
  */
 export function paintsCanvas(id: string, capability: TerminalColorCapability): boolean {
   return GITHUB_IDS.has(id) && capability !== '16' && capability !== 'none';
 }
 
-/** Derive harmonious same-hue surfaces from the measured OSC 11 terminal background for `auto`. */
+/** Suy xuất các bề mặt đồng tông hài hoà từ nền terminal OSC 11 đo được cho `auto`. */
 export function adaptTokensToBackground(base: ThemeTokens, bg: string, mode: 'dark' | 'light'): ThemeTokens {
   const isLight = mode === 'light';
   const fg = base.foreground;
@@ -67,7 +67,7 @@ export function normalizeThemeId(id: string): string {
   return REPLACED_THEME_IDS[clean] ?? clean;
 }
 
-/** Shared selection path for the picker and /config. */
+/** Đường chọn dùng chung cho bộ chọn và /config. */
 export function themeSelection(id: string): PartialAppearanceConfig {
   const clean = id.trim().toLowerCase();
   const theme =
@@ -140,7 +140,7 @@ export function resolveEffectiveMode(
   isPreviewing: boolean,
   systemDarkPreference: boolean,
 ): 'dark' | 'light' {
-  // A synced slot shows its theme in that theme's own mode, even if a hand-edited slot holds the other mode.
+  // Khe đồng bộ hiển thị theme theo chế độ riêng của theme đó, ngay cả khi khe sửa tay giữ chế độ khác.
   if (!isPreviewing && app.syncWithSystem) {
     const own = THEME_MODES[resolveThemeIdFor(app, systemDarkPreference)];
     if (own === 'dark' || own === 'light') return own;
@@ -196,7 +196,7 @@ export function normalizeAppearancePatch(
 ): PartialAppearanceConfig {
   const normalizedPatch: PartialAppearanceConfig = {...patch};
   if (normalizedPatch.wallpaper != null) throw new FutrynError('UNSUPPORTED');
-  // A bare mode change picks the matching base theme; a sync toggle keeps the stored single theme.
+  // Đổi chế độ đơn thuần chọn theme cơ bản khớp; bật/tắt đồng bộ giữ nguyên theme đơn đã lưu.
   if (normalizedPatch.mode && normalizedPatch.theme === undefined && normalizedPatch.syncWithSystem === undefined) {
     normalizedPatch.theme = MODE_THEME_IDS[normalizedPatch.mode];
   }
@@ -206,7 +206,7 @@ export function normalizeAppearancePatch(
     if (!manifest) throw new FutrynError('NOT_FOUND');
     if (!manifest.builtIn) throw new FutrynError('UNSUPPORTED');
     Object.assign(normalizedPatch, themeSelection(manifest.id));
-    // A single theme choice ends sync with system unless the caller says otherwise.
+    // Chọn một theme đơn sẽ tắt đồng bộ hệ thống trừ khi bên gọi chỉ định khác.
     if (patch.syncWithSystem === undefined) normalizedPatch.syncWithSystem = false;
     if (manifest.wallpaper && normalizedPatch.wallpaper === undefined) {
       normalizedPatch.wallpaper = manifest.wallpaper;
@@ -252,7 +252,7 @@ export function buildSetSyncPatch(
     if (!manifest.builtIn) throw new FutrynError('UNSUPPORTED');
     patch[slot] = manifest.id;
   }
-  // Synced appearances follow the system; turning sync off returns to the single theme's own mode.
+  // Giao diện đồng bộ theo hệ thống; tắt đồng bộ sẽ trả về chế độ riêng của theme đơn.
   patch.mode = input.enabled ? 'system' : (THEME_MODES[normalizeThemeId(committed.theme)] ?? 'system');
   return patch;
 }

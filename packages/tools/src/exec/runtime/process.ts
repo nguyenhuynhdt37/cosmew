@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import type {CommandLifecycle} from '@cosmew/contracts';
 import {HeadTailBuffer, type CommandOutputCapture} from '../output';
 
-/** Observations about one owned leader, never a certificate that every descendant is dead. */
+/** Chỉ ghi nhận trạng thái của một leader sở hữu, không đảm bảo mọi tiến trình con đã chết. */
 export interface ProcessOutcome {
   kind: 'exited' | 'timeout' | 'cancelled' | 'spawn-failed' | 'oversized';
   exitCode: number | null;
@@ -15,19 +15,19 @@ export interface ProcessOutcome {
 export interface ProcessSpec {
   argv: [string, ...string[]];
   cwd: string;
-  /** Complete environment; nothing is inherited. */
+  /** Môi trường đầy đủ; không kế thừa biến nào từ tiến trình cha. */
   env: Record<string, string>;
   timeoutMs: number;
   maxOutputBytes: number;
   capture?: CommandOutputCapture;
-  /** Pipe bytes through a bounded filter, separately from stderr and without decoding. */
+  /** Dẫn byte qua bộ lọc có giới hạn, tách biệt với stderr và không giải mã. */
   filterInput?: string;
 }
 
 /**
- * Best-effort signalling is limited to the original group before the owned leader's exit is observed.
- * No ps enumeration, saved-PID retries after exit, or claim of detached descendant containment.
- * Node delivers its child exit observation on the same JS thread as these checks/signals.
+ * Gửi tín hiệu theo nỗ lực tối đa chỉ giới hạn ở nhóm ban đầu trước khi ghi nhận leader thoát.
+ * Không liệt kê bằng ps, không thử lại PID đã lưu sau khi thoát, và không cam kết cô lập con tách rời.
+ * Node chuyển giao thông báo thoát của tiến trình con trên cùng luồng JS với các bước kiểm tra/tín hiệu này.
  */
 export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<ProcessOutcome> {
   if (!Number.isSafeInteger(spec.timeoutMs) || spec.timeoutMs < 1 || spec.timeoutMs > 120000)
@@ -65,19 +65,19 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
     let drain: ReturnType<typeof setTimeout> | undefined;
     let stopDeadline: ReturnType<typeof setTimeout> | undefined;
     const requestStop = () => {
-      // Observed exit fences late signals. This is not a kernel-stable identity guarantee or
-      // a handle for descendants; do not signal a saved numeric ID after the exit observation.
+      // Trạng thái thoát đã ghi nhận sẽ chặn các tín hiệu đến muộn. Đây không phải định danh ổn định ở nhân
+      // hay handle cho tiến trình con; không gửi tín hiệu tới ID số đã lưu sau khi ghi nhận thoát.
       if (!child.pid || exit || child.exitCode !== null || child.signalCode !== null) return;
       stopRequested = true;
       try {
         process.kill(-child.pid, 'SIGKILL');
       } catch {
-        /* not delivered; no success inferred */
+        /* không gửi được; không suy diễn là thành công */
       }
       try {
         child.kill('SIGKILL');
       } catch {
-        /* not delivered; wait for an actual exit observation */
+        /* không gửi được; chờ ghi nhận thoát thực tế */
       }
     };
     const finish = (kind: ProcessOutcome['kind'], outputClosed: boolean) => {
@@ -92,8 +92,8 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
       child.stdout?.destroy();
       child.stderr?.destroy();
       child.stdin?.destroy();
-      // A failed signal must not keep local application shutdown waiting forever. An unref is
-      // resource release, not process termination. The unknown state is carried in the result.
+      // Tín hiệu gửi lỗi không được làm quá trình tắt ứng dụng cục bộ chờ vô hạn. Gọi unref là
+      // giải phóng tài nguyên, không phải kết thúc tiến trình. Trạng thái không rõ được mang theo trong kết quả.
       if (!exit) child.unref();
       resolvePromise({
         kind,
@@ -133,13 +133,13 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
     child.stderr!.on('data', (chunk: Buffer) => record(chunk, 'stderr'));
     child.once('error', () => {
       if (!child.pid) finish('spawn-failed', true);
-      // Errors from signalling an existing child are not spawn failure or observed exit.
+      // Lỗi khi gửi tín hiệu tới tiến trình con đang tồn tại không phải lỗi spawn hay trạng thái thoát đã ghi nhận.
     });
     child.once('exit', (code, sig) => {
       exit = {code, signal: sig};
       if (settled) return;
       clearTimeout(timeout);
-      // Leader exit and pipe EOF are independent. A background writer can keep pipes open.
+      // Việc leader thoát và EOF của pipe là độc lập. Tiến trình ghi nền có thể giữ pipe mở.
       drain = setTimeout(() => finish(reason ?? 'exited', false), 250);
     });
     child.once('close', (code, sig) => {
@@ -155,7 +155,7 @@ export function runProcess(spec: ProcessSpec, signal?: AbortSignal): Promise<Pro
   });
 }
 
-/** Local run ownership, cancellation and bounded resource release; NOT an OS lifetime boundary. */
+/** Quản lý quyền sở hữu cục bộ, hủy bỏ và giải phóng tài nguyên có giới hạn; KHÔNG phải ranh giới vòng đời của OS. */
 export class ProcessSupervisor {
   private closed = false;
   private readonly active = new Set<{abort: AbortController; done: Promise<ProcessOutcome>}>();

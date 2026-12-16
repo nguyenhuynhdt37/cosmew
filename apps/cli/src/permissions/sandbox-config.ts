@@ -13,10 +13,10 @@ interface MemoizedSandboxPaths {
 const SANDBOX_PATHS_CACHE = new WeakMap<PermissionSettingsSnapshot, Map<string, MemoizedSandboxPaths>>();
 
 /**
- * The sandbox configuration the tool dispatcher reads for every call (ADR 0061), derived from the
- * merged settings, the session permission mode and the `Read`/`Edit` deny rules (which also fence
- * the commands' own file access). Path canonicalization (`realpathSync`) is memoized per settings
- * snapshot so unchanged settings never re-run filesystem resolution.
+ * Cấu hình sandbox mà tool dispatcher đọc ở mỗi lần gọi (ADR 0061), tổng hợp từ
+ * settings đã trộn, chế độ quyền phiên và các rule deny `Read`/`Edit` (cũng rào luôn
+ * quyền truy cập tệp của lệnh). Chuẩn hóa đường dẫn (`realpathSync`) được memoize theo
+ * snapshot settings để settings không đổi sẽ không chạy lại phân giải hệ thống tệp.
  */
 export function sandboxConfigFromSettings(
   snapshot: PermissionSettingsSnapshot,
@@ -33,7 +33,7 @@ export function sandboxConfigFromSettings(
   let paths = byRoots.get(rootKey);
   if (!paths) {
     paths = {
-      // Seatbelt matches real paths: a directory that does not exist (yet) grants nothing.
+      // Seatbelt so khớp trên đường dẫn thực: thư mục chưa tồn tại sẽ không cấp quyền gì.
       additionalDirectories: snapshot.additionalDirectories.flatMap(directory => {
         try {
           return [realpathSync.native(directory)];

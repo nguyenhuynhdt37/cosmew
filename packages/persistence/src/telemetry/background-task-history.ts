@@ -1,7 +1,7 @@
 import type {Database} from 'bun:sqlite';
 import {FutrynError, type BackgroundTask} from '@cosmew/contracts';
 
-/** Snapshots only: this store has no execution, recovery or process control capability. */
+/** Chỉ lưu snapshot: kho này không có khả năng thực thi, phục hồi hay điều khiển tiến trình. */
 export interface BackgroundTaskHistory {
   save(sessionId: string, task: BackgroundTask): void;
   list(sessionId: string): BackgroundTask[];
@@ -24,7 +24,7 @@ export class SqliteBackgroundTaskHistory implements BackgroundTaskHistory {
 
   save(sessionId: string, task: BackgroundTask): void {
     if (task.kind !== 'shell') return;
-    // Redact the complete fields before truncation so a boundary cannot expose a partial secret.
+    // Redact toàn bộ trường trước khi cắt ngắn để ranh giới cắt không làm lộ một phần bí mật.
     const snapshot: BackgroundTask = {
       id: task.id,
       kind: 'shell',
@@ -49,10 +49,10 @@ export class SqliteBackgroundTaskHistory implements BackgroundTaskHistory {
           SELECT rowid FROM background_task_history WHERE conversation=? ORDER BY updated_at DESC,rowid DESC LIMIT -1 OFFSET 200)`,
           )
           .run(sessionId, sessionId);
-        // COUNT(*) uses SQLite's table-count fast path. Avoid walking/sorting the
-        // entire recent index on every update while the table is already bounded.
-        // Recount inside this transaction: concurrent stores or failed writes must
-        // not make a cached counter silently skip retention.
+        // COUNT(*) dùng đường nhanh đếm bảng của SQLite, tránh duyệt/sắp xếp
+        // toàn bộ chỉ mục gần đây ở mỗi lần cập nhật khi bảng vốn đã bị giới hạn.
+        // Đếm lại trong transaction này: kho chạy song song hay lỗi ghi không được
+        // khiến bộ đếm cache âm thầm bỏ qua bước dọn lưu trữ.
         const {count} = this.db.query('SELECT COUNT(*) AS count FROM background_task_history').get() as {count: number};
         if (count > 5000)
           this.db.exec(`DELETE FROM background_task_history WHERE rowid IN (

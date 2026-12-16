@@ -13,8 +13,8 @@ export {useHistory} from './use-history';
 export type {HistoryProps, HistoryScope} from './types';
 
 /**
- * Ctrl+R panel, laid out like /resume: `▔` rule, title, rounded filter box, single-line rows, an unboxed preview
- * shown only for prompts that do not fit their row, relative timestamps and the current history scope.
+ * Bảng Ctrl+R bố cục giống /resume: đường kẻ `▔`, tiêu đề, ô lọc bo góc, hàng một dòng, xem trước không khung
+ * chỉ hiện cho prompt quá dài không vừa hàng, mốc thời gian tương đối và phạm vi lịch sử hiện tại.
  */
 export function History(props: HistoryProps) {
   const vm = useHistoryView(props);

@@ -7,7 +7,7 @@ export type EnvValueItem = NonNullable<McpManagedServer['env']>[number];
 
 const SENSITIVE_ENV_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|BEARER|PRIVATE|AUTH/i;
 
-/** Only mask env/header values whose names indicate credentials or whose backend source is opaque/keyring. */
+/** Chỉ che giá trị env/header có tên mang tính thông tin xác thực hoặc nguồn backend dạng mờ/keyring. */
 export function isSensitiveEnvName(name: string): boolean {
   return SENSITIVE_ENV_NAME.test(name) || isSecretKey(name);
 }

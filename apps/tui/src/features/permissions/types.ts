@@ -5,7 +5,7 @@ export interface PermissionsDialogProps extends DialogProps {
   approvalId?: string;
   toolName?: string;
   pendingCount?: number;
-  /** SDK has no denial-reason field. Host may deliver this text as user feedback after denying. */
+  /** SDK không có trường lý do từ chối. Host có thể chuyển văn bản này làm phản hồi người dùng sau khi từ chối. */
   onDenied?: (reason: string, request: PermissionPromptRequest) => void;
   readClipboard?: () => Promise<string | undefined>;
 }

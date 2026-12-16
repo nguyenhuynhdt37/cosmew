@@ -1,11 +1,11 @@
 export interface CodeBlockProps {
   code: string;
-  /** An open Markdown fence; use bounded provisional highlighting until it closes. */
+  /** Khối mã Markdown đang mở; dùng tô màu tạm có giới hạn cho đến khi đóng. */
   provisional?: boolean;
   language?: string;
   lineNumbers?: boolean;
   width?: number;
   foreground?: string;
-  /** Show the language name above the code (default); Markdown answers omit it, as the reference does. */
+  /** Hiện tên ngôn ngữ phía trên mã (mặc định); câu trả lời Markdown ẩn nó giống bản tham chiếu. */
   label?: boolean;
 }

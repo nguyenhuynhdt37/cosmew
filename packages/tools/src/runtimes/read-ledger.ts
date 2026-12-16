@@ -34,7 +34,7 @@ function parseAppliedReceipt(content: string): {status?: unknown; changes?: unkn
         return parsed as {status?: unknown; changes?: unknown};
       }
     } catch {
-      // Retry without trailing host annotations when the raw JSON fails to parse.
+      // Thử lại sau khi cắt bỏ chú thích host ở cuối khi chuỗi JSON thô phân tích thất bại.
     }
   }
   return undefined;
@@ -80,7 +80,7 @@ export interface ReadCounters {
   elided: number;
   partial: number;
   delta: number;
-  /** Net result-body bytes saved, before the dispatcher's archive decoration. */
+  /** Số byte thân kết quả ròng tiết kiệm được, trước khi dispatcher gắn phần archive. */
   bytesSaved: number;
   diskBytesSaved: number;
 }
@@ -88,10 +88,10 @@ export interface ReadCounters {
 const MAX_EVIDENCE = 64;
 
 /**
- * Which file versions the model has actually seen (ADR 0038). `edit` and `write` may change an
- * existing file only when its current content is exactly a version the model read or wrote in
- * this dispatcher, so a change is never based on a guess or on content that changed since.
- * Hashes use the same decoding as write snapshots (UTF-8, BOM kept).
+ * Ghi nhận các phiên bản file model thực sự đã thấy (ADR 0038). `edit` và `write` chỉ được sửa
+ * file hiện hữu khi nội dung hiện tại khớp chính xác phiên bản model đã đọc hoặc ghi trong
+ * dispatcher này, nên thay đổi không bao giờ dựa trên phỏng đoán hay nội dung đã bị sửa ngoài.
+ * Hàm băm dùng cùng kiểu giải mã như snapshot ghi (UTF-8, giữ BOM).
  */
 export class ReadLedger {
   private readonly seen = new Map<string, string>();
@@ -115,7 +115,7 @@ export class ReadLedger {
     this.counters.reads++;
   }
 
-  /** Keep the edit guard and the model-visible evidence independent. */
+  /** Tách bạch độc lập giữa chốt chặn chỉnh sửa và bằng chứng hiển thị cho model. */
   renderRead(
     page: TextReadPage,
     file: {relative: string; absolute: string},
@@ -130,7 +130,7 @@ export class ReadLedger {
     const {snapshot, sessionId, callId, force} = visibility;
     let entries = this.visible.get(snapshot.scope);
     if (!entries) this.visible.set(snapshot.scope, (entries = new Map()));
-    // A reused call ID cannot unambiguously refer back to its previous result.
+    // Call ID bị dùng lại không thể tham chiếu đơn trị về kết quả trước đó.
     entries.delete(callId);
     const projection = force
       ? undefined
@@ -150,7 +150,7 @@ export class ReadLedger {
     this.counters[projected.kind]++;
     this.counters.bytesSaved += Math.max(0, Buffer.byteLength(original.content) - Buffer.byteLength(projected.content));
     if (durable) return {...original, bytes: undefined, archiveReadProjection: true};
-    // Projected content must never establish or refresh edit authorization.
+    // Nội dung đã chiếu (projected) không bao giờ được thiết lập hoặc làm mới quyền chỉnh sửa.
     return {ok: true, content, truncated: original.truncated};
   }
 
@@ -179,8 +179,8 @@ export class ReadLedger {
   }
 
   /**
-   * Re-seed read freshness from persisted session history after a backend restart or resume so
-   * previously read/edited files remain editable without bypassing stale-file detection (ADR 0038).
+   * Khởi tạo lại trạng thái độ mới của lượt đọc từ lịch sử session đã lưu sau khi khởi động lại hoặc nối tiếp
+   * backend để các file từng đọc/sửa vẫn sửa được mà không bỏ qua kiểm tra file cũ (ADR 0038).
    */
   hydrateFromMessages(
     messages: readonly Message[],
@@ -239,14 +239,14 @@ export class ReadLedger {
       if (matchesDisk) {
         this.recordHash(target.key, target.currentHash!);
       } else if (target.currentHash !== null) {
-        // Record a stale digest rather than forgetting so edits fail with FILE_CHANGED_SINCE_READ.
+        // Ghi nhận digest đã cũ thay vì xoá bỏ để thao tác sửa trả về lỗi FILE_CHANGED_SINCE_READ.
         const staleHash = contentHash(extractedLines.join('\n') + '\n.__cosmew_hydrated_stale__');
         this.recordHash(target.key, staleHash === target.currentHash ? `stale:${staleHash}` : staleHash);
       }
     }
   }
 
-  /** `unread` when never seen, `stale` when the file changed since the model last saw it. */
+  /** `unread` khi chưa từng đọc, `stale` khi file đã thay đổi kể từ lần cuối model thấy. */
   check(path: string, currentHash: string): 'current' | 'unread' | 'stale' {
     const seen = this.seen.get(path);
     if (seen === undefined) return 'unread';

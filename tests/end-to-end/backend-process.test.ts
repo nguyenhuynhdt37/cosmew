@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {CosmewError, providerSchema, type InteractionEvent, type PermissionPromptRequest} from '@cosmew/contracts';
 import {RemoteBackendError, type BackendExitedEvent} from '@cosmew/sdk';
-import {spawnBackendProcess} from '../../apps/cli/src/backend-host';
+import {spawnBackendProcess} from '../../apps/cli/src/backend/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
@@ -369,7 +369,7 @@ describe('Split-process backend host & RemoteCosmewClient (real child process)',
       await fixture.prepareAccount();
 
       const helperScript = `
-      import {spawnBackendProcess} from ${JSON.stringify(resolve('apps/cli/src/backend-host.ts'))};
+      import {spawnBackendProcess} from ${JSON.stringify(resolve('apps/cli/src/backend/main.ts'))};
       const handle = await spawnBackendProcess({
         workspace: ${JSON.stringify(fixture.workspaceDir)},
         cliEntryPath: ${JSON.stringify(resolve('apps/cli/src/index.ts'))},

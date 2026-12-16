@@ -3,8 +3,8 @@ import {applyAdvertisedCapabilities, firstNonNegativeNumber, normalizeModel, obj
 import {providerPresets} from './provider-presets';
 
 /**
- * Enrich cached models with advisory `models.dev` metadata.
- * Advisory metadata never elevates a capability to verified support.
+ * Bổ sung metadata tham khảo từ `models.dev` cho các model đã lưu cache.
+ * Metadata tham khảo không bao giờ nâng một khả năng lên mức đã xác minh.
  */
 export function enrichModelsDevCatalog(
   currentProvider: Provider,
@@ -12,8 +12,8 @@ export function enrichModelsDevCatalog(
   data: unknown,
 ): ModelInfo[] {
   const providers = object(data);
-  // Exact provider key first; custom aliases may match an explicitly advertised API URL.
-  // No model names, display names, host substrings or provider-family guesses.
+  // Ưu tiên khớp chính xác khóa provider; alias tùy chỉnh có thể khớp URL API được công bố tường minh.
+  // Không suy đoán theo tên model, tên hiển thị, chuỗi con của host hay họ provider.
   const endpoint = currentProvider.baseURL.replace(/\/$/, '');
   const matches = Object.values(providers).filter(value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -42,8 +42,8 @@ export function enrichModelsDevCatalog(
     const enriched = {...model, capabilities: {...model.capabilities}};
     const advisory = normalizeModel(model.id, model.name);
     applyAdvertisedCapabilities(advisory, item);
-    // Advisory evidence may exclude a model from listing without rewriting provider
-    // or user capability claims. Only reasoning follows ADR 0078's precedence below.
+    // Bằng chứng tham khảo có thể loại model khỏi danh sách hiển thị mà không ghi đè tuyên bố khả năng
+    // của provider hay người dùng. Chỉ reasoning tuân theo thứ tự ưu tiên của ADR 0078 bên dưới.
     enriched.codingEvidence = {text: advisory.capabilities.text, tools: advisory.capabilities.tools};
     const options = Array.isArray(item.reasoning_options) ? item.reasoning_options : [];
     const efforts: string[] = [];
@@ -86,12 +86,12 @@ export function enrichModelsDevCatalog(
     const cacheWrite = firstNonNegativeNumber(cost.cache_write, cost.cache_creation, cost.input_cache_write);
     return modelSchema.parse({
       ...enriched,
-      // Advisory metadata fills gaps but never erases provider-reported values.
+      // Metadata tham khảo chỉ điền chỗ thiếu, không bao giờ xóa giá trị do provider báo cáo.
       contextLimit: model.contextLimit ?? positive(limit.context),
       outputLimit: model.outputLimit ?? positive(limit.output),
       pricing: model.pricing
-        ? // Provider rates win; advisory cache rates only fill missing buckets when the base input
-          // rate agrees, so both sources describe the same price list.
+        ? // Giá provider được ưu tiên; giá cache tham khảo chỉ điền phần thiếu khi giá đầu vào gốc
+          // khớp nhau, đảm bảo cả hai nguồn cùng mô tả một bảng giá.
           input === model.pricing.inputPerMillion
           ? {
               ...model.pricing,

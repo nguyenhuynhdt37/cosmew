@@ -196,7 +196,7 @@ function sessionsConfigRows(client: SettingsClient): ConfigurationRow[] {
   ];
 }
 
-/** Effective values and actions derive from the SDK, not a second configuration store. */
+/** Các giá trị hiệu lực và hành động đều dẫn xuất từ SDK, không dùng kho cấu hình thứ hai. */
 export function configurationRows(
   client: SettingsClient,
   section: SettingsSection,

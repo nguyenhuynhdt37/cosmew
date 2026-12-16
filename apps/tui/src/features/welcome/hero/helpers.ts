@@ -94,13 +94,13 @@ export function computeHeroTopPad(params: {
   if (params.inline || params.availableRows === undefined) return 0;
   const bodyRows = params.full ? 1 + HERO_QUICK_START.length : 5;
   const contentHeight =
-    1 + // top rule
+    1 + // đường kẻ trên
     MASCOT_HEIGHT +
     (params.full ? 1 + Number(params.hasAction) : 0) +
-    1 + // middle divider
+    1 + // đường chia giữa
     bodyRows +
     (params.recentCount ? 2 + params.recentCount : 0) +
-    1; // bottom rule
+    1; // đường kẻ dưới
   const slack = Math.max(0, params.rows - contentHeight);
   return Math.max(0, Math.floor(slack * 0.36));
 }

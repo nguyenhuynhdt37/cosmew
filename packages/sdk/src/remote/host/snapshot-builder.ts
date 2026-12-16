@@ -55,7 +55,7 @@ const IPC_ATTACHMENT_STRIP_THRESHOLD_BYTES = 8 * 1024 * 1024;
 const SESSION_WIRE_METHODS = new Set(['resumeSession', 'forkSession', 'createSession', 'getSession']);
 
 export function attachmentLabels(attachments: Attachment[]): Attachment[] {
-  // This is the transcript display projection. Model context and persistence own the original bytes.
+  // Đây là bản chiếu hiển thị hội thoại. Ngữ cảnh model và lưu trữ bền vững giữ nguyên byte gốc.
   return attachments.map(({mime, name}) => ({mime, name, data: ''}));
 }
 
@@ -75,7 +75,7 @@ function recentPermissions(permissions: RemoteStateSnapshot['permissions']) {
   return permissions.filter(permission => permission.status === 'pending' || ++settled <= MAX_SETTLED_PERMISSIONS);
 }
 
-/** Captures every synchronous getter needed by `RemoteCosmewClient` into one wire-safe snapshot. */
+/** Thu gom mọi getter đồng bộ `RemoteCosmewClient` cần vào một snapshot an toàn truyền tải. */
 export function buildRemoteSnapshot(
   client: FutrynClient,
   metadata: (sessionId?: string) => SnapshotMetadata = () => readSnapshotMetadata(client),
@@ -137,8 +137,8 @@ export function buildRemoteSnapshot(
     subagents,
     agentTypes: client.agentTypes(),
     backgroundTasks: client.backgroundTasks(),
-    // Never call `client.backgroundCurrentTask()` here: it is a mutator (Ctrl+B) that moves the
-    // active foreground command to the background, not a read-only getter.
+    // Không gọi `client.backgroundCurrentTask()` ở đây: đó là hàm thay đổi trạng thái (Ctrl+B) đẩy
+    // lệnh nền trước đang chạy xuống nền, không phải getter chỉ đọc.
     backgroundCurrentTask: undefined,
     scheduledJobs: client.scheduledJobs(),
     goal: client.goal(),
@@ -202,7 +202,7 @@ export interface HostSnapshotPublisherDeps {
   send(connection: ClientConnection, message: RemoteBackendMessage): void;
 }
 
-/** Owns host snapshot caching, delta diffing, monotonic revisions, and scheduled microtask pushes. */
+/** Quản lý cache snapshot phía host, tính sai khác delta, phiên bản tăng đơn điệu và lịch đẩy microtask. */
 export class HostSnapshotPublisher {
   private revision = 0;
   private snapshotMetadata?: {sessionId?: string; expires: number; value: SnapshotMetadata};
@@ -253,8 +253,8 @@ export class HostSnapshotPublisher {
       const [id, stream] = this.deps.firstActiveStream() ?? [];
       state.activeStreamId = id ?? null;
       state.activeStreamPrompt = stream?.prompt ?? null;
-      // The SDK can commit the answer while the stream still owns its replay.
-      // Publish the pre-stream history until the terminal snapshot hands it back.
+      // SDK có thể ghi nhận câu trả lời khi luồng vẫn đang giữ phần phát lại.
+      // Xuất bản lịch sử trước luồng cho đến khi snapshot kết thúc bàn giao lại.
       if (stream && state.activeSession && (!stream.history || stream.history.id === state.activeSession.id))
         state.activeSession.messages = stream.history?.messages ?? [];
     }
@@ -282,9 +282,9 @@ export class HostSnapshotPublisher {
       const entries = Object.entries(delta);
       if (entries.length === 0) continue;
 
-      // Encode each field so an explicit undefined clears its prior value on the client.
+      // Mã hoá từng trường để giá trị undefined tường minh xoá giá trị cũ trên client.
       const state = Object.fromEntries(entries.map(([key, value]) => [key, encodeWireValue(value)]));
-      // Snapshot getters can expose nested mutable values. Copy only the fields we publish.
+      // Getter snapshot có thể trả về đối tượng lồng nhau thay đổi được. Chỉ sao chép các trường cần xuất bản.
       connection.lastState = previous ? {...previous, ...structuredClone(delta)} : structuredClone(next);
       revision ??= ++this.revision;
       this.deps.send(connection, {type: 'snapshot', revision, state});

@@ -13,7 +13,7 @@ import {SAMPLE_DIFF, ThemePreview} from './preview';
 import type {ThemesDialogProps} from './types';
 import {useThemes} from './use-themes';
 
-/** Browsing themes changes only the nested preview scope. Enter alone commits to ThemeEngine. */
+/** Duyệt theme chỉ thay đổi phạm vi xem trước lồng bên trong. Chỉ Enter mới ghi nhận vào ThemeEngine. */
 export function ThemesDialog(props: ThemesDialogProps) {
   const vm = useThemes(props);
 

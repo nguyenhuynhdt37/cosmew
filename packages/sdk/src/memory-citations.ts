@@ -2,7 +2,7 @@ import {memoryNameSchema} from '@cosmew/contracts';
 
 const OPEN = '<oai-mem-citation>',
   CLOSE = '</oai-mem-citation>';
-/** Display-only parser. Preserve code examples; never turn arbitrary paths or the index into citations. */
+/** Bộ phân tích chỉ dùng để hiển thị. Giữ nguyên ví dụ code; không biến đường dẫn bất kỳ hay chỉ mục thành trích dẫn. */
 export function parseMemoryCitations(text: string, streaming = false): {content: string; files: string[]} {
   const files = new Set<string>();
   const kept: string[] = [];

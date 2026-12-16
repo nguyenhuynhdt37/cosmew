@@ -23,7 +23,7 @@ function appendFrameSlice(frame: Buffer, bytes: number, data: Buffer, start: num
   return target;
 }
 
-/** Count bytes before decoding. Discard an oversized frame up to its newline, then resume. */
+/** Đếm byte trước khi giải mã. Bỏ qua frame quá kích thước cho tới ký tự xuống dòng rồi tiếp tục. */
 export async function* readLines(input: Readable): AsyncGenerator<Buffer | undefined> {
   let frame: Buffer = Buffer.alloc(4096);
   let bytes = 0;

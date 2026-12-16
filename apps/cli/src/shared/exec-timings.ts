@@ -17,7 +17,7 @@ const markNames = [
 ] as const;
 type Mark = (typeof markNames)[number];
 
-/** Content-free, exec-only diagnostics. performance.now() is relative to the process time origin. */
+/** Thông tin chẩn đoán chỉ cho exec, không chứa nội dung. performance.now() tính từ gốc thời gian tiến trình. */
 export class ExecTimings {
   private readonly marks: Partial<Record<Mark, number>> = {};
   private readonly requestStartsMs: number[] = [];

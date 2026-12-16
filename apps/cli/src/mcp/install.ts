@@ -17,7 +17,7 @@ export {
   type ManagedMcpInstallerOptions,
 };
 
-/** Human manager composition only. Never registered as a model tool or called during discovery. */
+/** Chỉ lắp ráp trình quản lý cho người dùng thao tác. Không bao giờ đăng ký làm tool của model hay gọi lúc discovery. */
 export function createManagedMcpInstaller(options: ManagedMcpInstallerOptions) {
   const store = new FileMcpInstallStore(options.stateDirectory);
   const fetcher = options.fetcher ?? fetch;

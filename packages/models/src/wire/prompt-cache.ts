@@ -37,7 +37,7 @@ export const ANTHROPIC_READ_RATE = 0.1;
 export const ANTHROPIC_WRITE_RATE = {'5m': 1.25, '1h': 2};
 export const ANTHROPIC_TTL_MS = {'5m': 300_000, '1h': 3_600_000};
 const OPENAI_WRITE_RATE = 1;
-// A conservative rate for GPT families without model-specific cached-input pricing.
+// Mức giá thận trọng cho các họ GPT không có biểu giá cached-input theo từng model.
 const OPENAI_READ_RATE = 0.1;
 export type AnthropicCacheTtl = keyof typeof ANTHROPIC_TTL_MS;
 
@@ -57,7 +57,7 @@ function isCacheableAnthropicMessage(message: ModelMessage): boolean {
   if (message.role === 'assistant') {
     if (typeof message.content === 'string') return message.content.trim().length > 0;
     if (!Array.isArray(message.content) || message.content.length === 0) return false;
-    // Anthropic applies message-level cache_control to the final content part, which cannot be thinking/reasoning.
+    // Anthropic áp dụng cache_control cấp tin nhắn lên phần nội dung cuối cùng, không thể là thinking/reasoning.
     const last = message.content[message.content.length - 1]!;
     if (last.type === 'reasoning' || last.type === 'reasoning-file') return false;
     if (last.type === 'text') return last.text.trim().length > 0;
@@ -79,8 +79,8 @@ function anthropicToolRoundAnchor(messages: readonly ModelMessage[]): number {
     const content = messages[index]!.content;
     blocks += typeof content === 'string' ? 1 : content.length;
   }
-  // Anchor before the trailing tool round whenever it spans multiple messages (avoid writing a
-  // throwaway breakpoint on an intermediate tool-result) or reaches Anthropic's 20-block lookback.
+  // Đặt mốc neo trước vòng tool cuối khi nó trải qua nhiều tin nhắn (tránh tạo breakpoint
+  // bỏ đi trên một tool-result trung gian) hoặc chạm giới hạn nhìn ngược 20 khối của Anthropic.
   if (blocks < 20 && messages.length - round < 2) return -1;
   for (let index = round - 1; index >= 0; index--) {
     const message = messages[index]!;
@@ -142,8 +142,8 @@ function applyPromptCacheBreakpoints(
     const candidate = nextMessages[index]!;
     if (candidate.role !== 'system' && isCacheableAnthropicMessage(candidate)) candidates.push(index);
   }
-  // A large tool batch can exceed Anthropic's lookback. Keep one explicit checkpoint before it,
-  // at the previous request's tail, in addition to caching the current tail.
+  // Một lô tool lớn có thể vượt giới hạn nhìn ngược của Anthropic. Giữ một checkpoint tường minh trước nó,
+  // ở đuôi yêu cầu trước, bên cạnh việc cache phần đuôi hiện tại.
   if (anchor >= 0 && candidates.length === 2 && anchor < candidates[0]!) candidates[1] = anchor;
   for (const index of candidates) {
     const candidate = nextMessages[index]!;
@@ -171,8 +171,8 @@ export function stripProviderReplay(request: ModelRequest): ModelRequest {
 }
 
 /**
- * Conservative request input token estimate (~3 UTF-8 bytes per token). Media attachments are
- * priced per media budget rather than base64 length so large images/PDFs do not trip cost caps.
+ * Ước lượng thận trọng số input token của yêu cầu (~3 byte UTF-8 mỗi token). Tệp media đính kèm
+ * được tính theo hạn mức media thay vì độ dài base64 để ảnh/PDF lớn không làm nổ trần chi phí.
  */
 export function estimateRequestInputTokens(request: ModelRequest, replay?: PromptReplayProfile): number {
   let mediaTokens = 0;
@@ -202,8 +202,8 @@ export function estimateRequestInputTokens(request: ModelRequest, replay?: Promp
 }
 
 /**
- * Applies up to 4 Anthropic ephemeral cache breakpoints (ADR 0120): last tool definition,
- * system prompt message, and up to 2 recent cacheable conversation messages.
+ * Áp dụng tối đa 4 điểm ngắt cache tạm của Anthropic (ADR 0120): định nghĩa tool cuối cùng,
+ * tin nhắn system prompt và tối đa 2 tin nhắn hội thoại gần đây có thể cache.
  */
 export function applyAnthropicCacheControl(
   instructions: string | undefined,
@@ -226,8 +226,8 @@ export function applyAnthropicCacheControl(
 }
 
 /**
- * Applies up to 4 AWS Bedrock Converse prompt-caching checkpoints (ADR 0122):
- * last tool definition, system prompt message, and up to 2 recent cacheable conversation messages.
+ * Áp dụng tối đa 4 checkpoint prompt-caching của AWS Bedrock Converse (ADR 0122):
+ * định nghĩa tool cuối cùng, tin nhắn system prompt và tối đa 2 tin nhắn hội thoại gần đây có thể cache.
  */
 export function applyBedrockCachePoints(
   instructions: string | undefined,

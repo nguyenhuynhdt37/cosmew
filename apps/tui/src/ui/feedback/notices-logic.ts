@@ -4,12 +4,12 @@ export type NoticeSeverity = 'info' | 'success' | 'warning' | 'error';
 export interface TranscriptNotice {
   id: string;
   text: string;
-  /** An out-of-turn event carries the outcome of a background command or agent. */
+  /** Sự kiện ngoài turn mang kết quả của lệnh nền hoặc agent chạy nền. */
   kind?: 'note' | 'event';
   severity?: NoticeSeverity;
   ok?: boolean;
 }
-/** `Background command "<description>" completed (exit code 0)` (reference L07). Exit codes come from the host. */
+/** `Background command "<description>" completed (exit code 0)` (tham chiếu L07). Mã thoát lấy từ host. */
 export function backgroundCommandNotice(description: string, exitCode: number | null): TranscriptNotice {
   const text =
     exitCode === 0
@@ -23,7 +23,7 @@ export function compactionNotice(event: Extract<ModelEvent, {type: 'context.comp
 export function subagentNotice(notice: SubagentNotice): string {
   return `Subagent ${notice.agentType}: ${notice.description} · ${notice.status} · ${notice.delivery}`;
 }
-/** Hook output (`⎿  <Name> says: …`) has no SDK source yet; hosts that get it can pass this to `addNotice`. */
+/** Đầu ra hook (`⎿  <Name> says: …`) chưa có nguồn SDK; host nào nhận được có thể truyền vào `addNotice`. */
 export function hookNotice(name: string, text: string): string {
   return `${name} says: ${text}`;
 }

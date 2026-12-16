@@ -1,9 +1,9 @@
 import {TerminalStringFilter} from '../platform/input/terminal-input';
 
-/** Terminal background detection for theme `auto` (ADR 0066): OSC 11, never the host OS appearance. */
+/** Phát hiện nền terminal cho theme `auto` (ADR 0066): dùng OSC 11, không bao giờ dùng giao diện OS máy chủ. */
 export type Rgb = readonly [number, number, number];
 
-/** Parses an OSC 11 reply (`rgb:RRRR/GGGG/BBBB`, 1-4 hex digits per channel, or `#rrggbb`) into 0-255 channels. */
+/** Phân tích phản hồi OSC 11 (`rgb:RRRR/GGGG/BBBB`, 1-4 chữ số hex mỗi kênh, hoặc `#rrggbb`) thành kênh 0-255. */
 export function parseOsc11(reply: string): Rgb | undefined {
   const rgb = /\x1b\]11;rgb:([0-9a-f]{1,4})\/([0-9a-f]{1,4})\/([0-9a-f]{1,4})(?:\x07|\x1b\\)/i.exec(reply);
   if (rgb) {
@@ -13,7 +13,7 @@ export function parseOsc11(reply: string): Rgb | undefined {
   const short = /\x1b\]11;#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:\x07|\x1b\\)/i.exec(reply);
   return short ? [parseInt(short[1]!, 16), parseInt(short[2]!, 16), parseInt(short[3]!, 16)] : undefined;
 }
-/** Perceived brightness below one half = dark terminal. */
+/** Độ sáng cảm nhận dưới một nửa = terminal nền tối. */
 export function isDarkBackground([r, g, b]: Rgb): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
 }
@@ -22,8 +22,8 @@ export interface BackgroundStreams {
   stdout: NodeJS.WritableStream & {isTTY?: boolean};
 }
 /**
- * Read a bounded OSC 11 probe before handing stdin to the renderer.
- * The legacy caller keeps the 500 ms late-reply drain.
+ * Đọc lượt thăm dò OSC 11 có giới hạn trước khi giao stdin cho renderer.
+ * Bên gọi kế thừa giữ khoảng xả phản hồi trễ 500 ms.
  */
 export function queryTerminalBackground(
   {stdin, stdout}: BackgroundStreams,
@@ -47,14 +47,14 @@ export function queryTerminalBackground(
       clearTimeout(drain);
       stdin.removeListener('readable', onReadable);
       keys += filter.flushEscape();
-      // OpenTUI finishes swallowing a control string already started during the fast probe.
+      // OpenTUI tiếp tục nuốt hết chuỗi điều khiển đã bắt đầu trong lượt thăm dò nhanh.
       if (drainMs === 0) keys += filter.pendingStringPrefix();
-      // Restore ordinary input only after detaching our listener. Bound queued startup input.
+      // Chỉ khôi phục nhập liệu thường sau khi gỡ listener của ta. Giới hạn dữ liệu khởi động xếp hàng.
       if (keys) stdin.unshift(keys);
       try {
         if (!wasRaw) stdin.setRawMode?.(false);
       } catch {
-        /* best effort */
+        /* nỗ lực tối đa */
       }
       resolve(value);
     };
@@ -79,7 +79,7 @@ export function queryTerminalBackground(
     const timer = setTimeout(startDrain, Math.max(1, timeoutMs));
     try {
       stdin.setRawMode?.(true);
-      // Switching through data/resume/pause can drop Bun's stdin handle.
+      // Chuyển đổi qua lại data/resume/pause có thể làm mất handle stdin của Bun.
       stdin.on('readable', onReadable);
       stdout.write('\x1b]11;?\x07');
     } catch {
@@ -88,7 +88,7 @@ export function queryTerminalBackground(
   });
 }
 
-/** Probe through OpenTUI's parser so renderer startup can use the default theme immediately. */
+/** Thăm dò qua trình phân tích của OpenTUI để renderer khởi chạy dùng ngay theme mặc định. */
 export function observeTerminalBackground(
   subscribe: (listener: (sequence: string) => void) => () => void,
   write: (sequence: string) => unknown,

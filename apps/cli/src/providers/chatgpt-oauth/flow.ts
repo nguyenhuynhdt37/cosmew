@@ -13,12 +13,12 @@ import {ChatGPTOAuthTokenClient} from './token-client';
 import {DEFAULT_ISSUER, OAuthGrantError, RESOURCE, TOKEN_SHARING_SCOPE, type ChatGPTOAuthOptions} from './types';
 
 /**
- * "Sign in with ChatGPT" for the direct API (ADR 0047): OAuth authorization code + PKCE against
- * auth.openai.com with a dynamically registered, Cosmew-owned client. The authorization request names
- * the registration client `dynamic_agent_client` with `agent_name_hint=Cosmew`; the callback returns the
- * client id OpenAI issued. Mechanism and endpoints follow OpenCode 0ac0d7e
- * (packages/core/src/plugin/provider/chatgpt.ts); live behavior is Needs verification (ADR 0047).
- * Tokens live only in the OS keyring (as the account's secret) and are refreshed here.
+ * "Sign in with ChatGPT" cho API trực tiếp (ADR 0047): mã ủy quyền OAuth + PKCE tới
+ * auth.openai.com bằng client đăng ký động do Cosmew sở hữu. Yêu cầu ủy quyền chỉ định
+ * client đăng ký `dynamic_agent_client` với `agent_name_hint=Cosmew`; callback trả về
+ * client id do OpenAI cấp. Cơ chế và endpoint theo OpenCode 0ac0d7e
+ * (packages/core/src/plugin/provider/chatgpt.ts); hành vi live cần xác minh (Needs verification, ADR 0047).
+ * Các token chỉ lưu trong keyring hệ điều hành (bí mật của tài khoản) và được làm mới tại đây.
  */
 const LOGIN_WINDOW_MS = 600_000;
 
@@ -109,7 +109,7 @@ export class ChatGPTOAuth {
     return this.logins.has(id);
   }
 
-  /** Cancel and forget a pending sign-in: the listener closes and nothing is stored. */
+  /** Hủy và xóa bỏ phiên đăng nhập đang chờ: đóng listener và không lưu trữ gì. */
   cancel(id: string): void {
     const login = this.logins.get(id);
     if (!login) return;
@@ -183,7 +183,7 @@ export class ChatGPTOAuth {
     return await this.complete(next.id, signal);
   }
 
-  /** Waits for the browser callback, exchanges the code and returns the vault secret (a token record). */
+  /** Chờ callback trình duyệt, đổi mã lấy token và trả về bí mật vault (bản ghi token). */
   async complete(id: string, signal?: AbortSignal): Promise<string> {
     const login = this.logins.get(id);
     if (!login) throw new FutrynError('AUTH');
@@ -196,8 +196,8 @@ export class ChatGPTOAuth {
     try {
       return await this.exchangeLoginCode(login, combined, failure);
     } catch (error) {
-      // OpenAI's documented invalid_grant recovery: never resend the code. Reauthorize once with
-      // the issued client, fresh state/nonce/PKCE and the same host identity, within this login.
+      // Khôi phục lỗi invalid_grant theo tài liệu OpenAI: không bao giờ gửi lại mã cũ. Ủy quyền lại một lần
+      // bằng client đã cấp, state/nonce/PKCE mới và cùng danh tính host trong chính lần đăng nhập này.
       if (
         error instanceof OAuthGrantError &&
         error.reason === 'invalid_grant' &&
@@ -224,12 +224,12 @@ export class ChatGPTOAuth {
     }
   }
 
-  /** Mark an account's cached access token as rejected (e.g. after HTTP 401) so the next `accessToken()` refreshes it. */
+  /** Đánh dấu access token đang cache của tài khoản đã bị từ chối (vd sau HTTP 401) để lần gọi `accessToken()` tới làm mới. */
   invalidate(account: Account): void {
     this.tokenClient.invalidate(account);
   }
 
-  /** A valid access token for the account, refreshed (single flight) shortly before it expires. */
+  /** Trả về access token hợp lệ của tài khoản, được làm mới (single-flight) ngay trước khi hết hạn. */
   accessToken(
     account: Account,
     vault: CredentialVault,

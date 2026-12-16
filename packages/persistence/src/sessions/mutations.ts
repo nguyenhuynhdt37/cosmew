@@ -29,7 +29,7 @@ export function recordPrompt(ctx: SessionStoreContext, sessionId: string, id: st
       new Date().toISOString(),
       ctx.redact(content).slice(0, 16000),
     );
-  // COUNT(*) uses SQLite's table-count fast path; avoid walking/sorting prompt_history until over cap.
+  // COUNT(*) dùng đường nhanh đếm bảng của SQLite; tránh duyệt/sắp xếp prompt_history khi chưa vượt ngưỡng.
   const {count} = ctx.db.query('SELECT COUNT(*) AS count FROM prompt_history').get() as {count: number};
   if (count > 5000)
     ctx.db
@@ -60,8 +60,8 @@ export function appendMessage(
         const original = messageSchema.parse(message);
         const {providerReplay, ...visible} = original;
         const clean = cleanValue(ctx, visible) as Omit<Message, 'providerReplay'>;
-        // Opaque signatures/encrypted bytes must stay exact. Plaintext and canonical tool inputs
-        // still obey normal redaction; altering signed plaintext invalidates the whole envelope.
+        // Chữ ký mờ và byte mã hoá phải giữ nguyên tuyệt đối. Văn bản thuần và đầu vào tool chuẩn hoá
+        // vẫn tuân theo redact bình thường; sửa văn bản đã ký sẽ làm hỏng toàn bộ phong bì.
         const safe =
           providerReplay &&
           JSON.stringify(clean) === JSON.stringify(visible) &&
@@ -134,7 +134,7 @@ export function completeTurn(
           .query("UPDATE messages SET state='committed' WHERE conversation=? AND revision=? AND state='pending'")
           .run(id, revision);
         if (result.changes !== 1) throw new FutrynError('STORAGE');
-        // Tool rounds of this turn are committed together with the final answer, never on their own.
+        // Các vòng tool của turn này được commit cùng câu trả lời cuối, không bao giờ commit riêng lẻ.
         for (const step of intermediate) appendContext(ctx, id, messageSchema.parse(step));
         appendMessage(ctx, id, messageSchema.parse(message), 'committed');
         if (receipt) writeReceipt(ctx, id, revision, receipt);
@@ -147,7 +147,7 @@ export function completeTurn(
   }
 }
 
-/** Fold into an agent receipt when available; otherwise retain separate session billing. */
+/** Gộp vào biên nhận agent khi có; ngược lại giữ riêng hạch toán của session. */
 export function addUsage(ctx: SessionStoreContext, id: string, usage: Usage): void {
   try {
     ctx.db
@@ -204,7 +204,7 @@ export function interruptTurn(
           .query("UPDATE messages SET state=? WHERE conversation=? AND revision=? AND state='pending'")
           .run(state, id, revision);
         if (appliedSteps.length && updated.changes !== 1) throw new FutrynError('STORAGE');
-        // Mutating receipts survive interrupted continuations; they are evidence, never replay jobs.
+        // Biên nhận có tác dụng phụ được giữ lại qua các lần tiếp nối bị gián đoạn; chúng là bằng chứng, không phải tác vụ chạy lại.
         for (const step of appliedSteps) appendContext(ctx, id, messageSchema.parse(step));
         if (receipt) writeReceipt(ctx, id, revision, receipt);
         ctx.journal.finish(
@@ -225,7 +225,7 @@ export function interruptTurn(
   }
 }
 
-/** Remember a nested AGENTS.md directory for this session (ADR 0041); at most 64 per session. */
+/** Ghi nhớ thư mục chứa AGENTS.md lồng nhau cho session này (ADR 0041); tối đa 64 mỗi session. */
 export function addInstructionDirectory(db: Database, id: string, directory: string): void {
   try {
     db.transaction(() => {
