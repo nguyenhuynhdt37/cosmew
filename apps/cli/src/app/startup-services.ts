@@ -3,7 +3,16 @@ import type {CredentialVault} from '@cosmew/contracts';
 import {WebSearchClient, type McpHub, type SearchKeys} from '@cosmew/mcp';
 import {MigrationOutbox, removeRuntimeProfiles} from '@cosmew/persistence';
 import type {FutrynClient} from '@cosmew/sdk';
-import {OpenRouterPKCE, SecureVault, encryptedFileEntryOpener, terminalText, type Redactor} from '@cosmew/security';
+import {
+  OpenRouterPKCE,
+  SecureVault,
+  VAULT_FILE_FILENAME,
+  encryptedFileEntryOpener,
+  fileKeyEncryptedEntryOpener,
+  terminalText,
+  type Redactor,
+  type VaultBackendMode,
+} from '@cosmew/security';
 import type {SandboxProxy, ToolDispatcherOptions} from '@cosmew/tools';
 import {createMcpInteractionHandlers} from '../mcp/interactions/handlers';
 import {createTrustedMcpRootsResolver, type WorkspaceRootEntry} from '../mcp/interactions/roots';
@@ -35,19 +44,29 @@ function createWebSearchClient(redactor: Redactor, fetchFn?: typeof fetch): WebS
   });
 }
 
+export function resolveVaultBackendMode(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): VaultBackendMode {
+  const requested = env.COSMEW_VAULT_BACKEND?.trim().toLowerCase();
+  if (requested === 'file') return 'file';
+  if (requested === 'keychain') return 'keychain';
+  if (requested === 'keyring') return 'keyring';
+  return platform === 'darwin' ? 'file' : 'keyring';
+}
+
 function createCredentialVault(directory: string, redactor: Redactor, injected?: CredentialVault): CredentialVault {
-  // macOS prompts per Keychain item, so consolidate secrets behind one master key (ADR 0198).
-  // COSMEW_VAULT_BACKEND=keyring restores the legacy per-item Keychain store.
-  return (
-    injected ??
-    new SecureVault(
-      redactor,
-      process.env,
-      process.platform === 'darwin' && process.env.COSMEW_VAULT_BACKEND !== 'keyring'
-        ? encryptedFileEntryOpener(join(directory, 'vault.v1.enc'))
-        : undefined,
-    )
-  );
+  if (injected) return injected;
+  // macOS defaults to a 0600 file-based master key + AES-256-GCM vault (ADR 0199) to eliminate Keychain prompts.
+  // COSMEW_VAULT_BACKEND=keychain restores ADR 0198 single Keychain master key; =keyring restores legacy per-item store.
+  const mode = resolveVaultBackendMode(process.env, process.platform);
+  const opener =
+    mode === 'file'
+      ? fileKeyEncryptedEntryOpener(directory)
+      : mode === 'keychain'
+        ? encryptedFileEntryOpener(join(directory, VAULT_FILE_FILENAME))
+        : undefined;
+  return new SecureVault(redactor, process.env, opener);
 }
 
 function createUserMcpBridge(mcpHub: McpHub): NonNullable<ToolDispatcherOptions['mcp']> {

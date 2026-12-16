@@ -39,9 +39,22 @@ export {SecureVault} from './redaction/secure-vault';
 export {
   EncryptedFileVault,
   encryptedFileEntryOpener,
+  fileKeyEncryptedEntryOpener,
+  openKeychainEntry,
   type EncryptedVaultOptions,
   type KeyringEntryLike,
+  type LegacyMigrationOptions,
+  type LegacyMigrationReport,
+  type VaultBackendMode,
 } from './redaction/vault-file';
+export {
+  VAULT_FILE_FILENAME,
+  VAULT_KEY_FILENAME,
+  readValidatedKeyFile,
+  resolveFileMasterKey,
+  writeExclusiveKeyFile,
+  type ResolveFileMasterKeyOptions,
+} from './redaction/vault-key-file';
 export {OpenRouterPKCE} from './redaction/provider-oauth';
 
 export type {ExecPolicyContext, ExecSandbox, ReadPolicyContext, WritePolicyContext} from './policy/types';

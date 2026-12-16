@@ -1,19 +1,27 @@
 import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto';
 import {chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
-import {dirname} from 'node:path';
+import {dirname, join} from 'node:path';
+import {
+  VAULT_FILE_FILENAME,
+  VAULT_KEY_FILENAME,
+  fileExistsAtPath,
+  parseMasterKeyBase64,
+  resolveFileMasterKey,
+  type KeyringEntryLike,
+  type VaultBackendMode,
+} from './vault-key-file';
+import {runVaultLegacyMigration, type LegacyMigrationOptions, type LegacyMigrationReport} from './vault-migration';
+
+export type {KeyringEntryLike, LegacyMigrationOptions, LegacyMigrationReport, VaultBackendMode};
 
 /**
- * Consolidated credential store (ADR 0198). macOS asks for Keychain access per item and per program, so a
- * profile with many accounts and MCP servers produced dozens of password prompts at every launch. Here every
- * secret lives in one AES-256-GCM file and only the 32-byte master key stays in the Keychain: one item, one prompt.
- * Items still present in the legacy per-item Keychain store are moved into the file the first time they are read.
+ * Consolidated AES-256-GCM credential store (ADR 0198 & ADR 0199).
+ *
+ * macOS Keychain (`SecKeychain`) prompts per item and per binary signature (`bun` vs compiled `cosmew` vs upgrades).
+ * ADR 0199 defaults macOS to a 0600 file-based master key (`vault.key`) paired with `vault.v1.enc` so normal launches
+ * never trigger Apple password prompts. Keychain master-key mode (`COSMEW_VAULT_BACKEND=keychain`) remains opt-in with
+ * strict session circuit-breakers so a single cancel/denial never causes a prompt storm.
  */
-
-export interface KeyringEntryLike {
-  getPassword(): Promise<string | null>;
-  setPassword(password: string): Promise<void>;
-  deleteCredential(): Promise<boolean>;
-}
 
 // Keep the legacy keyring service identity so existing credentials remain accessible.
 const KEYRING_SERVICE = 'hannes.provider-auth.v1';
@@ -30,18 +38,32 @@ interface EncryptedFile {
 }
 
 export interface EncryptedVaultOptions {
-  /** Absolute path of the encrypted file. */
+  /** Absolute path of the encrypted vault file. */
   path: string;
-  /** Opens a Keychain-like entry; used for the master key and for legacy per-item entries. */
-  openLegacy: (key: string) => Promise<KeyringEntryLike> | KeyringEntryLike;
+  /** Optional path of the 0600 master key file (ADR 0199). When set, Keychain is bypassed during normal startup. */
+  keyFilePath?: string;
+  /** Opens a Keychain-like entry; used for keychain mode, one-time ADR 0198 upgrade, and explicit migration. */
+  openLegacy?: (key: string) => Promise<KeyringEntryLike> | KeyringEntryLike;
+  /** Automatically query `openLegacy` on cache miss. Defaults to `false` when `keyFilePath` is set. */
+  migrateLegacyOnRead?: boolean;
+  /** Also remove keys from `openLegacy` during `deleteCredential()`. Defaults to `migrateLegacyOnRead`. */
+  deleteLegacyOnRemove?: boolean;
 }
 
 export class EncryptedFileVault {
   private masterKey: Buffer | undefined;
+  private masterKeyFailure: Error | undefined;
   private cache: {mtimeMs: number; size: number; data: Map<string, string>} | undefined;
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly legacyChecked = new Set<string>();
+  private legacyAborted = false;
+  private readonly migrateLegacyOnRead: boolean;
+  private readonly deleteLegacyOnRemove: boolean;
 
-  constructor(private readonly options: EncryptedVaultOptions) {}
+  constructor(private readonly options: EncryptedVaultOptions) {
+    this.migrateLegacyOnRead = options.migrateLegacyOnRead ?? !options.keyFilePath;
+    this.deleteLegacyOnRemove = options.deleteLegacyOnRemove ?? this.migrateLegacyOnRead;
+  }
 
   entry(key: string): KeyringEntryLike {
     return {
@@ -49,6 +71,31 @@ export class EncryptedFileVault {
       setPassword: password => this.serial(() => this.set(key, password)),
       deleteCredential: () => this.serial(() => this.remove(key)),
     };
+  }
+
+  /**
+   * Explicitly migrates credential keys (including multipart chunks) from the legacy Keychain into `vault.v1.enc`.
+   * Aborts immediately on any Keychain denial/error instead of looping into a prompt storm.
+   */
+  migrateLegacyKeys(keys: readonly string[], options: LegacyMigrationOptions = {}): Promise<LegacyMigrationReport> {
+    return this.serial(() =>
+      runVaultLegacyMigration(
+        {
+          openLegacy: this.options.openLegacy,
+          loadVaultData: () => this.load(),
+          saveVaultData: data => this.save(data),
+          ensureMasterKey: async () => {
+            await this.key();
+          },
+          vaultExists: () => fileExistsAtPath(this.options.path),
+          onLegacyAborted: () => {
+            this.legacyAborted = true;
+          },
+        },
+        keys,
+        options,
+      ),
+    );
   }
 
   private serial<T>(task: () => Promise<T>): Promise<T> {
@@ -59,27 +106,35 @@ export class EncryptedFileVault {
 
   private async key(): Promise<Buffer> {
     if (this.masterKey) return this.masterKey;
-    const entry = await this.options.openLegacy(MASTER_KEY_ACCOUNT);
-    const stored = await entry.getPassword();
-    if (stored) {
-      const key = Buffer.from(stored, 'base64');
-      if (key.length !== 32) throw new Error('vault master key is malformed');
-      return (this.masterKey = key);
+    if (this.masterKeyFailure) throw this.masterKeyFailure;
+    try {
+      const resolved = this.options.keyFilePath
+        ? await resolveFileMasterKey({
+            keyPath: this.options.keyFilePath,
+            vaultPath: this.options.path,
+            readLegacyMasterKey: this.options.openLegacy
+              ? async () => (await this.options.openLegacy!(MASTER_KEY_ACCOUNT)).getPassword()
+              : undefined,
+          })
+        : await this.resolveKeychainMasterKey();
+      return (this.masterKey = resolved);
+    } catch (error) {
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      this.masterKeyFailure = normalized;
+      throw normalized;
     }
-    // A missing key with an existing file would make the file unreadable: never overwrite it silently.
-    if (this.fileExists()) throw new Error('vault master key is missing');
-    const created = randomBytes(32);
-    await entry.setPassword(created.toString('base64'));
-    return (this.masterKey = created);
   }
 
-  private fileExists(): boolean {
-    try {
-      statSync(this.options.path);
-      return true;
-    } catch {
-      return false;
-    }
+  private async resolveKeychainMasterKey(): Promise<Buffer> {
+    if (!this.options.openLegacy) throw new Error('vault master key backend is not configured');
+    const entry = await this.options.openLegacy(MASTER_KEY_ACCOUNT);
+    const stored = await entry.getPassword();
+    if (stored) return parseMasterKeyBase64(stored);
+    // A missing key with an existing file would make the file unreadable: never overwrite it silently.
+    if (fileExistsAtPath(this.options.path)) throw new Error('vault master key is missing');
+    const created = randomBytes(32);
+    await entry.setPassword(created.toString('base64'));
+    return created;
   }
 
   private async load(): Promise<Map<string, string>> {
@@ -118,8 +173,8 @@ export class EncryptedFileVault {
       ct: ct.toString('base64'),
     };
     mkdirSync(dirname(this.options.path), {recursive: true, mode: 0o700});
-    const tmp = `${this.options.path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(body), {mode: 0o600});
+    const tmp = `${this.options.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    writeFileSync(tmp, JSON.stringify(body), {flag: 'wx', mode: 0o600});
     chmodSync(tmp, 0o600);
     renameSync(tmp, this.options.path);
     const stat = statSync(this.options.path);
@@ -130,9 +185,20 @@ export class EncryptedFileVault {
     const data = await this.load();
     const found = data.get(key);
     if (found !== undefined) return found;
-    // Legacy per-item Keychain entry: migrate on first read, then drop the old item.
-    const legacy = await this.options.openLegacy(key);
-    const old = await legacy.getPassword();
+    if (!this.migrateLegacyOnRead || !this.options.openLegacy || this.legacyAborted || this.legacyChecked.has(key)) {
+      return null;
+    }
+    let legacy: KeyringEntryLike;
+    let old: string | null;
+    try {
+      legacy = await this.options.openLegacy(key);
+      old = await legacy.getPassword();
+    } catch (error) {
+      // Stop further legacy Keychain queries in this process to prevent a prompt storm on Cancel/Deny.
+      this.legacyAborted = true;
+      throw error;
+    }
+    this.legacyChecked.add(key);
     if (old === null || old === undefined) return null;
     const next = new Map(data);
     next.set(key, old);
@@ -155,6 +221,7 @@ export class EncryptedFileVault {
       next.delete(key);
       await this.save(next);
     }
+    if (!this.deleteLegacyOnRemove || !this.options.openLegacy || this.legacyAborted) return had;
     const legacy = await this.options.openLegacy(key);
     const removedLegacy = await legacy.deleteCredential().catch(() => false);
     return had || removedLegacy;
@@ -168,10 +235,36 @@ export async function openKeychainEntry(key: string): Promise<KeyringEntryLike> 
 }
 
 /**
- * Entry opener backed by one encrypted file plus a single Keychain master key (ADR 0198), so macOS shows one
- * Keychain prompt instead of one per stored secret. Legacy Keychain items migrate on first read.
+ * Default macOS entry opener (ADR 0199): stores secrets in `vault.v1.enc` encrypted by a 0600 `vault.key` file.
+ * Zero Keychain prompts on normal startup; upgrades an existing ADR 0198 `vault.v1.enc` master key once if needed.
  */
-export function encryptedFileEntryOpener(path: string): (key: string) => KeyringEntryLike {
-  const vault = new EncryptedFileVault({path, openLegacy: openKeychainEntry});
+export function fileKeyEncryptedEntryOpener(
+  directory: string,
+  options: {openLegacy?: (key: string) => Promise<KeyringEntryLike> | KeyringEntryLike} = {},
+): (key: string) => KeyringEntryLike {
+  const vault = new EncryptedFileVault({
+    path: join(directory, VAULT_FILE_FILENAME),
+    keyFilePath: join(directory, VAULT_KEY_FILENAME),
+    openLegacy: options.openLegacy ?? openKeychainEntry,
+    migrateLegacyOnRead: false,
+    deleteLegacyOnRemove: false,
+  });
+  return key => vault.entry(key);
+}
+
+/**
+ * Opt-in entry opener backed by `vault.v1.enc` plus one Keychain master key (`COSMEW_VAULT_BACKEND=keychain`, ADR 0198).
+ * Disables automatic per-key legacy Keychain scanning on startup so missing keys never trigger prompt storms.
+ */
+export function encryptedFileEntryOpener(
+  path: string,
+  options: {migrateLegacyOnRead?: boolean; deleteLegacyOnRemove?: boolean} = {},
+): (key: string) => KeyringEntryLike {
+  const vault = new EncryptedFileVault({
+    path,
+    openLegacy: openKeychainEntry,
+    migrateLegacyOnRead: options.migrateLegacyOnRead ?? false,
+    deleteLegacyOnRemove: options.deleteLegacyOnRemove ?? false,
+  });
   return key => vault.entry(key);
 }

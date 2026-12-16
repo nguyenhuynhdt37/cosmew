@@ -58,6 +58,7 @@ export function startup(directory = defaultStateDirectory(), services: StartupSe
   });
 
   return {
+    stateDirectory: directory,
     db: storage.db,
     settings: storage.settings,
     conversations: storage.conversations,

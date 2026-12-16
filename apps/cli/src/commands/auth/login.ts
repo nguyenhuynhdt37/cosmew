@@ -2,6 +2,7 @@ import {FutrynError, type Account, type Provider} from '@cosmew/contracts';
 import type {Application} from '../../bootstrap/startup';
 import {ask, readSecretStdin, secretInput} from '../../shared/input';
 import {check, fail, output, progress, str, type CliOptions} from '../main-options';
+import {handleMigrateVaultCommand} from './migrate-vault';
 
 export function uniqueAccountAlias(
   app: Application,
@@ -231,6 +232,9 @@ export async function handleAuthCommand(
       app,
       'Logged out locally. Revoke API keys in the provider console; environment values are not deleted from your shell.',
     );
+  }
+  if (action === 'migrate-vault') {
+    return await handleMigrateVaultCommand(app, options);
   }
   fail();
 }

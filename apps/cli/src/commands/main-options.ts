@@ -20,7 +20,7 @@ const listOptions = ['header', 'env-header', 'query', 'auth-arg'];
 
 const booleanOptions = [
   'json key-stdin offline all project generate stream-usage tui inline fullscreen',
-  'no-auth replay-reasoning azure-deployment-urls backend-process standalone',
+  'no-auth replay-reasoning azure-deployment-urls backend-process standalone dry-run delete-legacy',
 ].flatMap(group => group.split(' '));
 
 export type CliOptions = Record<string, string | string[] | boolean | undefined>;

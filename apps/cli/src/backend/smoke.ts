@@ -1,3 +1,7 @@
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {resolveVaultBackendMode} from '../app/startup-services';
 import {spawnBackendProcess} from './host-spawn';
 
 function makeSmokeKeyringRecord(size: number): string {
@@ -11,8 +15,10 @@ function makeSmokeKeyringRecord(size: number): string {
 }
 
 async function runKeyringSmoke(): Promise<void> {
-  const {SecureVault} = await import('@cosmew/security');
-  const vault = new SecureVault();
+  const {SecureVault, fileKeyEncryptedEntryOpener} = await import('@cosmew/security');
+  const mode = resolveVaultBackendMode(process.env, process.platform);
+  const tempDir = mode === 'file' ? mkdtempSync(join(tmpdir(), 'cosmew-vault-smoke-')) : undefined;
+  const vault = new SecureVault(undefined, process.env, tempDir ? fileKeyEncryptedEntryOpener(tempDir) : undefined);
   const key = crypto.randomUUID();
   const initial = makeSmokeKeyringRecord(3200);
   const rotated = makeSmokeKeyringRecord(3800);
@@ -28,6 +34,7 @@ async function runKeyringSmoke(): Promise<void> {
     if ((await vault.get({kind: 'keyring', key})) !== undefined) throw new Error('Keyring delete failed');
   } finally {
     await vault.delete({kind: 'keyring', key}).catch(() => undefined);
+    if (tempDir) rmSync(tempDir, {recursive: true, force: true});
   }
 }
 
