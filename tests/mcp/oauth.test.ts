@@ -945,3 +945,127 @@ for (const code of ['ENOTFOUND', 'ECONNREFUSED'] as const) {
     expect(await service.status(endpoint)).toEqual({status: 'needs-login'});
   });
 }
+
+test('pinnedMcpOAuthFetch falls back from refused IPv6 to validated IPv4 with a single DNS lookup', async () => {
+  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth/network');
+  const {EventEmitter} = await import('node:events');
+  const root = new URL('https://mcp.sentry.dev/mcp');
+  const target = new URL('https://mcp.sentry.dev/oauth/register');
+  let dnsCalls = 0;
+  const attempted: string[] = [];
+
+  const wire = ((
+    _url: URL,
+    options: {
+      servername?: string;
+      lookup?: (
+        hostname: string,
+        opts: {all?: boolean},
+        cb: (error: Error | null, address: string | {address: string; family: number}[], family?: number) => void,
+      ) => void;
+    },
+    response: (
+      stream: InstanceType<typeof EventEmitter> & {statusCode?: number; headers: Record<string, string>},
+    ) => void,
+  ) => {
+    expect(options.servername).toBe('mcp.sentry.dev');
+    let selected = '';
+    options.lookup?.('mcp.sentry.dev', {}, (_err, addr) => {
+      selected = String(addr);
+    });
+    attempted.push(selected);
+    const request = Object.assign(new EventEmitter(), {
+      destroy(err?: Error) {
+        if (err) request.emit('error', err);
+      },
+      end() {
+        if (selected.includes(':')) {
+          queueMicrotask(() => request.emit('error', Object.assign(new Error('refused'), {code: 'ECONNREFUSED'})));
+          return;
+        }
+        const stream = Object.assign(new EventEmitter(), {
+          statusCode: 201,
+          headers: {'content-type': 'application/json'},
+        });
+        response(stream);
+        stream.emit('data', Buffer.from('{"client_id":"ok"}'));
+        stream.emit('end');
+      },
+    });
+    return request;
+  }) as unknown as typeof import('node:https').request;
+
+  const res = await pinnedMcpOAuthFetch(
+    root,
+    target,
+    {method: 'POST', body: '{}'},
+    async () => {
+      dnsCalls += 1;
+      return [
+        {address: '2606:4700::6812:1e59', family: 6},
+        {address: '2606:4700::6812:1f59', family: 6},
+        {address: '104.18.31.89', family: 4},
+        {address: '104.18.30.89', family: 4},
+      ];
+    },
+    wire,
+  );
+  expect(res.status).toBe(201);
+  expect(await res.json()).toEqual({client_id: 'ok'});
+  expect(dnsCalls).toBe(1);
+  // Interleaving tries the first IPv6, then immediately falls back to the first validated IPv4.
+  expect(attempted).toEqual(['2606:4700::6812:1e59', '104.18.31.89']);
+});
+
+test('pinnedMcpOAuthFetch never retries a second address after receiving HTTP response headers', async () => {
+  const {pinnedMcpOAuthFetch} = await import('../../packages/mcp/src/oauth/network');
+  const {EventEmitter} = await import('node:events');
+  const root = new URL('https://mcp.sentry.dev/mcp');
+  const attempted: string[] = [];
+
+  const wire = ((
+    _url: URL,
+    options: {
+      lookup?: (
+        hostname: string,
+        opts: {all?: boolean},
+        cb: (error: Error | null, address: string | {address: string; family: number}[], family?: number) => void,
+      ) => void;
+    },
+    response: (
+      stream: InstanceType<typeof EventEmitter> & {statusCode?: number; headers: Record<string, string>},
+    ) => void,
+  ) => {
+    let selected = '';
+    options.lookup?.('mcp.sentry.dev', {}, (_err, addr) => {
+      selected = String(addr);
+    });
+    attempted.push(selected);
+    const request = Object.assign(new EventEmitter(), {
+      destroy() {},
+      end() {
+        const stream = Object.assign(new EventEmitter(), {
+          statusCode: 302,
+          headers: {location: 'https://evil.example/'},
+        });
+        response(stream);
+        stream.emit('end');
+      },
+    });
+    return request;
+  }) as unknown as typeof import('node:https').request;
+
+  await expect(
+    pinnedMcpOAuthFetch(
+      root,
+      root,
+      {method: 'POST'},
+      async () => [
+        {address: '2606:4700::6812:1e59', family: 6},
+        {address: '104.18.31.89', family: 4},
+      ],
+      wire,
+    ),
+  ).rejects.toThrow('MCP_OAUTH_REDIRECT_DENIED');
+  expect(attempted).toEqual(['2606:4700::6812:1e59']);
+});

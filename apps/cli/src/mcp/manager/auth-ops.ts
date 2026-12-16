@@ -207,7 +207,7 @@ export function mapMcpOperationError(
     issue.message =
       MCP_OAUTH_ISSUES[error.issue] +
       (action.type === 'login'
-        ? ` If the provider supplies a bearer token, use cosmew mcp credentials ${action.name}.`
+        ? ` If the provider supplies an API key or access token, use cosmew mcp credentials ${action.name}.`
         : '');
     return issue;
   }
