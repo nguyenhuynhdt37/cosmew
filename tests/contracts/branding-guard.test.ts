@@ -46,52 +46,54 @@ const exceptions: Exception[] = [
     reason: 'The legacy state resolver names its existing directory candidate.',
   },
   {
-    files: /^apps\/tui\/src\/theme\/(?:compat|presets|theme)\.ts$|^packages\/contracts\/src\/models\.ts$/,
+    files:
+      /^apps\/tui\/src\/theme\/(?:compat(?:\/(?:mapper|parser))?|custom|presets|resolve|theme)\.ts$|^packages\/contracts\/src\/(?:models|tui\/appearance)\.ts$/,
     tokens: /futryn-spark|futryn-default|(['"])futryn\1/g,
     reason: 'Persisted theme ids and import/export sourceFormat values must remain readable.',
   },
   {
-    files: /^packages\/(?:contracts\/src\/models|sdk\/src\/client|models\/src\/(?:registry|provider-presets))\.ts$/,
+    files:
+      /^packages\/(?:contracts\/src\/models(?:\/settings)?|sdk\/src\/client|models\/src\/(?:registry|(?:catalog\/)?provider-presets))\.ts$/,
     tokens: /(['"`])hannes\1/g,
     reason: 'Persisted execution backend and loop/tool owner ids are unchanged.',
   },
   {
-    files: /^packages\/contracts\/src\/permissions\.ts$/,
+    files: /^packages\/contracts\/src\/permissions(?:\/rules)?\.ts$/,
     tokens: /__futryn_unrelated_command__/g,
     reason: 'Stable internal sentinel used to reject overbroad command rules.',
   },
   {
-    files: /^packages\/models\/src\/adapter\.ts$/,
+    files: /^packages\/models\/src\/adapter(?:\/(?:message-mapper|options-builder))?\.ts$/,
     tokens: /hannes-no-credential|futryn-prompt-cache:|futryn-/g,
     reason: 'Existing provider placeholder and cache-key namespace preserve cache identity.',
   },
   {
-    files: /^packages\/security\/src\/secrets\.ts$/,
+    files: /^packages\/security\/src\/(?:secrets|redaction\/vault-file)\.ts$/,
     tokens: /hannes\.provider-auth\.v1/g,
     reason: 'OS keyring service identity cannot change without migrating credentials.',
   },
   {
-    files: /^packages\/security\/src\/tool-policy\.ts$/,
+    files: /^packages\/security\/src\/(?:tool-policy|policy\/secret-files)\.ts$/,
     tokens: /hannes-state/g,
     reason: 'Stable policy denial code is consumed by existing clients.',
   },
   {
-    files: /^packages\/tools\/src\/exec\/native\.ts$/,
+    files: /^packages\/tools\/src\/exec\/(?:native|runtime\/native-(?:pty|service))\.ts$/,
     tokens: /COSMEW\|FUTRYN\|HANNES|futryn-service/g,
     reason: 'Redact all historical environment prefixes and retain the internal supervisor label.',
   },
   {
-    files: /^packages\/tools\/src\/hooks\/executor\.ts$/,
+    files: /^packages\/tools\/src\/hooks\/(?:executor|http-runner)\.ts$/,
     tokens: /COSMEW\|FUTRYN\|HANNES/g,
     reason: 'Block all historical internal environment prefixes in HTTP hook header expansion.',
   },
   {
-    files: /^packages\/tools\/src\/exec\/seatbelt-profile\.ts$/,
+    files: /^packages\/tools\/src\/exec\/(?:seatbelt-profile|sandbox\/seatbelt-rules)\.ts$/,
     tokens: /futryn\|hannes/g,
     reason: 'Seatbelt must protect both legacy state roots and patch files.',
   },
   {
-    files: /^packages\/workspace\/src\/worktrees\.ts$/,
+    files: /^packages\/workspace\/src\/(?:worktrees|git\/main)\.ts$/,
     tokens: /futryn-worktrees-|futryn\/agent-/g,
     reason: 'Existing worktree/branch namespace supports retained isolated sessions.',
   },
