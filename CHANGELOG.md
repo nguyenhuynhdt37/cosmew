@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-16
+
 ### Thêm
 
 - **`COSMEW_DEBUG_LOG=<đường dẫn tuyệt đối>` để debug luồng chạy:** ghi thêm một dòng JSON (đã redact, file `0600`) cho mỗi quyết định/kết quả tool qua ToolDispatcher (cùng bản ghi với `tool_audit`, gồm cả subagent); xem trực tiếp bằng `tail -f`. Chỉ là chẩn đoán, không cấp quyền, lỗi ghi file bị bỏ qua. Chưa có panel `/debug` trong TUI.
