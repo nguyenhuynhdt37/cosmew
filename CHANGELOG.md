@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-17
+
 ### Sửa lỗi
 
 - **Lưu và đọc khóa API Tìm kiếm Web (`/search`) trong `SecureVault` bị lỗi `STORAGE`:** `webSearchVaultKey(provider)` trước đây dùng chuỗi `'cosmew:web-search:<provider>'` không phải UUID nên bị `credentialRefSchema` của `SecureVault` từ chối ở cả bước khởi tạo (`hydrateFromVault`) lẫn bước lưu khóa mới cho cả 4 nhà cung cấp (`Exa`, `Tavily`, `Firecrawl`, `Parallel`). Nay dẫn xuất khóa **UUID v4 tất định từ SHA-256** (`cosmew-web-search-v1:<provider>`) tương tự `FileMcpAuthStore`, bổ sung kiểm thử hợp đồng chạy qua `SecureVault` thật (`fileKeyEncryptedEntryOpener`), và sửa nhãn phím tắt hướng dẫn `Press k` → `Press Ctrl+K`. Đã xác minh kết nối thực tế với khóa Exa (`exa_sk_...`) qua `WebSearchClient` (`https://mcp.exa.ai/mcp`).
