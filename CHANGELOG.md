@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-17
+
 ### Thêm
 
 - **Khai báo giới hạn ngữ cảnh/đầu ra `Provider.limits` trong `~/.cosmew/config.toml` (Contract `1.118`, ADR 0202):** hỗ trợ khai báo tường minh `context_limit` / `output_limit` ở cấp provider (`[model_providers.<id>]` hoặc `[model_providers.<id>.limits]`) và ghi đè theo từng model (`[model_providers.<id>.limits.models.<modelId>]`) với độ ưu tiên `model > provider > catalog`, bảo toàn round-trip khi ghi TOML và giúp custom gateway không trả đủ metadata vẫn nhận đúng cửa sổ ngữ cảnh thật (như 1M tokens) thay vì rơi về fallback `128k`.
