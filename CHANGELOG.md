@@ -6,6 +6,11 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Giữ nguyên `catalog` khám phá (`/v1/models`) cho custom provider có cấu hình `models = [...]` (tránh tụt context về fallback `128k`):** sửa lỗi round-trip trong `renderProviderToml()` (`packages/models/src/config/provider-writer.ts`) vốn bỏ qua việc ghi `catalog = "openai"` / `"anthropic"` khi trùng mặc định của `wire_api`, khiến `parseProviderCatalogAndModels()` đọc lại tự ép về `catalog = "manual"` và bỏ qua metadata `context_length` / `max_completion_tokens` từ gateway (như 9Router). Đồng thời bổ sung bước `discoverModels` không tính phí ngay sau khi lưu custom provider theo chế độ fetch trong TUI Connect Wizard để cửa sổ ngữ cảnh thật (ví dụ 1M tokens) có hiệu lực ngay từ lượt gửi đầu tiên.
+- **Ngăn bản Cosmew mới nối nhầm vào backend daemon cũ còn sống trong RAM gây lỗi `Stored settings could not be validated`:** `daemonPaths()` nay băm thêm dấu vân tay runtime/phiên bản (`daemonRuntimeFingerprint`: `compiled` vs `source:<entrypoint>`, `REMOTE_IPC_PROTOCOL_VERSION`, `CONTRACT_VERSION`, phiên bản CLI) và `DaemonMetadata` lưu/xác minh thêm `appVersion`, `contractVersion`, `runtimeFingerprint` ngay khi handshake. Nhờ đó bản mới nâng cấp hoặc bản `cosmew` cài từ npm không bao giờ bám nhầm vào tiến trình daemon cũ của phiên bản trước hoặc của bản chạy từ mã nguồn (`cosmew-dev`) trên cùng workspace.
+
 ## [0.5.6] - 2026-12-17
 
 ### Thay đổi

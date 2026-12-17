@@ -314,3 +314,35 @@ test('custom catalog timeout covers a stalled body and cancels the underlying st
   ).rejects.toMatchObject({code: 'TIMEOUT'});
   expect(cancelled).toBe(true);
 });
+
+test('renderProviderToml preserves explicit discovery catalog when models list is also configured', () => {
+  const openaiWithModels = load(
+    `[model_providers.router]\nname = "9Router"\nbase_url = "http://localhost:20128/v1"\nwire_api = "chat"\ncatalog = "openai"\nmodels = ["ag/gemini-4-neon-xhigh"]\n`,
+  ).providers[0]!;
+  expect(openaiWithModels.provider.catalog).toBe('openai');
+  const renderedOpenai = renderProviderToml(openaiWithModels);
+  expect(renderedOpenai).toContain('catalog = "openai"');
+  expect(load(renderedOpenai).providers[0]!.provider).toEqual(openaiWithModels.provider);
+
+  const anthropicWithModels = load(
+    `[model_providers.antgw]\nname = "Ant GW"\nbase_url = "https://ant.example/v1"\nwire_api = "anthropic"\ncatalog = "anthropic"\nmodels = ["claude-sonnet-4-5"]\n`,
+  ).providers[0]!;
+  const renderedAnth = renderProviderToml(anthropicWithModels);
+  expect(renderedAnth).toContain('catalog = "anthropic"');
+  expect(load(renderedAnth).providers[0]!.provider).toEqual(anthropicWithModels.provider);
+
+  const manualWithCatalogUrl = load(
+    `[model_providers.manurl]\nname = "Manual With URL"\nbase_url = "https://man.example/v1"\nwire_api = "chat"\ncatalog = "manual"\nmodel_catalog_url = "https://man.example/v1/models"\nmodels = ["m1"]\n`,
+  ).providers[0]!;
+  const renderedManualUrl = renderProviderToml(manualWithCatalogUrl);
+  expect(renderedManualUrl).toContain('catalog = "manual"');
+  expect(load(renderedManualUrl).providers[0]!.provider).toEqual(manualWithCatalogUrl.provider);
+
+  // Manual catalog with models and no model_catalog_url keeps concise TOML without redundant catalog line.
+  const implicitManual = load(
+    `[model_providers.onlymanual]\nname = "Only Manual"\nbase_url = "https://only.example/v1"\nwire_api = "chat"\nmodels = ["m1"]\n`,
+  ).providers[0]!;
+  const renderedImplicitManual = renderProviderToml(implicitManual);
+  expect(renderedImplicitManual).not.toContain('catalog =');
+  expect(load(renderedImplicitManual).providers[0]!.provider).toEqual(implicitManual.provider);
+});

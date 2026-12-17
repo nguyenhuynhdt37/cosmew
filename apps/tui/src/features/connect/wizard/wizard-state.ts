@@ -191,6 +191,12 @@ export async function saveCustomProvider(
       );
     }
 
+    if (modelsSource === 'fetch' && connectedAccount) {
+      // Nạp ngay metadata đầy đủ (contextLimit, outputLimit, capabilities) từ GET /models vào cache SQLite
+      // để lần gửi đầu tiên dùng đúng cửa sổ ngữ cảnh thật thay vì rơi về ngưỡng mặc định 128k.
+      await ctx.client.discoverModels({accountId: connectedAccount.id, signal}).catch(() => undefined);
+    }
+
     ctx.customKeyRef.current = '';
     if (signal.aborted || !ctx.live.current) return;
     ctx.onChanged?.();

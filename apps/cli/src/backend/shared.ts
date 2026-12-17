@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {resolve} from 'node:path';
-import {CosmewError} from '@cosmew/contracts';
+import {CONTRACT_VERSION, CosmewError} from '@cosmew/contracts';
 import {
   REMOTE_IPC_PROTOCOL_VERSION,
   RemoteBackendError,
@@ -21,6 +21,7 @@ import {
   type RemoteBackendMessage,
   type RemoteCosmewClient,
 } from '@cosmew/sdk';
+import {version as CLI_VERSION} from '../../package.json';
 
 export const DEFAULT_CLOSE_TIMEOUT_MS = 3_000;
 export const DEFAULT_IDLE_TIMEOUT_MS = 300_000;
@@ -49,6 +50,9 @@ export interface DaemonMetadata {
   protocolVersion: number;
   dev: number;
   ino: number;
+  appVersion?: string;
+  contractVersion?: string;
+  runtimeFingerprint?: string;
 }
 
 export function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
@@ -83,11 +87,35 @@ export function isCompiledBunfsPath(modulePath: string = import.meta.path): bool
   );
 }
 
-export function daemonPaths(stateDirectory: string, workspace: string, permissionFingerprint: string) {
+/**
+ * Dấu vân tay phiên bản & nguồn thực thi của backend daemon để tách biệt hoàn toàn socket giữa:
+ * - các bản phát hành khác phiên bản / khác `CONTRACT_VERSION` (tránh nối nhầm daemon cũ giữ schema cũ trong RAM),
+ * - binary đã biên dịch (`compiled`) và bản chạy từ mã nguồn (`source`, phân biệt theo đường dẫn entrypoint từng repo).
+ */
+export function daemonRuntimeFingerprint(entryPath?: string): string {
+  if (!entryPath && isCompiledBunfsPath()) {
+    return `compiled\0${REMOTE_IPC_PROTOCOL_VERSION}\0${CONTRACT_VERSION}\0${CLI_VERSION}`;
+  }
+  const target = resolve(entryPath ?? resolve(import.meta.dir, '..', 'index.ts'));
+  let canonicalEntry = target;
+  try {
+    canonicalEntry = realpathSync.native(target);
+  } catch {
+    // Cho phép kiểm thử truyền đường dẫn entry giả chưa tồn tại trên đĩa.
+  }
+  return `source\0${canonicalEntry}\0${REMOTE_IPC_PROTOCOL_VERSION}\0${CONTRACT_VERSION}\0${CLI_VERSION}`;
+}
+
+export function daemonPaths(
+  stateDirectory: string,
+  workspace: string,
+  permissionFingerprint: string,
+  runtimeFingerprint = daemonRuntimeFingerprint(),
+) {
   const canonicalWorkspace = realpathSync.native(resolve(workspace));
   const resolvedState = resolve(stateDirectory);
   const hash = createHash('sha256')
-    .update(canonicalWorkspace + '\0' + permissionFingerprint)
+    .update(canonicalWorkspace + '\0' + permissionFingerprint + '\0' + runtimeFingerprint)
     .digest('hex')
     .slice(0, 16);
   const preferred = resolve(resolvedState, 'run', 'backend-' + hash + '.sock');
@@ -100,7 +128,7 @@ export function daemonPaths(stateDirectory: string, workspace: string, permissio
     return {socketPath: preferred, metadataPath: preferred.replace(/\.sock$/, '.json')};
   }
   const scopedHash = createHash('sha256')
-    .update(resolvedState + '\0' + canonicalWorkspace + '\0' + permissionFingerprint)
+    .update(resolvedState + '\0' + canonicalWorkspace + '\0' + permissionFingerprint + '\0' + runtimeFingerprint)
     .digest('hex')
     .slice(0, 16);
   const shortDir = resolve('/tmp', `cosmew-run-${process.getuid?.() ?? 'user'}`);
@@ -123,7 +151,7 @@ export function readDaemonMetadata(path: string): DaemonMetadata | undefined {
       stat.nlink !== 1 ||
       stat.uid !== process.getuid?.() ||
       (stat.mode & 0o777) !== 0o600 ||
-      stat.size > 1024
+      stat.size > 2048
     ) {
       throw new CosmewError('STORAGE');
     }
@@ -135,7 +163,11 @@ export function readDaemonMetadata(path: string): DaemonMetadata | undefined {
       value.pid <= 1 ||
       !Number.isSafeInteger(value.protocolVersion) ||
       typeof value.dev !== 'number' ||
-      typeof value.ino !== 'number'
+      typeof value.ino !== 'number' ||
+      (value.appVersion !== undefined && (typeof value.appVersion !== 'string' || !value.appVersion)) ||
+      (value.contractVersion !== undefined && (typeof value.contractVersion !== 'string' || !value.contractVersion)) ||
+      (value.runtimeFingerprint !== undefined &&
+        (typeof value.runtimeFingerprint !== 'string' || !value.runtimeFingerprint))
     ) {
       throw new CosmewError('STORAGE');
     }
@@ -150,7 +182,15 @@ export function readDaemonMetadata(path: string): DaemonMetadata | undefined {
 export function writeDaemonMetadata(socketPath: string): () => void {
   const metadataPath = socketPath.replace(/\.sock$/, '.json');
   const {dev, ino} = lstatSync(socketPath);
-  const metadata: DaemonMetadata = {pid: process.pid, protocolVersion: REMOTE_IPC_PROTOCOL_VERSION, dev, ino};
+  const metadata: DaemonMetadata = {
+    pid: process.pid,
+    protocolVersion: REMOTE_IPC_PROTOCOL_VERSION,
+    dev,
+    ino,
+    appVersion: CLI_VERSION,
+    contractVersion: CONTRACT_VERSION,
+    runtimeFingerprint: daemonRuntimeFingerprint(),
+  };
   const temp = `${metadataPath}.${crypto.randomUUID()}.tmp`;
   writeFileSync(temp, JSON.stringify(metadata), {flag: 'wx', mode: 0o600});
   try {

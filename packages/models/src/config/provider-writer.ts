@@ -17,9 +17,9 @@ export function renderProviderToml(entry: HostProviderEntry): string {
     provider.streamUsage === false
   )
     lines.push('stream_usage = false');
-  const defaultCatalog = defaultCatalogForProtocol(provider.protocol);
-  if (provider.catalog !== defaultCatalog && !(provider.catalog === 'manual' && provider.models?.length))
-    lines.push(`catalog = ${tomlString(provider.catalog)}`);
+  const implicitCatalog =
+    provider.models?.length && !provider.modelCatalogURL ? 'manual' : defaultCatalogForProtocol(provider.protocol);
+  if (provider.catalog !== implicitCatalog) lines.push(`catalog = ${tomlString(provider.catalog)}`);
   if (provider.envKey) lines.push(`env_key = ${tomlString(provider.envKey)}`);
   if (provider.envKeyInstructions) lines.push(`env_key_instructions = ${tomlString(provider.envKeyInstructions)}`);
   const defaultAuth = defaultAuthForProtocol(provider.protocol, Boolean(provider.envKey));

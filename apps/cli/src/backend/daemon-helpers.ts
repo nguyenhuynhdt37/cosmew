@@ -21,6 +21,7 @@ export type DetachedBackendOptions = SpawnBackendProcessOptions & {stateDirector
 export interface DaemonLaunchContext {
   socketPath: string;
   metadataPath: string;
+  runtimeFingerprint: string;
   workspace: string;
   state: string;
   env: Record<string, string | undefined>;

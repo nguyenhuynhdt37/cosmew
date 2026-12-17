@@ -1,6 +1,6 @@
 import {lstatSync, realpathSync, type Stats} from 'node:fs';
 import {dirname, resolve} from 'node:path';
-import {CosmewError} from '@cosmew/contracts';
+import {CONTRACT_VERSION, CosmewError} from '@cosmew/contracts';
 import {
   connectUnixSocketClient,
   ensurePrivateRunDirectory,
@@ -9,6 +9,7 @@ import {
   type BackendExitedEvent,
   type RemoteClientTransport,
 } from '@cosmew/sdk';
+import {version as CLI_VERSION} from '../../package.json';
 import {parsePermissionFlags, permissionFlagsToCliArgs} from '../bootstrap/permission-flags';
 import {defaultStateDirectory} from '../shared/paths';
 import {
@@ -24,6 +25,7 @@ import {
 } from './daemon-helpers';
 import {
   daemonPaths,
+  daemonRuntimeFingerprint,
   DEFAULT_CLOSE_TIMEOUT_MS,
   DEFAULT_IDLE_TIMEOUT_MS,
   isProcessAlive,
@@ -34,7 +36,7 @@ import {
   type DaemonMetadata,
 } from './shared';
 
-export {daemonPaths, DEFAULT_IDLE_TIMEOUT_MS, writeDaemonMetadata, writeDetachedStartupError};
+export {daemonPaths, daemonRuntimeFingerprint, DEFAULT_IDLE_TIMEOUT_MS, writeDaemonMetadata, writeDetachedStartupError};
 
 const HANDSHAKE_TIMEOUT_MS = 15_000;
 
@@ -128,7 +130,10 @@ async function handshakeAndVerifyDaemon(
     metadata.dev !== before.dev ||
     metadata.ino !== before.ino ||
     after.dev !== before.dev ||
-    after.ino !== before.ino
+    after.ino !== before.ino ||
+    (metadata.appVersion !== undefined && metadata.appVersion !== CLI_VERSION) ||
+    (metadata.contractVersion !== undefined && metadata.contractVersion !== CONTRACT_VERSION) ||
+    (metadata.runtimeFingerprint !== undefined && metadata.runtimeFingerprint !== ctx.runtimeFingerprint)
   ) {
     client.detach();
     return undefined;
@@ -223,7 +228,8 @@ export async function connectOrSpawnDetachedBackend(options: DetachedBackendOpti
   const env = {...(options.env ?? process.env)};
   const state = resolve(options.stateDirectory ?? defaultStateDirectory(env));
   const permissionArgs = permissionFlagsToCliArgs(parsePermissionFlags([...(options.permissionArgs ?? [])]));
-  const {socketPath, metadataPath} = daemonPaths(state, workspace, JSON.stringify(permissionArgs));
+  const runtimeFingerprint = daemonRuntimeFingerprint(options.cliEntryPath);
+  const {socketPath, metadataPath} = daemonPaths(state, workspace, JSON.stringify(permissionArgs), runtimeFingerprint);
   try {
     ensurePrivateRunDirectory(state);
     ensurePrivateRunDirectory(dirname(socketPath));
@@ -231,5 +237,15 @@ export async function connectOrSpawnDetachedBackend(options: DetachedBackendOpti
     throw new CosmewError('STORAGE');
   }
   const deadline = Date.now() + (options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS);
-  return spawnAndWaitForDaemon({socketPath, metadataPath, workspace, state, env, permissionArgs, options, deadline});
+  return spawnAndWaitForDaemon({
+    socketPath,
+    metadataPath,
+    runtimeFingerprint,
+    workspace,
+    state,
+    env,
+    permissionArgs,
+    options,
+    deadline,
+  });
 }
