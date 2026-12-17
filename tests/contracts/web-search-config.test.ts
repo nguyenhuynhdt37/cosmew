@@ -4,6 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
   CONTRACT_VERSION,
+  WEB_SEARCH_PROVIDERS,
+  credentialRefSchema,
   emptyWebSearchStatus,
   type CredentialRef,
   type CredentialVault,
@@ -19,7 +21,7 @@ import {
   type RemoteClientMessage,
   type RemoteStateSnapshot,
 } from '@cosmew/sdk';
-import {Redactor} from '@cosmew/security';
+import {Redactor, SecureVault, fileKeyEncryptedEntryOpener} from '@cosmew/security';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {FileAppearanceStore} from '../../apps/cli/src/config/user-settings';
 import {WebSearchService, webSearchVaultKey} from '../../apps/cli/src/providers/web-search-service';
@@ -171,6 +173,124 @@ describe('Contract 1.117 — Web Search configuration, SecureVault storage & Rem
     await reloaded.ensureHydrated();
     expect(reloaded.status().preference).toBe('tavily');
     expect(reloaded.status().activeKeySource).toBe('vault');
+    await service.close();
+    await reloaded.close();
+  });
+
+  test('WebSearchService persists, hydrates, and clears API keys through real SecureVault with valid UUID keyring keys', async () => {
+    const seenKeys = new Set<string>();
+    for (const provider of WEB_SEARCH_PROVIDERS) {
+      const vaultKey = webSearchVaultKey(provider);
+      expect(() => credentialRefSchema.parse({kind: 'keyring', key: vaultKey})).not.toThrow();
+      expect(webSearchVaultKey(provider)).toBe(vaultKey);
+      expect(seenKeys.has(vaultKey)).toBe(false);
+      seenKeys.add(vaultKey);
+    }
+
+    const stateDir = makeTempDir('cosmew-web-search-real-vault-');
+    const preferences = new FileAppearanceStore({stateDirectory: stateDir});
+    const redactor = new Redactor();
+    const vault = new SecureVault(redactor, {}, fileKeyEncryptedEntryOpener(stateDir));
+
+    const seenUrls: string[] = [];
+    const fakeFetch = asFetch(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      seenUrls.push(url);
+      if (url.startsWith('https://api.tavily.com/search')) {
+        return new Response(
+          JSON.stringify({results: [{url: 'https://cosmew.itup.io.vn', title: 'Cosmew', content: 'Verified'}]}),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET') {
+        return new Response(JSON.stringify({jsonrpc: '2.0', error: {code: -32000, message: 'Method not allowed.'}}), {
+          status: 405,
+          headers: {'content-type': 'application/json'},
+        });
+      }
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      if (body.method === 'initialize') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              protocolVersion: '2025-11-25',
+              capabilities: {tools: {}},
+              serverInfo: {name: 'exa-test', version: '1.0.0'},
+            },
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+      if (body.method === 'notifications/initialized') {
+        return new Response(null, {status: 202});
+      }
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: 'Title: Cosmew CLI\nURL: https://github.com/nguyenhuynhdt37/cosmew\nHighlights:\nVerified via real SecureVault.',
+              },
+            ],
+          },
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+    });
+
+    const service = new WebSearchService({
+      vault,
+      redactor,
+      preferences,
+      env: {},
+      fetch: fakeFetch,
+    });
+    await service.ensureHydrated();
+    expect(service.status().notice).toBeUndefined();
+    expect(service.status().activeKeySource).toBe('none');
+
+    const exaKey = 'exa_sk_test_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const saved = await service.update({
+      preference: 'exa',
+      setKey: {provider: 'exa', apiKey: exaKey},
+    });
+    expect(saved.notice).toBeUndefined();
+    expect(saved.activeProvider).toBe('exa');
+    expect(saved.activeKeySource).toBe('vault');
+    expect(JSON.stringify(saved)).not.toContain(exaKey);
+    expect(await vault.get({kind: 'keyring', key: webSearchVaultKey('exa')})).toBe(exaKey);
+
+    const probe = await service.test('exa');
+    expect(probe.ok).toBe(true);
+    expect(probe.keySource).toBe('vault');
+    expect(probe.resultCount).toBe(1);
+    expect(seenUrls.some(url => url.includes(`exaApiKey=${encodeURIComponent(exaKey)}`))).toBe(true);
+
+    // Khởi tạo lại hoàn toàn từ đĩa với SecureVault mới để đảm bảo hydrateFromVault đọc đúng khóa mã hóa.
+    const reloadedRedactor = new Redactor();
+    const reloadedVault = new SecureVault(reloadedRedactor, {}, fileKeyEncryptedEntryOpener(stateDir));
+    const reloaded = new WebSearchService({
+      vault: reloadedVault,
+      redactor: reloadedRedactor,
+      preferences: new FileAppearanceStore({stateDirectory: stateDir}),
+      env: {},
+      fetch: fakeFetch,
+    });
+    await reloaded.ensureHydrated();
+    expect(reloaded.status().notice).toBeUndefined();
+    expect(reloaded.status().activeProvider).toBe('exa');
+    expect(reloaded.status().activeKeySource).toBe('vault');
+
+    const cleared = await reloaded.update({clearKey: 'exa'});
+    expect(cleared.activeKeySource).toBe('none');
+    expect(await reloadedVault.get({kind: 'keyring', key: webSearchVaultKey('exa')})).toBeUndefined();
+
     await service.close();
     await reloaded.close();
   });

@@ -6,6 +6,10 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Lưu và đọc khóa API Tìm kiếm Web (`/search`) trong `SecureVault` bị lỗi `STORAGE`:** `webSearchVaultKey(provider)` trước đây dùng chuỗi `'cosmew:web-search:<provider>'` không phải UUID nên bị `credentialRefSchema` của `SecureVault` từ chối ở cả bước khởi tạo (`hydrateFromVault`) lẫn bước lưu khóa mới cho cả 4 nhà cung cấp (`Exa`, `Tavily`, `Firecrawl`, `Parallel`). Nay dẫn xuất khóa **UUID v4 tất định từ SHA-256** (`cosmew-web-search-v1:<provider>`) tương tự `FileMcpAuthStore`, bổ sung kiểm thử hợp đồng chạy qua `SecureVault` thật (`fileKeyEncryptedEntryOpener`), và sửa nhãn phím tắt hướng dẫn `Press k` → `Press Ctrl+K`. Đã xác minh kết nối thực tế với khóa Exa (`exa_sk_...`) qua `WebSearchClient` (`https://mcp.exa.ai/mcp`).
+
 ### Thay đổi
 
 - **Website Cosmew (`apps/web`) sát thực tế TUI `v0.5.4` & bỏ khối 3D sai luồng:** đại tu trình mô phỏng *"Try Cosmew in your browser"* theo đúng khung TUI thật (thanh ngữ cảnh, mascot header gọn, Split Transcript + bảng Diff tô màu bằng `shiki`, hộp thoại duyệt quyền dọc với `Sandbox off` mặc định, trải nghiệm `/search`, `Ctrl+R`, `/tasks`, `/mcp` và Command Palette `Alt+K` bằng `cmdk`); gỡ bỏ toàn bộ khối 3D Three.js tự vẽ (`three`, `cobe`, `canvas-confetti`) để thay bằng **Interactive ToolDispatcher Inspector** (5 tình huống bảo mật thật × 3 chế độ quyền × công tắc OS Sandbox qua đúng 9 chặng `ToolDispatcher`) và thêm `InstallCommandTabs` (`npm`/`bun`/`pnpm`/`source`) dùng `radix-ui` + `motion` trên nền giao diện cổ điển giữ nguyên.

@@ -68,8 +68,8 @@ export function WebSearchOverlay({
 
       <p className="text-[11px] leading-relaxed text-(--tui-muted)">
         {isVi
-          ? 'Ưu tiên Vault > Env. Khóa API lưu mã hóa trong SecureVault (cosmew:web-search:<id>), không bao giờ ghi ra settings.json hay RemoteStateSnapshot. Thay đổi áp dụng tức thì cho phiên hiện tại và subagent.'
-          : 'Precedence: Vault > Env. API keys stay encrypted in SecureVault (cosmew:web-search:<id>), never written to settings.json or RemoteStateSnapshot. Changes hot-reload for the active session and subagents.'}
+          ? 'Ưu tiên Vault > Env. Khóa API lưu mã hóa trong SecureVault theo khóa UUID tất định cho từng nhà cung cấp, không bao giờ ghi ra settings.json hay RemoteStateSnapshot. Thay đổi áp dụng tức thì cho phiên hiện tại và subagent.'
+          : 'Precedence: Vault > Env. API keys stay encrypted in SecureVault under a deterministic per-provider UUID key, never written to settings.json or RemoteStateSnapshot. Changes hot-reload for the active session and subagents.'}
       </p>
 
       {/* Dòng Auto */}

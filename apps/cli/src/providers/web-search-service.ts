@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {
   CosmewError,
   WEB_SEARCH_PROVIDERS,
@@ -17,13 +18,15 @@ import {
 import {WebSearchClient, selectSearchProvider, searchEndpoint, type SearchKeys} from '@cosmew/mcp';
 import type {Redactor} from '@cosmew/security';
 
-const VAULT_KEY_PREFIX = 'cosmew:web-search:';
+const VAULT_KEY_NAMESPACE = 'cosmew-web-search-v1:';
 const MAX_API_KEY_LENGTH = 4096;
 const TEST_QUERY = 'Cosmew CLI';
 const TEST_TIMEOUT_MS = 12_000;
 
+/** Khóa vault UUID v4 tất định cho từng nhà cung cấp Web Search, khớp chuẩn `credentialRefSchema`. */
 export function webSearchVaultKey(provider: WebSearchProviderId): string {
-  return `${VAULT_KEY_PREFIX}${provider}`;
+  const hash = createHash('sha256').update(`${VAULT_KEY_NAMESPACE}${provider}`).digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
 export interface WebSearchPreferenceStore {
@@ -256,7 +259,7 @@ export class WebSearchService implements WebSearchPort {
         endpoint,
         keySource,
         latencyMs: 0,
-        message: `${label} requires an API key. Press k to save one in SecureVault.`,
+        message: `${label} requires an API key. Press Ctrl+K to save one in SecureVault.`,
       };
     }
 

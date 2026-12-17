@@ -28,8 +28,8 @@ export function createWebSearchActions({locale, setRuntime}: WebSearchActionsDep
     }));
     toast.success(
       isVi
-        ? `Đã lưu khóa mã hóa vào SecureVault (cosmew:web-search:${providerId}).`
-        : `Encrypted key saved to SecureVault (cosmew:web-search:${providerId}).`,
+        ? `Đã lưu khóa mã hóa cho ${providerId} vào SecureVault.`
+        : `Encrypted key for ${providerId} saved to SecureVault.`,
     );
   };
 
