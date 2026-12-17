@@ -735,26 +735,19 @@ describe('Phase 4C — cosmew exec hardening (schema validation, cumulative budg
         }
         const body = (await req.json()) as {stream?: boolean; model?: string; messages?: Array<{content?: unknown}>};
         const model = String(body.model ?? '');
+        const contentText = JSON.stringify(body.messages ?? []);
+        if (contentText.includes('independent, read-only goal evaluator')) {
+          const verdictJson = JSON.stringify({decision: 'done', summary: 'Completed on backup model.', nextFocus: ''});
+          if (body.stream) return sseChat(verdictJson, {model});
+          return Response.json({
+            id: 'eval',
+            object: 'chat.completion',
+            created: 123,
+            model,
+            choices: [{index: 0, message: {role: 'assistant', content: verdictJson}, finish_reason: 'stop'}],
+          });
+        }
         if (!body.stream) {
-          const contentText = JSON.stringify(body.messages ?? []);
-          if (contentText.includes('Objective:') || contentText.includes('Evaluate')) {
-            return Response.json({
-              id: 'eval',
-              object: 'chat.completion',
-              created: 123,
-              model,
-              choices: [
-                {
-                  index: 0,
-                  message: {
-                    role: 'assistant',
-                    content: JSON.stringify({decision: 'done', summary: 'Completed on backup model.', nextFocus: ''}),
-                  },
-                  finish_reason: 'stop',
-                },
-              ],
-            });
-          }
           return Response.json({
             id: 'verify',
             object: 'chat.completion',
