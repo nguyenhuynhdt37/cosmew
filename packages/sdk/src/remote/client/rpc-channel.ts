@@ -1,4 +1,4 @@
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import {UnsupportedRemoteError, deserializeError, type RemoteBackendError} from '../errors';
 import type {RemoteBackendMessage, RemoteClientMessage, RemoteStateSnapshot} from '../protocol';
 import {COSMEW_CLIENT_SURFACE, type CosmewClientMethodName, type RemoteSurfaceEntry} from '../surface';
@@ -119,8 +119,8 @@ export class RemoteRpcChannel {
   }
 
   refreshModelMetadata(
-    options: NonNullable<Parameters<FutrynClient['refreshModelMetadata']>[0]> = {},
-  ): ReturnType<FutrynClient['refreshModelMetadata']> {
+    options: NonNullable<Parameters<CosmewClient['refreshModelMetadata']>[0]> = {},
+  ): ReturnType<CosmewClient['refreshModelMetadata']> {
     if (options.offline) return;
     const {statusDefault, cachedModelsByAccount, defaultCachedModels} = this.deps.snapshotCache.snapshot;
     const accountId = options.accountId ?? statusDefault.activeAccount?.id;

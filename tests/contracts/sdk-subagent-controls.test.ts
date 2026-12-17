@@ -1,10 +1,10 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, realpathSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {child, dialogFixture, selection} from '../../apps/tui/src/testing/dialog-fixture';
 import {memoryVault} from '../fixtures';
-import {dialogFixture, child, selection} from '../../apps/tui/src/testing/dialog-fixture';
 
 async function until(check: () => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -51,7 +51,7 @@ test('production SDK agent_message obeys consent, default approval, deny, revoke
   const project = join(root, 'project');
   mkdirSync(project);
   const app = startup(join(root, 'state'), {vault: memoryVault()});
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   // An unavailable recorded account intentionally proves controls do not need a provider request.
   const owner = app.conversations.create(selection);
   const other = app.conversations.create(selection);

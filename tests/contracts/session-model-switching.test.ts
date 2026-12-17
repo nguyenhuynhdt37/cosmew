@@ -1,16 +1,16 @@
+import {FutrynError, type Message, type SessionRecord} from '@cosmew/contracts';
+import {COMPACTION_PROMPT, SUMMARY_PREFIX} from '@cosmew/core';
+import {SqliteConversations, openPrivateDatabase} from '@cosmew/persistence';
 import {afterEach, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {FutrynError, type Message, type SessionRecord} from '@cosmew/contracts';
-import {COMPACTION_PROMPT, SUMMARY_PREFIX} from '@cosmew/core';
-import {SqliteConversations, openPrivateDatabase} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {messagesToTranscript} from '../../apps/tui/src/features/transcript/model';
 import {
-  account as fixtureAccount,
   dialogFixture,
+  account as fixtureAccount,
   model as fixtureModel,
   selection as fixtureSelection,
 } from '../../apps/tui/src/testing/dialog-fixture';
@@ -82,7 +82,7 @@ function makeMultiModelServices(
   };
 }
 
-async function drain(client: ReturnType<ReturnType<typeof startup>['createFutrynClient']>, text: string) {
+async function drain(client: ReturnType<ReturnType<typeof startup>['createCosmewClient']>, text: string) {
   for await (const _event of client.sendMessage(text)) {
     /* consume stream */
   }
@@ -109,7 +109,7 @@ test('same-account default and session-only model switches update the active ses
     streamUsage: true,
   });
   const accountA = await app.accounts.add('provider-a', 'acct-a', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   client.setToolsEnabled(true); // project sessions need folder consent (ADR 0196)
   await client.discoverModels();
   client.selectModel('model-a');
@@ -185,7 +185,7 @@ test('cross-account switch + compact + new turns survive SQLite restart on the e
   const accountA = await app.accounts.add('provider-a', 'acct-a', {kind: 'none'});
   const accountB = await app.accounts.add('provider-b', 'acct-b', {kind: 'none'});
 
-  let client = app.createFutrynClient(ws);
+  let client = app.createCosmewClient(ws);
   client.setToolsEnabled(true);
   await client.discoverModels({accountId: accountA.id});
   client.selectModel('model-a', {accountId: accountA.id});
@@ -217,7 +217,7 @@ test('cross-account switch + compact + new turns survive SQLite restart on the e
   await app.shutdownCommands();
   app.db.close();
   app = startup(home, mock.services);
-  client = app.createFutrynClient(ws);
+  client = app.createCosmewClient(ws);
   client.setToolsEnabled(true);
   const resumed = client.resumeSession(originalSessionId);
 
@@ -281,7 +281,7 @@ test('switching account with continueHistory=true preserves an empty session ID 
   });
   const accountA = await app.accounts.add('provider', 'acct-a', {kind: 'none'});
   const accountB = await app.accounts.add('provider', 'acct-b', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   await client.discoverModels({accountId: accountA.id});
   client.selectModel('model-a', {accountId: accountA.id});
 
@@ -365,8 +365,8 @@ test('security invariants: cross-workspace updateSelection, active turn guard, r
     metadataVersion: 1,
   });
   await app.accounts.add('provider', 'acct', {kind: 'none'});
-  const clientA = app.createFutrynClient(wsA);
-  const clientB = app.createFutrynClient(wsB);
+  const clientA = app.createCosmewClient(wsA);
+  const clientB = app.createCosmewClient(wsB);
   clientA.setToolsEnabled(true);
   clientB.setToolsEnabled(true);
   await clientA.discoverModels();
@@ -651,7 +651,7 @@ test('cross-provider in-place switch never leaks providerReplay signatures from 
   });
   const accountA = await app.accounts.add('provider-a', 'acct-a', {kind: 'none'});
   const accountB = await app.accounts.add('provider-b', 'acct-b', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   await client.discoverModels({accountId: accountA.id});
   client.selectModel('model-a', {accountId: accountA.id});
 

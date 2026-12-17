@@ -1,11 +1,11 @@
+import {providerSchema} from '@cosmew/contracts';
 import {afterEach, expect, spyOn, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema} from '@cosmew/contracts';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
-import {runExec} from '../../apps/cli/src/exec/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {runExec} from '../../apps/cli/src/exec/main';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {memoryVault, probeResponse} from '../fixtures';
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -96,7 +96,7 @@ async function setup(defaultState = false) {
   put('s3-demo', 'S3_BODY_SECRET_MARKER $ARGUMENTS');
   put('s3-hidden', 'S3_HIDDEN_BODY $ARGUMENTS', true);
   put('usage', 'MUST_NOT_OVERRIDE_USAGE');
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   return {root, home, app, server, client};
@@ -186,7 +186,7 @@ test('/skill saves workspace visibility on Esc and hides disabled commands from 
   expect(h.client.isSkillCommand('/s3-demo')).toBe(false);
   await tui.submitPrompt('/s3-demo');
   await tui.waitFor('Skill /s3-demo is disabled in /skills.');
-  const reopened = h.app.createFutrynClient(h.root);
+  const reopened = h.app.createCosmewClient(h.root);
   reopened.setToolsEnabled(true);
   expect(reopened.skills().skills.find(skill => skill.name === 's3-demo')?.visibility).toBe('off');
   expect(reopened.isSkillCommand('/s3-demo')).toBe(false);

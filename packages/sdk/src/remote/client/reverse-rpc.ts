@@ -6,7 +6,7 @@ import {
   type PlanProposal,
   type ScheduledJobView,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import {serializeError} from '../errors';
 import type {RemoteBackendMessage, RemoteClientMessage} from '../protocol';
 import {decodeWireValue, encodeWireValue, type WireValue} from '../wire-codec';
@@ -175,7 +175,7 @@ export class RemoteReverseRpc {
     }
   }
 
-  setGoalTurnExecutor(executor?: Parameters<FutrynClient['setGoalTurnExecutor']>[0]): void {
+  setGoalTurnExecutor(executor?: Parameters<CosmewClient['setGoalTurnExecutor']>[0]): void {
     if (this.goalExecutorCallbackId) this.callbacks.delete(this.goalExecutorCallbackId);
     this.goalExecutorCallbackId = null;
     if (this.deps.isClosedOrExited()) return;

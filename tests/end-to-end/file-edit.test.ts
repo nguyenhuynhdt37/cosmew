@@ -1,9 +1,9 @@
 import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -28,7 +28,7 @@ async function make(script: (view: ScriptedView) => ScriptedReply) {
   });
   app.registry.add(server.provider('chat', {id: 'edit-model', auth: 'none'}));
   await app.accounts.add('edit-model', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -82,7 +82,7 @@ test('/export offers clipboard and file options; direct export and session title
   await c.tui.submit('/rename');
   await c.tui.waitFor('Session renamed to Generated session title.');
   expect(c.client.status().sessionTitle).toBe('Generated session title');
-  expect(c.app.createFutrynClient(c.root).listSessions()[0]?.title).toBe('Generated session title');
+  expect(c.app.createCosmewClient(c.root).listSessions()[0]?.title).toBe('Generated session title');
   expect(c.client.activeSession()?.messages.some(message => message.content.includes('Generated session title'))).toBe(
     false,
   );

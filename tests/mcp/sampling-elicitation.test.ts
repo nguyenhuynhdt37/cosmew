@@ -461,7 +461,7 @@ describe('MCP sampling & elicitation (ADR 0169)', () => {
       streamUsage: true,
     });
     const account = await app.accounts.add('sample-provider', 'sample-acct', {kind: 'none'});
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     await client.discoverModels({accountId: account.id});
     client.selectModel('model-main', {accountId: account.id});
     client.setToolsEnabled(true);
@@ -741,7 +741,7 @@ describe('MCP sampling & elicitation (ADR 0169)', () => {
       app.db.close();
     });
 
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.setToolsEnabled(true);
     client.setUserInputAvailable(true);
     client.setPromptsAvailable(true);

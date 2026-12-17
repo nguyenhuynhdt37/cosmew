@@ -4,7 +4,7 @@ import {
   type PlanApprovalResolution,
   type UserAnswers,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import type {GoalTurnExecutionResult} from '../../domains/types/client-types';
 import {deserializeError, serializeError} from '../errors';
 import type {RemoteBackendMessage, RemoteClientMessage} from '../protocol';
@@ -12,7 +12,7 @@ import {decodeWireValue, encodeWireValue, type WireValue} from '../wire-codec';
 import type {ClientConnection, CosmewIpcHostOptions, PendingReverseCall} from './types';
 
 export interface HostReverseRpcDeps {
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly options: CosmewIpcHostOptions;
   isClosed(): boolean;
   hasClient(connection: ClientConnection): boolean;

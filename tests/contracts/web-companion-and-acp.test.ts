@@ -1,3 +1,4 @@
+import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
 import {afterEach, expect, test} from 'bun:test';
 import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
@@ -5,7 +6,6 @@ import {createConnection} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
-import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
 import {serveAcp} from '../../apps/cli/src/acp/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {parseWebCliArgs, webCli} from '../../apps/cli/src/web-companion/cli';
@@ -161,7 +161,7 @@ async function createFixtureApp(options?: {git?: boolean; defaultMode?: string; 
     }),
   );
   await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-  const setupClient = app.createFutrynClient(cwd);
+  const setupClient = app.createCosmewClient(cwd);
   await setupClient.discoverModels();
   setupClient.selectModel('fixture-model');
   app.redactor.register('companion-registered-secret');
@@ -324,7 +324,7 @@ function startServer(
   workspace: string,
   extra?: {permissionMode?: WebPermissionMode; port?: number; heartbeatMs?: number},
 ) {
-  app.createFutrynClient(workspace).trustWorkspace();
+  app.createCosmewClient(workspace).trustWorkspace();
   const handle = startWebCompanionServer(app, {workspace, ...extra});
   cleanup.push(() => handle.close());
   return handle;
@@ -682,7 +682,7 @@ test('Web Companion permission round-trip enforces deny/once through ToolDispatc
   expect(fixture.executedCommands).toBe(0);
 
   // Verify a once-only ApprovalRequest refuses "session" escalation with 403 Forbidden.
-  const restrictedClient = fixture.app.createFutrynClient(fixture.cwd);
+  const restrictedClient = fixture.app.createCosmewClient(fixture.cwd);
   const restrictedHandle = startWebCompanionServer(fixture.app, {workspace: fixture.cwd, client: restrictedClient});
   cleanup.push(() => restrictedHandle.close());
   const onceOnlyReq = restrictedClient.enqueuePermissionRequest({

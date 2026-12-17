@@ -30,7 +30,7 @@ for (let run = 1; run <= repetitions; run++) {
       const app = startup(state);
       try {
         await app.migrationCleanup;
-        const client = app.createFutrynClient(fixture);
+        const client = app.createCosmewClient(fixture);
         for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
         client.updateAppearance({animations: {...client.getAppearance().animations, enabled: false}});
       } finally {

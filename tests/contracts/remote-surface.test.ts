@@ -1,11 +1,8 @@
-import {describe, expect, test} from 'bun:test';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
 import {CosmewError, ProviderBillingError} from '@cosmew/contracts';
 import {
   COSMEW_CLIENT_SURFACE,
   CosmewIpcHost,
-  FutrynClient,
+  LocalCosmewClient,
   McpManagementError,
   REMOTE_IPC_PROTOCOL_VERSION,
   RemoteBackendError,
@@ -15,15 +12,19 @@ import {
   decodeWireValue,
   encodeWireValue,
   summarizeRemoteSurface,
+  type CosmewClient,
   type RemoteBackendMessage,
   type RemoteClientMessage,
   type RemoteClientTransport,
 } from '@cosmew/sdk';
+import {describe, expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 
 function extractPublicCosmewClientMembers(): string[] {
   const src = readFileSync(resolve('packages/sdk/src/client.ts'), 'utf8');
   const lines = src.split('\n');
-  const start = lines.findIndex(line => line.startsWith('export class FutrynClient'));
+  const start = lines.findIndex(line => line.startsWith('export class LocalCosmewClient'));
   expect(start).toBeGreaterThan(-1);
   const members: string[] = [];
   for (let i = start + 1; i < lines.length; i++) {
@@ -38,7 +39,7 @@ function extractPublicCosmewClientMembers(): string[] {
 }
 
 describe('Remote SDK surface classification & wire protocol', () => {
-  test('every public FutrynClient member is classified in COSMEW_CLIENT_SURFACE', () => {
+  test('every public CosmewClient member is classified in COSMEW_CLIENT_SURFACE', () => {
     const publicMembers = extractPublicCosmewClientMembers();
     const classified = Object.keys(COSMEW_CLIENT_SURFACE);
 
@@ -48,9 +49,9 @@ describe('Remote SDK surface classification & wire protocol', () => {
     expect(missing).toEqual([]);
     expect(extra).toEqual([]);
 
-    // Also verify every classified method exists on both FutrynClient.prototype and RemoteCosmewClient.prototype.
+    // Also verify every classified method exists on both LocalCosmewClient.prototype and RemoteCosmewClient.prototype.
     for (const name of classified) {
-      expect(typeof (FutrynClient.prototype as unknown as Record<string, unknown>)[name]).toBe('function');
+      expect(typeof (LocalCosmewClient.prototype as unknown as Record<string, unknown>)[name]).toBe('function');
       expect(typeof (RemoteCosmewClient.prototype as unknown as Record<string, unknown>)[name]).toBe('function');
     }
 
@@ -238,7 +239,7 @@ describe('Remote SDK surface classification & wire protocol', () => {
       workspace() {
         throw error;
       },
-    } as unknown as FutrynClient;
+    } as unknown as CosmewClient;
     const requests = new Set<(message: RemoteClientMessage) => void>();
     const replies = new Set<(message: RemoteBackendMessage) => void>();
     const host = new CosmewIpcHost(client, {

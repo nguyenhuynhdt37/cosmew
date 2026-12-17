@@ -1,5 +1,5 @@
 import type {InteractionEvent, PlanProposal} from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import type {ReactiveAgentEvent} from '../../domains/types/client-types';
 import {backgroundTurnStreams} from '../background-turn-stream';
 import {serializeError} from '../errors';
@@ -15,7 +15,7 @@ import type {ClientConnection, CosmewIpcHostOptions} from './types';
 export type {CosmewIpcHostOptions};
 
 /**
- * Phục vụ một `FutrynClient` thực qua kênh IPC hai chiều (`RemoteHostTransport`).
+ * Phục vụ một `CosmewClient` thực qua kênh IPC hai chiều (`RemoteHostTransport`).
  * Mọi quyết định quyền, ghi lưu trữ bền vững và thực thi tool đều nằm trong tiến trình này.
  */
 export class CosmewIpcHost {
@@ -31,7 +31,7 @@ export class CosmewIpcHost {
   private readonly streamRelay: HostStreamRelay;
 
   constructor(
-    private readonly client: FutrynClient,
+    private readonly client: CosmewClient,
     transport?: RemoteHostTransport,
     private readonly options: CosmewIpcHostOptions = {},
   ) {
@@ -240,7 +240,7 @@ export class CosmewIpcHost {
         this.emitEvent(channel, mapPayload ? mapPayload() : payload);
         if (snapshot) this.snapshots.scheduleSnapshot();
       };
-    const bindings: [keyof FutrynClient, (payload: never) => void][] = [
+    const bindings: [keyof CosmewClient, (payload: never) => void][] = [
       ['onReactiveEvent', event => this.handleReactiveEvent(event)],
       ['onInteractionEvent', event => this.handleInteractionEvent(event)],
       ['onPlanProposed', proposal => this.handlePlanProposed(proposal)],

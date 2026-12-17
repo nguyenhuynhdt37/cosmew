@@ -9,7 +9,7 @@ import {
   type ScheduledJobView,
   type SubagentSummaryView,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import {parseSlashCommand} from '../../commands/parser';
 import type {EditorMode, ReactiveAgentEvent} from '../../domains/types/client-types';
 import type {RemoteBackendMessage, RemoteEventChannel, RemoteStateSnapshot} from '../protocol';
@@ -200,7 +200,7 @@ export class RemoteSnapshotCache {
     return this.snapshotValue(projectScoped ? this.snapshot.appearanceProject : this.snapshot.appearanceGlobal);
   }
 
-  lessons(): ReturnType<FutrynClient['lessons']> {
+  lessons(): ReturnType<CosmewClient['lessons']> {
     return this.snapshotValue(this.snapshot.lessons ?? []);
   }
 
@@ -248,11 +248,11 @@ export class RemoteSnapshotCache {
     return this.snapshotValue(this.snapshot.backgroundTasks);
   }
 
-  status(projectScoped = false): ReturnType<FutrynClient['status']> {
+  status(projectScoped = false): ReturnType<CosmewClient['status']> {
     return this.snapshotValue(projectScoped ? this.snapshot.statusProject : this.snapshot.statusDefault);
   }
 
-  recentModels(): ReturnType<FutrynClient['recentModels']> {
+  recentModels(): ReturnType<CosmewClient['recentModels']> {
     return this.snapshotValue(this.snapshot.recentModels ?? []);
   }
 
@@ -261,7 +261,7 @@ export class RemoteSnapshotCache {
     return this.snapshotValue(list);
   }
 
-  context(draft = ''): ReturnType<FutrynClient['context']> {
+  context(draft = ''): ReturnType<CosmewClient['context']> {
     const base = this.snapshotValue(this.snapshot.context);
     const trimmed = draft.trim();
     if (!trimmed || /^[\/!]/.test(trimmed)) return base;

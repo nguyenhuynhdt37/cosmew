@@ -1,7 +1,3 @@
-import {afterEach, describe, expect, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {
   CONTRACT_VERSION,
   WEB_SEARCH_PROVIDERS,
@@ -22,6 +18,10 @@ import {
   type RemoteStateSnapshot,
 } from '@cosmew/sdk';
 import {Redactor, SecureVault, fileKeyEncryptedEntryOpener} from '@cosmew/security';
+import {afterEach, describe, expect, test} from 'bun:test';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {FileAppearanceStore} from '../../apps/cli/src/config/user-settings';
 import {WebSearchService, webSearchVaultKey} from '../../apps/cli/src/providers/web-search-service';
@@ -356,7 +356,7 @@ describe('Contract 1.117 — Web Search configuration, SecureVault storage & Rem
     );
 
     const app = startup(stateDir, {vault, fetch: fakeFetch, offline: true});
-    const hostClient = app.createFutrynClient(workspace, {}, {deferWorkspaceDiscovery: true});
+    const hostClient = app.createCosmewClient(workspace, {}, {deferWorkspaceDiscovery: true});
     const bridge = createInMemoryBridge();
     const host = new CosmewIpcHost(hostClient, bridge.hostTransport);
     const remote = await RemoteCosmewClient.connect(bridge.clientTransport);

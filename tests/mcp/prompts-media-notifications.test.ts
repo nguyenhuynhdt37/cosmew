@@ -337,7 +337,7 @@ describe('Group C: MCP Media Attachments, Prompts, and Dynamic Notifications', (
     const key = crypto.randomUUID();
     await app.vault.set(key, 'sk-mcp-prompt-test');
     const account = await app.accounts.add(provider.id, 'p', {kind: 'keyring', key}, 'sk-mcp-prompt-test');
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.addManualModel('fixture-model', account.id);
     client.selectModel('fixture-model');
     client.setToolsEnabled(true);

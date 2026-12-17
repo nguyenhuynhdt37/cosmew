@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
@@ -16,10 +16,10 @@ async function harness() {
   const server = fixtureServer();
   app.registry.add(server.provider('chat', {id: 'session-workspace', auth: 'none'}));
   await app.accounts.add('session-workspace', 'fixture', {kind: 'none'});
-  const clientA = app.createFutrynClient(a);
+  const clientA = app.createCosmewClient(a);
   await clientA.discoverModels();
   clientA.selectModel('fixture-model');
-  const clientB = app.createFutrynClient(b);
+  const clientB = app.createCosmewClient(b);
   // Project sessions need folder consent; chat-only sessions are project-independent (ADR 0196).
   clientA.setToolsEnabled(true);
   clientB.setToolsEnabled(true);
@@ -56,7 +56,7 @@ test('default session list isolates identical titles by canonical workspace befo
     expect(h.clientA.listSessions().map(s => s.id)).toEqual([h.first.id]);
     expect(
       h.app
-        .createFutrynClient(join(h.dir, 'alias-a'))
+        .createCosmewClient(join(h.dir, 'alias-a'))
         .listSessions()
         .map(s => s.id),
     ).toEqual([h.first.id]);
@@ -82,15 +82,15 @@ test('foreign resume and fork reject without changing history, workspace or sess
       workspace: realpathSync(h.a),
     });
     expect(h.app.db.query('SELECT count(*) AS n FROM conversations').get()).toEqual({n: 2});
-    const alias = h.app.createFutrynClient(join(h.dir, 'alias-a'));
+    const alias = h.app.createCosmewClient(join(h.dir, 'alias-a'));
     expect(alias.resumeSession(h.first.id).messages.map(m => m.content)).toEqual(['same title']);
     const reopened = startup(join(h.dir, 'state'), {vault: memoryVault()});
     try {
-      const resumed = reopened.createFutrynClient(join(h.dir, 'alias-a'));
+      const resumed = reopened.createCosmewClient(join(h.dir, 'alias-a'));
       expect(resumed.resumeSession(h.first.id).messages.map(m => m.content)).toEqual(['same title']);
       expect(
         reopened
-          .createFutrynClient(h.b)
+          .createCosmewClient(h.b)
           .listSessions()
           .map(s => s.id),
       ).toEqual([h.second.id]);
@@ -133,7 +133,7 @@ test('CLI chat conversation records its cwd and rejects foreign or unknown works
 
 // Exercise the composition root's injected session-ID boundary directly for operations
 // whose SDK convenience method normally supplies the current session itself.
-function backend(client: import('@cosmew/sdk').FutrynClient): import('@cosmew/sdk').FutrynBackendPorts {
+function backend(client: import('@cosmew/sdk').CosmewClient): import('@cosmew/sdk').FutrynBackendPorts {
   return (client as unknown as {ports: import('@cosmew/sdk').FutrynBackendPorts}).ports;
 }
 const foreignOperations = [
@@ -244,7 +244,7 @@ test('checkpoint list and rewind share canonical workspace across symlink aliase
     const {CheckpointStore} = await import('@cosmew/persistence');
     const checkpoints = new CheckpointStore(h.app.db);
     const id = checkpoints.begin(h.first.id, realpathSync(h.a), 'canonical checkpoint', []);
-    const alias = h.app.createFutrynClient(join(h.dir, 'alias-a'));
+    const alias = h.app.createCosmewClient(join(h.dir, 'alias-a'));
     alias.resumeSession(h.first.id);
     expect(alias.checkpoints().map(c => c.id)).toEqual([id]);
     for await (const _ of alias.sendMessage('create checkpoint through alias')) {

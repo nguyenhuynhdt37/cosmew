@@ -1,9 +1,9 @@
 import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
-import {join} from 'node:path';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, scriptedView} from '../fixtures';
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -40,7 +40,7 @@ async function make(protocol: 'chat' | 'anthropic' = 'chat', repeat = false) {
   });
   app.registry.add(server.provider(protocol, {id: 'patch-model', auth: 'none'}));
   await app.accounts.add('patch-model', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -137,7 +137,7 @@ for (const failure of ['cancel', 'provider'] as const)
     const result = record.messages.find(m => m.role === 'tool' && m.toolName === 'apply_patch')!;
     expect(result.state).toBe('committed');
     expect(JSON.parse(result.content).changes[0].path).toBe('notes.txt');
-    const resumed = c.app.createFutrynClient(c.root);
+    const resumed = c.app.createCosmewClient(c.root);
     resumed.resumeSession(record.id);
     expect(resumed.activeSession()!.messages.some(m => m.role === 'tool' && m.toolCallId === result.toolCallId)).toBe(
       true,

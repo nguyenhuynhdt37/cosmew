@@ -149,7 +149,7 @@ test('production SDK default is Current; separate cached bases do not mix and de
   );
   const app = startup(join(root, 'state'), {vault: memoryVault(), skillsHome: root, memoriesHome: root});
   try {
-    const client = app.createFutrynClient(root);
+    const client = app.createCosmewClient(root);
     client.setToolsEnabled(true);
     const session = await client.refreshWorkspaceDiff();
     expect(session.base).toBe('session');

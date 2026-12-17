@@ -1,5 +1,5 @@
 import type {InteractionEvent, PermissionPromptRequest, PlanProposal} from '@cosmew/contracts';
-import type {FutrynClient, ReactiveAgentEvent} from '@cosmew/sdk';
+import type {CosmewClient, ReactiveAgentEvent} from '@cosmew/sdk';
 import {buildTasksPayload, serializePermission} from './serializers';
 import {
   broadcastSseEvent,
@@ -12,7 +12,7 @@ import {
 import type {BroadcastOptions} from './types';
 
 export interface SseHubDeps {
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly redact: (value: string) => string;
   readonly securityHeaders: Readonly<Record<string, string>>;
   readonly heartbeatMs: number;

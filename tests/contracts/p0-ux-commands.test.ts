@@ -1,8 +1,8 @@
+import {SLASH_COMMANDS, parseSlashCommand} from '@cosmew/sdk';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {SLASH_COMMANDS, parseSlashCommand} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {routeCommand, type CommandHost} from '../../apps/tui/src/shell/commands/main';
 import {fixtureServer, memoryVault} from '../fixtures';
@@ -31,7 +31,7 @@ async function setupClient() {
   const key = crypto.randomUUID();
   await app.vault.set(key, 'sk-p0-fixture-secret');
   const account = await app.accounts.add(provider.id, 'p0', {kind: 'keyring', key}, 'sk-p0-fixture-secret');
-  const client = app.createFutrynClient(workspace);
+  const client = app.createCosmewClient(workspace);
   client.addManualModel('fixture-model', account.id);
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -205,7 +205,7 @@ test('/btw works on SSE-only gateways after tool calls and includes tool output 
     metadataVersion: 1,
   });
   const account = await app.accounts.add('sse-gw', 'sse', {kind: 'none'});
-  const client = app.createFutrynClient(workspace);
+  const client = app.createCosmewClient(workspace);
   client.useAccount(account.id);
   await client.discoverModels();
   client.selectModel('sse-model');

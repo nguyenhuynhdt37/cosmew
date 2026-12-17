@@ -1,8 +1,8 @@
+import {providerPresets} from '@cosmew/models';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerPresets} from '@cosmew/models';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
@@ -22,7 +22,7 @@ async function direct(toolsCapability: 'supported' | 'unsupported' | 'unknown') 
   const key = crypto.randomUUID();
   await app.vault.set(key, 'sk-fixture-key');
   const account = await app.accounts.add('openai', 'direct', {kind: 'keyring', key}, 'sk-fixture-key');
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   client.addManualModel('gpt-fixture', account.id);
   client.selectModel('gpt-fixture');
   app.settings.update(s => {
@@ -81,7 +81,7 @@ test('model requests select edit tools by model ID while host command-file creat
     metadataVersion: 1,
   });
   const account = await app.accounts.add('fixture', 'Fixture', {kind: 'none'});
-  const client = app.createFutrynClient(workspace);
+  const client = app.createCosmewClient(workspace);
   client.setToolsEnabled(true);
   const cases = [
     ['gpt-5.2', true],

@@ -1,9 +1,9 @@
+import {providerPresets} from '@cosmew/models';
 import {afterEach, expect, setDefaultTimeout, test} from 'bun:test';
+import {createHash} from 'node:crypto';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash} from 'node:crypto';
-import {providerPresets} from '@cosmew/models';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
 
@@ -158,7 +158,7 @@ async function setup(auth: Awaited<ReturnType<typeof issuer>>, open: (url: strin
   // The real preset points at api.openai.com; the test aims the same provider at the fixture API.
   const preset = providerPresets.find(p => p.id === 'chatgpt-api')!;
   app.registry.add({...preset, baseURL: `${api.url}/v1`});
-  const client = app.createFutrynClient(home);
+  const client = app.createCosmewClient(home);
   let lastChallenge = '';
   const signIn = async (signal?: AbortSignal) => {
     const challenge = await client.beginProviderAuth('chatgpt-api', 'oauth-browser');

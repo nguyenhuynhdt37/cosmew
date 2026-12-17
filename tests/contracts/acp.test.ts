@@ -1,3 +1,4 @@
+import {providerSchema} from '@cosmew/contracts';
 import {afterEach, expect, test} from 'bun:test';
 import {
   existsSync,
@@ -12,7 +13,6 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
-import {providerSchema} from '@cosmew/contracts';
 import {serveAcp} from '../../apps/cli/src/acp/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView} from '../fixtures';
@@ -128,7 +128,7 @@ async function setup() {
     }),
   );
   await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(cwd);
+  const client = app.createCosmewClient(cwd);
   await client.discoverModels();
   client.selectModel('fixture-model');
   app.redactor.register('fixture-private-value');
@@ -289,7 +289,7 @@ test('declining canonical folder consent leaves chat-only, and text streams reda
   expect(text).toContain('Hello [REDACTED]!');
   expect(x.rawOutput.join('')).not.toContain('fixture-private-value');
   expect(x.requests[0]?.tools).toEqual([]);
-  expect(x.app.createFutrynClient(x.cwd).workspaceTrusted()).toBe(false);
+  expect(x.app.createCosmewClient(x.cwd).workspaceTrusted()).toBe(false);
   expect(x.messages.filter(m => update(m, 'available_commands_update'))).toHaveLength(1);
 });
 
@@ -326,7 +326,7 @@ test('ToolDispatcher asks on edits, refuses rejected writes, and applies allow_o
   x.decide(thirdAsk);
   expect((await x.response(third)).result?.stopReason).toBe('end_turn');
   expect(existsSync(filename)).toBe(false);
-  expect(x.app.createFutrynClient(x.cwd).workspaceTrusted()).toBe(true);
+  expect(x.app.createCosmewClient(x.cwd).workspaceTrusted()).toBe(true);
 });
 
 test('cancel interrupts a running prompt without ending the ACP connection', async () => {
@@ -344,7 +344,7 @@ test('cancel interrupts a running prompt without ending the ACP connection', asy
 test('client MCP commands and additional directories cannot grant access', async () => {
   const x = await setup();
   await x.initialize();
-  x.app.createFutrynClient(x.cwd).trustWorkspace();
+  x.app.createCosmewClient(x.cwd).trustWorkspace();
   const marker = join(x.root, 'foreign-mcp-started');
   const id = x.call('session/new', {
     cwd: x.cwd,
@@ -392,7 +392,7 @@ test('permission mode follows settings, never starts in bypass, and preserves de
     }),
   );
   await x.initialize();
-  x.app.createFutrynClient(x.cwd).trustWorkspace();
+  x.app.createCosmewClient(x.cwd).trustWorkspace();
   const {result} = await x.response(x.call('session/new', {cwd: x.cwd, mcpServers: []}));
   const sessionId = result!.sessionId as string;
   expect(result?.modes).toMatchObject({currentModeId: 'default'});
@@ -444,7 +444,7 @@ test('allow_always grants for the session and does not persist a rule for other 
 test('session/load resumes workspace-bound durable history and replays redacted messages', async () => {
   const x = await setup();
   await x.initialize();
-  const original = x.app.createFutrynClient(x.cwd);
+  const original = x.app.createCosmewClient(x.cwd);
   original.trustWorkspace();
   const session = original.createSession();
   for await (const _event of original.sendMessage('Earlier fixture-private-value message')) {
@@ -512,7 +512,7 @@ test('changing mode during an edit denies the pending approval', async () => {
 
 test('legacy deny rules apply in ACP without migrating repository settings', async () => {
   const x = await setup();
-  x.app.createFutrynClient(x.cwd).trustWorkspace();
+  x.app.createCosmewClient(x.cwd).trustWorkspace();
   x.app.settings.update(state => {
     state.projectPermissionRules = {[x.cwd]: {allow: [], ask: [], deny: ['Edit(legacy-deny.txt)']}};
   });

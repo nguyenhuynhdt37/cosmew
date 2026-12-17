@@ -1,11 +1,11 @@
 /** Task 02 F on the default native backend (ADR 0035): fixture model → real dispatcher → real Seatbelt. */
-import {test, expect, afterEach} from 'bun:test';
-import {mkdtempSync, writeFileSync, rmSync, existsSync, realpathSync, readFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {NativeCommandRuntime} from '@cosmew/tools';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {afterEach, expect, test} from 'bun:test';
+import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 import {writeSandboxSettings} from '../sandbox-config';
 const nativeTest = test.skipIf(process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'));
@@ -50,7 +50,7 @@ async function setup(protocol: 'chat' | 'anthropic', script: (v: ScriptedView) =
   });
   app.registry.add(server.provider(protocol, {id: 'exec-fixture', auth: 'none'}));
   await app.accounts.add('exec-fixture', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -176,7 +176,7 @@ nativeTest(
       c.client.setDefaultTurnBudget({maxToolCalls: 16});
       const restarted = startup(c.home, {vault: memoryVault()});
       try {
-        const resumed = restarted.createFutrynClient(c.root);
+        const resumed = restarted.createCosmewClient(c.root);
         resumed.resumeSession(sessionId);
         expect(resumed.turnBudget()).toEqual({maxToolCalls: 16});
         expect(resumed.activeSession()!.messages.filter(message => message.toolName === 'exec_command')).toHaveLength(

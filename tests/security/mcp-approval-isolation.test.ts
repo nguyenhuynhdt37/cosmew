@@ -1,13 +1,13 @@
+import {SessionGrants} from '@cosmew/security';
+import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ToolAuditRecord} from '@cosmew/tools';
+import {WorkspaceRoot} from '@cosmew/workspace';
 import {afterEach, expect, test} from 'bun:test';
 import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {SessionGrants} from '@cosmew/security';
-import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher, type ToolAuditRecord} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
-import {createClientFixture} from '../../apps/tui/src/testing/client-fixture';
-import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
+import {createClientFixture} from '../../apps/tui/src/testing/client-fixture';
 import {memoryVault} from '../fixtures';
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -198,8 +198,8 @@ test('real MCP manager broadcasts preserve another client file approval', async 
     await app.shutdownCommands();
     app.db.close();
   });
-  const one = app.createFutrynClient(workspace);
-  const two = app.createFutrynClient(workspace);
+  const one = app.createCosmewClient(workspace);
+  const two = app.createCosmewClient(workspace);
   const pending = two.requestPermission({
     capability: 'fs.write',
     action: 'Write',
@@ -225,7 +225,7 @@ test('real MCP manager broadcasts preserve another client file approval', async 
     metadataVersion: 1,
   });
   await app.accounts.add('plan-fixture', 'fixture', {kind: 'none'});
-  const reviewer = app.createFutrynClient(workspace);
+  const reviewer = app.createCosmewClient(workspace);
   reviewer.addManualModel('fixture-model');
   reviewer.selectModel('fixture-model');
   reviewer.setToolsEnabled(true);

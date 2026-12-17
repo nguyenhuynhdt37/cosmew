@@ -1,8 +1,8 @@
+import {FutrynError, type ModelEvent, type SubagentNotice} from '@cosmew/contracts';
 import {expect, test} from 'bun:test';
 import {mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {isAbsolute, join, relative, sep} from 'node:path';
-import {FutrynError, type ModelEvent, type SubagentNotice} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 
 /** Explicit opt-in: this test uses an account in disposable fixture state and may bill it. */
@@ -32,7 +32,7 @@ live(
         deny: ['Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'Tool(memory)', 'Tool(agent_close)'],
       },
     });
-    const client = app.createFutrynClient(project);
+    const client = app.createCosmewClient(project);
     client.setPromptsAvailable(false);
     client.setSettingsTrustPrompts(false);
     client.setToolsEnabled(true);

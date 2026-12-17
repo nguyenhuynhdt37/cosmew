@@ -133,7 +133,7 @@ import {WorkspaceResourcesController} from './domains/workspace/main';
 
 export interface FutrynBackendPorts extends CosmewBackendPorts {}
 
-export class FutrynClient {
+export class LocalCosmewClient {
   private readonly notifications: NotificationHub;
   private readonly permissionGate: PermissionGateController;
   private readonly planAndQuestions: PlanAndQuestionsController;
@@ -1147,7 +1147,7 @@ export class FutrynClient {
   }
 }
 
-/** Giao diện client dùng chung cho `FutrynClient` trong tiến trình và `RemoteCosmewClient` từ xa. */
-export type CosmewClient = Pick<FutrynClient, keyof FutrynClient>;
+/** Giao diện client dùng chung cho `LocalCosmewClient` trong tiến trình và `RemoteCosmewClient` từ xa. */
+export type CosmewClient = Pick<LocalCosmewClient, keyof LocalCosmewClient>;
 
-export {FutrynClient as HannesClient};
+export {LocalCosmewClient as HannesClient};

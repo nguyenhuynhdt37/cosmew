@@ -5,7 +5,7 @@ import type {
   WorkspaceDiffFile,
   WorkspaceDiffReport,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {
   MAX_DIFF_CHARS,
   MAX_DIFF_FILES,
@@ -84,7 +84,7 @@ export function summarizeToolInput(input: unknown): string {
 }
 
 export async function loadWorkspaceDiff(
-  client: FutrynClient,
+  client: CosmewClient,
   requestedBase?: WorkspaceDiffBase,
 ): Promise<WorkspaceDiffReport> {
   if (requestedBase) return client.refreshWorkspaceDiff({base: requestedBase});
@@ -125,7 +125,7 @@ export function sanitizeTitle(raw: string, redact: (text: string) => string): st
     .join('');
 }
 
-export function buildTasksPayload(client: FutrynClient) {
+export function buildTasksPayload(client: CosmewClient) {
   const sessionId = client.activeSession()?.id ?? null;
   const backgroundTasks = client.backgroundTasks(sessionId ?? undefined);
   const subagents = client.subagents(sessionId ?? undefined).map(agent => ({
@@ -143,7 +143,7 @@ export function buildTasksPayload(client: FutrynClient) {
   return {sessionId, backgroundTasks, subagents};
 }
 
-type SessionRecord = NonNullable<ReturnType<FutrynClient['getSession']>>;
+type SessionRecord = NonNullable<ReturnType<CosmewClient['getSession']>>;
 type StoredSourceMessage =
   SessionRecord['messages'][number] | NonNullable<SessionRecord['recovery']>['messages'][number];
 

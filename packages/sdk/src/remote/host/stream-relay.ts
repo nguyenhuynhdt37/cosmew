@@ -1,5 +1,5 @@
 import {CosmewError, sanitizeNotificationText, type ModelEvent} from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import type {ReactiveAgentEventKind} from '../../domains/types/client-types';
 import {serializeError} from '../errors';
 import type {RemoteBackendMessage, RemoteClientMessage} from '../protocol';
@@ -56,7 +56,7 @@ function batchStreamDeltas(send: (event: ModelEvent) => void) {
 }
 
 export interface HostStreamRelayDeps {
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly options: CosmewIpcHostOptions;
   isClosed(): boolean;
   clients(): Iterable<ClientConnection>;

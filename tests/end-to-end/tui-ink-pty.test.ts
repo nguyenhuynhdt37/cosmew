@@ -1,7 +1,7 @@
+import type {CosmewClient} from '@cosmew/sdk';
 import {expect, test} from 'bun:test';
-import {existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import type {FutrynClient} from '@cosmew/sdk';
 import {join, resolve} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
@@ -9,7 +9,7 @@ import {TerminalScreen} from '../fixtures/terminal-screen';
 
 const completedOnboarding = ['theme', 'auth', 'security'];
 
-function finishFixtureOnboarding(client: FutrynClient) {
+function finishFixtureOnboarding(client: CosmewClient) {
   for (const step of completedOnboarding) client.completeOnboardingStep(step);
 }
 
@@ -67,7 +67,7 @@ test.skipIf(process.platform === 'win32')(
 
       app.registry.add(server.provider('chat', {id: 'diff-pty', auth: 'none'}));
       await app.accounts.add('diff-pty', 'Diff fixture', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');
@@ -219,7 +219,7 @@ test.skipIf(process.platform === 'win32')(
       writeFileSync(join(dir, 'note.txt'), 'INK_TOOL_RECEIPT');
       app.registry.add(server.provider('chat', {id: 'ink-pty', auth: 'none'}));
       await app.accounts.add('ink-pty', 'Ink fixture', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');
@@ -351,7 +351,7 @@ test.skipIf(process.platform === 'win32')(
     try {
       app.registry.add(server.provider('chat', {id: 'screen-ink', auth: 'none'}));
       await app.accounts.add('screen-ink', 'Screen fixture', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');
@@ -431,7 +431,7 @@ test.skipIf(process.platform === 'win32')(
     try {
       app.registry.add(server.provider('chat', {id: 'flags-ink', auth: 'none'}));
       await app.accounts.add('flags-ink', 'Flags fixture', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');
@@ -580,7 +580,7 @@ test.skipIf(process.platform === 'win32')(
         }),
       );
       await app.accounts.add('ink-stream', 'Stream fixture', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('stream-model');
@@ -733,7 +733,7 @@ test.skipIf(process.platform === 'win32')(
     try {
       app.registry.add(server.provider('chat', {id: 'transcript-pty', auth: 'none'}));
       await app.accounts.add('transcript-pty', 'Transcript fixture', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');
@@ -1046,7 +1046,7 @@ test.skipIf(process.platform === 'win32')(
     let terminal: Bun.Terminal | undefined;
     let child: ReturnType<typeof Bun.spawn> | undefined;
     try {
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       client.trustWorkspace();
       client.updateUserPreferences({verbose: true});
@@ -1198,7 +1198,7 @@ test.skipIf(process.platform === 'win32')(
       git('commit', '-qm', 'baseline');
 
       const app = startup(stateDir, {vault: memoryVault()});
-      const client = app.createFutrynClient(wsDir);
+      const client = app.createCosmewClient(wsDir);
       finishFixtureOnboarding(client);
       client.updateAppearance({animations: {...client.getAppearance().animations, enabled: false}});
       await app.shutdownCommands();

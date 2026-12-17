@@ -1,9 +1,9 @@
+import {FutrynError} from '@cosmew/contracts';
+import {parseOpenRouterKeyLimits} from '@cosmew/models';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {FutrynError} from '@cosmew/contracts';
-import {parseOpenRouterKeyLimits} from '@cosmew/models';
 
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
@@ -117,7 +117,7 @@ for (const protocol of ['chat', 'anthropic'] as const)
     cleanup.push(() => app.db.close());
     app.registry.add(server.provider(protocol, {id: 'rl', auth: 'none', streamUsage: true}));
     const account = await app.accounts.add('rl', 'main', {kind: 'none'});
-    const client = app.createFutrynClient(dir);
+    const client = app.createCosmewClient(dir);
     await client.discoverModels();
     client.selectModel('fixture-model');
     for await (const _event of client.sendMessage('hi')) {

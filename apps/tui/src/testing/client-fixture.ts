@@ -9,7 +9,7 @@ import {
   type WebSearchStatus,
   type WebSearchTestResult,
 } from '@cosmew/contracts';
-import {FutrynClient, type FutrynBackendPorts} from '@cosmew/sdk';
+import {LocalCosmewClient, type FutrynBackendPorts} from '@cosmew/sdk';
 
 export type ClientFixtureOverrides = Partial<FutrynBackendPorts> & {
   imageModelStatus?: () => ImageModelStatus;
@@ -102,6 +102,6 @@ export function createClientFixture(overrides: ClientFixtureOverrides = {}) {
     ...(imageModels ? {imageModels} : {}),
     ...(webSearch ? {webSearch} : {}),
   };
-  return {client: new FutrynClient(ports), ports, settings: state};
+  return {client: new LocalCosmewClient(ports), ports, settings: state};
 }
 export type ClientFixture = ReturnType<typeof createClientFixture>;

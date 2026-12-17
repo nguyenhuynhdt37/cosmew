@@ -1,9 +1,9 @@
+import type {CommandRuntime} from '@cosmew/contracts';
+import {promptCacheKey, ProviderAdapter} from '@cosmew/models';
 import {expect, spyOn, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import type {CommandRuntime} from '@cosmew/contracts';
-import {promptCacheKey, ProviderAdapter} from '@cosmew/models';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureFetch, memoryVault} from '../fixtures';
 
@@ -146,7 +146,7 @@ async function runFork(
     );
     const account = await app.accounts.add('fixture', 'main', {kind: 'none'});
     const secondAccountId = otherAccount ? (await app.accounts.add('fixture', 'other', {kind: 'none'})).id : '';
-    const client = app.createFutrynClient(project);
+    const client = app.createCosmewClient(project);
     await client.discoverModels({accountId: account.id});
     if (otherAccount) await client.discoverModels({accountId: secondAccountId});
     client.selectModel(modelId, {accountId: account.id});

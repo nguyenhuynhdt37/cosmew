@@ -201,7 +201,7 @@ async function setupAcp(options: HarnessOptions = {}) {
     }),
   );
   await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-  const seed = app.createFutrynClient(cwd);
+  const seed = app.createCosmewClient(cwd);
   await seed.discoverModels();
   // Enrich fixture-model-b with reasoningEfforts so reasoning_effort config tests exercise real SDK validation.
   app.settings.update(state => {
@@ -405,8 +405,8 @@ test('/diff renders all files when report.truncated is true, uses /dev/null head
   const x = await setupAcp({
     git: true,
     wrapApp(app) {
-      const originalCreate = app.createFutrynClient.bind(app);
-      app.createFutrynClient = ((...args: Parameters<typeof originalCreate>) => {
+      const originalCreate = app.createCosmewClient.bind(app);
+      app.createCosmewClient = ((...args: Parameters<typeof originalCreate>) => {
         const client = originalCreate(...args);
         const originalRefresh = client.refreshWorkspaceDiff.bind(client);
         client.refreshWorkspaceDiff = async (opts = {}) => {
@@ -415,7 +415,7 @@ test('/diff renders all files when report.truncated is true, uses /dev/null head
           return originalRefresh(opts);
         };
         return client;
-      }) as typeof app.createFutrynClient;
+      }) as typeof app.createCosmewClient;
     },
   });
 
@@ -508,7 +508,7 @@ test('session/load rolls back cleanly when replay fails so a subsequent load suc
   });
 
   // Seed a durable session with committed history.
-  const seedClient = x.app.createFutrynClient(x.cwd);
+  const seedClient = x.app.createCosmewClient(x.cwd);
   seedClient.trustWorkspace();
   const durable = seedClient.createSession();
   for await (const _ev of seedClient.sendMessage('Please trigger-replay-failure during load')) {
@@ -572,7 +572,7 @@ test('workspaceConsent advertises allow_session/allow_always, supports legacy al
 
   const statusAfter = await x.runTextCommand(session1, '/status');
   expect(statusAfter.text).toContain('Tools: enabled');
-  expect(x.app.createFutrynClient(x.cwd).workspaceTrusted()).toBe(false);
+  expect(x.app.createCosmewClient(x.cwd).workspaceTrusted()).toBe(false);
 
   // 3. Open session #2 and approve with allow_always -> persists folder trust.
   const open2 = await x.response(x.call('session/new', {cwd: x.cwd, mcpServers: []}));
@@ -582,14 +582,14 @@ test('workspaceConsent advertises allow_session/allow_always, supports legacy al
   x.send({id: consent2.id, result: {outcome: {outcome: 'selected', optionId: 'allow_always'}}});
   const status2 = await x.runTextCommand(session2, '/status');
   expect(status2.text).toContain('Tools: enabled');
-  expect(x.app.createFutrynClient(x.cwd).workspaceTrusted()).toBe(true);
+  expect(x.app.createCosmewClient(x.cwd).workspaceTrusted()).toBe(true);
 });
 
 test('invalid expiresAt in PermissionPromptRequest does not crash toolPermission', async () => {
   const x = await setupAcp({
     wrapApp(app) {
-      const originalCreate = app.createFutrynClient.bind(app);
-      app.createFutrynClient = ((...args: Parameters<typeof originalCreate>) => {
+      const originalCreate = app.createCosmewClient.bind(app);
+      app.createCosmewClient = ((...args: Parameters<typeof originalCreate>) => {
         const client = originalCreate(...args);
         const originalOn = client.onInteractionEvent.bind(client);
         client.onInteractionEvent = listener =>
@@ -602,7 +602,7 @@ test('invalid expiresAt in PermissionPromptRequest does not crash toolPermission
             listener(event);
           });
         return client;
-      }) as typeof app.createFutrynClient;
+      }) as typeof app.createCosmewClient;
     },
   });
 
@@ -715,7 +715,7 @@ test('control plane methods: session/list, session/set_model, and session/set_co
   x.app.redactor.register('list-secret-token-xyz');
 
   // Seed 2 sessions in cwd (one containing a secret) and 1 session in otherCwd for workspace isolation.
-  const clientA = x.app.createFutrynClient(x.cwd);
+  const clientA = x.app.createCosmewClient(x.cwd);
   clientA.trustWorkspace();
   const s1 = clientA.createSession();
   for await (const _e of clientA.sendMessage('First session with list-secret-token-xyz')) {
@@ -725,7 +725,7 @@ test('control plane methods: session/list, session/set_model, and session/set_co
   for await (const _e of clientA.sendMessage('Second workspace session')) {
     // commit
   }
-  const clientB = x.app.createFutrynClient(x.otherCwd);
+  const clientB = x.app.createCosmewClient(x.otherCwd);
   clientB.trustWorkspace();
   const sOther = clientB.createSession();
   for await (const _e of clientB.sendMessage('Other workspace session')) {
@@ -808,7 +808,7 @@ test('capability-gated request_user_input and exit_plan_mode bridge via RPC when
   // 1. Default ACP v1 client (no questions/planApproval capabilities): user input tools are NOT offered.
   const legacy = await setupAcp();
   await legacy.initialize({session: {notices: {}}});
-  legacy.app.createFutrynClient(legacy.cwd).trustWorkspace();
+  legacy.app.createCosmewClient(legacy.cwd).trustWorkspace();
   const legacyOpen = await legacy.response(legacy.call('session/new', {cwd: legacy.cwd, mcpServers: []}));
   const legacySessionId = legacyOpen.result!.sessionId as string;
   const legacyPrompt = await legacy.runTextCommand(legacySessionId, 'Check available tools');
@@ -819,7 +819,7 @@ test('capability-gated request_user_input and exit_plan_mode bridge via RPC when
   // 2. Capable editor advertises questions + planApproval capabilities.
   const x = await setupAcp();
   await x.initialize({session: {notices: {}, questions: {}, planApproval: {}}});
-  x.app.createFutrynClient(x.cwd).trustWorkspace();
+  x.app.createCosmewClient(x.cwd).trustWorkspace();
   const openRes = await x.response(x.call('session/new', {cwd: x.cwd, mcpServers: []}));
   const sessionId = openRes.result!.sessionId as string;
 

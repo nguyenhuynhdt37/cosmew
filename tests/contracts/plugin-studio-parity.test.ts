@@ -1,3 +1,19 @@
+import {FutrynError, type CredentialVault, type McpManagedServer} from '@cosmew/contracts';
+import type {McpServerSpec} from '@cosmew/mcp';
+import {
+  CosmewIpcHost,
+  RemoteCosmewClient,
+  type CosmewClient,
+  type RemoteBackendMessage,
+  type RemoteClientMessage,
+} from '@cosmew/sdk';
+import {Redactor} from '@cosmew/security';
+import {
+  copyPluginDirectorySafe,
+  parseMarketplaceManifestJson,
+  parsePluginDirectory,
+  type PluginOverlayManifest,
+} from '@cosmew/workspace';
 import {afterEach, describe, expect, test} from 'bun:test';
 import {
   existsSync,
@@ -13,30 +29,14 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {FutrynError, type CredentialVault, type McpManagedServer} from '@cosmew/contracts';
-import type {McpServerSpec} from '@cosmew/mcp';
-import {
-  CosmewIpcHost,
-  RemoteCosmewClient,
-  type FutrynClient,
-  type RemoteBackendMessage,
-  type RemoteClientMessage,
-} from '@cosmew/sdk';
-import {Redactor} from '@cosmew/security';
-import {
-  copyPluginDirectorySafe,
-  parseMarketplaceManifestJson,
-  parsePluginDirectory,
-  type PluginOverlayManifest,
-} from '@cosmew/workspace';
+import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {McpManager} from '../../apps/cli/src/mcp/main';
 import {CURATED_PLUGINS} from '../../apps/cli/src/plugins/catalog/curated-plugins';
+import {pluginCli} from '../../apps/cli/src/plugins/cli/main';
 import {discoverPluginImports} from '../../apps/cli/src/plugins/import/scanners';
 import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
-import {parsePluginInstallSpec} from '../../apps/cli/src/plugins/remote/spec-parser';
 import {resolveSafeHttpsRedirectUrl} from '../../apps/cli/src/plugins/remote/git-transport';
-import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {pluginCli} from '../../apps/cli/src/plugins/cli/main';
+import {parsePluginInstallSpec} from '../../apps/cli/src/plugins/remote/spec-parser';
 import {memoryVault} from '../fixtures';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -196,7 +196,7 @@ const offlineFetch = (async () => {
   throw new Error('offline fixture fetch');
 }) as unknown as typeof fetch;
 
-async function connectRemoteClient(client: FutrynClient): Promise<RemoteCosmewClient> {
+async function connectRemoteClient(client: CosmewClient): Promise<RemoteCosmewClient> {
   const requests = new Set<(message: RemoteClientMessage) => void>();
   const replies = new Set<(message: RemoteBackendMessage) => void>();
   const roundTrip = <T>(message: T): T => JSON.parse(JSON.stringify(message));
@@ -1169,7 +1169,7 @@ describe('ADR 0184 — Plugin CLI & Remote IPC Integration', () => {
       app.db.close();
     });
 
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     const remote = await connectRemoteClient(client);
 
     const rec = await remote.managePlugin({type: 'recommended'});

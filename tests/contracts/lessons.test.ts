@@ -1,8 +1,8 @@
+import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
 import {expect, spyOn, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {runExec} from '../../apps/cli/src/exec/main';
 import {memoryVault} from '../fixtures';
@@ -226,7 +226,7 @@ test('SDK controls, undo signal, durable restart, settings and headless use the 
     });
   let app = open();
   const openClient = async () => {
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     await client.discoverModels();
     client.selectModel('fixture-model');
     client.setToolsEnabled(true);

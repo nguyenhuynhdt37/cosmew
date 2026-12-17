@@ -1,9 +1,9 @@
-import {resolve} from 'node:path';
-import {parseArgs} from 'node:util';
 import {FutrynError} from '@cosmew/contracts';
 import {killMcpChildren} from '@cosmew/mcp';
-import {defaultStateDirectory} from '../shared/paths';
+import {resolve} from 'node:path';
+import {parseArgs} from 'node:util';
 import {permissionFlagsToCliArgs} from '../bootstrap/permission-flags';
+import {defaultStateDirectory} from '../shared/paths';
 import {daemonPaths, DEFAULT_IDLE_TIMEOUT_MS, settleWithin} from './shared';
 
 export const CHILD_SHUTDOWN_TIMEOUT_MS = 2_500;
@@ -70,7 +70,7 @@ export async function initializeBackend(argv: string[]) {
     await app.migrationCleanup;
     const mcpAbort = new AbortController();
     const mcpConnect = connectMcp ? app.connectMcp(mcpAbort.signal).catch(() => undefined) : Promise.resolve(undefined);
-    const client = app.createFutrynClient(
+    const client = app.createCosmewClient(
       workspace,
       {},
       {

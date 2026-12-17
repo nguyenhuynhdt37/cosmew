@@ -34,7 +34,7 @@ import type {
   TurnBudget,
   WebSearchStatus,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '../client';
+import type {CosmewClient} from '../client';
 import type {
   AgentMode,
   BackendCapabilitiesReport,
@@ -76,15 +76,15 @@ export interface RemoteStateSnapshot {
   activeStreamId?: string | null;
   activeStreamPrompt?: string | null;
   workspace: string;
-  statusDefault: ReturnType<FutrynClient['status']>;
-  statusProject: ReturnType<FutrynClient['status']>;
+  statusDefault: ReturnType<CosmewClient['status']>;
+  statusProject: ReturnType<CosmewClient['status']>;
   appearanceProject: AppearanceConfig;
   appearanceGlobal: AppearanceConfig;
   appearanceSources: Record<keyof AppearanceConfig, 'default' | 'user' | 'workspace'>;
   appearanceNotices: readonly string[];
   editorMode: EditorMode;
   userPreferences: UserPreferences;
-  onboardingState: ReturnType<FutrynClient['onboardingState']>;
+  onboardingState: ReturnType<CosmewClient['onboardingState']>;
   mode: AgentMode;
   permissionMode: PermissionMode;
   initialPermissionMode: PermissionMode;
@@ -142,9 +142,9 @@ export interface RemoteStateSnapshot {
   imageModelStatus: ImageModelStatus;
   cachedModelsByAccount: Record<string, ModelInfo[]>;
   defaultCachedModels: ModelInfo[];
-  usage: ReturnType<FutrynClient['usage']>;
+  usage: ReturnType<CosmewClient['usage']>;
   limits: AccountLimits[];
-  context: ReturnType<FutrynClient['context']>;
+  context: ReturnType<CosmewClient['context']>;
   customThemes: {themes: ThemeManifest[]; errors: {file: string; message: string}[]};
 }
 

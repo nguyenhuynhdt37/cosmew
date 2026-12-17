@@ -4,7 +4,7 @@ import type {Application} from '../bootstrap/startup';
 
 export type WithoutEnvelope<T> = T extends unknown ? Omit<T, 'seq' | 'contractVersion'> : never;
 
-export type ExecClient = ReturnType<Application['createFutrynClient']>;
+export type ExecClient = ReturnType<Application['createCosmewClient']>;
 export type ExecEmit = (event: WithoutEnvelope<HeadlessEvent>) => void;
 export type ExecFailed = (error: FutrynError) => void;
 

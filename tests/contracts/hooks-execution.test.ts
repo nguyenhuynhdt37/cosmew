@@ -1,8 +1,4 @@
-import {afterEach, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {Database} from 'bun:sqlite';
+import {SubagentManager} from '@cosmew/agents';
 import {
   HOOK_EVENTS,
   HOOK_UNBLOCKABLE_EVENTS,
@@ -18,9 +14,9 @@ import {
   type PermissionSettingsSnapshot,
   type Usage,
 } from '@cosmew/contracts';
-import {SubagentManager} from '@cosmew/agents';
 import {Conversation} from '@cosmew/core';
-import {openPrivateDatabase, SqliteConversations, SqliteSettings} from '@cosmew/persistence';
+import {SqliteConversations, SqliteSettings, openPrivateDatabase} from '@cosmew/persistence';
+import {LocalCosmewClient} from '@cosmew/sdk';
 import {
   Redactor,
   SessionGrants,
@@ -29,9 +25,13 @@ import {
   parseSettings,
   parseStandaloneHooksFile,
 } from '@cosmew/security';
-import {FutrynClient} from '@cosmew/sdk';
 import {HookExecutor, ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot, parsePluginDirectory} from '@cosmew/workspace';
+import {Database} from 'bun:sqlite';
+import {afterEach, expect, test} from 'bun:test';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {ProviderHookPromptEvaluator, SubagentHookAgentEvaluator} from '../../apps/cli/src/hooks/evaluators';
 import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 
@@ -1479,7 +1479,7 @@ test('WorktreeCreate, WorktreeRemove, ConfigChange, and Notification execute cle
   expect(worktreeEvents.some(e => e.event === 'WorktreeCreate')).toBe(true);
   expect(worktreeEvents.some(e => e.event === 'WorktreeRemove' && e.worktreeBranch?.startsWith('cosmew/'))).toBe(true);
 
-  // 2. ConfigChange from FilePermissionSettings + Notification hook via FutrynClient.
+  // 2. ConfigChange from FilePermissionSettings + Notification hook via CosmewClient.
   const cfgLog = join(root, 'cfg-change.log');
   const notifyLog = join(root, 'notify.log');
   writeFileSync(
@@ -1539,9 +1539,9 @@ test('WorktreeCreate, WorktreeRemove, ConfigChange, and Notification execute cle
   await Promise.all(pendingPromises);
   expect((await Bun.file(cfgLog).text()).trim()).toBe('local_settings');
 
-  // FutrynClient emits Notification hook even when OS desktopNotifications preference is false.
+  // CosmewClient emits Notification hook even when OS desktopNotifications preference is false.
   const notifyRuns: Promise<unknown>[] = [];
-  const client = new FutrynClient({
+  const client = new LocalCosmewClient({
     workspace: root,
     settings: store,
     listProviders: () => [],

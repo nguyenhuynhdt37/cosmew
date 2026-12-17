@@ -1,9 +1,9 @@
+import {CosmewError, providerSchema, type InteractionEvent, type PermissionPromptRequest} from '@cosmew/contracts';
+import {RemoteBackendError, type BackendExitedEvent} from '@cosmew/sdk';
 import {describe, expect, test} from 'bun:test';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {CosmewError, providerSchema, type InteractionEvent, type PermissionPromptRequest} from '@cosmew/contracts';
-import {RemoteBackendError, type BackendExitedEvent} from '@cosmew/sdk';
 import {spawnBackendProcess} from '../../apps/cli/src/backend/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
@@ -159,7 +159,7 @@ function createFixtureWorkspace(provider: ReturnType<typeof createFakeOpenAiProv
     runtimeDir,
     async prepareAccount() {
       await app.accounts.add(provider.id, 'Remote Fixture', {kind: 'none'});
-      const client = app.createFutrynClient(workspaceDir);
+      const client = app.createCosmewClient(workspaceDir);
       client.trustWorkspace();
       await app.shutdownCommands();
       app.db.close();

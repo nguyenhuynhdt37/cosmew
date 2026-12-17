@@ -1,6 +1,6 @@
-import {resolve} from 'node:path';
 import {CosmewError, type AnimationConfig, type ThemeMode} from '@cosmew/contracts';
 import type {ThemeEngine as ThemeEngineType, ThemePickerTab} from '@cosmew/tui';
+import {resolve} from 'node:path';
 import type {Application} from '../bootstrap/startup';
 import {str, type CliOptions, type CliOutput} from './main-options';
 
@@ -148,7 +148,7 @@ export async function handleThemesCli(
   options: CliOptions,
   output: CliOutput,
 ) {
-  const client = app.createFutrynClient(resolve('.'));
+  const client = app.createCosmewClient(resolve('.'));
   const {ThemeEngine} = await import('@cosmew/tui');
   const engine = new ThemeEngine({client});
   await engine.initialize();

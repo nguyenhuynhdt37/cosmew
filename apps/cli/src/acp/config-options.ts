@@ -1,14 +1,14 @@
 import type {PendingQuestion, PlanApprovalResolution, UserAnswers} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {mapSdkConfigError} from './formatters';
 import {invalidParams, object, RpcError} from './transport/errors';
 import {MODES, type AcpRuntime, type AcpSession} from './types';
 
-export function modeState(client: FutrynClient) {
+export function modeState(client: CosmewClient) {
   return {currentModeId: client.permissionMode(), availableModes: MODES};
 }
 
-function modelChoices(client: FutrynClient) {
+function modelChoices(client: CosmewClient) {
   const status = client.status();
   const cached = client.cachedModels(status.activeAccount?.id);
   const currentId = status.activeModel?.id ?? status.selection?.modelId;
@@ -29,7 +29,7 @@ function modelChoices(client: FutrynClient) {
   return choices;
 }
 
-export function configOptions(client: FutrynClient) {
+export function configOptions(client: CosmewClient) {
   const status = client.status();
   const currentModelId = status.activeModel?.id ?? status.selection?.modelId ?? '';
   const options: Record<string, unknown>[] = [
@@ -157,7 +157,7 @@ function parseModelChangeInput(input: {
   };
 }
 
-function resolveModelTarget(client: FutrynClient, parsed: ParsedModelChangeInput) {
+function resolveModelTarget(client: CosmewClient, parsed: ParsedModelChangeInput) {
   const beforeStatus = client.status();
   const targetAccountId = parsed.requestedAccountId ?? beforeStatus.activeAccount?.id;
   if (!targetAccountId) throw new RpcError(-32000, 'Run cosmew and /login first, then select an active model.');

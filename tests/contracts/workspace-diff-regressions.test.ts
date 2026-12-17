@@ -1,5 +1,5 @@
 import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
@@ -29,7 +29,7 @@ function fixture() {
     ];
   });
   app.catalog(account).manual(model.id);
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   client.setToolsEnabled(true);
   const git = (...args: string[]) => {
     const r = Bun.spawnSync(
@@ -137,7 +137,7 @@ test('a persisted whole-workspace baseline survives SDK resume and still discove
     {cwd: root},
   );
   expect(shell.exitCode).toBe(0);
-  const resumed = app.createFutrynClient(root);
+  const resumed = app.createCosmewClient(root);
   resumed.setToolsEnabled(true);
   resumed.resumeSession(session.id);
   const report = await resumed.refreshWorkspaceDiff();

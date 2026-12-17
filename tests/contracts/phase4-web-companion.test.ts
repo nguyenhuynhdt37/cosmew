@@ -1,10 +1,10 @@
+import {providerSchema, type CommandRuntime, type ModelEvent} from '@cosmew/contracts';
 import {afterEach, expect, spyOn, test} from 'bun:test';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {createConnection} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema, type CommandRuntime, type ModelEvent} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {
   WEB_SESSION_COOKIE_NAME,
@@ -157,7 +157,7 @@ async function createFixtureApp(options?: {git?: boolean; trusted?: boolean}) {
     }),
   );
   await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-  const setupClient = app.createFutrynClient(cwd);
+  const setupClient = app.createCosmewClient(cwd);
   await setupClient.discoverModels();
   setupClient.selectModel('fixture-model');
   if (options?.trusted !== false) setupClient.trustWorkspace();
@@ -312,7 +312,7 @@ function startServer(
     permissionMode?: WebPermissionMode;
     port?: number;
     heartbeatMs?: number;
-    client?: ReturnType<typeof app.createFutrynClient>;
+    client?: ReturnType<typeof app.createCosmewClient>;
   },
 ) {
   const handle = startWebCompanionServer(app, {workspace, ...extra});
@@ -322,7 +322,7 @@ function startServer(
 
 test('untrusted web workspace starts chat-only and prompts gain tools only after authenticated consent', async () => {
   const fixture = await createFixtureApp({trusted: false});
-  const client = fixture.app.createFutrynClient(fixture.cwd);
+  const client = fixture.app.createCosmewClient(fixture.cwd);
   let route!: (req: Request) => Response | Promise<Response>;
   const bind = spyOn(Bun, 'serve').mockImplementation(options => {
     route = options.fetch! as typeof route;
@@ -375,14 +375,14 @@ test('untrusted web workspace starts chat-only and prompts gain tools only after
   await waitForIdle();
   expect(fixture.offeredTools[1]).toBeGreaterThan(0);
   expect((await post('/api/trust', {decision: 'allow_always'}, cookieHeaders)).status).toBe(200);
-  expect(fixture.app.createFutrynClient(fixture.cwd).workspaceTrusted()).toBe(true);
+  expect(fixture.app.createCosmewClient(fixture.cwd).workspaceTrusted()).toBe(true);
   await handle.close();
   expect(client.toolsEnabled()).toBe(false);
 });
 
 test('busy web bind throws without mutating the client or leaving listeners attached', async () => {
   const fixture = await createFixtureApp();
-  const client = fixture.app.createFutrynClient(fixture.cwd);
+  const client = fixture.app.createCosmewClient(fixture.cwd);
   client.setPermissionMode('acceptEdits');
   const occupied = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: () => new Response()});
   cleanup.push(() => occupied.stop(true));
@@ -407,7 +407,7 @@ test('busy web bind throws without mutating the client or leaving listeners atta
 
 test('failed web listener startup leaves client state and subscriptions intact', async () => {
   const fixture = await createFixtureApp();
-  const client = fixture.app.createFutrynClient(fixture.cwd);
+  const client = fixture.app.createCosmewClient(fixture.cwd);
   client.setPermissionMode('acceptEdits');
   const error = Object.assign(new Error('Address already in use'), {code: 'EADDRINUSE'});
   const bind = spyOn(Bun, 'serve').mockImplementation(() => {
@@ -710,7 +710,7 @@ test('SSE Last-Event-ID replays missed events from ring buffer, aborted connecti
 
 test('responseDiscarded broadcasts cleanly, permission expiry emits permissionExpired, serializePermission preserves empty decisions, cancel validates Content-Length/chunked, and session messages include tools + 512 KiB bound', async () => {
   const fixture = await createFixtureApp();
-  const client = fixture.app.createFutrynClient(fixture.cwd);
+  const client = fixture.app.createCosmewClient(fixture.cwd);
   const handle = startServer(fixture.app, fixture.cwd, {client});
   const auth = {Authorization: `Bearer ${handle.token}`};
   const sse = await openSse(handle);
@@ -880,7 +880,7 @@ test('responseDiscarded broadcasts cleanly, permission expiry emits permissionEx
 
 test('Question dialog (request_user_input), Plan Approval (exit_plan_mode), and Background Tasks endpoints round-trip cleanly', async () => {
   const fixture = await createFixtureApp();
-  const client = fixture.app.createFutrynClient(fixture.cwd);
+  const client = fixture.app.createCosmewClient(fixture.cwd);
   const handle = startServer(fixture.app, fixture.cwd, {client});
   const auth = {Authorization: `Bearer ${handle.token}`};
   const sse = await openSse(handle);

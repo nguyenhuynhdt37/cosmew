@@ -1,4 +1,4 @@
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import type {Application} from '../../bootstrap/startup';
 import type {ClientInitialSnapshot} from './client-bridge';
 import type {SseHub} from './sse-hub';
@@ -8,7 +8,7 @@ const MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
 
 export interface StartListenerParams {
   readonly app: Application;
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly initial: ClientInitialSnapshot;
   readonly state: ServerMutableState;
   readonly lifecycle: AbortController;
@@ -22,7 +22,7 @@ export interface StartListenerParams {
 
 export interface ShutdownParams {
   readonly server: ReturnType<typeof Bun.serve>;
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly initial: ClientInitialSnapshot;
   readonly state: ServerMutableState;
   readonly lifecycle: AbortController;
@@ -74,7 +74,7 @@ export function startCompanionListener(params: StartListenerParams): {
   }
 }
 
-function dismissPendingInteractions(client: FutrynClient, cancelPendingPlan: () => boolean): void {
+function dismissPendingInteractions(client: CosmewClient, cancelPendingPlan: () => boolean): void {
   for (const pending of client.listPendingPermissions()) {
     try {
       client.dismissPermissionDialog(pending.approvalId);

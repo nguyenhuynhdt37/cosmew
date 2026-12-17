@@ -254,7 +254,7 @@ try {
       }),
     );
     await app.accounts.add('bench', 'Bench', {kind: 'none'});
-    const client = app.createFutrynClient(work);
+    const client = app.createCosmewClient(work);
     for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
     await client.discoverModels();
     client.selectModel('bench-model');

@@ -10,7 +10,7 @@ import {NativeCommandRuntime} from '@cosmew/tools';
 import {
   CosmewIpcHost,
   RemoteCosmewClient,
-  type FutrynClient,
+  type CosmewClient,
   type RemoteBackendMessage,
   type RemoteClientMessage,
 } from '@cosmew/sdk';
@@ -106,7 +106,7 @@ async function harness(hook?: string, format?: 'allow' | 'ask') {
     }),
   );
   await app.accounts.add('fixture', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -139,7 +139,7 @@ async function harness(hook?: string, format?: 'allow' | 'ask') {
     },
   };
 }
-async function withRemote<T>(client: FutrynClient, run: (remote: RemoteCosmewClient) => Promise<T>): Promise<T> {
+async function withRemote<T>(client: CosmewClient, run: (remote: RemoteCosmewClient) => Promise<T>): Promise<T> {
   const toHost = new Set<(message: RemoteClientMessage) => void>();
   const toClient = new Set<(message: RemoteBackendMessage) => void>();
   const host = new CosmewIpcHost(client, {
@@ -280,7 +280,7 @@ test('checkpoint storage rejects secret preimages and cannot expose foreign work
     expect(JSON.stringify(h.app.db.query('SELECT data FROM turn_checkpoints').all())).not.toContain('secret');
     expect(() => store.restoration(checkpoint.id, checkpoint.sessionId, join(h.root, 'foreign'))).toThrow();
     mkdirSync(join(h.root, 'foreign'));
-    const foreign = h.app.createFutrynClient(join(h.root, 'foreign'));
+    const foreign = h.app.createCosmewClient(join(h.root, 'foreign'));
     expect(() => foreign.resumeSession(checkpoint.sessionId)).toThrow();
     expect(foreign.activeSession()).toBeNull();
     expect(foreign.checkpoints()).toEqual([]);
@@ -454,7 +454,7 @@ test('one-step undo restores bytes and prompt, and a fresh process can redo it',
         const [root, fork] = Bun.argv.slice(-2);
         const app = startup(root + '/state', {vault: memoryVault(), skillsHome: root, memoriesHome: root});
         try {
-          const client = app.createFutrynClient(root);
+          const client = app.createCosmewClient(root);
           client.resumeSession(fork);
           client.setToolsEnabled(true);
           client.setPermissionMode('acceptEdits');

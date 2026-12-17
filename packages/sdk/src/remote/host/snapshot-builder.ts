@@ -7,7 +7,7 @@ import {
   type Message,
   type ModelInfo,
 } from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import type {RemoteBackendMessage, RemoteStateSnapshot} from '../protocol';
 import {encodeWireValue} from '../wire-codec';
 import type {ActiveStream, ClientConnection, CosmewIpcHostOptions} from './types';
@@ -32,7 +32,7 @@ function safeCall<T>(fn: () => T, fallback: T): T {
   }
 }
 
-export function readSnapshotMetadata(client: FutrynClient) {
+export function readSnapshotMetadata(client: CosmewClient) {
   const allSessions = client.listAllSessions();
   return {
     sessions: allSessions.filter(session => isSessionInScope(session, client.workspace())),
@@ -78,7 +78,7 @@ function recentPermissions(permissions: RemoteStateSnapshot['permissions']) {
 
 /** Thu gom mọi getter đồng bộ `RemoteCosmewClient` cần vào một snapshot an toàn truyền tải. */
 export function buildRemoteSnapshot(
-  client: FutrynClient,
+  client: CosmewClient,
   metadata: (sessionId?: string) => SnapshotMetadata = () => readSnapshotMetadata(client),
   resolveContext: (sessionId?: string) => RemoteStateSnapshot['context'] = () => client.context(''),
 ): RemoteStateSnapshot {
@@ -194,7 +194,7 @@ export function wireSafeSessionResult(method: string, result: unknown): unknown 
 }
 
 export interface HostSnapshotPublisherDeps {
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly options: CosmewIpcHostOptions;
   isClosed(): boolean;
   hasUi(): boolean;

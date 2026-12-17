@@ -1,3 +1,5 @@
+import {providerSchema, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
+import {REMOTE_IPC_PROTOCOL_VERSION} from '@cosmew/sdk';
 import {afterEach, describe, expect, spyOn, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
@@ -15,8 +17,6 @@ import {
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {providerSchema, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
-import {REMOTE_IPC_PROTOCOL_VERSION} from '@cosmew/sdk';
 import {connectOrSpawnDetachedBackend, daemonPaths} from '../../apps/cli/src/backend/daemon';
 import {
   CHILD_SHUTDOWN_TIMEOUT_MS,
@@ -24,9 +24,9 @@ import {
   spawnBackendProcess,
 } from '../../apps/cli/src/backend/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {extractSubcommand} from '../../apps/cli/src/commands/launch-options';
 import {execCli} from '../../apps/cli/src/exec/cli';
 import {runExec} from '../../apps/cli/src/exec/main';
-import {extractSubcommand} from '../../apps/cli/src/commands/launch-options';
 import {DEFAULT_NPM_REGISTRY} from '../../apps/cli/src/updater/check';
 import {compareSemver, detectInstallMethod, hostReleaseAssetName} from '../../apps/cli/src/updater/detect';
 import {
@@ -143,7 +143,7 @@ describe('Phase 4C — Backend host graceful shutdown & daemon stale-socket recl
 
         const app = startup(state, {vault: memoryVault(), offline: true});
         try {
-          app.createFutrynClient(workspace).trustWorkspace();
+          app.createCosmewClient(workspace).trustWorkspace();
         } finally {
           await app.shutdownCommands();
           app.db.close();
@@ -373,7 +373,7 @@ describe('Phase 4C — cosmew exec hardening (schema validation, cumulative budg
       }),
     );
     await app1.accounts.add('primary-gw', 'acct-primary', {kind: 'none'});
-    const setupClient1 = app1.createFutrynClient(dir);
+    const setupClient1 = app1.createCosmewClient(dir);
     await setupClient1.discoverModels();
     setupClient1.selectModel('primary-model');
 
@@ -442,7 +442,7 @@ describe('Phase 4C — cosmew exec hardening (schema validation, cumulative budg
       }),
     );
     await app2.accounts.add('primary-gw', 'acct-primary', {kind: 'none'});
-    const setupClient2 = app2.createFutrynClient(dir);
+    const setupClient2 = app2.createCosmewClient(dir);
     await setupClient2.discoverModels();
     setupClient2.selectModel('primary-model');
 
@@ -587,7 +587,7 @@ describe('Phase 4C — cosmew exec hardening (schema validation, cumulative budg
       }),
     );
     await app.accounts.add('primary-gw', 'acct-primary', {kind: 'none'});
-    const setupClient = app.createFutrynClient(dir);
+    const setupClient = app.createCosmewClient(dir);
     await setupClient.discoverModels();
     setupClient.selectModel('primary-model');
 
@@ -652,7 +652,7 @@ describe('Phase 4C — cosmew exec hardening (schema validation, cumulative budg
       }),
     );
     const pricedAccount = await app.accounts.add('priced-gw', 'acct-priced', {kind: 'none'});
-    const setupClient = app.createFutrynClient(dir);
+    const setupClient = app.createCosmewClient(dir);
     await setupClient.discoverModels();
     app.settings.update(settings => {
       const entry = settings.catalogs.find(c => c.accountId === pricedAccount.id);
@@ -800,7 +800,7 @@ describe('Phase 4C — cosmew exec hardening (schema validation, cumulative budg
     }
     const primaryAccount = await app.accounts.add('primary-gw', 'acct-primary', {kind: 'none'});
     const backupAccount = await app.accounts.add('backup-gw', 'acct-backup', {kind: 'none'});
-    const setupClient = app.createFutrynClient(dir);
+    const setupClient = app.createCosmewClient(dir);
     setupClient.useAccount(backupAccount.id);
     await setupClient.discoverModels();
     setupClient.selectModel('backup-model');

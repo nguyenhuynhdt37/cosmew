@@ -1,9 +1,9 @@
 import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 /** ADR 0041: images reach the model on both adapters; nested AGENTS.md is durable across restart. */
@@ -51,7 +51,7 @@ async function open(
     app.registry.add(server.provider(protocol, {id: 'media-model', auth: 'none'}));
     await app.accounts.add('media-model', 'fixture', {kind: 'none'});
   }
-  const client = app.createFutrynClient(dirs.root);
+  const client = app.createCosmewClient(dirs.root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);

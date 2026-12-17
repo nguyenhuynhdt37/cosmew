@@ -6,6 +6,10 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Đổi tên class SDK nội tiến trình `FutrynClient` → `LocalCosmewClient` và chuẩn hóa interface `CosmewClient`:** gỡ bỏ tên dự án cũ `FutrynClient` trong `@cosmew/sdk`, đặt tên class chạy trong tiến trình là `LocalCosmewClient` (đối xứng với `RemoteCosmewClient`), giữ nguyên public interface `CosmewClient = Pick<LocalCosmewClient, keyof LocalCosmewClient>` (và alias tương thích `HannesClient`), đồng bộ mọi điểm gọi trong CLI, TUI, SDK, bộ kiểm thử, tài liệu kiến trúc và sử dụng `CosmewError` trong `openPrivateDatabase` (`@cosmew/persistence`).
+
 ## [0.5.5] - 2026-12-17
 
 ### Sửa lỗi

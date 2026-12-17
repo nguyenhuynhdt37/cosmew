@@ -1,9 +1,9 @@
+import type {ToolResult} from '@cosmew/contracts';
+import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import type {ToolResult} from '@cosmew/contracts';
 import {runUserShellCommand} from '../../apps/cli/src/shared/user-shell';
 
 function fixture() {
@@ -153,7 +153,7 @@ test.skipIf(process.platform !== 'darwin')(
     try {
       app.registry.add(server.provider('chat', {id: 'shell-native', auth: 'none'}));
       await app.accounts.add('shell-native', 'shell-native', {kind: 'none'});
-      let client = app.createFutrynClient(directory);
+      let client = app.createCosmewClient(directory);
       await client.discoverModels();
       client.selectModel('fixture-model');
       client.setToolsEnabled(true);
@@ -185,7 +185,7 @@ test.skipIf(process.platform !== 'darwin')(
       await app.shutdownCommands();
       app.db.close();
       app = startup(join(directory, 'state'), {vault: memoryVault()});
-      client = app.createFutrynClient(directory);
+      client = app.createCosmewClient(directory);
       client.resumeSession(session.id);
       expect(client.activeSession()!.messages).toEqual(session.messages);
       expect(client.activeSession()!.messages.at(-1)!.content).toContain('Exit code: 7');

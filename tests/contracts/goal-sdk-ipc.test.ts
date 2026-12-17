@@ -1,7 +1,3 @@
-import {afterEach, expect, spyOn, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {
   FutrynError,
   parseGoalCommand,
@@ -19,14 +15,18 @@ import {
   REMOTE_IPC_PROTOCOL_VERSION,
   RemoteCosmewClient,
   SLASH_COMMANDS,
-  type FutrynClient,
+  type CosmewClient,
   type RemoteBackendMessage,
   type RemoteClientMessage,
 } from '@cosmew/sdk';
 import {Redactor} from '@cosmew/security';
-import {ProviderGoalEvaluator} from '../../apps/cli/src/runtime/goal-evaluator';
+import {afterEach, expect, spyOn, test} from 'bun:test';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {execCli} from '../../apps/cli/src/exec/cli';
+import {ProviderGoalEvaluator} from '../../apps/cli/src/runtime/goal-evaluator';
 import {memoryVault} from '../fixtures';
 
 const usage: Usage = {inputTokens: 4, outputTokens: 2, costUSD: 0.01};
@@ -73,7 +73,7 @@ async function setup(decision: 'done' | 'continue' | 'blocked' = 'done', authent
     app.db.close();
     rmSync(root, {recursive: true, force: true});
   });
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   if (authenticate) {
     app.registry.add(
       providerSchema.parse({
@@ -93,7 +93,7 @@ async function setup(decision: 'done' | 'continue' | 'blocked' = 'done', authent
   return {app, client, root, providerRequests, fetchFixture};
 }
 
-async function connect(client: FutrynClient) {
+async function connect(client: CosmewClient) {
   // Exercise the complete JSON IPC codec without a socket or a child process.
   const requests = new Set<(message: RemoteClientMessage) => void>();
   const replies = new Set<(message: RemoteBackendMessage) => void>();
@@ -259,7 +259,7 @@ test('backend shutdown pauses its goal even when no caller is waiting', async ()
   remote.setGoalTurnExecutor((_prompt, _context, signal) => cancellationOnly(signal));
   const {sessionId} = await remote.call('startGoal', {objective: 'keep this goal resumable'});
   await remote.shutdown();
-  const reader = app.createFutrynClient(root);
+  const reader = app.createCosmewClient(root);
   reader.resumeSession(sessionId);
   expect(reader.goal()?.status).toBe('paused');
 });

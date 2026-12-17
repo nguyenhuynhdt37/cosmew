@@ -1,10 +1,10 @@
+import {providerSchema} from '@cosmew/contracts';
+import {evaluateRead, Redactor} from '@cosmew/security';
+import {parseFileLineMentions, resolveFileLineMentions, WorkspaceRoot} from '@cosmew/workspace';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema} from '@cosmew/contracts';
-import {evaluateRead, Redactor} from '@cosmew/security';
-import {parseFileLineMentions, resolveFileLineMentions, WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {completionContext, getCompletions} from '../../apps/tui/src/features/autocomplete/logic';
 import {promptRuns} from '../../apps/tui/src/features/transcript/presentation';
@@ -242,7 +242,7 @@ test('the CLI loads excerpts as user context with folder consent and effective R
       }),
     );
     await app.accounts.add('mentions-fixture', 'fixture', {kind: 'none'});
-    const client = app.createFutrynClient(root);
+    const client = app.createCosmewClient(root);
     await client.discoverModels();
     client.selectModel('fixture-model');
     const prompt = 'Explain @example.ts#L2, @.env#L1, @blocked.ts:1, and @ask.ts:1.';

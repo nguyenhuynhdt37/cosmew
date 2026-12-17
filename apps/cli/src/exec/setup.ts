@@ -137,7 +137,7 @@ export async function prepareExecSession(input: PrepareExecInput): Promise<Prepa
   let reusedVerification = false;
   const fallbackState: ExecFallbackState = {used: false};
   let firstModelFailure: FirstModelFailure | undefined;
-  const client = input.app.createFutrynClient(
+  const client = input.app.createCosmewClient(
     input.options.workspace!,
     {},
     {

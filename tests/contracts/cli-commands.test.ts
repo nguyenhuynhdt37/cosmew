@@ -1,9 +1,9 @@
+import {CONTRACT_VERSION} from '@cosmew/contracts';
+import {SLASH_COMMANDS, acceptSlashSelection, isSlashCommandInput, parseSlashCommand} from '@cosmew/sdk';
 import {afterEach, expect, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {CONTRACT_VERSION} from '@cosmew/contracts';
-import {SLASH_COMMANDS, acceptSlashSelection, isSlashCommandInput, parseSlashCommand} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
 
@@ -194,7 +194,7 @@ test('CLI -c/--continue and --account/--model apply cleanly before entering TUI'
   const app = startup(home, {vault: memoryVault()});
   app.registry.add(server.provider('chat', {id: 'cli-test-provider', auth: 'none'}));
   await app.accounts.add('cli-test-provider', 'personal', {kind: 'none'});
-  const client = app.createFutrynClient(workspace);
+  const client = app.createCosmewClient(workspace);
   await client.discoverModels();
   client.selectModel('fixture-model');
   await app.shutdownCommands();
@@ -208,7 +208,7 @@ test('CLI -c/--continue and --account/--model apply cleanly before entering TUI'
 
   // Create a session and ensure `-c` / `tui -c` resolves it as `/resume <id>` (reported via non-TTY notice).
   const app2 = startup(home, {vault: memoryVault()});
-  const session = app2.createFutrynClient(workspace).createSession();
+  const session = app2.createCosmewClient(workspace).createSession();
   app2.conversations.append(session.id, {role: 'user', content: 'hello'}, 'committed');
   await app2.shutdownCommands();
   app2.db.close();
@@ -234,7 +234,7 @@ test('CLI run routes --resume, -c/--continue, --account and --model to chat() wi
     const app = startup(home, {vault: memoryVault()});
     app.registry.add(server.provider('chat', {id: 'cli-run-provider', auth: 'none'}));
     await app.accounts.add('cli-run-provider', 'personal', {kind: 'none'});
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     await client.discoverModels();
     client.selectModel('fixture-model');
     const session = client.createSession();

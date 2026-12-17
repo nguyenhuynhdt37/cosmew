@@ -53,7 +53,7 @@ interface ConnectAccountByMethodOptions {
 async function connectAccountByMethod(options: ConnectAccountByMethodOptions): Promise<Account> {
   const {app, input, print, provider, alias, method, manualModel, signal, existing} = options;
   if (provider.auth === 'oauth') return loginOAuth(app, provider, alias, signal, existing);
-  const client = app.createFutrynClient();
+  const client = app.createCosmewClient();
   if (method === 'openrouter-oauth') {
     const challenge = await client.beginProviderAuth(provider.id);
     try {

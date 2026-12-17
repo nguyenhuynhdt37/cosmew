@@ -1,17 +1,17 @@
+import {CosmewError, providerSchema} from '@cosmew/contracts';
+import {Redactor} from '@cosmew/security';
 import {afterEach, expect, spyOn, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {PassThrough} from 'node:stream';
-import {CosmewError, providerSchema} from '@cosmew/contracts';
-import {Redactor} from '@cosmew/security';
 import {serveAcp} from '../../apps/cli/src/acp/main';
-import {TokenCommandRunner} from '../../apps/cli/src/config/host-config-store';
-import {McpManager} from '../../apps/cli/src/mcp/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {extractSubcommand} from '../../apps/cli/src/commands/launch-options';
+import {TokenCommandRunner} from '../../apps/cli/src/config/host-config-store';
 import {readBoundedStdin} from '../../apps/cli/src/exec/format';
 import {MCP_HELP} from '../../apps/cli/src/help-text';
-import {extractSubcommand} from '../../apps/cli/src/commands/launch-options';
+import {McpManager} from '../../apps/cli/src/mcp/main';
 import {installStdoutEpipeGuard, isBrokenPipeError} from '../../apps/cli/src/shared/startup-error';
 import {detectInstallMethod} from '../../apps/cli/src/updater/detect';
 import {
@@ -226,7 +226,7 @@ test('serveAcp enforces maxSessions eviction for idle sessions and isolates sess
     }),
   );
   await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-  const seedClient = app.createFutrynClient(ws1);
+  const seedClient = app.createCosmewClient(ws1);
   await seedClient.discoverModels();
   seedClient.selectModel('fixture-model');
 

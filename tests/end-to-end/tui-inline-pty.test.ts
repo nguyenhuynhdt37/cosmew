@@ -1,15 +1,15 @@
+import type {CosmewClient} from '@cosmew/sdk';
 import {expect, test} from 'bun:test';
 import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import type {FutrynClient} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
 import {TerminalScreen} from '../fixtures/terminal-screen';
 
 const completedOnboarding = ['theme', 'auth', 'security'];
 
-function finishFixtureOnboarding(client: FutrynClient) {
+function finishFixtureOnboarding(client: CosmewClient) {
   for (const step of completedOnboarding) client.completeOnboardingStep(step);
 }
 
@@ -69,7 +69,7 @@ test.skipIf(process.platform === 'win32')(
       initDisposableGitRepo(dir);
       app.registry.add(server.provider('chat', {id: 'inline-pty', auth: 'none'}));
       await app.accounts.add('inline-pty', 'Inline fixture', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');
@@ -227,7 +227,7 @@ test.skipIf(process.platform === 'win32')(
     try {
       app.registry.add(server.provider('chat', {id: 'inline-narrow', auth: 'none'}));
       await app.accounts.add('inline-narrow', 'Inline narrow', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');
@@ -334,7 +334,7 @@ test.skipIf(process.platform === 'win32')(
     try {
       app.registry.add(server.provider('anthropic', {id: 'inline-perm', auth: 'none'}));
       await app.accounts.add('inline-perm', 'Inline perm', {kind: 'none'});
-      const client = app.createFutrynClient(dir);
+      const client = app.createCosmewClient(dir);
       finishFixtureOnboarding(client);
       await client.discoverModels();
       client.selectModel('fixture-model');

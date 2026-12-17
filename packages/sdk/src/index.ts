@@ -1,4 +1,4 @@
-export {FutrynClient, HannesClient, type CosmewClient, type FutrynBackendPorts} from './client';
+export {HannesClient, LocalCosmewClient, type CosmewClient, type FutrynBackendPorts} from './client';
 
 export type {CosmewBackendPorts} from './domains/types/ports';
 export type {

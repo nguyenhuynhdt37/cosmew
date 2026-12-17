@@ -1,6 +1,6 @@
-import {resolve} from 'node:path';
 import {FutrynError, parseGoalCommand} from '@cosmew/contracts';
 import type {ParsedSlashCommand} from '@cosmew/sdk';
+import {resolve} from 'node:path';
 import type {Application} from '../../bootstrap/startup';
 import type {ChatInput} from '../../shared/input';
 import {accountView, login} from '../auth/login';
@@ -13,7 +13,7 @@ export interface ChatSlashContext {
   project: string | undefined;
   signal: AbortSignal;
   input: ChatInput;
-  telemetryClient: () => ReturnType<Application['createFutrynClient']>;
+  telemetryClient: () => ReturnType<Application['createCosmewClient']>;
   getConversation: () => ReturnType<Application['conversation']> | undefined;
   getConversationAccountId: () => string | undefined;
   setConversation: (
@@ -37,7 +37,7 @@ export type SlashHandler = (call: SlashCall) => Promise<boolean> | boolean;
 
 function outputGoal(
   app: Application,
-  goal: ReturnType<ReturnType<Application['createFutrynClient']>['goal']>,
+  goal: ReturnType<ReturnType<Application['createCosmewClient']>['goal']>,
 ): boolean {
   printGoal(app, goal);
   return true;

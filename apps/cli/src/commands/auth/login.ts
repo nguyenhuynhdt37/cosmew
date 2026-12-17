@@ -32,7 +32,7 @@ export async function loginOAuth(
   existing?: Account,
 ): Promise<Account> {
   if (provider.auth !== 'oauth') throw new FutrynError('UNSUPPORTED');
-  const client = app.createFutrynClient();
+  const client = app.createCosmewClient();
   const challenge = await client.beginProviderAuth(provider.id, 'oauth-browser');
   let previous = '';
   const display = () => {

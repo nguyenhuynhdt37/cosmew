@@ -618,7 +618,7 @@ rl.on('line', line => {
       streamUsage: true,
     });
     const acct = await app.accounts.add('p-hint', 'acct', {kind: 'none'});
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     await client.discoverModels({accountId: acct.id});
     client.selectModel('model-main', {accountId: acct.id});
     client.setToolsEnabled(true);

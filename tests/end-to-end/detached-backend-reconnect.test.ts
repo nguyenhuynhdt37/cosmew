@@ -1,3 +1,5 @@
+import {providerSchema, type ModelEvent} from '@cosmew/contracts';
+import {connectUnixSocketClient, createUnixSocketServer, type RemoteCosmewClient} from '@cosmew/sdk';
 import {expect, test} from 'bun:test';
 import {
   existsSync,
@@ -11,8 +13,6 @@ import {
 } from 'node:fs';
 import {createConnection} from 'node:net';
 import {join} from 'node:path';
-import {providerSchema, type ModelEvent} from '@cosmew/contracts';
-import {connectUnixSocketClient, createUnixSocketServer, type RemoteCosmewClient} from '@cosmew/sdk';
 import {
   connectOrSpawnDetachedBackend,
   daemonPaths,
@@ -87,7 +87,7 @@ async function fixture(respond: (request: Request) => Promise<Response> | Respon
       });
       app.registry.add(provider);
       await app.accounts.add(provider.id, 'Detached', {kind: 'none'});
-      const client = app.createFutrynClient(workspace);
+      const client = app.createCosmewClient(workspace);
       client.trustWorkspace();
       client.addManualModel(MODEL);
       client.selectModel(MODEL);

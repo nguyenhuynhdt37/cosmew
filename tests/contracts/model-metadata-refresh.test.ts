@@ -69,7 +69,7 @@ async function fixture(
           model.metadataFetchedAt = new Date(Date.now() - options.metadataAge!).toISOString();
         }
     });
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   return {app, account, client, root, calls: () => calls, started: started.promise, finish: () => finish()};
 }
 test('cached startup refresh shares one request, persists levels and next offline launch reads them synchronously', async () => {
@@ -77,14 +77,14 @@ test('cached startup refresh shares one request, persists levels and next offlin
   const pending = x.client.refreshModelMetadata();
   expect(pending).toBeDefined();
   expect(x.calls()).toBe(1);
-  const second = x.app.createFutrynClient('/tmp');
+  const second = x.app.createCosmewClient('/tmp');
   const other = second.refreshModelMetadata();
   x.finish();
   await Promise.all([pending, other]);
   expect(x.client.status().activeModel?.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh']);
   expect(x.app.catalog(x.account).cached()[0]?.metadataSource).toBe('https://models.dev/api.json');
   expect(second.refreshModelMetadata()).toBeUndefined();
-  expect(x.app.createFutrynClient('/tmp').status().activeModel?.reasoningEfforts).toContain('xhigh');
+  expect(x.app.createCosmewClient('/tmp').status().activeModel?.reasoningEfforts).toContain('xhigh');
   expect(x.calls()).toBe(1);
 });
 test('failure is silent and attempted once', async () => {
@@ -166,7 +166,7 @@ test('a second offline application reads persisted enrichment immediately', asyn
     await offline.shutdownCommands();
     offline.db.close();
   });
-  const client = offline.createFutrynClient(x.root);
+  const client = offline.createCosmewClient(x.root);
   expect(client.status().activeModel?.reasoningEfforts).toContain('xhigh');
   expect(client.refreshModelMetadata()).toBeUndefined();
 });
@@ -199,7 +199,7 @@ for (const stored of [false, true]) {
       const result = runExec(
         {
           ...x.app,
-          createFutrynClient: () => x.client,
+          createCosmewClient: () => x.client,
           connectMcp: async () => ({configPath: '/fixture/mcp.json', servers: [], problems: []}),
         },
         {prompt: 'hello', workspace: x.root, json: false},

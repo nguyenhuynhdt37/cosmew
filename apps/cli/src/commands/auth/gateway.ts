@@ -1,6 +1,6 @@
-import {resolve} from 'node:path';
 import type {ModelInfo} from '@cosmew/contracts';
 import {terminalText} from '@cosmew/security';
+import {resolve} from 'node:path';
 import type {Application} from '../../bootstrap/startup';
 import {ChatInput, readSecretStdin, secretInput} from '../../shared/input';
 import {output, progress, str, type CliOptions} from '../main-options';
@@ -29,7 +29,7 @@ export async function loginGatewayUrl(
   }
   const apiKey = await resolveGatewayApiKey(trimmed, options);
   if (apiKey) app.redactor.register(apiKey);
-  const client = app.createFutrynClient(resolve('.'));
+  const client = app.createCosmewClient(resolve('.'));
   const chooseModel =
     process.stdin.isTTY && !options.json && !options['key-stdin']
       ? async (models: readonly ModelInfo[]) => {

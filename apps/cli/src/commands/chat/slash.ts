@@ -1,6 +1,6 @@
-import {resolve} from 'node:path';
 import {CosmewError} from '@cosmew/contracts';
 import {isSlashCommandInput, SLASH_COMMANDS, type ParsedSlashCommand} from '@cosmew/sdk';
+import {resolve} from 'node:path';
 import {loginWizard} from '../auth/wizard';
 import {formatImageModelStatus, formatPinnedImageBanner} from '../image-models';
 import {check, connectUserMcp, fail, mcpReportView, output} from '../main-options';
@@ -104,7 +104,7 @@ const SLASH_COMMAND_HANDLERS: Record<string, SlashHandler> = {
   '/theme': async ({ctx, text}) => {
     if (text !== '/theme') return false;
     const {ThemeEngine} = await import('@cosmew/tui');
-    const engine = new ThemeEngine({client: ctx.app.createFutrynClient(resolve('.'))});
+    const engine = new ThemeEngine({client: ctx.app.createCosmewClient(resolve('.'))});
     await engine.initialize();
     output(ctx.app, {
       activeTheme: engine.getActiveAppearance().theme,
@@ -135,7 +135,7 @@ const SLASH_COMMAND_HANDLERS: Record<string, SlashHandler> = {
   },
   '/doctor': async ({ctx, text}) => {
     if (text !== '/doctor') return false;
-    output(ctx.app, await ctx.app.createFutrynClient(resolve('.')).diagnose(ctx.signal));
+    output(ctx.app, await ctx.app.createCosmewClient(resolve('.')).diagnose(ctx.signal));
     return true;
   },
   '/help': ({ctx, text}) => {
@@ -162,7 +162,7 @@ async function handleDefinitionFallback({ctx, text, parsed}: SlashCall): Promise
   if (cmd && TUI_DIALOG_COMMANDS.has(cmd)) {
     if (process.stdin.isTTY && process.stdout.isTTY) {
       const {runInteractiveTui} = await import('@cosmew/tui');
-      await runInteractiveTui({client: ctx.app.createFutrynClient(resolve('.')), initialCommand: text});
+      await runInteractiveTui({client: ctx.app.createCosmewClient(resolve('.')), initialCommand: text});
       ctx.resetConversation();
     } else {
       output(

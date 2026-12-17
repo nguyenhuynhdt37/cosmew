@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
@@ -15,7 +15,7 @@ test('SDK writeMemory uses mediated memory: consent, schema, plan, read-only, de
     vault: memoryVault(),
     memoriesHome: home,
   });
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   const entry = {
     name: 'quick-note',
     description: 'Explicit user preference',

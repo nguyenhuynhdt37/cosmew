@@ -122,7 +122,7 @@ export async function runAgent(options: AgentRunOptions): Promise<{report: Agent
     ok: false,
   };
   try {
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     const snapshot = () => {
       const s = client.status();
       return {

@@ -1,7 +1,3 @@
-import {afterEach, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
 import {
   providerSchema,
   type CommandRuntime,
@@ -9,8 +5,12 @@ import {
   type ModelEvent,
   type SubagentNotice,
 } from '@cosmew/contracts';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {afterEach, expect, test} from 'bun:test';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -187,7 +187,7 @@ async function setup(options: SetupOptions) {
     }),
   );
   await app.accounts.add('fixture', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);

@@ -1,4 +1,4 @@
-import {SLASH_COMMANDS, normalizeSlashCommandName, type FutrynClient, type McpPromptView} from '@cosmew/sdk';
+import {SLASH_COMMANDS, normalizeSlashCommandName, type CosmewClient, type McpPromptView} from '@cosmew/sdk';
 import {safeText} from '../../ui/primitives/text-layout';
 import {EMOJI} from '../composer/logic';
 
@@ -57,7 +57,7 @@ export function completionContext(value: string, cursor: number): CompletionCont
 
 export function getCompletions(
   context: CompletionContext | null,
-  skills: ReturnType<FutrynClient['skills']>['skills'] = [],
+  skills: ReturnType<CosmewClient['skills']>['skills'] = [],
   files: readonly string[] = [],
   mcpPrompts: readonly McpPromptView[] = [],
 ): Completion[] {

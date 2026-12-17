@@ -20,7 +20,7 @@ import {
   SqliteSettings,
   openPrivateDatabase,
 } from '@cosmew/persistence';
-import {FutrynClient} from '@cosmew/sdk';
+import {LocalCosmewClient} from '@cosmew/sdk';
 import {BackgroundTasks} from '../../apps/cli/src/runtime/background-tasks';
 import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {sandboxConfigFromSettings} from '../../apps/cli/src/permissions/sandbox-config';
@@ -520,10 +520,10 @@ describe('Backend hot paths', () => {
         const cachedSubagentQueries = querySpy.mock.calls.filter(([sql]) => /subagent_sessions/.test(String(sql)));
         expect(cachedSubagentQueries.length).toBe(0);
 
-        // FutrynClient reflects direct port state transitions without waiting for UI events.
+        // CosmewClient reflects direct port state transitions without waiting for UI events.
         const liveSteps: SubagentSummaryView['steps'] = [{kind: 'text', text: 'step-1'}];
         const settingsState = emptySettings();
-        const client = new FutrynClient({
+        const client = new LocalCosmewClient({
           workspace: '/tmp/ws',
           settings: {read: () => settingsState, update: fn => fn(settingsState)},
           listProviders: () => [],

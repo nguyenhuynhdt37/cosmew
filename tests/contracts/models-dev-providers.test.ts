@@ -124,7 +124,7 @@ test('snapshot sign-in keeps the key in the vault and discovers models only at t
     }) as typeof fetch,
   });
   try {
-    const client = app.createFutrynClient(dir);
+    const client = app.createCosmewClient(dir);
     const selected = client.listIntegrations().find(i => i.provider.id === 'fireworks-ai')!;
     expect(selected.modelsDev).toBeDefined();
     expect(client.listProviders().some(p => p.id === selected.provider.id)).toBe(false);

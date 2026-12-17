@@ -1,11 +1,11 @@
 /** @jsxImportSource @opentui/solid */
+import type {CosmewClient, RemoteCosmewClient} from '@cosmew/sdk';
+import type {JSX} from '@opentui/solid';
 import {batch, createContext, createMemo, createSignal, onCleanup, untrack, useContext, type Accessor} from 'solid-js';
 import {createStore, reconcile} from 'solid-js/store';
-import type {JSX} from '@opentui/solid';
-import type {FutrynClient, RemoteCosmewClient} from '@cosmew/sdk';
 
 /** Giao diện SDK công khai, lược bỏ các trường triển khai riêng tư của client nội tiến trình. */
-export type CosmewClient = Pick<FutrynClient, keyof FutrynClient>;
+export type {CosmewClient};
 export type ClientStatus = ReturnType<CosmewClient['status']>;
 export interface ClientState {
   client: CosmewClient;

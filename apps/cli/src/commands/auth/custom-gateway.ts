@@ -92,7 +92,7 @@ export async function connectQuickGateway(
   signal: AbortSignal,
   project?: string,
 ): Promise<Account> {
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   const options: QuickConnectProviderInput = {
     project,
     chooseModel: models => chooseGatewayModel(input, print, models),

@@ -1,3 +1,5 @@
+import type {CommandRuntime, PermissionMode} from '@cosmew/contracts';
+import {SeatbeltRuntime} from '@cosmew/tools';
 import {afterEach, expect, test} from 'bun:test';
 import {
   existsSync,
@@ -9,12 +11,10 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import type {CommandRuntime, PermissionMode} from '@cosmew/contracts';
-import {SeatbeltRuntime} from '@cosmew/tools';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 /** ADR 0081: ordinary commands and edits ask; containment tests explicitly enable the sandbox. */
@@ -50,7 +50,7 @@ async function make(
   });
   app.registry.add(server.provider('chat', {id: 'policy-model', auth: 'none'}));
   await app.accounts.add('policy-model', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);

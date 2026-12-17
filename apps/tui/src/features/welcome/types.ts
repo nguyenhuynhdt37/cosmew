@@ -1,7 +1,7 @@
+import type {SessionSummary} from '@cosmew/contracts';
+import type {CosmewClient, DisplayMode} from '@cosmew/sdk';
 import type {MouseEvent} from '@opentui/core';
 import type {JSX} from '@opentui/solid';
-import type {SessionSummary} from '@cosmew/contracts';
-import type {DisplayMode, FutrynClient} from '@cosmew/sdk';
 import type {TranscriptNotice} from '../../ui/feedback/notices';
 import type {UiThemeToken} from '../../ui/tokens/theme-types';
 
@@ -11,7 +11,7 @@ export interface WelcomeUpdateHint {
 }
 
 export interface WelcomeProps {
-  status: ReturnType<FutrynClient['status']>;
+  status: ReturnType<CosmewClient['status']>;
   width?: number;
   version?: string;
   updateAvailable?: WelcomeUpdateHint | null;
@@ -39,7 +39,7 @@ export type HeroMouseTrigger = (event: MouseEvent, value: string, callback?: (va
 export type HeroQuickStartKey = '/model' | '/resume' | '/view' | '/sandbox' | '@file' | 'Shift+Tab';
 
 export interface WelcomeHeroProps {
-  status: ReturnType<FutrynClient['status']>;
+  status: ReturnType<CosmewClient['status']>;
   width: number;
   version?: string;
   updateAvailable?: WelcomeUpdateHint | null;
@@ -157,7 +157,7 @@ export type StageMouseTrigger = (event: MouseEvent, value: string, callback?: (v
 export type StageQuickActionKey = '/model' | '/resume' | '/view' | '/sandbox' | '@file' | 'Shift+Tab';
 
 export interface HomeStageProps {
-  status: ReturnType<FutrynClient['status']>;
+  status: ReturnType<CosmewClient['status']>;
   width: number;
   rows: number;
   stageWidth: number;

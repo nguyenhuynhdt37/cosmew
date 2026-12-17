@@ -1,11 +1,11 @@
-import {expect, spyOn, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
 import {providerSchema, type RuntimeAvailability} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, NativeCommandRuntime, ToolDispatcher} from '@cosmew/tools';
 import {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
+import {expect, spyOn, test} from 'bun:test';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
@@ -35,7 +35,7 @@ test.skipIf(process.platform !== 'darwin')(
     const scan = spyOn(SkillCatalog.prototype, 'reload');
     const app = startup(f.state, {commands: () => runtime, skillsHome: f.home, vault: memoryVault(), offline: true});
     try {
-      const client = app.createFutrynClient(f.workspace);
+      const client = app.createCosmewClient(f.workspace);
       client.setToolsEnabled(true);
       const settled = Promise.withResolvers<RuntimeAvailability>();
       const unsubscribe = client.onReactiveEvent(event => {
@@ -168,7 +168,7 @@ test('status skips the skills walk and the first invocation sees the full catalo
       }),
     );
     await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-    const client = app.createFutrynClient(f.workspace);
+    const client = app.createCosmewClient(f.workspace);
     await client.discoverModels();
     client.selectModel('fixture-model');
     client.setToolsEnabled(true);

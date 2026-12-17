@@ -1,3 +1,25 @@
+import {SERVERS, buildServerSpecs, specFor, trustedServerProgram} from '@cosmew/code-intel';
+import {
+  CONTRACT_VERSION,
+  providerSchema,
+  type ModelEvent,
+  type ModelPort,
+  type ModelRequest,
+  type ProjectInstructionReader,
+} from '@cosmew/contracts';
+import {extractAutoMemories, looksLikeSensitiveMemory, parseExtractedMemories} from '@cosmew/core';
+import {compileOutputJsonSchema, extractStructuredJson} from '@cosmew/models';
+import {
+  ProjectContextLoader,
+  SkillCatalog,
+  WorkspaceRoot,
+  expandCommandArguments,
+  extractAtImports,
+  matchRuleGlob,
+  parseCommandDocument,
+  parseRuleFrontmatter,
+  skillInvocations,
+} from '@cosmew/workspace';
 import {afterEach, describe, expect, test} from 'bun:test';
 import {
   chmodSync,
@@ -11,30 +33,8 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {
-  CONTRACT_VERSION,
-  providerSchema,
-  type ModelEvent,
-  type ModelPort,
-  type ModelRequest,
-  type ProjectInstructionReader,
-} from '@cosmew/contracts';
-import {
-  ProjectContextLoader,
-  SkillCatalog,
-  WorkspaceRoot,
-  expandCommandArguments,
-  extractAtImports,
-  matchRuleGlob,
-  parseCommandDocument,
-  parseRuleFrontmatter,
-  skillInvocations,
-} from '@cosmew/workspace';
-import {extractAutoMemories, looksLikeSensitiveMemory, parseExtractedMemories} from '@cosmew/core';
-import {SERVERS, buildServerSpecs, specFor, trustedServerProgram} from '@cosmew/code-intel';
-import {compileOutputJsonSchema, extractStructuredJson} from '@cosmew/models';
-import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
 import {runExec} from '../../apps/cli/src/exec/main';
 import {memoryVault} from '../fixtures';
 
@@ -139,7 +139,7 @@ async function setupHeadlessApp(
     }),
   );
   const account = await app.accounts.add('test-gw', 'ci', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   client.useAccount(account.id);
   await client.discoverModels();
   client.selectModel('primary-model');
@@ -460,7 +460,7 @@ describe('Phase 1 — 1C: Guarded Auto-Memory Extraction', () => {
       return sseChatText(`Completed turn #${callNum}`);
     }, '[memories]\nauto_extract = true\n');
 
-    const client = app.createFutrynClient(ws);
+    const client = app.createCosmewClient(ws);
     client.setToolsEnabled(true);
     // In plan mode, auto-extract must NOT run
     client.setMode('plan');

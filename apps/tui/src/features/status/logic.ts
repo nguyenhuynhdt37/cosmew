@@ -1,5 +1,5 @@
 import {effectiveAutoCompactThreshold, type PermissionMode} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {graphemes, textWidth} from '../../platform/input/text';
 
 function clipCells(text: string, maxWidth: number): string {
@@ -147,7 +147,7 @@ export function shortcutWidths(contentWidth: number): [number, number, number] {
   return [third, third, contentWidth - third * 2];
 }
 /** Chỉ số đo hiện tại từ SDK mới được kích hoạt cảnh báo; ước lượng không phải mức sử dụng thực. */
-export function contextLeft(context: ReturnType<FutrynClient['context']>): number | null {
+export function contextLeft(context: ReturnType<CosmewClient['context']>): number | null {
   const measured = context.lastMeasured;
   if (
     context.autoCompact === false ||

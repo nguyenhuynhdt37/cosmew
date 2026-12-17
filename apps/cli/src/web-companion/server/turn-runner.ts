@@ -1,10 +1,10 @@
 import {FutrynError} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {runWithMcpClient} from '../../mcp/interactions/roots';
 import {summarizeToolInput, truncateText} from './serializers';
 import {MAX_TOOL_SUMMARY_CHARS, type ActiveTurn, type WebCompanionContext} from './types';
 
-type TurnStreamEvent = ReturnType<FutrynClient['sendMessage']> extends AsyncIterable<infer Event> ? Event : never;
+type TurnStreamEvent = ReturnType<CosmewClient['sendMessage']> extends AsyncIterable<infer Event> ? Event : never;
 
 export interface RunPromptTurnOptions {
   readonly sessionId: string;

@@ -7,7 +7,7 @@ import type {
   ScheduledJobView,
   SubagentSummaryView,
 } from '@cosmew/contracts';
-import type {CosmewClient, FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import {RemoteBackendError} from '../errors';
 import type {BackendExitedEvent, RemoteClientTransport, RemoteStateSnapshot} from '../protocol';
 import type {CosmewClientMethodName} from '../surface';
@@ -168,14 +168,14 @@ export class RemoteCosmewClient {
   }
 
   /**
-   * Lối gọi RPC bất đồng bộ an toàn kiểu cho mọi phương thức `FutrynClient` hỗ trợ RPC
+   * Lối gọi RPC bất đồng bộ an toàn kiểu cho mọi phương thức `CosmewClient` hỗ trợ RPC
    * (kể cả hàm sửa đổi đồng bộ và truy vấn backend ném `UNSUPPORTED_REMOTE` khi gọi đồng bộ).
    */
   call<K extends CosmewClientMethodName>(
     method: K,
-    ...args: Parameters<FutrynClient[K]>
-  ): Promise<Awaited<ReturnType<FutrynClient[K]>>> {
-    return this.rpc.invokeRpc(method, args) as Promise<Awaited<ReturnType<FutrynClient[K]>>>;
+    ...args: Parameters<CosmewClient[K]>
+  ): Promise<Awaited<ReturnType<CosmewClient[K]>>> {
+    return this.rpc.invokeRpc(method, args) as Promise<Awaited<ReturnType<CosmewClient[K]>>>;
   }
 
   private disposeLocal(): void {
@@ -240,7 +240,7 @@ export class RemoteCosmewClient {
   getAppearance(projectScoped = true): AppearanceConfig {
     return this.snapshotCache.getAppearance(projectScoped);
   }
-  lessons(): ReturnType<FutrynClient['lessons']> {
+  lessons(): ReturnType<CosmewClient['lessons']> {
     return this.snapshotCache.lessons();
   }
   skillForCommand(input: string) {
@@ -279,16 +279,16 @@ export class RemoteCosmewClient {
     void this.backgroundCurrentTaskAsync().catch(() => undefined);
     return this.snapshotCache.readField('backgroundCurrentTask');
   }
-  status(projectScoped = false): ReturnType<FutrynClient['status']> {
+  status(projectScoped = false): ReturnType<CosmewClient['status']> {
     return this.snapshotCache.status(projectScoped);
   }
-  recentModels(): ReturnType<FutrynClient['recentModels']> {
+  recentModels(): ReturnType<CosmewClient['recentModels']> {
     return this.snapshotCache.recentModels();
   }
   cachedModels(accountId?: string): ModelInfo[] {
     return this.snapshotCache.cachedModels(accountId);
   }
-  context(draft = ''): ReturnType<FutrynClient['context']> {
+  context(draft = ''): ReturnType<CosmewClient['context']> {
     return this.snapshotCache.context(draft);
   }
   setScheduledTurnExecutor(
@@ -298,12 +298,12 @@ export class RemoteCosmewClient {
   ): void {
     this.reverseRpc.setScheduledTurnExecutor(executor);
   }
-  setGoalTurnExecutor(executor?: Parameters<FutrynClient['setGoalTurnExecutor']>[0]): void {
+  setGoalTurnExecutor(executor?: Parameters<CosmewClient['setGoalTurnExecutor']>[0]): void {
     this.reverseRpc.setGoalTurnExecutor(executor);
   }
   refreshModelMetadata(
-    options: NonNullable<Parameters<FutrynClient['refreshModelMetadata']>[0]> = {},
-  ): ReturnType<FutrynClient['refreshModelMetadata']> {
+    options: NonNullable<Parameters<CosmewClient['refreshModelMetadata']>[0]> = {},
+  ): ReturnType<CosmewClient['refreshModelMetadata']> {
     return this.rpc.refreshModelMetadata(options);
   }
 
@@ -325,7 +325,7 @@ export class RemoteCosmewClient {
   }
   sendMessage(
     content: string,
-    options: NonNullable<Parameters<FutrynClient['sendMessage']>[1]> & RemoteStreamOptions = {},
+    options: NonNullable<Parameters<CosmewClient['sendMessage']>[1]> & RemoteStreamOptions = {},
   ): AsyncGenerator<ModelEvent, void, void> {
     const id = this.rpc.nextStreamId();
     const {signal, detachSignal, cancelOnReturn, ...turnOptions} = options;

@@ -1,10 +1,10 @@
+import {modelSchema, providerSchema, type Account} from '@cosmew/contracts';
+import {ProviderAdapter, providerPresets} from '@cosmew/models';
+import {SqliteAccountVerifications} from '@cosmew/persistence';
 import {expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {modelSchema, providerSchema, type Account} from '@cosmew/contracts';
-import {ProviderAdapter, providerPresets} from '@cosmew/models';
-import {SqliteAccountVerifications} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {execCli} from '../../apps/cli/src/exec/cli';
 import {memoryVault} from '../fixtures';
@@ -55,7 +55,7 @@ test.each([
       }),
     );
     await app.accounts.add('probe', 'probe', {kind: 'none'});
-    const client = app.createFutrynClient(root);
+    const client = app.createCosmewClient(root);
     await client.discoverModels();
     client.selectModel('fixture-model');
     app.settings.update(state => {
@@ -166,7 +166,7 @@ async function withFixture(
         }),
       );
       await app.accounts.add('fixture', 'fixture', {kind: 'env', name: 'COSMEW_FIXTURE_VERIFICATION_KEY'});
-      const client = app.createFutrynClient(root);
+      const client = app.createCosmewClient(root);
       await client.discoverModels();
       client.selectModel('fixture-model');
     });
@@ -255,7 +255,7 @@ test('changing generation and logging out delete verification records', async ()
     await withState(async app => {
       const account = app.accounts.get('fixture');
       await app.accounts.reauthenticate(account.id, {kind: 'env', name: 'COSMEW_FIXTURE_VERIFICATION_KEY'});
-      const client = app.createFutrynClient();
+      const client = app.createCosmewClient();
       await client.discoverModels();
       client.selectModel('fixture-model');
     });

@@ -1,7 +1,7 @@
-import type {BackgroundTaskEvent, FutrynClient} from '@cosmew/sdk';
+import type {BackgroundTaskEvent, CosmewClient} from '@cosmew/sdk';
 import {safeText} from '../../ui/primitives/text-layout';
 
-type SubagentNotice = Parameters<Parameters<FutrynClient['onSubagentNotice']>[0]>[0];
+type SubagentNotice = Parameters<Parameters<CosmewClient['onSubagentNotice']>[0]>[0];
 export interface TaskNotification {
   id: string;
   text: string;

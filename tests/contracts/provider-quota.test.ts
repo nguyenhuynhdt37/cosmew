@@ -1,11 +1,11 @@
+import {FutrynError, type Account, type SessionRecord, type Usage, type UsageQuota} from '@cosmew/contracts';
+import {parseRateLimitHeaders} from '@cosmew/models';
+import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
+import {LocalCosmewClient, quotaItems, type FetchAccountLimits, type FutrynBackendPorts} from '@cosmew/sdk';
 import {expect, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {FutrynError, type Account, type SessionRecord, type Usage, type UsageQuota} from '@cosmew/contracts';
-import {parseRateLimitHeaders} from '@cosmew/models';
-import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {FutrynClient, quotaItems, type FutrynBackendPorts, type FetchAccountLimits} from '@cosmew/sdk';
 
 const account = (providerId = 'openai'): Account => ({
   id: crypto.randomUUID(),
@@ -55,7 +55,7 @@ function session(selected: Account, owner: Account, used: Usage): SessionRecord 
 function client(accounts: Account[], sessions: SessionRecord[] = [], fetchAccountLimits?: FetchAccountLimits) {
   // Only backend ports needed by this SDK operation. These fixtures assert account attribution and
   // cancellation semantics, not compatibility with any provider's live authenticated endpoint.
-  return new FutrynClient({
+  return new LocalCosmewClient({
     settings: {read: () => ({})},
     listAccounts: () => accounts,
     listProviders: () => [],
@@ -166,7 +166,7 @@ test('SQLite quota projection reads receipts and standalone usage without openin
         .sort(),
     ).toEqual([25, 55]);
 
-    const c = new FutrynClient({
+    const c = new LocalCosmewClient({
       settings: {read: () => ({})},
       listAccounts: () => [a],
       listProviders: () => [],

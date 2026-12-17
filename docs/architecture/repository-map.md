@@ -150,7 +150,7 @@
 ### 9. `packages/sdk` (`@cosmew/sdk`)
 
 - **Phụ thuộc Cosmew:** `@cosmew/contracts`.
-- **Quyền sở hữu:** Giao diện client `CosmewClient` (`FutrynClient`), các domain projections, slash command catalog/parser và giao thức IPC tách tiến trình (`REMOTE_IPC_PROTOCOL_VERSION = 6`) qua Unix domain socket ([ADR 0129](../adr/0129-solid-opentui-split-process.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)). Không nhúng vòng lặp core.
+- **Quyền sở hữu:** Giao diện client `CosmewClient` (`LocalCosmewClient`), các domain projections, slash command catalog/parser và giao thức IPC tách tiến trình (`REMOTE_IPC_PROTOCOL_VERSION = 6`) qua Unix domain socket ([ADR 0129](../adr/0129-solid-opentui-split-process.md), [ADR 0194](../adr/0194-architecture-guardrails-and-release-hardening.md)). Không nhúng vòng lặp core.
 - **Đặc tả:** [contracts/remote-ipc.md](../contracts/remote-ipc.md), [subsystems/interfaces.md](../subsystems/interfaces.md).
 
 | Đường dẫn | Vai trò & ranh giới |

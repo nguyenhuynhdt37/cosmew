@@ -1,8 +1,8 @@
+import type {ModelEvent} from '@cosmew/contracts';
 import {afterEach, expect, setDefaultTimeout, test} from 'bun:test';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import type {ModelEvent} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
@@ -48,7 +48,7 @@ X-Title = "Futryn"
 X-Org = "FUTRYN_TEST_ORG"
 `;
 
-async function turn(client: ReturnType<ReturnType<typeof open>['createFutrynClient']>, text: string) {
+async function turn(client: ReturnType<ReturnType<typeof open>['createCosmewClient']>, text: string) {
   const events: ModelEvent[] = [];
   let answer = '';
   for await (const event of client.sendMessage(text)) {
@@ -66,7 +66,7 @@ test('host providers load from config.toml; headers, query and env headers reach
   const app = open(dir);
   expect(app.registry.list().map(p => [p.id, p.source])).toEqual([['router9', 'config']]);
   await app.accounts.add('router9', 'gw', {kind: 'none'});
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   const {models} = await client.discoverModels();
   expect(models.map(m => m.id)).toEqual(['anthropic/claude-sonnet-4']); // vendor/model id from the gateway's /models
   client.selectModel('anthropic/claude-sonnet-4');
@@ -97,7 +97,7 @@ X-Title = "t"
   const key = crypto.randomUUID();
   await app.vault.set(key, 'fixture-secret-key');
   await app.accounts.add('keyed', 'k', {kind: 'keyring', key}, 'fixture-secret-key');
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   await client.discoverModels();
   expect(server.requests[0]!.authorization).toBe('Bearer fixture-secret-key');
   expect(server.requests[0]!.headers['x-org']).toBeUndefined();
@@ -129,7 +129,7 @@ test('a fake 9Router gateway runs one agent turn with a tool call through the Fu
   server.set({script});
   const app = open(dir);
   await app.accounts.add('router9', 'gw', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   await client.discoverModels();
   client.selectModel('openai/gpt-5');
   client.setToolsEnabled(true);
@@ -161,7 +161,7 @@ test('the user config.toml is the only source: a repository config.toml cannot d
   writeFileSync(join(ws, '.codex-config.toml'), hostile);
   const {dir} = home(() => `# user config without providers\n`);
   const app = open(dir);
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   client.setToolsEnabled(true);
   expect(app.registry.list()).toEqual([]);
   expect(client.listProviders()).toEqual([]);
@@ -176,7 +176,7 @@ test('config problems never block startup; they show up in /doctor and providers
   );
   const app = open(dir);
   expect(app.registry.list().map(p => p.id)).toEqual(['ok']);
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   const report = await client.diagnose();
   expect(report).toContain('Host config problems');
   expect(report).toContain('bad: base_url must use https');
@@ -218,7 +218,7 @@ refresh_interval_ms = 600000
   const app = open(dir);
   expect(app.registry.get('cmd').auth).toBe('command');
   await app.accounts.add('cmd', 'c', {kind: 'none'});
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   await client.discoverModels();
   await client.discoverModels();
   expect(server.requests.map(r => r.authorization)).toEqual(['Bearer cmd-token-123', 'Bearer cmd-token-123']);
@@ -229,7 +229,7 @@ refresh_interval_ms = 600000
   const baitApp = open(bait.dir);
   await baitApp.accounts.add('cmd', 'c', {kind: 'none'});
   await baitApp
-    .createFutrynClient(bait.dir)
+    .createCosmewClient(bait.dir)
     .discoverModels()
     .catch(() => {});
   expect(existsSync(join(log, 'PWNED'))).toBe(false);
@@ -238,7 +238,7 @@ refresh_interval_ms = 600000
   const slowApp = open(slow.dir);
   await slowApp.accounts.add('cmd', 'c', {kind: 'none'});
   const started = Date.now();
-  await expect(slowApp.createFutrynClient(slow.dir).discoverModels()).rejects.toBeDefined();
+  await expect(slowApp.createCosmewClient(slow.dir).discoverModels()).rejects.toBeDefined();
   expect(Date.now() - started).toBeLessThan(10_000);
   expect(slow.server.requests).toHaveLength(0);
 });
@@ -322,7 +322,7 @@ test('the /login form saves a custom provider and /model shows its selected mode
       return Response.json({data: [{id: 'gateway-model'}, {id: 'second-model'}]});
     }) as typeof fetch,
   });
-  const tui = await openSolid(app.createFutrynClient(dir), {width: 110});
+  const tui = await openSolid(app.createCosmewClient(dir), {width: 110});
   cleanup.push(() => tui.shutdown());
   const type = async (text: string) => {
     for (const key of text) await tui.handleKey(key);
@@ -417,7 +417,7 @@ console.log('token-' + readFileSync(file, 'utf8').length + '-' + process.argv[3]
   );
   const app = open(dir);
   await app.accounts.add('cmd', 'c', {kind: 'none'});
-  await app.createFutrynClient(dir).discoverModels();
+  await app.createCosmewClient(dir).discoverModels();
   expect(a.requests.at(-1)!.authorization).toBe('Bearer token-1-e2e');
   await app.accounts.logout(app.accounts.get('c').id, true);
   app.removeProvider('cmd');
@@ -431,7 +431,7 @@ console.log('token-' + readFileSync(file, 'utf8').length + '-' + process.argv[3]
     },
   });
   await app.accounts.add('cmd', 'c2', {kind: 'none'});
-  await app.createFutrynClient(dir).discoverModels();
+  await app.createCosmewClient(dir).discoverModels();
   expect(b.requests.at(-1)!.authorization).toBe('Bearer token-2-e2e');
   expect(JSON.stringify(b.requests)).not.toContain('token-1-e2e');
 });

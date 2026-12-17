@@ -1,11 +1,8 @@
+import type {ModelEvent} from '@cosmew/contracts';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-/** User budgets used by the budget tests (ADR 0030); there is no default ceiling. */
-const MAX_TOOL_ROUNDS = 16,
-  MAX_TOOL_CALLS = 32;
-import type {ModelEvent} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {
   fixtureServer,
@@ -15,6 +12,9 @@ import {
   type ScriptedReply,
   type ScriptedView,
 } from '../fixtures';
+/** User budgets used by the budget tests (ADR 0030); there is no default ceiling. */
+const MAX_TOOL_ROUNDS = 16,
+  MAX_TOOL_CALLS = 32;
 
 /**
  * Task 02 (ADR 0020). The "model" here is a deterministic policy: each reply is computed only from
@@ -106,7 +106,7 @@ async function make(
   cleanup.push(() => app.db.close());
   app.registry.add(server.provider(protocol, {id: 'tooly', auth: 'none'}));
   await app.accounts.add('tooly', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true); // what folder consent does in the TUI

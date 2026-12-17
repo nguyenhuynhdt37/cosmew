@@ -1,7 +1,3 @@
-import {afterEach, expect, test} from 'bun:test';
-import {chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {
   FutrynError,
   modelSchema,
@@ -16,8 +12,12 @@ import {
 import {COMPACTION_PROMPT, Conversation} from '@cosmew/core';
 import {loadHostModelRouting} from '@cosmew/models';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
+import {afterEach, expect, test} from 'bun:test';
+import {chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
 import {memoryVault, scriptedView} from '../fixtures';
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -170,7 +170,7 @@ async function createRoutingApp(options: {
     }),
   );
   const account = await app.accounts.add('fixture', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   await client.discoverModels();
   for (const model of options.models) {
     if (model.tools === false) app.catalog(account).markToolsUnsupported(model.id);

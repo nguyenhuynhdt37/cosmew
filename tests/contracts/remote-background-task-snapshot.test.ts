@@ -1,15 +1,15 @@
-import {expect, test} from 'bun:test';
 import type {BackgroundTask} from '@cosmew/contracts';
 import {
   buildRemoteSnapshot,
   CosmewIpcHost,
   RemoteCosmewClient,
-  type FutrynClient,
+  type CosmewClient,
   type RemoteBackendMessage,
   type RemoteClientMessage,
 } from '@cosmew/sdk';
+import {expect, test} from 'bun:test';
 
-function stubClient(onBackground: () => BackgroundTask | undefined): FutrynClient {
+function stubClient(onBackground: () => BackgroundTask | undefined): CosmewClient {
   const noop = () => () => {};
   return {
     workspace: () => '/tmp/workspace',
@@ -88,7 +88,7 @@ function stubClient(onBackground: () => BackgroundTask | undefined): FutrynClien
     subscribeEditorMode: noop,
     onAppearanceChange: noop,
     setUserInputAvailable: () => {},
-  } as unknown as FutrynClient;
+  } as unknown as CosmewClient;
 }
 
 test('buildRemoteSnapshot never invokes backgroundCurrentTask mutator while remote RPC still backgrounds on demand', async () => {

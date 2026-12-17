@@ -9,7 +9,7 @@ test('configuration defaults and validated user work budget survive SQLite resta
   const dir = mkdtempSync(join(tmpdir(), 'futryn-config-'));
   let app = startup(dir, {vault: memoryVault()});
   try {
-    let client = app.createFutrynClient(dir);
+    let client = app.createCosmewClient(dir);
     expect(client.defaultTurnBudget()).toEqual({value: undefined, source: 'default'});
     client.setDefaultTurnBudget({maxToolCalls: 24});
     expect(client.turnBudget()).toEqual({maxToolCalls: 24});
@@ -17,7 +17,7 @@ test('configuration defaults and validated user work budget survive SQLite resta
     client.setPermissionMode('acceptEdits');
     app.db.close();
     app = startup(dir, {vault: memoryVault()});
-    client = app.createFutrynClient(dir);
+    client = app.createCosmewClient(dir);
     expect(client.defaultTurnBudget()).toEqual({value: {maxToolCalls: 24}, source: 'user'});
     expect(client.turnBudget()).toEqual({maxToolCalls: 24});
     expect(client.permissionMode()).toBe('default');
@@ -38,7 +38,7 @@ test('a failed terminal status probe is displayed unavailable without crashing r
     },
   });
   try {
-    const client = app.createFutrynClient(dir);
+    const client = app.createCosmewClient(dir);
     client.setToolsEnabled(true);
     expect(client.status().terminalRuntime.available).toBe(false);
   } finally {
@@ -55,7 +55,7 @@ test('session modes persist per conversation and forks across restart while sess
   try {
     app.registry.add(server.provider('chat', {id: 'session-modes', auth: 'none'}));
     await app.accounts.add('session-modes', 'session-modes', {kind: 'none'});
-    let client = app.createFutrynClient(dir);
+    let client = app.createCosmewClient(dir);
     await client.discoverModels();
     client.selectModel('fixture-model');
     client.setMode('plan');
@@ -77,7 +77,7 @@ test('session modes persist per conversation and forks across restart while sess
     expect(client.permissionMode()).toBe('acceptEdits');
     app.db.close();
     app = startup(dir, {vault: memoryVault()});
-    client = app.createFutrynClient(dir);
+    client = app.createCosmewClient(dir);
     client.resumeSession(fork.id);
     expect(client.mode()).toBe('review');
     client.resumeSession(first.id);
@@ -106,7 +106,7 @@ test('failed session deletion preserves selected history and authorization; resu
   try {
     app.registry.add(server.provider('chat', {id: 'session-failure', auth: 'none'}));
     await app.accounts.add('session-failure', 'session-failure', {kind: 'none'});
-    const client = app.createFutrynClient(dir);
+    const client = app.createCosmewClient(dir);
     await client.discoverModels();
     client.selectModel('fixture-model');
     const session = client.createSession();
@@ -144,7 +144,7 @@ test('new and resumed sessions reset the permission mode while invalid resume le
   try {
     app.registry.add(providerPresets.find(provider => provider.id === 'ollama')!);
     const account = await app.accounts.add('ollama', 'mode-local', {kind: 'none'});
-    const client = app.createFutrynClient(dir);
+    const client = app.createCosmewClient(dir);
     client.addManualModel('gpt-5', account.id);
     client.selectModel('gpt-5');
     const first = client.createSession();

@@ -1,11 +1,11 @@
-import {afterEach, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import type {Message} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {DEFAULT_SANDBOX_CONFIG, ToolDispatcher} from '@cosmew/tools';
 import {contentHash, WorkspaceRoot} from '@cosmew/workspace';
+import {afterEach, expect, test} from 'bun:test';
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {FileSystemRuntime} from '../../packages/tools/src/runtimes/filesystem';
 import {ReadLedger} from '../../packages/tools/src/runtimes/read-ledger';
@@ -368,7 +368,7 @@ test('startup resumeSession restores ReadLedger across backend restart and detec
   const app1 = bootApp();
   app1.app.registry.add(fetchFixture.provider('chat', {id: 'hydr-provider', auth: 'none'}));
   await app1.app.accounts.add('hydr-provider', 'main', {kind: 'none'});
-  const c1 = app1.app.createFutrynClient(ws);
+  const c1 = app1.app.createCosmewClient(ws);
   await c1.discoverModels();
   c1.selectModel('fixture-model');
   c1.setToolsEnabled(true);
@@ -387,7 +387,7 @@ test('startup resumeSession restores ReadLedger across backend restart and detec
 
   // Restart backend (app2): resume session and immediately edit alpha.ts without rereading.
   const app2 = bootApp();
-  const c2 = app2.app.createFutrynClient(ws);
+  const c2 = app2.app.createCosmewClient(ws);
   await c2.discoverModels();
   c2.selectModel('fixture-model');
   c2.setToolsEnabled(true);
@@ -427,7 +427,7 @@ test('startup resumeSession restores ReadLedger across backend restart and detec
   // Restart backend (app3) after external edit to alpha.ts -> must report FILE_CHANGED_SINCE_READ.
   writeFileSync(join(ws, 'alpha.ts'), 'export const alpha = 999;\n');
   const app3 = bootApp();
-  const c3 = app3.app.createFutrynClient(ws);
+  const c3 = app3.app.createCosmewClient(ws);
   await c3.discoverModels();
   c3.selectModel('fixture-model');
   c3.setToolsEnabled(true);

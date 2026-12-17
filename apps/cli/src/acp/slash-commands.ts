@@ -1,5 +1,5 @@
 import type {WorkspaceDiffBase, WorkspaceDiffFile} from '@cosmew/contracts';
-import {isSlashCommandInput, parseSlashCommand, type FutrynClient} from '@cosmew/sdk';
+import {isSlashCommandInput, parseSlashCommand, type CosmewClient} from '@cosmew/sdk';
 import {runWithMcpClient} from '../mcp/interactions/roots';
 import {formatAcpContext, formatAcpHelp, formatAcpModel, formatAcpStatus, formatAcpUsage} from './formatters';
 import {ACP_COMMAND_SET, DIFF_BASES, MAX_ACP_DIFF_CHARS, raceWithAbort, type AcpSession} from './types';
@@ -19,7 +19,7 @@ function appendDiffFile(file: WorkspaceDiffFile, append: (line: string) => boole
 }
 
 export async function formatAcpDiff(
-  client: FutrynClient,
+  client: CosmewClient,
   redact: (text: string) => string,
   base?: WorkspaceDiffBase,
   signal?: AbortSignal,

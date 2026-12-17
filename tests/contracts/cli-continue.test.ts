@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
@@ -25,7 +25,7 @@ test('non-TTY explicit resume wins over continue without making a provider reque
     });
     const account = await app.accounts.add('offline', 'personal', {kind: 'none'});
     await app.catalog(account).manual('fixture-model');
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.selectModel('fixture-model');
     session = client.createSession();
   } finally {

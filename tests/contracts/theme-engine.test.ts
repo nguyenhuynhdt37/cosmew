@@ -1,7 +1,3 @@
-import {describe, expect, test} from 'bun:test';
-import {mkdtemp, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {
   THEME_TOKEN_KEYS,
   defaultAppearance,
@@ -12,7 +8,7 @@ import {
   type ThemeManifest,
 } from '@cosmew/contracts';
 import {FileCustomThemeStore} from '@cosmew/persistence';
-import {FutrynClient} from '@cosmew/sdk';
+import {LocalCosmewClient, type CosmewClient} from '@cosmew/sdk';
 import {
   ALL_BUILTIN_THEMES,
   BUILTIN_COLOR_THEMES,
@@ -24,6 +20,10 @@ import {
   fgHex,
   getThemeMiniSwatches,
 } from '@cosmew/tui';
+import {describe, expect, test} from 'bun:test';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 class MemorySettingsStore implements SettingsStore {
   private state: Settings = emptySettings();
@@ -44,8 +44,8 @@ function createTestClient(
   settingsStore: SettingsStore,
   customThemeStore: FileCustomThemeStore,
   workspace = '/workspace/proj-a',
-): FutrynClient {
-  return new FutrynClient({
+): CosmewClient {
+  return new LocalCosmewClient({
     workspace,
     settings: settingsStore,
     listProviders: () => [],

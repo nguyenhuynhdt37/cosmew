@@ -1,9 +1,9 @@
+import {providerSchema} from '@cosmew/contracts';
+import {parseSlashCommand, SLASH_COMMANDS} from '@cosmew/sdk';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema} from '@cosmew/contracts';
-import {parseSlashCommand, SLASH_COMMANDS} from '@cosmew/sdk';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
@@ -19,7 +19,7 @@ function setup() {
   const app = startup(dir, {vault: memoryVault()});
   cleanups.push(() => rmSync(dir, {recursive: true, force: true}));
   cleanups.push(() => app.db.close());
-  return {client: app.createFutrynClient(dir)};
+  return {client: app.createCosmewClient(dir)};
 }
 
 test('permission approvals bind the full target, expire, reject forged scopes and never enable tools', async () => {
@@ -111,7 +111,7 @@ test('custom provider round-trips to user config.toml preserving comments, write
     },
   });
   cleanups.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
 
   // 1) Non-billable GET {base}/models lookup
   const fetched = await client.fetchCustomModels({baseURL, protocol: 'chat', apiKey: secret});
@@ -212,7 +212,7 @@ test('cancelling sign-in after the vault write removes the staged key without a 
   }) as typeof fetch;
   const app = startup(dir, {fetch: fetchModels, vault});
   cleanups.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   client.addProvider(
     providerSchema.parse({
       id: 'gateway',

@@ -1,5 +1,3 @@
-import {describe, expect, test} from 'bun:test';
-import {PassThrough, Writable} from 'node:stream';
 import {
   CosmewError,
   effectiveAutoCompactThreshold,
@@ -13,8 +11,8 @@ import {
   type ScheduledJobView,
 } from '@cosmew/contracts';
 import {
+  CosmewClient,
   CosmewIpcHost,
-  FutrynClient,
   RemoteCosmewClient,
   SLASH_COMMANDS,
   isSlashCommandInput,
@@ -24,21 +22,23 @@ import {
   type RemoteClientTransport,
   type RemoteHostTransport,
 } from '@cosmew/sdk';
-import {callClient} from '../../apps/tui/src/platform/client-call';
-import {routeCommand, type CommandHost} from '../../apps/tui/src/shell/commands/main';
-import {dialogFixture, model, selection} from '../../apps/tui/src/testing/dialog-fixture';
-import {contextBlock, reportRows} from '../../apps/tui/src/features/usage/logic';
-import {LEAVE_ALTERNATE_SCREEN, RESET_TERMINAL, restoreTerminal} from '../../apps/tui/src/platform/input/terminal-exit';
+import {describe, expect, test} from 'bun:test';
+import {PassThrough, Writable} from 'node:stream';
+import {installRemotePrompts} from '../../apps/tui/src/contexts/remote-prompts';
 import {AgentConversation} from '../../apps/tui/src/features/background-tasks/conversation/main';
 import {ExtensionsDialog} from '../../apps/tui/src/features/extensions/main';
 import {HooksManagerDialog} from '../../apps/tui/src/features/hooks-manager/main';
 import {McpManagerDialog} from '../../apps/tui/src/features/mcp-manager/main';
 import {PluginsDialog} from '../../apps/tui/src/features/plugins/main';
 import {contextLeft} from '../../apps/tui/src/features/status/logic';
-import {installRemotePrompts} from '../../apps/tui/src/contexts/remote-prompts';
+import {contextBlock, reportRows} from '../../apps/tui/src/features/usage/logic';
+import {callClient} from '../../apps/tui/src/platform/client-call';
+import {LEAVE_ALTERNATE_SCREEN, RESET_TERMINAL, restoreTerminal} from '../../apps/tui/src/platform/input/terminal-exit';
 import {watchOutputResize} from '../../apps/tui/src/platform/solid-runtime';
-import {SolidShell} from '../../apps/tui/src/shell/shell';
+import {routeCommand, type CommandHost} from '../../apps/tui/src/shell/commands/main';
 import {openCommandChoiceDialog} from '../../apps/tui/src/shell/dialogs/command-choice-dialog';
+import {SolidShell} from '../../apps/tui/src/shell/shell';
+import {dialogFixture, model, selection} from '../../apps/tui/src/testing/dialog-fixture';
 import {createComponent, createSignal, renderSolid} from '../../apps/tui/src/testing/render-solid';
 import {LiveDialog} from '../../apps/tui/src/ui/dialog/dialog-layout';
 import {OpenDialogConfirm} from '../../apps/tui/src/ui/dialog/open-dialog-confirm';
@@ -371,7 +371,7 @@ describe('Phase 4D — SDK Remote IPC, Commands & Auto-Compaction', () => {
     fixture.client.refreshModelMetadata = (async () => {
       attempts++;
       if (attempts === 1) throw new CosmewError('TRANSPORT');
-    }) as FutrynClient['refreshModelMetadata'];
+    }) as CosmewClient['refreshModelMetadata'];
     const host = new CosmewIpcHost(fixture.client, undefined, {detachOnDisconnect: true});
     const pair = createIpcPair(host);
     const remote = await pair.connect();
@@ -446,7 +446,7 @@ describe('Phase 4D — SDK Remote IPC, Commands & Auto-Compaction', () => {
         return 'ok-b';
       }
       return origDiagnose(signal);
-    }) as FutrynClient['diagnose'];
+    }) as CosmewClient['diagnose'];
 
     const host = new CosmewIpcHost(fixture.client, undefined, {detachOnDisconnect: true});
     const pairA = createIpcPair(host);
@@ -525,7 +525,7 @@ describe('Phase 4D — Slash Commands, Runtime, Remote Prompts & TUI Fixes', () 
     fixture.client.addAdditionalDirectory = ((dir: string, opts?: {persist?: boolean}) => {
       addedDirs.push({dir, persist: opts?.persist});
       return dir;
-    }) as FutrynClient['addAdditionalDirectory'];
+    }) as CosmewClient['addAdditionalDirectory'];
 
     const opened: string[] = [];
     const notices: string[] = [];

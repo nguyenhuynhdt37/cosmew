@@ -1,6 +1,6 @@
-import {isAbsolute} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
+import {isAbsolute} from 'node:path';
 import {verifyHeadlessSelection, waitForHeadlessMetadata} from '../shared/headless';
 import {configOptions, modeState} from './config-options';
 import {attachObservers, startWorkspaceConsent} from './interactions/main';
@@ -16,7 +16,7 @@ import {
 } from './types';
 import {chunks} from './update-helpers';
 
-function launchMode(client: FutrynClient): void {
+function launchMode(client: CosmewClient): void {
   if (client.permissionMode() === 'bypassPermissions') client.setPermissionMode('default');
 }
 
@@ -37,9 +37,9 @@ function parseOpenSessionParams(params: Record<string, unknown>, load: boolean) 
   return {cwd, mcpServers, additionalDirectories, resumeId};
 }
 
-function createAcpClient(runtime: AcpRuntime, cwd: string, getSession: () => AcpSession | undefined): FutrynClient {
+function createAcpClient(runtime: AcpRuntime, cwd: string, getSession: () => AcpSession | undefined): CosmewClient {
   const {app, rpc, sessions, notice} = runtime;
-  return app.createFutrynClient(
+  return app.createCosmewClient(
     cwd,
     {},
     {
@@ -61,7 +61,7 @@ function createAcpClient(runtime: AcpRuntime, cwd: string, getSession: () => Acp
 
 async function prepareAndVerifyClient(
   runtime: AcpRuntime,
-  client: FutrynClient,
+  client: CosmewClient,
   existing: AcpSession | undefined,
   resumeId: string | undefined,
   openSignal: AbortSignal,
@@ -93,7 +93,7 @@ async function prepareAndVerifyClient(
 async function replaySessionHistory(
   runtime: AcpRuntime,
   id: string,
-  client: FutrynClient,
+  client: CosmewClient,
   openSignal: AbortSignal,
   checkOpenAborted: () => void,
 ): Promise<void> {
@@ -148,7 +148,7 @@ function cleanupFailedOpen(
   runtime: AcpRuntime,
   existing: AcpSession | undefined,
   session: AcpSession | undefined,
-  createdClient: FutrynClient | undefined,
+  createdClient: CosmewClient | undefined,
 ): void {
   if (existing) return;
   if (session && runtime.sessions.get(session.id) === session) {
@@ -178,7 +178,7 @@ export async function openSession(
     if (requestSignal.aborted) throw new RpcError(-32800, 'Request cancelled');
   };
   let session: AcpSession | undefined;
-  let createdClient: FutrynClient | undefined;
+  let createdClient: CosmewClient | undefined;
   const existing = resumeId ? sessions.get(resumeId) : undefined;
   try {
     checkOpenAborted();
@@ -232,7 +232,7 @@ export function listSessions(runtime: AcpRuntime, args: Record<string, unknown>)
   const existingSession = [...sessions.values()].find(s => s.client.workspace() === cwd);
   const tempClient = existingSession
     ? undefined
-    : app.createFutrynClient(cwd, {}, {deferWorkspaceDiscovery: true, migrateLegacyRules: 'overlay'});
+    : app.createCosmewClient(cwd, {}, {deferWorkspaceDiscovery: true, migrateLegacyRules: 'overlay'});
   try {
     const sourceClient = existingSession?.client ?? tempClient!;
     const listed = sourceClient

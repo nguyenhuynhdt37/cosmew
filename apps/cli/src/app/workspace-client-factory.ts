@@ -1,8 +1,8 @@
+import type {ProjectContextOptions} from '@cosmew/contracts';
+import {LocalCosmewClient, type CosmewClient} from '@cosmew/sdk';
+import type {ToolDispatcher} from '@cosmew/tools';
 import {realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
-import type {ProjectContextOptions} from '@cosmew/contracts';
-import {FutrynClient} from '@cosmew/sdk';
-import type {ToolDispatcher} from '@cosmew/tools';
 import {createEphemeralTasks} from '../runtime/ephemeral/main';
 import {createProjectInstructionsRuntime, projectContextOptions} from '../runtime/instructions/main';
 import {createWorkspaceDiffTracker} from '../runtime/rewind-diff/main';
@@ -43,7 +43,7 @@ function createWorkspaceClient(
   workspaceRoot: string,
   contextOptions: ProjectContextOptions,
   clientOptions: CreateClientOptions,
-): FutrynClient {
+): CosmewClient {
   const {storage, security, providers, extensions, runtimeState, services} = deps;
   const {cachedModel, modelPort, resolveSubagentModel} = providers.providerRuntime;
   const stateDirectory = realpathSync.native(resolve(deps.directory));
@@ -159,7 +159,7 @@ function createWorkspaceClient(
   toolsRef.current = runtime.rootTools.tools;
 
   // 4. Nối kết SDK client & đăng ký thư mục gốc MCP
-  const client = new FutrynClient(
+  const client = new LocalCosmewClient(
     buildWorkspaceClientPorts({
       getClient: session.getClient,
       workspaceRoot: session.workspaceRoot,
@@ -241,5 +241,5 @@ export function createWorkspaceClientFactory(deps: WorkspaceClientFactoryDeps) {
     workspaceRoot = resolve('.'),
     contextOptions: ProjectContextOptions = {},
     clientOptions: CreateClientOptions = {},
-  ): FutrynClient => createWorkspaceClient(deps, workspaceRoot, contextOptions, clientOptions);
+  ): CosmewClient => createWorkspaceClient(deps, workspaceRoot, contextOptions, clientOptions);
 }

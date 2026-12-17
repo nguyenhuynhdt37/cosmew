@@ -1,7 +1,3 @@
-import {afterEach, expect, setDefaultTimeout, test} from 'bun:test';
-import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {CONTEXT_COMPACTION_FRACTION} from '@cosmew/contracts';
 import {
   applyCatalogMetadata,
@@ -10,6 +6,10 @@ import {
   normalizeModel,
   parseQuickProviderInput,
 } from '@cosmew/models';
+import {afterEach, expect, setDefaultTimeout, test} from 'bun:test';
+import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
@@ -239,7 +239,7 @@ test('quickConnectProvider one-line setup discovers full 1M/200k limits, keeps k
   const vault = memoryVault();
   const app = startup(dir, {vault, offline: true});
   cleanup.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
 
   const result = await client.quickConnectProvider({
     raw: `${gw.url}/v1 | ${secret} | ag/gemini-3-flash`,
@@ -351,7 +351,7 @@ test('quickConnectProvider falls back from chat (404) to responses protocol auto
   const dir = tempDir();
   const app = startup(dir, {vault: memoryVault(), offline: true});
   cleanup.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
 
   const result = await client.quickConnectProvider({raw: `${gw.url}/v1 | ${secret}`});
   expect(result.protocol).toBe('responses');
@@ -371,7 +371,7 @@ test('quickConnectProvider handles manual-only gateways (404 /models) with expli
   const dir = tempDir();
   const app = startup(dir, {vault: memoryVault(), offline: true});
   cleanup.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
 
   // Without modelId on a 404 /models gateway -> NOT_FOUND and zero persisted artifacts.
   await expect(client.quickConnectProvider({baseURL: `${gw.url}/v1`})).rejects.toMatchObject({code: 'NOT_FOUND'});
@@ -400,7 +400,7 @@ test('quickConnectProvider rolls back cleanly on 401 AUTH and never leaks the se
   const vault = memoryVault();
   const app = startup(dir, {vault, offline: true});
   cleanup.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
 
   const error = await client.quickConnectProvider({raw: `${gw.url}/v1 | ${secret} | any-model`}).catch(e => e);
   expect(error).toMatchObject({code: 'AUTH'});
@@ -440,7 +440,7 @@ test('quickConnectProvider and verifyAccount succeed against SSE-only gateways (
   const vault = memoryVault();
   const app = startup(dir, {vault, offline: true});
   cleanup.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
 
   const result = await client.quickConnectProvider({
     raw: `${gw.url}/v1 | ${secret} | ag/gemini-3-flash`,
@@ -471,7 +471,7 @@ test('interactive gateway login chooses from all pages before probing and persis
   const dir = tempDir();
   const app = startup(dir, {vault: memoryVault(), offline: true});
   cleanup.push(() => app.db.close());
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   const result = await client.quickConnectProvider({
     baseURL: gw.url,
     chooseModel: async models => {
@@ -514,7 +514,7 @@ test('cancelling model selection leaves a manual-only gateway and its key unsave
   const app = startup(dir, {vault, offline: true});
   cleanup.push(() => app.db.close());
   const signal = new AbortController();
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   await expect(
     client.quickConnectProvider(
       {

@@ -1,10 +1,10 @@
+import type {ProjectContextOptions} from '@cosmew/contracts';
 import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
-import type {ProjectContextOptions} from '@cosmew/contracts';
 import {TerminalScreen} from '../fixtures/terminal-screen';
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -26,13 +26,13 @@ async function setup(
   cleanup.push(() => app.db.close());
   app.registry.add(server.provider(protocol, {id: 'context-fixture', auth: 'none'}));
   const account = await app.accounts.add('context-fixture', 'context-user', {kind: 'none'});
-  const client = app.createFutrynClient(ws, {maxBytes: 32768, ...options});
+  const client = app.createCosmewClient(ws, {maxBytes: 32768, ...options});
   await client.discoverModels();
   client.selectModel('fixture-model');
   return {home, ws, server, app, client, account};
 }
 async function send(
-  client: ReturnType<typeof startup>['createFutrynClient'] extends (...args: any[]) => infer T ? T : never,
+  client: ReturnType<typeof startup>['createCosmewClient'] extends (...args: any[]) => infer T ? T : never,
   text: string,
 ) {
   for await (const _event of client.sendMessage(text)) {
@@ -72,7 +72,7 @@ test('captured requests contain one current user-scoped snapshot per turn; edits
   expect(c.client.activeSession()!.messages).toHaveLength(6);
   expect(c.client.status().selection).toEqual({accountId: c.account.id, modelId: 'fixture-model'});
   expect(c.client.context().projectInstructionBytes).toBe(c.client.projectContext()!.usedBytes);
-  const resumed = c.app.createFutrynClient(c.ws);
+  const resumed = c.app.createCosmewClient(c.ws);
   resumed.setToolsEnabled(true);
   resumed.resumeSession(session);
   await send(resumed, 'After resume');
@@ -165,14 +165,14 @@ test('project text cannot authorize a tool to read outside the workspace', async
 
 test('context budget configuration rejects invalid values without a model request', async () => {
   const c = await setup();
-  expect(() => c.app.createFutrynClient(c.ws, {maxBytes: 65537})).toThrow();
-  expect(() => c.app.createFutrynClient(c.ws, {maxBytes: -1})).toThrow();
+  expect(() => c.app.createCosmewClient(c.ws, {maxBytes: 65537})).toThrow();
+  expect(() => c.app.createCosmewClient(c.ws, {maxBytes: -1})).toThrow();
   const previous = process.env.COSMEW_PROJECT_CONTEXT_MAX_BYTES;
   try {
     process.env.COSMEW_PROJECT_CONTEXT_MAX_BYTES = 'invalid';
-    expect(() => c.app.createFutrynClient(c.ws)).toThrow();
+    expect(() => c.app.createCosmewClient(c.ws)).toThrow();
     process.env.COSMEW_PROJECT_CONTEXT_MAX_BYTES = '2048';
-    const client = c.app.createFutrynClient(c.ws);
+    const client = c.app.createCosmewClient(c.ws);
     client.setToolsEnabled(true);
     writeFileSync(join(c.ws, 'AGENTS.md'), 'RULE_ENV_BUDGET');
     await send(client, 'Check rules');

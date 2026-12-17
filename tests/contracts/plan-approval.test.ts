@@ -1,10 +1,10 @@
+import {SessionGrants} from '@cosmew/security';
+import {ToolDispatcher} from '@cosmew/tools';
+import {WorkspaceRoot} from '@cosmew/workspace';
 import {afterEach, expect, test} from 'bun:test';
 import {chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {SessionGrants} from '@cosmew/security';
-import {ToolDispatcher} from '@cosmew/tools';
-import {WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
@@ -35,7 +35,7 @@ async function setup() {
     timeoutMs: 1000,
   });
   await app.accounts.add('review-model', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   client.addManualModel('fixture-model');
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -120,7 +120,7 @@ test('manual approval selects default permissions; invalid input cannot create a
 test('durable proposals recover as history without restoring a live dialog or permission mode', async () => {
   const {app, client, call, root} = await setup();
   const pending = call();
-  const recovered = app.createFutrynClient(root);
+  const recovered = app.createCosmewClient(root);
   recovered.resumeSession(client.activeSession()!.id);
   expect(recovered.planProposal()?.status).toBe('proposed');
   expect(recovered.pendingPlanApproval()).toBeNull();
@@ -167,7 +167,7 @@ test('edited plan artifact is durable and approve with feedback returns the revi
     plan: edited.plan,
   });
   expect(client.permissionMode()).toBe('default');
-  const recovered = app.createFutrynClient(root);
+  const recovered = app.createCosmewClient(root);
   recovered.resumeSession(client.activeSession()!.id);
   expect(recovered.planProposal()).toMatchObject({
     ...edited,

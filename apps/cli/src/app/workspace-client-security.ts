@@ -1,4 +1,3 @@
-import {homedir} from 'node:os';
 import {
   CosmewError,
   type HookConfigChangeSource,
@@ -9,10 +8,11 @@ import {
 } from '@cosmew/contracts';
 import type {Conversation} from '@cosmew/core';
 import type {CheckpointStore, SqliteConversations} from '@cosmew/persistence';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {SessionGrants} from '@cosmew/security';
 import {SandboxProxy, type CheckpointRestore, type SandboxConfig} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
+import {homedir} from 'node:os';
 import {FilePermissionSettings} from '../permissions/main';
 import {sandboxConfigFromSettings} from '../permissions/sandbox-config';
 import type {HostLoadedState, WorkspaceClientFactoryDeps, WorkspaceSecurityState, WorkspaceSessionState} from './types';
@@ -47,7 +47,7 @@ export function createWorkspaceSessionState(params: {
   checkpointStore: CheckpointStore;
   deferWorkspaceDiscovery?: boolean;
 }): WorkspaceSessionState {
-  let client: FutrynClient | undefined;
+  let client: CosmewClient | undefined;
   let discoveryReady = !params.deferWorkspaceDiscovery;
   let currentTurnConversation: Conversation | undefined;
   let activeCheckpoint: string | undefined;

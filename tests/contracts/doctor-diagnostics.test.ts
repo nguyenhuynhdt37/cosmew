@@ -1,8 +1,8 @@
+import {FutrynError, type Account, type ModelEvent, type SessionRecord} from '@cosmew/contracts';
 import {afterEach, describe, expect, setDefaultTimeout, test} from 'bun:test';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {FutrynError, type Account, type ModelEvent, type SessionRecord} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {createClientFixture} from '../../apps/tui/src/testing/client-fixture';
 import {fixtureServer, memoryVault} from '../fixtures';
@@ -116,7 +116,7 @@ process.exit(0);
     await app.vault.set(key, 'sk-doctor-secret-123');
     const account = await app.accounts.add(provider.id, 'diag-acc', {kind: 'keyring', key}, 'sk-doctor-secret-123');
 
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.addManualModel('fixture-model', account.id);
     client.selectModel('fixture-model');
     client.addAdditionalDirectory(baseDir);

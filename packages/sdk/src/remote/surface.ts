@@ -1,4 +1,4 @@
-import type {FutrynClient} from '../client';
+import type {CosmewClient} from '../client';
 
 export type RemoteSurfaceCategory =
   'rpc' | 'stream' | 'snapshot' | 'subscription' | 'reverse-rpc' | 'unsupported-remote';
@@ -15,7 +15,7 @@ export interface RemoteSurfaceEntry {
   readonly note: string;
 }
 
-export type CosmewClientMethodName = keyof FutrynClient;
+export type CosmewClientMethodName = keyof CosmewClient;
 
 const mk = (
   category: RemoteSurfaceCategory,
@@ -42,10 +42,10 @@ const unsupportedRead = (method: string, note: string, alt?: string) =>
   mk('unsupported-remote', true, note, false, alt ?? `client.call('${method}', ...args)`);
 
 /**
- * Phân loại đầy đủ mọi thành viên công khai của `FutrynClient` qua ranh giới
+ * Phân loại đầy đủ mọi thành viên công khai của `CosmewClient` qua ranh giới
  * IPC giữa UI <-> backend (ADR 0129 §2.2).
  *
- * Thêm thành viên công khai mới vào `FutrynClient` mà không khai báo ở đây sẽ
+ * Thêm thành viên công khai mới vào `CosmewClient` mà không khai báo ở đây sẽ
  * làm lỗi cả `bun run typecheck` lẫn bài test đầy đủ bề mặt remote.
  */
 export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurfaceEntry> = {

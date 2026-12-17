@@ -1,6 +1,7 @@
 import type {LspManager} from '@cosmew/code-intel';
 import type {
   CosmewError,
+  CredentialVault,
   GoalView,
   HookPort,
   Message,
@@ -8,7 +9,6 @@ import type {
   Selection,
   SubagentEvent,
   SubagentNotice,
-  CredentialVault,
 } from '@cosmew/contracts';
 import type {Conversation, GoalRunner} from '@cosmew/core';
 import type {McpHub, WebSearchClient} from '@cosmew/mcp';
@@ -24,7 +24,7 @@ import type {
   ToolAuditStore,
   openPrivateDatabase,
 } from '@cosmew/persistence';
-import type {AccountVerificationFailure, FutrynClient} from '@cosmew/sdk';
+import type {AccountVerificationFailure, CosmewClient} from '@cosmew/sdk';
 import type {OpenRouterPKCE, Redactor, SessionGrants} from '@cosmew/security';
 import type {
   CheckpointRestore,
@@ -35,7 +35,6 @@ import type {
 } from '@cosmew/tools';
 import type {WorkspaceRoot} from '@cosmew/workspace';
 import type {HostConfigStore} from '../config/host-config-store';
-import type {createProjectInstructionsRuntime} from '../runtime/instructions/main';
 import type {FileAppearanceStore} from '../config/user-settings';
 import type {ManagedMcpInstallRunner} from '../mcp/install';
 import type {WorkspaceRootEntry} from '../mcp/interactions/roots';
@@ -43,13 +42,14 @@ import type {McpManager} from '../mcp/main';
 import type {CommandRuntimes, LaunchPermissionFlags} from '../permissions/commands';
 import type {FilePermissionSettings} from '../permissions/main';
 import type {PluginManager} from '../plugins/manager/main';
-import type {ChatGPTOAuthOptions} from '../providers/chatgpt-oauth/types';
 import type {ChatGPTOAuth} from '../providers/chatgpt-oauth/flow';
+import type {ChatGPTOAuthOptions} from '../providers/chatgpt-oauth/types';
 import type {createHostProviderSync} from '../providers/host-provider-sync';
 import type {ImageGenerationService} from '../providers/image-generation';
-import type {WebSearchService} from '../providers/web-search-service';
 import type {createProviderRuntime} from '../providers/main';
+import type {WebSearchService} from '../providers/web-search-service';
 import type {BackgroundTasks} from '../runtime/background-tasks';
+import type {createProjectInstructionsRuntime} from '../runtime/instructions/main';
 import type {ConversationWiring} from '../runtime/subagent/types';
 import type {ExecTimings} from '../shared/exec-timings';
 
@@ -124,7 +124,7 @@ export interface AppProvidersContext {
 }
 
 export interface AppExtensionsContext {
-  mcpClients: Set<FutrynClient>;
+  mcpClients: Set<CosmewClient>;
   workspaceRootEntries: Set<WorkspaceRootEntry>;
   syncMcpRoots: () => void;
   pluginReloadListeners: Set<() => void>;
@@ -180,8 +180,8 @@ export interface WorkspaceSessionState {
   canonicalWorkspace: string;
   stateDirectory: string;
   hostLoadedNow: HostLoadedState;
-  getClient: () => FutrynClient | undefined;
-  setClient: (client: FutrynClient) => void;
+  getClient: () => CosmewClient | undefined;
+  setClient: (client: CosmewClient) => void;
   toolsEnabled: () => boolean;
   isDiscoveryReady: () => boolean;
   markDiscoveryReady: () => void;

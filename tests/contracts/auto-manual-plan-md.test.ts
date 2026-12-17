@@ -40,7 +40,7 @@ async function setupInteractive() {
   cleanup.push(close);
   app.registry.add(server.provider('chat', {id: 'plan-provider', auth: 'none'}));
   await app.accounts.add('plan-provider', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -171,7 +171,7 @@ test('auto plan .md lifecycle: enter_plan_mode -> write_plan (.md 0600 redacted)
     await app2.shutdownCommands();
     app2.db.close();
   });
-  const resumedClient = app2.createFutrynClient(ws);
+  const resumedClient = app2.createCosmewClient(ws);
   resumedClient.resumeSession(sessionId);
   expect(resumedClient.mode()).toBe('chat');
   expect(resumedClient.permissionMode()).toBe('default');

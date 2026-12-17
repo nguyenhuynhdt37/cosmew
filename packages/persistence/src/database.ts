@@ -1,7 +1,7 @@
+import {CosmewError, FutrynError} from '@cosmew/contracts';
 import {Database} from 'bun:sqlite';
 import {chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {FutrynError} from '@cosmew/contracts';
 import {migrateRemovedCodexRuntime, migrateRemovedRuntimes} from './runtime-removal';
 
 const CURRENT_SCHEMA_VERSION = 17;
@@ -15,7 +15,7 @@ export function openPrivateDatabase(directory: string): Database {
     mkdirSync(root, {recursive: true, mode: 0o700});
     const stat = lstatSync(root);
     if (stat.isSymbolicLink() || !stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
-      throw new FutrynError('STORAGE');
+      throw new CosmewError('STORAGE');
     if (process.platform !== 'win32' && stat.mode & 0o077) throw new FutrynError('STORAGE');
     const path = join(root, 'provider-auth.sqlite');
     for (const file of [path, path + '-journal', path + '-wal', path + '-shm']) {

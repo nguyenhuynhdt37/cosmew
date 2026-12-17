@@ -1,5 +1,5 @@
-import {CONTEXT_COMPACTION_FRACTION, FutrynError, effectiveAutoCompactThreshold} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import {CONTEXT_COMPACTION_FRACTION, effectiveAutoCompactThreshold, FutrynError} from '@cosmew/contracts';
+import type {CosmewClient} from '@cosmew/sdk';
 import {invalidParams, RpcError} from './transport/errors';
 import {AVAILABLE_COMMANDS, type AcpSession} from './types';
 
@@ -72,7 +72,7 @@ export function formatAcpStatus(session: AcpSession): string {
   ].join('\n');
 }
 
-export function formatAcpModel(client: FutrynClient, args: string): string {
+export function formatAcpModel(client: CosmewClient, args: string): string {
   const status = client.status();
   const modelId = status.activeModel?.id ?? status.selection?.modelId ?? 'none';
   const providerId = status.activeProvider?.id ?? 'none';
@@ -96,7 +96,7 @@ export function formatAcpModel(client: FutrynClient, args: string): string {
   return lines.join('\n');
 }
 
-export function formatAcpUsage(client: FutrynClient): string {
+export function formatAcpUsage(client: CosmewClient): string {
   const status = client.status();
   const usage = client.usage();
   const modelId = status.activeModel?.id ?? status.selection?.modelId ?? 'none';
@@ -120,7 +120,7 @@ export function formatAcpUsage(client: FutrynClient): string {
   return lines.join('\n');
 }
 
-export function formatAcpContext(client: FutrynClient): string {
+export function formatAcpContext(client: CosmewClient): string {
   const status = client.status();
   const ctx = client.context();
   const modelId = status.activeModel?.id ?? status.selection?.modelId ?? 'none';

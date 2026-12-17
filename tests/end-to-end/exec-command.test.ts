@@ -1,13 +1,13 @@
+import type {CommandOutcome, CommandRuntime} from '@cosmew/contracts';
+import {SeatbeltRuntime} from '@cosmew/tools';
 import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import type {CommandRuntime, CommandOutcome} from '@cosmew/contracts';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
+import {join} from 'node:path';
+import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {messagesToTranscript} from '../../apps/tui/src/features/transcript/model';
 import {toolState} from '../../apps/tui/src/features/transcript/tool-display';
-import {SeatbeltRuntime} from '@cosmew/tools';
-import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault} from '../fixtures';
 import {writeSandboxSettings} from '../sandbox-config';
 const approvalCommand = 'printf ok';
@@ -85,7 +85,7 @@ async function make(enabled = true, real = false) {
     await app.shutdownCommands();
     app.db.close();
   });
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   const cmd = real ? 'rg -n marker source.ts' : approvalCommand;
   server.set({toolCall: {name: 'exec_command', args: JSON.stringify({cmd})}});
   app.registry.add(server.provider('chat', {id: 'commands', auth: 'none'}));
@@ -131,7 +131,7 @@ test('direct API fixture: exact approval, command pairing, sanitized output and 
   const id = c.client.activeSession()!.id;
   const saved = c.app.conversations.get(id)!;
   expect(saved.messages.find(m => m.role === 'tool')?.content).toStartWith('Exit code: 0\nWall time:');
-  const resumed = c.app.createFutrynClient(c.ws);
+  const resumed = c.app.createCosmewClient(c.ws);
   resumed.resumeSession(id);
   const transcript = messagesToTranscript(resumed.activeSession()!.messages, 'resume');
   const item = transcript.at(-1)!;

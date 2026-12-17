@@ -1,8 +1,7 @@
-import {join, resolve} from 'node:path';
 import type {CredentialVault} from '@cosmew/contracts';
 import type {McpHub} from '@cosmew/mcp';
 import {MigrationOutbox, removeRuntimeProfiles} from '@cosmew/persistence';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {
   OpenRouterPKCE,
   SecureVault,
@@ -14,14 +13,15 @@ import {
   type VaultBackendMode,
 } from '@cosmew/security';
 import type {SandboxProxy, ToolDispatcherOptions} from '@cosmew/tools';
+import {join, resolve} from 'node:path';
 import {createMcpInteractionHandlers} from '../mcp/interactions/handlers';
 import {createTrustedMcpRootsResolver, type WorkspaceRootEntry} from '../mcp/interactions/roots';
 import {McpManager} from '../mcp/main';
 import {FilePermissionSettings} from '../permissions/main';
 import {PluginManager} from '../plugins/manager/main';
-import {openExternalURL} from '../shared/open-url';
 import {ChatGPTOAuth} from '../providers/chatgpt-oauth/flow';
 import {WebSearchService} from '../providers/web-search-service';
+import {openExternalURL} from '../shared/open-url';
 import {takeStateMigrationNotices} from '../shared/paths';
 import type {
   AppExtensionsContext,
@@ -137,7 +137,7 @@ function createStartupMcpManager(params: {
   openMcpUrl: (url: string) => Promise<void>;
   pluginManager: PluginManager;
   trustedMcpRoots: ReturnType<typeof createTrustedMcpRootsResolver>['trustedMcpRoots'];
-  mcpClients: Set<FutrynClient>;
+  mcpClients: Set<CosmewClient>;
   getInteractions: () => ReturnType<typeof createMcpInteractionHandlers> | undefined;
 }): McpManager {
   const {security, services} = params;
@@ -169,7 +169,7 @@ export function createStartupExtensions(deps: {
   services: StartupServices;
 }) {
   const {directory, security, services} = deps;
-  const mcpClients = new Set<FutrynClient>();
+  const mcpClients = new Set<CosmewClient>();
   security.webSearchService.setStatusChangeListener(() => {
     for (const client of mcpClients) client.notifyWebSearchStatusChanged();
   });

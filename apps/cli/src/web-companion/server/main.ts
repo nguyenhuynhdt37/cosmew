@@ -22,13 +22,13 @@ export {
 
 /**
  * Khởi chạy máy chủ Local Web Companion HTTP + SSE chỉ lắng nghe loopback, gắn trực tiếp vào
- * `Application` / `FutrynClient` của Cosmew (ADR 0190).
+ * `Application` / `CosmewClient` của Cosmew (ADR 0190).
  */
 export function startWebCompanionServer(app: Application, options: WebCompanionOptions): WebCompanionHandle {
   // Giai đoạn 1: Kiểm tra tùy chọn, nonce CSP, header bảo mật và khung HTML.
   const config = prepareServerConfig(app, options);
 
-  // Giai đoạn 2: Đấu nối FutrynClient, hub SSE và ngữ cảnh route dùng chung.
+  // Giai đoạn 2: Đấu nối CosmewClient, hub SSE và ngữ cảnh route dùng chung.
   let sseHub!: SseHub;
   const session = wireCompanionSession(app, options, config, req => sseHub.schedulePermissionExpiry(req));
   sseHub = createSseHub({

@@ -2,8 +2,8 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -27,7 +27,7 @@ async function make(toolCall: {name: string; args: string}, consent = true) {
   cleanup.push(() => app.db.close());
   app.registry.add(server.provider('chat', {id: 'tooly', auth: 'none'}));
   await app.accounts.add('tooly', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(ws);
+  const client = app.createCosmewClient(ws);
   await client.discoverModels();
   client.selectModel('fixture-model');
   const tui = await openSolid(client, {width: 100, consent});
@@ -88,7 +88,7 @@ test('model reads a workspace file through the tool loop; result returns to the 
     'request_user_input',
   ]);
   // Resume: the stored turn keeps the tool call and result, and the transcript folds them into one card.
-  const resumed = c.app.createFutrynClient(c.ws);
+  const resumed = c.app.createCosmewClient(c.ws);
   resumed.resumeSession(c.client.activeSession()!.id);
   const tui = await openSolid(resumed, {width: 100});
   cleanup.push(() => tui.shutdown());

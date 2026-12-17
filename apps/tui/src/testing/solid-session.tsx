@@ -1,10 +1,10 @@
 /** @jsxImportSource @opentui/solid */
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {messagesToTranscript, type TranscriptItem} from '../features/transcript/model';
-import {waitForCondition, settle} from './wait';
 import {SolidShell} from '../shell/shell';
-import {renderSolid, type SolidRender} from './render-solid';
 import {ThemeEngine} from '../theme/engine';
+import {renderSolid, type SolidRender} from './render-solid';
+import {settle, waitForCondition} from './wait';
 
 export const ESC = '\x1b';
 export const ENTER = '\r';
@@ -30,7 +30,7 @@ export interface SolidSession {
   captureSpans: SolidRender['captureSpans'];
   flush(): Promise<void>;
   resize(width: number, rows?: number): Promise<void>;
-  client: FutrynClient;
+  client: CosmewClient;
   /** Current native frame without ANSI. */
   frame(): string;
   /** Every frame rendered so far, joined (transcript rows scrolled into Static stay visible). */
@@ -44,7 +44,7 @@ export interface SolidSession {
   /** Resolves when the first predicate-matching frame appears. */
   waitFor(text: string | RegExp, ms?: number): Promise<string>;
   /** Waits for the next pending permission on the SDK client and returns it. */
-  nextPermission(ms?: number): Promise<ReturnType<FutrynClient['listPendingPermissions']>[number]>;
+  nextPermission(ms?: number): Promise<ReturnType<CosmewClient['listPendingPermissions']>[number]>;
   /** Waits until no `sendMessage` stream is open. */
   idle(ms?: number): Promise<void>;
   close(): Promise<void>;
@@ -79,7 +79,7 @@ const KEYS: Record<string, string> = {
 };
 
 /** Full Solid shell over the real SDK and native cell-buffer renderer. */
-export async function openSolid(client: FutrynClient, options: SolidSessionOptions = {}): Promise<SolidSession> {
+export async function openSolid(client: CosmewClient, options: SolidSessionOptions = {}): Promise<SolidSession> {
   if (options.skipOnboarding !== false)
     for (const step of ['theme', 'auth', 'security']) client.completeOnboardingStep(step);
   let closed = false;

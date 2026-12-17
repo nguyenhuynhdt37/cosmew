@@ -1,10 +1,9 @@
-import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
+import {afterEach, expect, setDefaultTimeout, test} from 'bun:test';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
-import {setDefaultTimeout} from 'bun:test';
 
 // Failed provider streams are retried 5 times with Codex's backoff (≈6 s in total, ADR 0036).
 setDefaultTimeout(30_000);
@@ -25,7 +24,7 @@ async function environment(protocol: 'chat' | 'anthropic') {
   const server = fixtureServer();
   writeFileSync(join(root, 'README.md'), 'Use standalone HTML and CSS. No dependency installation.\n');
   let app = startup(home, {vault: memoryVault()}),
-    client = app.createFutrynClient(root);
+    client = app.createCosmewClient(root);
   cleanup.push(async () => {
     await app.shutdownCommands();
     app.db.close();
@@ -81,7 +80,7 @@ async function environment(protocol: 'chat' | 'anthropic') {
     await app.shutdownCommands();
     app.db.close();
     app = startup(home, {vault: memoryVault()});
-    client = app.createFutrynClient(root);
+    client = app.createCosmewClient(root);
     client.resumeSession(id);
     client.setToolsEnabled(true);
   };
@@ -323,7 +322,7 @@ test('another client cannot run or delete a thread while a write is awaiting app
   const deadline = Date.now() + 4000;
   while (!c.client.listPendingPermissions().length && Date.now() < deadline) await Bun.sleep(5);
   const id = c.client.activeSession()!.id,
-    other = c.app.createFutrynClient(c.root);
+    other = c.app.createCosmewClient(c.root);
   other.resumeSession(id);
   other.setToolsEnabled(true);
   await expect(

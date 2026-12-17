@@ -1,5 +1,5 @@
 import {CosmewError} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import {toolPermissionRequest} from '../permissions/approvals';
 import {createHistoryController, type WorkspaceDiffTracker} from '../runtime/rewind-diff/main';
 import {createConversationWiring, createSessionLifecycleHelpers, type WorkspaceCatalogs} from '../runtime/session/main';
@@ -26,7 +26,7 @@ export interface WorkspaceAssemblyParams {
 }
 
 function buildClientAutomationCallbacks(
-  getClient: () => FutrynClient | undefined,
+  getClient: () => CosmewClient | undefined,
   getFirstExecModelError: () => CosmewError | undefined,
 ) {
   return {
@@ -41,18 +41,18 @@ function buildClientAutomationCallbacks(
     sessionCostUSD: () => getClient()?.status().usage?.costUSD ?? 0,
     statusReasoningEffort: () => getClient()?.status().reasoningEffort ?? undefined,
     executeScheduledTurn: (
-      job: Parameters<FutrynClient['executeScheduledTurn']>[0],
-      iteration: Parameters<FutrynClient['executeScheduledTurn']>[1],
-      signal: Parameters<FutrynClient['executeScheduledTurn']>[2],
+      job: Parameters<CosmewClient['executeScheduledTurn']>[0],
+      iteration: Parameters<CosmewClient['executeScheduledTurn']>[1],
+      signal: Parameters<CosmewClient['executeScheduledTurn']>[2],
     ) => {
       const client = getClient();
       if (!client) throw new CosmewError('UNSUPPORTED');
       return client.executeScheduledTurn(job, iteration, signal);
     },
     executeGoalTurn: (
-      prompt: Parameters<FutrynClient['executeGoalTurn']>[0],
-      context: Parameters<FutrynClient['executeGoalTurn']>[1],
-      signal: Parameters<FutrynClient['executeGoalTurn']>[2],
+      prompt: Parameters<CosmewClient['executeGoalTurn']>[0],
+      context: Parameters<CosmewClient['executeGoalTurn']>[1],
+      signal: Parameters<CosmewClient['executeGoalTurn']>[2],
     ) => {
       const client = getClient();
       if (!client) throw new CosmewError('POLICY');

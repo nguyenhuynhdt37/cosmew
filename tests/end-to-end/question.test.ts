@@ -1,12 +1,12 @@
-import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {openSolid, type SolidSession} from '../../apps/tui/src/testing/solid-session';
 import {WorkspaceRoot} from '@cosmew/workspace';
+import {afterEach, expect, test} from 'bun:test';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid, type SolidSession} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 /** ADR 0042: request_user_input — answer, multiple, Other, dismiss, cancel, non-interactive, restart. */
@@ -71,7 +71,7 @@ async function open(
     app.registry.add(server.provider('chat', {id: 'ask-model', auth: 'none'}));
     await app.accounts.add('ask-model', 'fixture', {kind: 'none'});
   }
-  const client = app.createFutrynClient(d.root);
+  const client = app.createCosmewClient(d.root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);

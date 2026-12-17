@@ -1,12 +1,12 @@
-import {afterEach, expect, test} from 'bun:test';
-import {Database} from 'bun:sqlite';
-import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {FutrynError, type ModelPort} from '@cosmew/contracts';
 import {Conversation} from '@cosmew/core';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {Redactor, redactModel} from '@cosmew/security';
+import {redactModel, Redactor} from '@cosmew/security';
+import {Database} from 'bun:sqlite';
+import {afterEach, expect, test} from 'bun:test';
+import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {fixtureServer, memoryVault} from '../fixtures';
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -27,13 +27,13 @@ async function setup() {
   cleanup.push(() => app.db.close());
   app.registry.add(server.provider('chat', {id: 'usage', auth: 'none', streamUsage: true}));
   const account = await app.accounts.add('usage', 'first', {kind: 'none'});
-  const client = app.createFutrynClient(dir);
+  const client = app.createCosmewClient(dir);
   await client.discoverModels();
   client.selectModel('fixture-model');
   return {app, client, dir, account, server, vault};
 }
 async function send(
-  client: ReturnType<typeof startup>['createFutrynClient'] extends (...args: any[]) => infer R ? R : never,
+  client: ReturnType<typeof startup>['createCosmewClient'] extends (...args: any[]) => infer R ? R : never,
   text: string,
 ) {
   for await (const _event of client.sendMessage(text)) {

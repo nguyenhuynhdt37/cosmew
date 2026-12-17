@@ -1,13 +1,13 @@
+import {ProviderBillingError, providerSchema, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
+import {NativeCommandRuntime} from '@cosmew/tools';
 import {afterEach, expect, spyOn, test} from 'bun:test';
 import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema, ProviderBillingError, type BackgroundTask, type CommandRuntime} from '@cosmew/contracts';
-import {NativeCommandRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {execCli} from '../../apps/cli/src/exec/cli';
-import {redactJsonValue} from '../../apps/cli/src/shared/redact-json';
 import {runExec} from '../../apps/cli/src/exec/main';
+import {redactJsonValue} from '../../apps/cli/src/shared/redact-json';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -137,7 +137,7 @@ async function setup(
     }),
   );
   await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   writeFileSync(join(root, 'in.txt'), 'real file');
@@ -338,7 +338,7 @@ test('headless exec stops a yielded TTY before its lease with just one model tur
   expect(result.taskNotifications).toEqual([]);
   expect(result.text).toBe('intermediateFINAL initial answer');
   expect(result.events.filter(event => event.type === 'turn.completed')).toHaveLength(1);
-  const resumed = result.app.createFutrynClient(result.root);
+  const resumed = result.app.createCosmewClient(result.root);
   resumed.resumeSession(resumed.listSessions()[0]!.id);
   expect(resumed.queuedMessages()).toEqual([]);
 });
@@ -653,7 +653,7 @@ test('concurrent runExec --account and --model stay session-scoped without mutat
   }
   const accA = await app.accounts.add('provider-a', 'acct-a', {kind: 'none'});
   const accB = await app.accounts.add('provider-b', 'acct-b', {kind: 'none'});
-  const setupClient = app.createFutrynClient(root);
+  const setupClient = app.createCosmewClient(root);
   setupClient.useAccount(accA.id);
   await setupClient.discoverModels();
   setupClient.selectModel('model-a');

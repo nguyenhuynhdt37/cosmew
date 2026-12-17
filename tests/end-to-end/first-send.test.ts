@@ -1,8 +1,8 @@
+import {providerSchema} from '@cosmew/contracts';
 import {expect, spyOn, test} from 'bun:test';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema} from '@cosmew/contracts';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {runExec} from '../../apps/cli/src/exec/main';
 import {memoryVault} from '../fixtures';
@@ -93,7 +93,7 @@ async function withBillingFixture(run: (app: ReturnType<typeof startup>, workspa
 
 test('SDK account verification exposes the billing reason and safe provider hint', async () => {
   await withBillingFixture(async (app, workspace) => {
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     expect(await client.verifyAccount()).toEqual({
       ok: false,
       reason: 'billing',

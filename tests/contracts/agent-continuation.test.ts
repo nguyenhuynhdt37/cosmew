@@ -2,10 +2,6 @@
  * ADR 0030: Codex-style continuation semantics of the Futryn Conversation loop, driven by a
  * deterministic in-process model so each stop condition can be forced exactly. Fixture evidence only.
  */
-import {afterEach, expect, spyOn, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {
   FutrynError,
   providerSchema,
@@ -18,6 +14,10 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import {Conversation, SAFETY_LIMITS} from '@cosmew/core';
+import {afterEach, expect, spyOn, test} from 'bun:test';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {runExec} from '../../apps/cli/src/exec/main';
 import {hasEnabledTools, memoryVault} from '../fixtures';
@@ -307,7 +307,7 @@ async function headlessFixture(
     }),
   );
   await app.accounts.add('fixture', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   return {app, root, requests};

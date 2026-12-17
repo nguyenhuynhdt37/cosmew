@@ -1,6 +1,6 @@
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 export interface HeaderProps {
-  status: ReturnType<FutrynClient['status']>;
+  status: ReturnType<CosmewClient['status']>;
   version: string;
   width?: number;
   preview?: boolean;

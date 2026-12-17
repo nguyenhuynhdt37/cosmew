@@ -2,8 +2,8 @@ import {afterEach, expect, test} from 'bun:test';
 import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, type ScriptedView} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -22,7 +22,7 @@ async function context() {
   );
   backend.registry.add(server.provider('chat', {id: 'modes', auth: 'none'}));
   await backend.accounts.add('modes', 'main', {kind: 'none'});
-  const client = backend.createFutrynClient(dir);
+  const client = backend.createCosmewClient(dir);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);

@@ -1,6 +1,6 @@
 # Driver UAT cho agent Cosmew (headless)
 
-Chạy agent thật (cùng đường code với TUI: `startup` → `createFutrynClient` → `setToolsEnabled(true)`) trên một thư mục dự án, không cần giao diện.
+Chạy agent thật (cùng đường code với TUI: `startup` → `createCosmewClient` → `setToolsEnabled(true)`) trên một thư mục dự án, không cần giao diện.
 
 ## Chạy một lượt bằng CLI (S1, contract 1.24)
 

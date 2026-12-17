@@ -763,7 +763,7 @@ test('SDK Auto-compact OFF skips automatic checkpoints under pressure and keeps 
     streamUsage: true,
   });
   const account = await app.accounts.add('compaction-fixture', 'Fixture', {kind: 'none'});
-  const client = app.createFutrynClient(workspace);
+  const client = app.createCosmewClient(workspace);
   await client.discoverModels();
   app.catalog(account).enrichModelsDev({'compaction-fixture': {models: {'fixture-model': {limit: {context: window}}}}});
   client.selectModel('fixture-model');

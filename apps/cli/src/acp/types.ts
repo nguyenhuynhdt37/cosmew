@@ -1,7 +1,7 @@
+import type {WorkspaceDiffBase} from '@cosmew/contracts';
+import {SLASH_COMMANDS, type CosmewClient} from '@cosmew/sdk';
 import {realpathSync, statSync} from 'node:fs';
 import {isAbsolute} from 'node:path';
-import type {WorkspaceDiffBase} from '@cosmew/contracts';
-import {SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
 import type {Application} from '../bootstrap/startup';
 import {invalidParams, RpcError} from './transport/errors';
 import type {AcpConnection} from './transport/rpc';
@@ -73,7 +73,7 @@ export type AcpTurn = {
 
 export type AcpSession = {
   id: string;
-  client: FutrynClient;
+  client: CosmewClient;
   consent?: Promise<void>;
   consentController?: AbortController;
   permissions: AbortController;

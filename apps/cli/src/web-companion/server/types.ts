@@ -1,5 +1,5 @@
 import type {WorkspaceDiffBase} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 import type {Application} from '../../bootstrap/startup';
 
 export type WebPermissionMode = 'default' | 'acceptEdits' | 'plan';
@@ -37,7 +37,7 @@ export interface WebCompanionOptions {
   /** Chu kỳ gửi nhịp tim SSE ping tính bằng mili giây. */
   heartbeatMs?: number;
   /** Điểm chèn cho test để tiêm SDK client đã cấu hình sẵn. */
-  client?: FutrynClient;
+  client?: CosmewClient;
 }
 
 export interface WebCompanionHandle {
@@ -102,7 +102,7 @@ export interface ServerMutableState {
 
 export interface WebCompanionContext {
   readonly app: Application;
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly workspace: string;
   readonly rawWorkspaceOption: string;
   readonly token: string;

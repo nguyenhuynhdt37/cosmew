@@ -1,15 +1,15 @@
-import {expect, test} from 'bun:test';
 import type {TurnReceipt, Usage, UsageBreakdown} from '@cosmew/contracts';
-import type {AccountLimits, FutrynClient} from '@cosmew/sdk';
-import {summarizeUsage} from '../../packages/sdk/src/telemetry';
+import type {AccountLimits, CosmewClient} from '@cosmew/sdk';
+import {expect, test} from 'bun:test';
+import {quotaAccounts} from '../../apps/tui/src/features/settings/logic';
 import {
   limitItemText,
   limitRows,
   limitSnapshotText,
-  usageBreakdownRows,
   reportRows,
+  usageBreakdownRows,
 } from '../../apps/tui/src/features/usage/logic';
-import {quotaAccounts} from '../../apps/tui/src/features/settings/logic';
+import {summarizeUsage} from '../../packages/sdk/src/telemetry';
 
 const accountA = crypto.randomUUID();
 const accountB = crypto.randomUUID();
@@ -192,7 +192,7 @@ test('summary does not infer subscription billing or plan quota from OAuth', () 
       throw new Error('Usage must not inspect workspace tools');
     },
     limits: () => [limits({status: 'unsupported', source: 'unavailable'})],
-  } as unknown as FutrynClient;
+  } as unknown as CosmewClient;
   const rows = reportRows(client, 'usage').join('\n');
   expect(rows).toContain('Unknown / not reported');
   expect(rows).toContain('unsupported');

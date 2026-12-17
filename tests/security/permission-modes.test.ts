@@ -1,3 +1,17 @@
+import type {LspManager} from '@cosmew/code-intel';
+import {
+  isToolUnconditionallyDenied,
+  permissionRuleDecision,
+  type CommandRequest,
+  type CommandRuntime,
+  type PermissionMode,
+  type PermissionPromptRequest,
+  type PermissionResolutionScope,
+} from '@cosmew/contracts';
+import {FileMemories} from '@cosmew/persistence';
+import {evaluateExec, evaluateRead, evaluateWrite, PROTECTED_STATE_READ_REASON, SessionGrants} from '@cosmew/security';
+import {NativeCommandRuntime, ToolDispatcher, type ToolAuditRecord} from '@cosmew/tools';
+import {WorkspaceRoot} from '@cosmew/workspace';
 import {afterEach, beforeAll, describe, expect, test} from 'bun:test';
 import {
   existsSync,
@@ -12,20 +26,6 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {
-  isToolUnconditionallyDenied,
-  permissionRuleDecision,
-  type CommandRequest,
-  type CommandRuntime,
-  type PermissionMode,
-  type PermissionPromptRequest,
-  type PermissionResolutionScope,
-} from '@cosmew/contracts';
-import {evaluateExec, evaluateRead, evaluateWrite, PROTECTED_STATE_READ_REASON, SessionGrants} from '@cosmew/security';
-import {NativeCommandRuntime, ToolDispatcher, type ToolAuditRecord} from '@cosmew/tools';
-import type {LspManager} from '@cosmew/code-intel';
-import {WorkspaceRoot} from '@cosmew/workspace';
-import {FileMemories} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {toolPermissionRequest} from '../../apps/cli/src/permissions/approvals';
 import {sandboxConfigFromSettings} from '../../apps/cli/src/permissions/sandbox-config';
@@ -35,7 +35,7 @@ import {collectSession} from '../process-fixtures/collect-session';
 
 /**
  * ADR 0061 through the production chain: ToolDispatcher -> toolPermissionRequest ->
- * FutrynClient.requestPermission (rules, mode) with real settings files.
+ * CosmewClient.requestPermission (rules, mode) with real settings files.
  */
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -90,7 +90,7 @@ async function chain(
     await app.shutdownCommands();
     app.db.close();
   });
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   client.setSettingsTrustPrompts(false);
   client.setToolsEnabled(true);
   const ran: string[] = [];

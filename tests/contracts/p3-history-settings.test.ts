@@ -1,11 +1,11 @@
+import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {expect, test} from 'bun:test';
-import {mkdtempSync, mkdirSync, rmSync, symlinkSync, realpathSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {memoryVault} from '../fixtures';
 import {dialogFixture, model, selection} from '../../apps/tui/src/testing/dialog-fixture';
+import {memoryVault} from '../fixtures';
 
 test('history is bounded, newest first, redacted, persistent and isolated by canonical workspace', () => {
   const root = mkdtempSync(join(tmpdir(), 'p3-history-'));
@@ -59,17 +59,17 @@ test('composition scopes history by canonical workspace and never leaks another 
     app.conversations.append(second, {role: 'user', content: 'second project'}, 'committed');
     expect(
       app
-        .createFutrynClient(join(root, 'alias'))
+        .createCosmewClient(join(root, 'alias'))
         .promptHistory({scope: 'project'})
         .map(p => p.content),
     ).toEqual(['first project']);
     expect(
       app
-        .createFutrynClient(b)
+        .createCosmewClient(b)
         .promptHistory({scope: 'project'})
         .map(p => p.content),
     ).toEqual(['second project']);
-    expect(app.createFutrynClient(a).promptHistory({scope: 'everywhere'})).toHaveLength(2);
+    expect(app.createCosmewClient(a).promptHistory({scope: 'everywhere'})).toHaveLength(2);
   } finally {
     app.db.close();
     rmSync(root, {recursive: true, force: true});

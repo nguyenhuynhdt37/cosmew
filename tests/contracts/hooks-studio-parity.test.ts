@@ -1,3 +1,20 @@
+import {
+  FutrynError,
+  HOOK_EVENTS,
+  parseHookHandlerDefinition,
+  type ConfiguredHook,
+  type PermissionMode,
+} from '@cosmew/contracts';
+import {openPrivateDatabase, SqliteSettings} from '@cosmew/persistence';
+import {
+  CosmewIpcHost,
+  RemoteCosmewClient,
+  type CosmewClient,
+  type RemoteBackendMessage,
+  type RemoteClientMessage,
+} from '@cosmew/sdk';
+import {parseHooksSnippet, Redactor, settingsHash} from '@cosmew/security';
+import {buildSampleHookInput, CURATED_HOOK_TEMPLATES, HookExecutor, searchHookTemplates} from '@cosmew/tools';
 import {afterEach, describe, expect, test} from 'bun:test';
 import {
   existsSync,
@@ -12,28 +29,11 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {
-  FutrynError,
-  HOOK_EVENTS,
-  parseHookHandlerDefinition,
-  type ConfiguredHook,
-  type PermissionMode,
-} from '@cosmew/contracts';
-import {openPrivateDatabase, SqliteSettings} from '@cosmew/persistence';
-import {
-  CosmewIpcHost,
-  RemoteCosmewClient,
-  type FutrynClient,
-  type RemoteBackendMessage,
-  type RemoteClientMessage,
-} from '@cosmew/sdk';
-import {parseHooksSnippet, Redactor, settingsHash} from '@cosmew/security';
-import {buildSampleHookInput, CURATED_HOOK_TEMPLATES, HookExecutor, searchHookTemplates} from '@cosmew/tools';
+import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {hooksCli} from '../../apps/cli/src/hooks/cli/main';
 import {discoverHookImports} from '../../apps/cli/src/hooks/import';
 import {HooksManager, type PluginHooksEntry} from '../../apps/cli/src/hooks/main';
 import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
-import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {hooksCli} from '../../apps/cli/src/hooks/cli/main';
 import {memoryVault} from '../fixtures';
 
 // Hook commands run through cmd.exe on Windows and /bin/sh elsewhere (HookExecutor). Node escapes double quotes
@@ -169,7 +169,7 @@ const offlineFetch = (async () => {
   throw new Error('offline fixture fetch');
 }) as unknown as typeof fetch;
 
-async function connectRemoteClient(client: FutrynClient): Promise<RemoteCosmewClient> {
+async function connectRemoteClient(client: CosmewClient): Promise<RemoteCosmewClient> {
   const requests = new Set<(message: RemoteClientMessage) => void>();
   const replies = new Set<(message: RemoteBackendMessage) => void>();
   const roundTrip = <T>(message: T): T => JSON.parse(JSON.stringify(message));
@@ -1008,7 +1008,7 @@ describe('ADR 0184 — Hooks CLI Full Lifecycle & Remote IPC Integration', () =>
       app.db.close();
     });
 
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     const remote = await connectRemoteClient(client);
 
     const initialSnap = await remote.hooksManager();

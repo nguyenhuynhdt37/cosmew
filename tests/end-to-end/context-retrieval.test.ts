@@ -1,9 +1,9 @@
+import {estimateTextTokens} from '@cosmew/contracts';
+import {NativeCommandRuntime} from '@cosmew/tools';
 import {expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {estimateTextTokens} from '@cosmew/contracts';
-import {NativeCommandRuntime} from '@cosmew/tools';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {tasks} from '../../scripts/bench/tasks';
 import {fixtureFetch, memoryVault, type ScriptedView} from '../fixtures';
@@ -47,7 +47,7 @@ async function openFixture(root: string, files: Record<string, string>) {
   app.registry.add(provider.provider('chat', {id: 'retrieval-fixture', auth: 'none'}));
   await app.accounts.add('retrieval-fixture', 'fixture', {kind: 'none'});
   const makeClient = () => {
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.setToolsEnabled(true);
     client.setPromptsAvailable(false);
     return client;

@@ -1,7 +1,7 @@
-import {resolve} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 import {isSlashCommandInput, parseSlashCommand} from '@cosmew/sdk';
 import {terminalText} from '@cosmew/security';
+import {resolve} from 'node:path';
 import type {Application} from '../../bootstrap/startup';
 import {readBoundedStdin} from '../../exec/format';
 import {runWithMcpClient} from '../../mcp/interactions/roots';
@@ -34,7 +34,7 @@ function applyInitialChatSelection(app: Application, options: CliOptions, projec
   const requestedAccount = str(options, 'account');
   const requestedModel = str(options, 'model');
   if (!requestedAccount && !requestedModel) return;
-  const setupClient = app.createFutrynClient(resolve('.'));
+  const setupClient = app.createCosmewClient(resolve('.'));
   if (requestedAccount) setupClient.useAccount(requestedAccount);
   if (requestedModel) {
     const targetAccount = requestedAccount ? app.resolveAccount(requestedAccount) : app.resolveAccount(undefined);
@@ -53,11 +53,11 @@ function createReplSessionState(app: Application, options: CliOptions, project: 
   let conversation: ReturnType<Application['conversation']> | undefined;
   let conversationAccountId: string | undefined;
   let fastMode = false;
-  let sessionClient: ReturnType<Application['createFutrynClient']> | undefined;
+  let sessionClient: ReturnType<Application['createCosmewClient']> | undefined;
 
   const telemetryClient = () => {
     if (!sessionClient || sessionClient.activeSession()?.id !== conversation?.id) {
-      sessionClient = app.createFutrynClient(resolve('.'));
+      sessionClient = app.createCosmewClient(resolve('.'));
       if (conversation) sessionClient.resumeSession(conversation.id);
     }
     return sessionClient;
@@ -91,7 +91,7 @@ function createReplSessionState(app: Application, options: CliOptions, project: 
 
   const resumeId = str(options, 'resume');
   if (resumeId) resetConversation(resumeId);
-  else if (options.continue === true) resetConversation(app.createFutrynClient(resolve('.')).listSessions()[0]?.id);
+  else if (options.continue === true) resetConversation(app.createCosmewClient(resolve('.')).listSessions()[0]?.id);
   else resetConversation();
 
   return {

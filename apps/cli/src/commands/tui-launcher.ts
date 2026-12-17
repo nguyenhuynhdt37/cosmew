@@ -1,5 +1,5 @@
-import {resolve} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
+import {resolve} from 'node:path';
 import {permissionFlagsToCliArgs, resolvePermissionFlags} from '../bootstrap/permission-flags';
 import type {Application} from '../bootstrap/startup';
 import {runTuiWithBackendProcess as runRemoteTui, type BackendTuiOptions} from '../interactive-entry';
@@ -39,7 +39,7 @@ export async function runTuiWithBackgroundMcp(
   const abortMcp = () => mcpAbort.abort();
   signal.addEventListener('abort', abortMcp, {once: true});
   const mcpConnect = app.connectMcp(mcpAbort.signal).catch(() => undefined);
-  const client = app.createFutrynClient(
+  const client = app.createCosmewClient(
     resolve('.'),
     {},
     {

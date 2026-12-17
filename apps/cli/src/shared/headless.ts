@@ -1,5 +1,5 @@
 import {FutrynError, ProviderBillingError} from '@cosmew/contracts';
-import type {AccountVerificationFailure, FutrynClient} from '@cosmew/sdk';
+import type {AccountVerificationFailure, CosmewClient} from '@cosmew/sdk';
 
 type HeadlessSelectionFailure = {ok: false; error: FutrynError; exitCode: number};
 
@@ -16,7 +16,7 @@ export function headlessSelectionFailure(failure: AccountVerificationFailure): H
 
 /** Xác thực lựa chọn SDK hiện tại bằng cùng một yêu cầu gọn tới provider cho cả exec và ACP. */
 export async function verifyHeadlessSelection(
-  client: FutrynClient,
+  client: CosmewClient,
   signal?: AbortSignal,
   reuseRecent = false,
 ): Promise<{ok: true; cached?: true} | HeadlessSelectionFailure> {

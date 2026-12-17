@@ -1,5 +1,5 @@
 import {CosmewError} from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import {serializeError} from '../errors';
 import {REMOTE_IPC_PROTOCOL_VERSION, type RemoteBackendMessage, type RemoteClientMessage} from '../protocol';
 import {COSMEW_CLIENT_SURFACE, type CosmewClientMethodName} from '../surface';
@@ -11,7 +11,7 @@ import type {HostStreamRelay} from './stream-relay';
 import type {ClientConnection, CosmewIpcHostOptions} from './types';
 
 export interface HostMessageRouterDeps {
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly options: CosmewIpcHostOptions;
   readonly snapshots: HostSnapshotPublisher;
   readonly reverseRpc: HostReverseRpc;

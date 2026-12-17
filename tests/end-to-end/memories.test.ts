@@ -1,12 +1,12 @@
+import {providerSchema} from '@cosmew/contracts';
+import {FileMemories} from '@cosmew/persistence';
 import {afterEach, expect, spyOn, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema} from '@cosmew/contracts';
-import {FileMemories} from '@cosmew/persistence';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
-import {runExec} from '../../apps/cli/src/exec/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {runExec} from '../../apps/cli/src/exec/main';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {memoryVault, probeResponse} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -96,7 +96,7 @@ async function setup(config = '') {
     }),
   );
   await app.accounts.add('memories', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   await client.discoverModels();
   client.selectModel('fixture-model');
   const store = new FileMemories(state, project, t => t);
@@ -249,7 +249,7 @@ test('model memory read tracks usage; final citation renders compactly after tra
   expect(hostText(body)).not.toContain('S4_DETAIL_MARKER');
   const session = h.client.activeSession()!;
   expect(h.app.conversations.get(session.id)!.messages.at(-1)!.content).toContain('<oai-mem-citation>');
-  const resumed = h.app.createFutrynClient(h.project);
+  const resumed = h.app.createCosmewClient(h.project);
   resumed.setToolsEnabled(true);
   resumed.resumeSession(session.id);
   const tui = await openSolid(resumed, {width: 120});

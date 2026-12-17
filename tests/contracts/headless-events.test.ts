@@ -18,7 +18,7 @@ function client() {
     app.db.close();
     rmSync(dir, {recursive: true, force: true});
   });
-  return app.createFutrynClient(dir);
+  return app.createCosmewClient(dir);
 }
 
 test('permission subscribers can resolve immediately, receive isolated sanitized requests and unsubscribe', async () => {

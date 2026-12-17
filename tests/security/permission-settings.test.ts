@@ -1,7 +1,3 @@
-import {afterEach, describe, expect, test} from 'bun:test';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
 import {
   BANNED_PREFIX_SUGGESTIONS,
   domainAllowed,
@@ -24,11 +20,15 @@ import {
   splitRuleList,
   type SettingsLayer,
 } from '@cosmew/security';
+import {WorkspaceRoot} from '@cosmew/workspace';
+import {afterEach, describe, expect, test} from 'bun:test';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {grantLabel} from '../../apps/cli/src/permissions/approvals';
 import {parsePermissionFlags} from '../../apps/cli/src/permissions/commands';
 import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
-import {grantLabel} from '../../apps/cli/src/permissions/approvals';
-import {WorkspaceRoot} from '@cosmew/workspace';
 import {memoryVault} from '../fixtures';
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -676,7 +676,7 @@ describe('the client: trust prompts and the network gate', () => {
       await app.shutdownCommands();
       app.db.close();
     });
-    return app.createFutrynClient(p.root);
+    return app.createCosmewClient(p.root);
   }
 
   test('enabling tools offers each unapproved repository file once; `always` persists by hash, `session` does not', async () => {

@@ -1,6 +1,6 @@
-import {randomBytes} from 'node:crypto';
 import {FutrynError, type PermissionPromptRequest} from '@cosmew/contracts';
-import type {FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
+import {randomBytes} from 'node:crypto';
 import type {Application} from '../../bootstrap/startup';
 import {redactJsonValue} from '../../shared/redact-json';
 import {renderWebCompanionHtml} from '../ui/main';
@@ -34,7 +34,7 @@ export interface ServerConfig {
 
 export interface ClientInitialSnapshot {
   readonly toolsEnabled: boolean;
-  readonly permissionMode: ReturnType<FutrynClient['permissionMode']>;
+  readonly permissionMode: ReturnType<CosmewClient['permissionMode']>;
   readonly userInputReady: boolean;
   readonly injectedClient: boolean;
 }
@@ -62,16 +62,16 @@ export function prepareServerConfig(app: Application, options: WebCompanionOptio
   return {workspace, requestedPort, configuredMode, token, heartbeatMs, securityHeaders, redact, html};
 }
 
-/** Phân giải hoặc tạo FutrynClient được gắn kèm và lưu trạng thái trước khi bind để rollback. */
+/** Phân giải hoặc tạo CosmewClient được gắn kèm và lưu trạng thái trước khi bind để rollback. */
 export function resolveCompanionClient(
   app: Application,
   options: WebCompanionOptions,
   workspace: string,
   lifecycleSignal: AbortSignal,
-): {client: FutrynClient; initial: ClientInitialSnapshot} {
+): {client: CosmewClient; initial: ClientInitialSnapshot} {
   const client =
     options.client ??
-    app.createFutrynClient(
+    app.createCosmewClient(
       workspace,
       {},
       {
@@ -118,7 +118,7 @@ export function createJsonResponders(
   return {jsonResponse, jsonError};
 }
 
-export function enforceCompanionSafeMode(client: FutrynClient, state: ServerMutableState): void {
+export function enforceCompanionSafeMode(client: CosmewClient, state: ServerMutableState): void {
   if (state.selectedMode) {
     client.setPermissionMode(state.selectedMode);
   } else if (client.permissionMode() === 'bypassPermissions') {
@@ -126,12 +126,12 @@ export function enforceCompanionSafeMode(client: FutrynClient, state: ServerMuta
   }
 }
 
-export function isCompanionBusy(client: FutrynClient, state: ServerMutableState): boolean {
+export function isCompanionBusy(client: CosmewClient, state: ServerMutableState): boolean {
   return state.turnStarting || state.activeTurn !== undefined || client.isSending() || state.opInFlight;
 }
 
 export function buildCompanionStatus(
-  client: FutrynClient,
+  client: CosmewClient,
   isBusy: () => boolean,
   schedulePermissionExpiry: (req: PermissionPromptRequest) => void,
 ): Record<string, unknown> {
@@ -165,7 +165,7 @@ export function buildCompanionStatus(
   };
 }
 
-export function cancelPendingPlanApproval(client: FutrynClient, state: ServerMutableState): boolean {
+export function cancelPendingPlanApproval(client: CosmewClient, state: ServerMutableState): boolean {
   const pending = client.pendingPlanApproval();
   if (!pending) return false;
   const maybeCancel = (client as {cancelPlanApproval?: () => void}).cancelPlanApproval;
@@ -182,7 +182,7 @@ export function cancelPendingPlanApproval(client: FutrynClient, state: ServerMut
 }
 
 export interface CompanionSessionWiring {
-  readonly client: FutrynClient;
+  readonly client: CosmewClient;
   readonly initial: ClientInitialSnapshot;
   readonly state: ServerMutableState;
   readonly lifecycle: AbortController;
@@ -197,7 +197,7 @@ export interface CompanionSessionWiring {
   }) => WebCompanionContext;
 }
 
-/** Kết nối FutrynClient, trạng thái session khả biến, các responder và hàm tạo status/context. */
+/** Kết nối CosmewClient, trạng thái session khả biến, các responder và hàm tạo status/context. */
 export function wireCompanionSession(
   app: Application,
   options: WebCompanionOptions,

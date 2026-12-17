@@ -1,12 +1,12 @@
+import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
+import {explorationGuidance} from '@cosmew/core';
+import {SessionGrants} from '@cosmew/security';
+import {EXEC_LIMITS, ToolDispatcher, execDescriptor} from '@cosmew/tools';
+import {WorkspaceRoot} from '@cosmew/workspace';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {providerSchema, type CommandRuntime} from '@cosmew/contracts';
-import {SessionGrants} from '@cosmew/security';
-import {EXEC_LIMITS, ToolDispatcher, execDescriptor} from '@cosmew/tools';
-import {explorationGuidance} from '@cosmew/core';
-import {WorkspaceRoot} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView, type ScriptedView} from '../fixtures';
 
@@ -388,7 +388,7 @@ test('subagents omit the full skill catalog and skill tool while still loading e
     }),
   );
   await app.accounts.add('fixture', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);

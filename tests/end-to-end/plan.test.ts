@@ -1,13 +1,13 @@
-import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
+import type {PlanState} from '@cosmew/contracts';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {WorkspaceRoot} from '@cosmew/workspace';
-import type {PlanState} from '@cosmew/contracts';
+import {afterEach, expect, test} from 'bun:test';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {fixtureServer, memoryVault, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 /** ADR 0042: update_plan — schema, durable plan, Plan mode, pinned checklist. */
@@ -58,7 +58,7 @@ async function open(
     app.registry.add(server.provider('chat', {id: 'plan-model', auth: 'none'}));
     await app.accounts.add('plan-model', 'fixture', {kind: 'none'});
   }
-  const client = app.createFutrynClient(d.root);
+  const client = app.createCosmewClient(d.root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);

@@ -44,7 +44,7 @@ for (const approve of ['all', 'none'] as const) {
     });
     app.registry.add(server.provider('chat', {id: 'uat-model', auth: 'none'}));
     await app.accounts.add('uat-model', 'fixture', {kind: 'none'});
-    const setup = app.createFutrynClient(root);
+    const setup = app.createCosmewClient(root);
     await setup.discoverModels();
     setup.selectModel('fixture-model');
 

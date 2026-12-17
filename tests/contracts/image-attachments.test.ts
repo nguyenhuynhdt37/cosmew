@@ -1,12 +1,12 @@
+import {providerSchema} from '@cosmew/contracts';
+import {validateImageAttachment} from '@cosmew/tools';
 import {expect, test} from 'bun:test';
-import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
-import {memoryVault} from '../fixtures';
-import {providerSchema} from '@cosmew/contracts';
-import {validateImageAttachment} from '@cosmew/tools';
 import {toModelMessages} from '../../packages/models/src/adapter/message-mapper';
+import {memoryVault} from '../fixtures';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV0sAAAAASUVORK5CYII=';
 
@@ -72,7 +72,7 @@ test('SDK images use explicit mediated paths, consume once, and journal only vis
     memoriesHome: root,
     fetch: fixtureFetch,
   });
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   try {
     writeFileSync(join(root, 'picture.png'), Buffer.from(png, 'base64'));
     writeFileSync(join(root, 'plain.txt'), 'not an image');

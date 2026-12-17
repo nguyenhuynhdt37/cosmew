@@ -388,7 +388,7 @@ describe('MCP roots protocol (roots/list + notifications/roots/list_changed)', (
       app.db.close();
     });
 
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     await client.manageMcp({
       type: 'add',
       name: 'roots_probe',

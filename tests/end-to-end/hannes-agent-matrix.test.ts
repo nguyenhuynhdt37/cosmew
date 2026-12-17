@@ -4,13 +4,13 @@
  * Conversation loop; every project tool runs through the shared ToolDispatcher/ToolOrchestrator.
  * Deterministic fixtures only: this is not live provider evidence.
  */
-import {afterEach, expect, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {GENERATION_LIMITS} from '@cosmew/contracts';
-import {messagesToTranscript} from '../../apps/tui/src/features/transcript/model';
+import {afterEach, expect, setDefaultTimeout, test} from 'bun:test';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {messagesToTranscript} from '../../apps/tui/src/features/transcript/model';
 import {
   fixtureServer,
   hasEnabledTools,
@@ -19,7 +19,6 @@ import {
   type ScriptedReply,
   type ScriptedView,
 } from '../fixtures';
-import {setDefaultTimeout} from 'bun:test';
 
 // Codex retries: 4 request resends inside each of 5 stream re-samples, with backoff (≈25 s, ADR 0036).
 setDefaultTimeout(60_000);
@@ -50,7 +49,7 @@ async function make(protocol: 'chat' | 'anthropic', script: (view: ScriptedView)
   });
   app.registry.add(server.provider(protocol, {id: 'matrix', auth: 'none'}));
   await app.accounts.add('matrix', 'fixture', {kind: 'none'});
-  const client = app.createFutrynClient(root);
+  const client = app.createCosmewClient(root);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -215,7 +214,7 @@ for (const protocol of ['chat', 'anthropic'] as const) {
     expect(readFileSync(join(c.root, 'notes.txt'), 'utf8')).toBe('PATCHED\n');
     writeFileSync(join(c.root, 'notes.txt'), 'user edited\n'); // the user changes the file afterwards
     const id = c.client.activeSession()!.id;
-    const resumed = c.app.createFutrynClient(c.root);
+    const resumed = c.app.createCosmewClient(c.root);
     resumed.resumeSession(id);
     resumed.setToolsEnabled(true);
     const item = messagesToTranscript(resumed.activeSession()!.messages, 'r').at(-1)!;

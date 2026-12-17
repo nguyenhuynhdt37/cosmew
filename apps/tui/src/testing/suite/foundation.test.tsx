@@ -1,24 +1,24 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, test} from 'bun:test';
+import {createSignal, onMount} from 'solid-js';
 import {Text} from '../../ui/primitives/primitives';
 import {cleanupSessionViews as cleanup, renderSessionView, SessionApp} from '../session-view';
-import {createSignal, onMount} from 'solid-js';
 
-import {useOverlay} from '../../contexts/overlay';
+import {PassThrough} from 'node:stream';
 import {useClientEvents, useStatus} from '../../contexts/client';
-import {Panel} from '../../ui/layout/panel';
-import {KeyHint} from '../../ui/input/key-hint';
-import {Spinner} from '../../ui/feedback/spinner';
-import {TextLine} from '../../ui/primitives/text-line';
-import {Markdown} from '../../ui/content/markdown/main';
+import {useOverlay} from '../../contexts/overlay';
+import {runSolidTui} from '../../platform/solid-runtime';
 import {CodeBlock} from '../../ui/content/code-block';
 import {Diff} from '../../ui/content/diff';
+import {Markdown} from '../../ui/content/markdown/main';
+import {Spinner} from '../../ui/feedback/spinner';
+import {KeyHint} from '../../ui/input/key-hint';
 import {ListPicker} from '../../ui/input/list-picker';
+import {Panel} from '../../ui/layout/panel';
+import {TextLine} from '../../ui/primitives/text-line';
+import {Truncate} from '../../ui/primitives/truncate';
 import {createClientFixture} from '../client-fixture';
 import {settle} from '../wait';
-import {runSolidTui} from '../../platform/solid-runtime';
-import {Truncate} from '../../ui/primitives/truncate';
-import {PassThrough} from 'node:stream';
 
 afterEach(cleanup);
 
@@ -296,7 +296,7 @@ test('theme updates propagate and no-color disables syntax color', async () => {
 });
 
 test('hooks deliver interaction and subagent events, then remove both observers', async () => {
-  const {FutrynClient} = await import('@cosmew/sdk');
+  const {LocalCosmewClient} = await import('@cosmew/sdk');
   let emitNotice: ((notice: import('@cosmew/contracts').SubagentNotice) => void) | undefined;
   const fixture = createClientFixture({
     observeSubagentNotices: listener => {
@@ -304,7 +304,7 @@ test('hooks deliver interaction and subagent events, then remove both observers'
       return () => {};
     },
   });
-  expect(fixture.client).toBeInstanceOf(FutrynClient);
+  expect(fixture.client).toBeInstanceOf(LocalCosmewClient);
   const events: string[] = [];
   function Probe() {
     useClientEvents({interaction: event => events.push(event.type), subagent: event => events.push(event.description)});

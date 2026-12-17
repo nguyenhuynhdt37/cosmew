@@ -1,10 +1,10 @@
+import {mergeSettings, parseSettings} from '@cosmew/security';
 import {afterEach, expect, test} from 'bun:test';
-import {chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {mergeSettings, parseSettings} from '@cosmew/security';
-import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {FilePermissionSettings} from '../../apps/cli/src/permissions/main';
 import {memoryVault} from '../fixtures';
 
 const clean: (() => void)[] = [];
@@ -36,7 +36,7 @@ test('missing settings disable sandbox and auto-allow, preserving regular permis
   const {options} = fixture();
   const app = startup(options.stateDirectory, {vault: memoryVault()});
   clean.push(() => app.db.close());
-  const client = app.createFutrynClient(options.workspace);
+  const client = app.createCosmewClient(options.workspace);
   expect(client.permissionMode()).toBe('default');
   expect(client.status().sandbox.enabled).toBe(false);
 });

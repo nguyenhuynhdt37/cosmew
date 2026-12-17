@@ -1,3 +1,18 @@
+import {BatchRunner} from '@cosmew/agents';
+import {
+  CONTRACT_VERSION,
+  FutrynError,
+  formatDurationMs,
+  parseBatchCommand,
+  parseDurationMs,
+  parseLoopCommand,
+  parseScheduleCommand,
+  type SubagentExecutionPort,
+} from '@cosmew/contracts';
+import {SessionScheduler} from '@cosmew/core';
+import {parseSlashCommand} from '@cosmew/sdk';
+import {HookExecutor} from '@cosmew/tools';
+import {computePluginDirectoryHash, parseMarketplaceDirectory, parsePluginDirectory} from '@cosmew/workspace';
 import {afterEach, describe, expect, test} from 'bun:test';
 import {spawnSync} from 'node:child_process';
 import {
@@ -13,27 +28,12 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {
-  CONTRACT_VERSION,
-  FutrynError,
-  formatDurationMs,
-  parseBatchCommand,
-  parseDurationMs,
-  parseLoopCommand,
-  parseScheduleCommand,
-  type SubagentExecutionPort,
-} from '@cosmew/contracts';
-import {SessionScheduler} from '@cosmew/core';
-import {BatchRunner} from '@cosmew/agents';
-import {parseSlashCommand} from '@cosmew/sdk';
-import {HookExecutor} from '@cosmew/tools';
-import {computePluginDirectoryHash, parseMarketplaceDirectory, parsePluginDirectory} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {pluginCli} from '../../apps/cli/src/plugins/cli/main';
 import {PluginManager} from '../../apps/cli/src/plugins/manager/main';
 import {cloneGitRepositoryHardened} from '../../apps/cli/src/plugins/remote/git-transport';
 import {parsePluginInstallSpec} from '../../apps/cli/src/plugins/remote/spec-parser';
 import {validateRemoteGitUrl} from '../../apps/cli/src/plugins/remote/url-guard';
-import {pluginCli} from '../../apps/cli/src/plugins/cli/main';
 import {memoryVault} from '../fixtures';
 
 const cleanups: Array<() => void> = [];
@@ -189,7 +189,7 @@ describe('Phase 2 (Contract 1.70) — 2A: User-scoped Plugin Host & SHA-256 Trus
       metadataVersion: 1,
     });
     const account = await app.accounts.add('local-gw', 'local', {kind: 'none'});
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.useAccount(account.id);
     await client.discoverModels();
     client.selectModel('test-model');

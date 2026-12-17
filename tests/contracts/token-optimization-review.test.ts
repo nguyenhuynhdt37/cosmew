@@ -1,7 +1,4 @@
-import {afterEach, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {buildAgentToolDescription} from '@cosmew/agents';
 import {
   EMPTY_TOKEN_OPTIMIZATION_AUDIT,
   FutrynError,
@@ -17,12 +14,15 @@ import {
   type ToolCall,
   type ToolPort,
 } from '@cosmew/contracts';
-import {buildAgentToolDescription} from '@cosmew/agents';
 import {Conversation, auditTokenOptimization, compactCommandResultForModel, explorationGuidance} from '@cosmew/core';
-import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
+import {SqliteConversations, openPrivateDatabase} from '@cosmew/persistence';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher, execDescriptor} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
+import {afterEach, expect, test} from 'bun:test';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {contextBlock, contextText, reportRows} from '../../apps/tui/src/features/usage/logic';
 import {createClientFixture} from '../../apps/tui/src/testing/client-fixture';
@@ -624,7 +624,7 @@ test('auditTokenOptimization classifies idle, healthy, watch, over-optimized and
   expect(guardAudit.verdict).toBe('healthy');
 });
 
-test('Conversation ReadVisibility runtime elision flows through previewContext() and FutrynClient.context() cleanly', async () => {
+test('Conversation ReadVisibility runtime elision flows through previewContext() and CosmewClient.context() cleanly', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-runtime-elision-')));
   const project = join(root, 'project');
   const home = join(root, 'home');
@@ -767,7 +767,7 @@ test('Conversation ReadVisibility runtime elision flows through previewContext()
     }),
   );
   await app.accounts.add('fixture', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -801,7 +801,7 @@ test('Conversation ReadVisibility runtime elision flows through previewContext()
   expect(afterArchiveFetch.verdict).toBe('over-optimized');
 });
 
-test('FutrynClient.context(), diagnose(), and TUI reportRows/contextBlock/contextText expose cached TokenOptimizationAudit cleanly', async () => {
+test('CosmewClient.context(), diagnose(), and TUI reportRows/contextBlock/contextText expose cached TokenOptimizationAudit cleanly', async () => {
   const sessionId = crypto.randomUUID();
   const largeDiff = Array.from({length: 120}, (_, i) => `+export const item_${i} = ${i};`).join('\n');
   const messages: Message[] = [

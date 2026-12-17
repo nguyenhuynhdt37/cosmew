@@ -1,7 +1,3 @@
-import {afterEach, describe, expect, test} from 'bun:test';
-import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {
   CosmewError,
   emptyImageModelStatus,
@@ -23,6 +19,10 @@ import {
   type RemoteClientMessage,
 } from '@cosmew/sdk';
 import {WorkspaceRoot} from '@cosmew/workspace';
+import {afterEach, describe, expect, test} from 'bun:test';
+import {chmodSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {toolKind} from '../acp/update-helpers';
 import {startup} from '../bootstrap/startup';
 import {handleChatSlashCommand, type ChatSlashContext} from '../commands/chat/slash';
@@ -123,7 +123,7 @@ describe('Phase 4A: SDK, Remote IPC, and CLI image generation wiring', () => {
     expect(autoStatus.resolved?.candidate.providerId).toBe('gemini');
 
     // Workspace client with OpenAI active session prefers OpenAI under Tier 2 (active-account).
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.addManualModel('gpt-5', openai.id);
     client.selectModel('gpt-5', {accountId: openai.id, scope: 'session'});
     client.setToolsEnabled(true);
@@ -166,7 +166,7 @@ describe('Phase 4A: SDK, Remote IPC, and CLI image generation wiring', () => {
 
   test('RemoteCosmewClient reads imageModelStatus from snapshot and mutates via selectImageModel RPC', async () => {
     const {app, workspace, google, openai} = await setupMultiAccountApp();
-    const backendClient = app.createFutrynClient(workspace);
+    const backendClient = app.createCosmewClient(workspace);
 
     const requests = new Set<(message: RemoteClientMessage) => void>();
     const replies = new Set<(message: RemoteBackendMessage) => void>();
@@ -306,7 +306,7 @@ describe('Phase 4A: SDK, Remote IPC, and CLI image generation wiring', () => {
 
   test('RemoteSnapshotCache.init() defaults missing imageModelStatus for backward compatibility', async () => {
     const {app, workspace} = await setupMultiAccountApp();
-    const backendClient = app.createFutrynClient(workspace);
+    const backendClient = app.createCosmewClient(workspace);
     const legacySnapshot = {...buildRemoteSnapshot(backendClient)} as Record<string, unknown>;
     delete legacySnapshot.imageModelStatus;
 
@@ -405,7 +405,7 @@ describe('Phase 4A: SDK, Remote IPC, and CLI image generation wiring', () => {
       bypassApp.db.close();
       rmSync(bypassDir, {recursive: true, force: true});
     });
-    const client = bypassApp.createFutrynClient(workspace);
+    const client = bypassApp.createCosmewClient(workspace);
     client.setSettingsTrustPrompts(false);
     client.setToolsEnabled(true);
     client.addPermissionRule('ask', 'Tool(generate_image)', 'user');
@@ -424,7 +424,7 @@ describe('Phase 4A: SDK, Remote IPC, and CLI image generation wiring', () => {
 
   test('handleChatSlashCommand supports /image-model and /imgmodel (list, status, clear, <ref>) via telemetryClient', async () => {
     const {app, workspace, openai} = await setupMultiAccountApp();
-    const client = app.createFutrynClient(workspace);
+    const client = app.createCosmewClient(workspace);
     client.addManualModel('gpt-5', openai.id);
     client.selectModel('gpt-5', {accountId: openai.id, scope: 'session'});
 

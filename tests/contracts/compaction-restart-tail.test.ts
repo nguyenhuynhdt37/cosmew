@@ -1,9 +1,9 @@
+import {FutrynError, type ModelEvent, type ModelPort, type ModelRequest} from '@cosmew/contracts';
+import {COMPACTION_PROMPT, Conversation, SUMMARY_PREFIX, estimateTokens} from '@cosmew/core';
 import {afterEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {FutrynError, type ModelEvent, type ModelPort, type ModelRequest} from '@cosmew/contracts';
-import {COMPACTION_PROMPT, Conversation, SUMMARY_PREFIX, estimateTokens} from '@cosmew/core';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault} from '../fixtures';
 
@@ -157,7 +157,7 @@ test('public SDK resume after closing SQLite preserves compacted preview and all
     streamUsage: true,
   });
   await app.accounts.add('sdk-compact-fixture', 'Fixture', {kind: 'none'});
-  let client = app.createFutrynClient(workspace);
+  let client = app.createCosmewClient(workspace);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.updateUserPreferences({autoCompact: false});
@@ -178,7 +178,7 @@ test('public SDK resume after closing SQLite preserves compacted preview and all
   await app.shutdownCommands();
   app.db.close();
   app = startup(home, services);
-  client = app.createFutrynClient(workspace);
+  client = app.createCosmewClient(workspace);
   const resumed = client.resumeSession(session.id);
   expect(resumed.messages).toEqual(session.messages);
   expect(client.activeSession()!.messages).toEqual(session.messages);

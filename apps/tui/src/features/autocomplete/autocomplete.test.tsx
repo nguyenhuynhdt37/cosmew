@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import {expect, test} from 'bun:test';
 
+import {SLASH_COMMANDS, type CosmewClient} from '@cosmew/sdk';
 import {createSignal} from 'solid-js';
-import {SLASH_COMMANDS, type FutrynClient} from '@cosmew/sdk';
 
 import {settle} from '../../testing/wait';
 
@@ -17,7 +17,7 @@ const normalize = (frame: string) =>
     .join('\n')
     .trimEnd();
 
-const skills: ReturnType<FutrynClient['skills']>['skills'] = [
+const skills: ReturnType<CosmewClient['skills']>['skills'] = [
   {
     name: 'deploy',
     description: 'Deploy project',

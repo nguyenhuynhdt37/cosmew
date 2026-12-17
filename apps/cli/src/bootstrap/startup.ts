@@ -7,13 +7,13 @@ import type {StartupServices} from '../app/types';
 import {createWorkspaceClientFactory} from '../app/workspace-client-factory';
 import {defaultStateDirectory} from '../shared/paths';
 
-export {computeWorkspaceGitDiff, scanWorkspaceFiles} from '../shared/workspace-info';
 export {
-  PERMISSION_CLI_OPTIONS,
   parsePermissionFlags,
+  PERMISSION_CLI_OPTIONS,
   resolvePermissionFlags,
   type LaunchPermissionFlags,
 } from '../permissions/commands';
+export {computeWorkspaceGitDiff, scanWorkspaceFiles} from '../shared/workspace-info';
 
 /**
  * Gốc lắp ráp thành phần (CLAUDE.md, dependency rules): nơi duy nhất nối models, security,
@@ -38,7 +38,7 @@ export function startup(directory = defaultStateDirectory(), services: StartupSe
   const {createConversationForSelection, assertSessionWorkspace, conversation, resumeConversation} =
     createConversationFactory({storage, security, providers});
 
-  const createFutrynClient = createWorkspaceClientFactory({
+  const createCosmewClient = createWorkspaceClientFactory({
     directory,
     storage,
     security,
@@ -75,7 +75,7 @@ export function startup(directory = defaultStateDirectory(), services: StartupSe
     resolveAccount: providerRuntime.resolveAccount,
     conversation,
     resumeConversation,
-    createFutrynClient,
+    createCosmewClient,
     validateAccount: providerRuntime.validateAccount,
     discoverModels: providerRuntime.discoverModels,
     hostConfig: providers.hostConfig,

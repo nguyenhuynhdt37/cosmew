@@ -1,3 +1,27 @@
+import {
+  BatchRunner,
+  computeChildReservation,
+  inheritChildLimits,
+  NO_RESERVATION,
+  normalizeAgentsConfig,
+  SubagentManager,
+  type ChildRunContext,
+} from '@cosmew/agents';
+import {
+  CosmewError,
+  providerSchema,
+  type CommandRuntime,
+  type HookPort,
+  type HostAgentsConfig,
+  type ModelEvent,
+  type ModelInfo,
+  type SubagentNotice,
+  type SubagentParentLimits,
+  type SubagentWorktreePort,
+  type Usage,
+} from '@cosmew/contracts';
+import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
+import {GitWorktrees} from '@cosmew/workspace';
 import {afterEach, expect, test} from 'bun:test';
 import {spawnSync} from 'node:child_process';
 import {
@@ -12,30 +36,6 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {
-  CosmewError,
-  providerSchema,
-  type CommandRuntime,
-  type HostAgentsConfig,
-  type HookPort,
-  type ModelEvent,
-  type ModelInfo,
-  type SubagentNotice,
-  type SubagentParentLimits,
-  type SubagentWorktreePort,
-  type Usage,
-} from '@cosmew/contracts';
-import {
-  BatchRunner,
-  SubagentManager,
-  computeChildReservation,
-  inheritChildLimits,
-  NO_RESERVATION,
-  normalizeAgentsConfig,
-  type ChildRunContext,
-} from '@cosmew/agents';
-import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
-import {GitWorktrees} from '@cosmew/workspace';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {memoryVault, scriptedView} from '../fixtures';
 
@@ -789,7 +789,7 @@ test('explore and plan subagents routed via model_routing.small_model fall back 
       }),
     );
     await app.accounts.add('fixture', 'main', {kind: 'none'});
-    const client = app.createFutrynClient(project);
+    const client = app.createCosmewClient(project);
     await client.discoverModels();
     client.selectModel('parent-model');
     client.setToolsEnabled(true);

@@ -1,13 +1,13 @@
+import {providerSchema, type CommandRuntime, type CommandSandbox, type ModelEvent} from '@cosmew/contracts';
+import {FileMemories} from '@cosmew/persistence';
 import {afterEach, expect, spyOn, test} from 'bun:test';
 import {spawn} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
-import {providerSchema, type CommandRuntime, type CommandSandbox, type ModelEvent} from '@cosmew/contracts';
-import {FileMemories} from '@cosmew/persistence';
-import {openSolid} from '../../apps/tui/src/testing/solid-session';
-import {runExec} from '../../apps/cli/src/exec/main';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
+import {runExec} from '../../apps/cli/src/exec/main';
+import {openSolid} from '../../apps/tui/src/testing/solid-session';
 import {memoryVault, scriptedView, type ScriptedReply, type ScriptedView} from '../fixtures';
 
 import {writeSandboxSettings} from '../sandbox-config';
@@ -215,7 +215,7 @@ async function setup(options: SetupOptions) {
     }),
   );
   await app.accounts.add('fixture', 'main', {kind: 'none'});
-  const client = app.createFutrynClient(project);
+  const client = app.createCosmewClient(project);
   await client.discoverModels();
   client.selectModel('fixture-model');
   client.setToolsEnabled(true);
@@ -818,7 +818,7 @@ test('subagent events emit in order (started -> progress -> finished), render in
   // Session recovery after restart: child is not in listSessions(), but is inspectable and renders in resumed TUI.
   const sessionId = h.client.activeSession()!.id;
   expect(h.client.listSessions().map(s => s.id)).toEqual([sessionId]);
-  const resumedClient = h.app.createFutrynClient(h.project);
+  const resumedClient = h.app.createCosmewClient(h.project);
   resumedClient.setToolsEnabled(true);
   resumedClient.resumeSession(sessionId);
   expect(resumedClient.subagents(sessionId)).toHaveLength(1);

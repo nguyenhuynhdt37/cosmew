@@ -1,5 +1,5 @@
 import type {DesktopNotificationEvent, ModelEvent} from '@cosmew/contracts';
-import type {FutrynClient} from '../../client';
+import type {CosmewClient} from '../../client';
 import type {RemoteBackendMessage, RemoteHostTransport, RemoteStateSnapshot} from '../protocol';
 
 export interface CosmewIpcHostOptions {
@@ -33,7 +33,7 @@ export interface PendingReverseCall {
 }
 
 export interface ActiveStream {
-  history: ReturnType<FutrynClient['activeSession']>;
+  history: ReturnType<CosmewClient['activeSession']>;
   prompt: string | null;
   replay: Map<StreamItem, number>;
   replayBytes: number;

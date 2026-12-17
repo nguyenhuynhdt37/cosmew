@@ -1,7 +1,7 @@
 import type {AppearanceConfig} from '@cosmew/contracts';
-import type {CosmewClient, FutrynClient} from '@cosmew/sdk';
+import type {CosmewClient} from '@cosmew/sdk';
 
-export type SettingsClient = Pick<CosmewClient, keyof FutrynClient>;
+export type SettingsClient = Pick<CosmewClient, keyof CosmewClient>;
 
 export interface SettingRow {
   label: string;
