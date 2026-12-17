@@ -77,8 +77,8 @@ function withEnv(vars: Record<string, string | undefined>, run: () => Promise<vo
 }
 
 describe('Contracts 1.115: PDF user attachments, supportsFastMode, threshold helper & GoalRunner cleanup', () => {
-  test('CONTRACT_VERSION advances to 1.117 and user messages accept bounded valid PDF attachments', () => {
-    expect(CONTRACT_VERSION).toBe('1.117');
+  test('CONTRACT_VERSION advances to 1.118 and user messages accept bounded valid PDF attachments', () => {
+    expect(CONTRACT_VERSION).toBe('1.118');
 
     const pdfBase64 = Buffer.from('%PDF-1.4\n%minimal\n').toString('base64');
     const valid = messageSchema.safeParse({

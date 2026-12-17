@@ -7,11 +7,14 @@ import {Database} from 'bun:sqlite';
 import {LspManager, type ServerSpec} from '@cosmew/code-intel';
 import {
   CosmewError,
+  modelSchema,
   type ConfiguredHook,
   type DesktopNotificationEvent,
   type HookInput,
   type HookPort,
   type ModelEvent,
+  type ModelInfo,
+  type ModelRequest,
   type PermissionSettingsSnapshot,
   type ServiceProcess,
   type Usage,
@@ -475,6 +478,214 @@ test('ProviderHookPromptEvaluator uses model.stream() for SSE-only providers, bo
   await expect(
     executor.run({event: 'PreToolUse', toolName: 'read', toolInput: {path: 'a.txt'}}, callerAbort.signal),
   ).rejects.toMatchObject({code: 'CANCELLED'});
+});
+
+test('ProviderHookPromptEvaluator sizes maxOutputTokens for reasoning vs non-reasoning models and only falls back before output or usage', async () => {
+  const makeModelInfo = (overrides: Partial<ModelInfo> = {}): ModelInfo =>
+    modelSchema.parse({
+      id: 'hook-model',
+      name: 'Hook Model',
+      capabilities: {
+        text: 'supported',
+        tools: 'supported',
+        streaming: 'supported',
+        vision: 'unknown',
+        reasoning: 'unsupported',
+      },
+      contextLimit: 128_000,
+      outputLimit: 16_384,
+      pricing: null,
+      source: 'provider',
+      fetchedAt: new Date(0).toISOString(),
+      metadataSource: null,
+      metadataFetchedAt: null,
+      ...overrides,
+    });
+
+  const reasoningCaps = {
+    text: 'supported' as const,
+    tools: 'supported' as const,
+    streaming: 'supported' as const,
+    vision: 'unknown' as const,
+    reasoning: 'supported' as const,
+  };
+
+  const runCase = async (options: {
+    info?: ModelInfo;
+    stream: (req: ModelRequest, attempt: number) => AsyncIterable<ModelEvent>;
+  }) => {
+    const requests: ModelRequest[] = [];
+    const usages: Usage[] = [];
+    let attempt = 0;
+    const evaluator = new ProviderHookPromptEvaluator({
+      redact: text => text,
+      resolveModel: () => ({
+        modelId: options.info?.id ?? 'hook-model',
+        ...(options.info ? {info: options.info} : {}),
+        recordUsage: usage => usages.push(usage),
+        model: {
+          async generate() {
+            throw new CosmewError('PROTOCOL');
+          },
+          async *stream(req) {
+            requests.push(structuredClone(req));
+            yield* options.stream(req, attempt++);
+          },
+        },
+      }),
+    });
+    const evaluate = () => evaluator.evaluate({prompt: 'Check hook rule', eventPayloadJson: '{}'});
+    return {evaluate, requests, usages};
+  };
+
+  const okStream = async function* (req: ModelRequest): AsyncIterable<ModelEvent> {
+    yield {type: 'started', requestId: req.requestId};
+    yield {type: 'textDelta', text: '{"ok": true}'};
+    yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 10, outputTokens: 5, costUSD: null}};
+  };
+
+  // 1. Missing info and non-reasoning / manual models keep maxOutputTokens=512 and never send reasoningEffort.
+  const noInfo = await runCase({stream: okStream});
+  expect(await noInfo.evaluate()).toEqual({ok: true});
+  expect(noInfo.requests[0]).toMatchObject({maxOutputTokens: 512});
+  expect('reasoningEffort' in noInfo.requests[0]!).toBe(false);
+
+  const nonReasoning = await runCase({info: makeModelInfo(), stream: okStream});
+  expect(await nonReasoning.evaluate()).toEqual({ok: true});
+  expect(nonReasoning.requests[0]).toMatchObject({maxOutputTokens: 512});
+  expect('reasoningEffort' in nonReasoning.requests[0]!).toBe(false);
+
+  const manualModel = await runCase({
+    info: makeModelInfo({
+      id: 'manual-hook-model',
+      source: 'manual',
+      capabilities: {
+        text: 'unknown',
+        tools: 'unknown',
+        streaming: 'unknown',
+        vision: 'unknown',
+        reasoning: 'unknown',
+      },
+      outputLimit: null,
+      contextLimit: null,
+    }),
+    stream: okStream,
+  });
+  expect(await manualModel.evaluate()).toEqual({ok: true});
+  expect(manualModel.requests[0]).toMatchObject({maxOutputTokens: 512});
+  expect('reasoningEffort' in manualModel.requests[0]!).toBe(false);
+
+  // 2. Reasoning model raises maxOutputTokens to 4096 (clamped by outputLimit/contextLimit) and picks safe low effort.
+  const reasoningLow = await runCase({
+    info: makeModelInfo({
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+      outputLimit: 16_384,
+      contextLimit: 128_000,
+    }),
+    stream: okStream,
+  });
+  expect(await reasoningLow.evaluate()).toEqual({ok: true});
+  expect(reasoningLow.requests[0]).toMatchObject({maxOutputTokens: 4096, reasoningEffort: 'low'});
+
+  const reasoningOutputClamped = await runCase({
+    info: makeModelInfo({
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['minimal', 'low', 'medium'],
+      outputLimit: 1_500,
+      contextLimit: 128_000,
+    }),
+    stream: okStream,
+  });
+  expect(await reasoningOutputClamped.evaluate()).toEqual({ok: true});
+  expect(reasoningOutputClamped.requests[0]).toMatchObject({maxOutputTokens: 1_500, reasoningEffort: 'minimal'});
+
+  const reasoningContextClamped = await runCase({
+    info: makeModelInfo({
+      capabilities: reasoningCaps,
+      reasoningOptions: {toggle: true, efforts: ['none', 'minimal', 'low']},
+      outputLimit: 8_192,
+      contextLimit: 2_048,
+    }),
+    stream: okStream,
+  });
+  expect(await reasoningContextClamped.evaluate()).toEqual({ok: true});
+  expect(reasoningContextClamped.requests[0]).toMatchObject({maxOutputTokens: 512, reasoningEffort: 'none'});
+
+  // 3. Fallback omits reasoningEffort on UNSUPPORTED/INVALID_INPUT before any output or usage and stays omitted on retry.
+  const reasoningInfo = makeModelInfo({
+    capabilities: reasoningCaps,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  });
+
+  const unsupportedFallback = await runCase({
+    info: reasoningInfo,
+    async *stream(req, attempt) {
+      yield {type: 'started', requestId: req.requestId};
+      if (attempt === 0) throw new CosmewError('UNSUPPORTED');
+      if (attempt === 1) {
+        yield {type: 'textDelta', text: 'malformed output'};
+        yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 10, outputTokens: 4, costUSD: null}};
+        return;
+      }
+      yield {type: 'textDelta', text: '{"ok": true}'};
+      yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 10, outputTokens: 5, costUSD: null}};
+    },
+  });
+  expect(await unsupportedFallback.evaluate()).toEqual({ok: true});
+  expect(unsupportedFallback.requests).toHaveLength(3);
+  expect(unsupportedFallback.requests[0]!.reasoningEffort).toBe('low');
+  expect('reasoningEffort' in unsupportedFallback.requests[1]!).toBe(false);
+  expect(unsupportedFallback.requests[1]!.instructions).not.toContain('Previous output was invalid JSON');
+  expect('reasoningEffort' in unsupportedFallback.requests[2]!).toBe(false);
+  expect(unsupportedFallback.requests[2]!.instructions).toContain('Previous output was invalid JSON');
+
+  const invalidInputFallback = await runCase({
+    info: reasoningInfo,
+    async *stream(req, attempt) {
+      if (attempt === 0) throw new CosmewError('INVALID_INPUT');
+      yield {type: 'started', requestId: req.requestId};
+      yield {type: 'textDelta', text: '{"ok": false, "reason": "blocked"}'};
+      yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 8, outputTokens: 6, costUSD: null}};
+    },
+  });
+  expect(await invalidInputFallback.evaluate()).toEqual({ok: false, reason: 'blocked'});
+  expect(invalidInputFallback.requests).toHaveLength(2);
+  expect(invalidInputFallback.requests[0]!.reasoningEffort).toBe('low');
+  expect('reasoningEffort' in invalidInputFallback.requests[1]!).toBe(false);
+
+  // 4. Do NOT fallback once output or usage has already been observed on the stream.
+  const midStreamCases: Array<{
+    label: string;
+    event: ModelEvent;
+    errorCode: 'UNSUPPORTED' | 'INVALID_INPUT';
+  }> = [
+    {label: 'textDelta', event: {type: 'textDelta', text: '{"ok":'}, errorCode: 'UNSUPPORTED'},
+    {label: 'reasoningDelta', event: {type: 'reasoningDelta', text: 'thinking...'}, errorCode: 'INVALID_INPUT'},
+    {
+      label: 'usage',
+      event: {type: 'usage', usage: {inputTokens: 6, outputTokens: 2, costUSD: null}},
+      errorCode: 'UNSUPPORTED',
+    },
+    {
+      label: 'toolCallComplete',
+      event: {type: 'toolCallComplete', call: {id: 'c1', name: 'read', input: {path: 'a.ts'}}},
+      errorCode: 'UNSUPPORTED',
+    },
+  ];
+  for (const scenario of midStreamCases) {
+    const midStream = await runCase({
+      info: reasoningInfo,
+      async *stream(req) {
+        yield {type: 'started', requestId: req.requestId};
+        yield scenario.event;
+        throw new CosmewError(scenario.errorCode);
+      },
+    });
+    await expect(midStream.evaluate()).rejects.toMatchObject({code: scenario.errorCode});
+    expect(midStream.requests).toHaveLength(1);
+    expect(midStream.requests[0]!.reasoningEffort).toBe('low');
+  }
 });
 
 test('HTTP hook destroys infinite response stream immediately at 32 KiB cap and runMcpHook unrefs its timeout timer', async () => {

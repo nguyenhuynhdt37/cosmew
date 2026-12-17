@@ -1,7 +1,8 @@
-import {estimateUtf8Tokens, type Message, type ModelRequest} from '@cosmew/contracts';
+import {estimateUtf8Tokens, type Message, type ModelRequest, type PromptCacheEconomics} from '@cosmew/contracts';
 import {compactModelVisibleHistory, contextSize, truncateToolResults} from '../../context/builder';
-import {planCachePrune} from '../../context/cache-pruning';
+import {planCachePrune, type CachePressureOnlyPolicy, type CachePrunePolicy} from '../../context/cache-pruning';
 import type {RecallEntry} from '../../context/prune-recall';
+import type {CacheObservationState} from '../cache-telemetry';
 import type {TurnHost} from '../turn-types';
 import {buildProjectedHistoryState, computePressureRecutLimit, type TruncationPolicy} from './projection-policy';
 import type {TokenBudgetAccountant} from './token-accounting';
@@ -69,8 +70,9 @@ export class ToolOutputProjections {
     exactPrefixLength: number;
     round: number;
     withdrawTools: boolean;
+    cacheState: CacheObservationState;
     previousSample: ReturnType<TurnHost['cacheTracker']['lastSample']>;
-    economics: NonNullable<ReturnType<TurnHost['cacheTracker']['lastSample']>>['cache'] | undefined;
+    economics: PromptCacheEconomics | undefined;
     offeredTokens: number;
     initialGuidanceTokens: number;
     safeArchiveId: ArchiveLookup | undefined;
@@ -80,35 +82,51 @@ export class ToolOutputProjections {
   }) {
     const {ctx} = this;
     const {projected, exactPrefixLength, accountant, safeArchiveId} = params;
-    const pruning = planCachePrune(
-      projected.raw.slice(exactPrefixLength),
-      params.economics && safeArchiveId
-        ? {
-            economics: params.economics,
-            usableWindow: accountant.usableWindow,
-            inputTokens: accountant.calibratedMeasure(
-              projected.tokens + params.offeredTokens + params.initialGuidanceTokens,
-              params.round,
-            ),
-            previousInputTokens: params.previousSample!.inputTokens,
-            elapsedMs: Date.now() - params.previousSample!.sampledAt,
-            remainingRounds: params.withdrawTools
-              ? 0
-              : Math.min(
-                  Math.max(1, Math.min(8, params.round)),
-                  (ctx.budget.maxSteps ?? Infinity) - params.round,
-                  (ctx.budget.maxToolCalls ?? Infinity) - ctx.tools.executed,
-                ),
-            unchangedPrefixTokens: index =>
-              accountant.estimate(projected.raw.slice(0, exactPrefixLength + index)) +
-              params.offeredTokens +
-              params.initialGuidanceTokens,
-            archiveId: safeArchiveId,
-          }
-        : undefined,
-      params.pinned,
-      safeArchiveId,
+    if (ctx.flags.cacheAwarePrune && params.cacheState !== 'absent' && !safeArchiveId) {
+      return {pruning: undefined, projected};
+    }
+    const inputTokens = accountant.calibratedMeasure(
+      projected.tokens + params.offeredTokens + params.initialGuidanceTokens,
+      params.round,
     );
+    let policy: CachePrunePolicy | CachePressureOnlyPolicy | undefined;
+    if (params.economics && params.previousSample && safeArchiveId) {
+      const prevSample = params.previousSample;
+      policy = {
+        economics: params.economics,
+        usableWindow: accountant.usableWindow,
+        inputTokens,
+        previousInputTokens: prevSample.inputTokens,
+        elapsedMs: Math.max(0, Date.now() - prevSample.sampledAt),
+        remainingRounds: params.withdrawTools
+          ? 0
+          : Math.min(
+              Math.max(1, Math.min(8, params.round)),
+              (ctx.budget.maxSteps ?? Infinity) - params.round,
+              (ctx.budget.maxToolCalls ?? Infinity) - ctx.tools.executed,
+            ),
+        unchangedPrefixTokens: index => {
+          const rawPrefix =
+            accountant.estimate(projected.messages.slice(0, exactPrefixLength + index)) +
+            params.offeredTokens +
+            params.initialGuidanceTokens;
+          // Hiệu chỉnh cùng thang đo với `previousInputTokens` theo tỷ lệ của lần lấy mẫu trước,
+          // tránh gọi trực tiếp `calibratedMeasure` (vốn kẹp cận dưới ở tổng `lastInput + lastOutput`).
+          return prevSample.estimate > 0
+            ? Math.min(prevSample.inputTokens, Math.ceil(prevSample.inputTokens * (rawPrefix / prevSample.estimate)))
+            : rawPrefix;
+        },
+        archiveId: safeArchiveId,
+      };
+    } else if (ctx.flags.cacheAwarePrune && params.cacheState !== 'absent' && safeArchiveId) {
+      policy = {
+        pressureOnly: true,
+        usableWindow: accountant.usableWindow,
+        inputTokens,
+        archiveId: safeArchiveId,
+      };
+    }
+    const pruning = planCachePrune(projected.raw.slice(exactPrefixLength), policy, params.pinned, safeArchiveId);
     if (!pruning) return {pruning: undefined, projected};
 
     this._hasProjections = true;

@@ -1,4 +1,11 @@
-import type {ModelRequest, SampledPromptEvent, Selection, SAMPLED_PROMPT, Usage} from '@cosmew/contracts';
+import type {
+  ModelRequest,
+  PromptCacheEconomics,
+  SampledPromptEvent,
+  Selection,
+  SAMPLED_PROMPT,
+  Usage,
+} from '@cosmew/contracts';
 import type {PruneTrigger} from '../context/cache-pruning';
 import {
   buildPrefixSnapshot,
@@ -10,11 +17,47 @@ import {
 } from './cache-prefix';
 
 export type {CacheInvalidationReason, CacheProjection};
+export type CacheObservationState = 'confirmed' | 'unknown' | 'absent';
+
+export const CACHE_PROBE_MIN_TOKENS = 4_096;
+export const CACHE_PROBE_MAX_ELAPSED_MS = 4 * 60_000;
+export const CACHE_ABSENT_CONSECUTIVE_PROBES = 2;
 
 type SampleMetadata = NonNullable<SampledPromptEvent[typeof SAMPLED_PROMPT]>;
 type CacheReasonCounts = Readonly<
   Partial<Record<CacheInvalidationReason | 'cache_expired' | 'cache_key_changed', number>>
 >;
+
+interface BindingCacheState {
+  readonly accountId: string;
+  readonly modelId: string;
+  confirmed: boolean;
+  explicitEconomics?: PromptCacheEconomics;
+  inferredEconomics?: PromptCacheEconomics;
+  consecutiveZeroProbes: number;
+  lastSample?: {
+    cacheKey: string;
+    sampledAt: number;
+    inputTokens: number;
+  };
+}
+
+function bindingKeyFor(replay: SampleMetadata['replay']): string {
+  const binding = replay.binding;
+  if (binding) return `${binding.accountId}\0${binding.modelId}\0${binding.endpointHash}`;
+  return `${replay.accountId}\0${replay.modelId}`;
+}
+
+function inferCacheEconomics(
+  writeTokens: number,
+  protocol: NonNullable<SampleMetadata['replay']['binding']>['protocol'] | undefined,
+  existing?: PromptCacheEconomics,
+): PromptCacheEconomics {
+  if (writeTokens > 0) return {readRate: 0.1, writeRate: 1.25, ttlMs: 5 * 60_000};
+  if (existing) return existing;
+  if (protocol === 'responses' || protocol === 'azure') return {readRate: 0.1, writeRate: 1};
+  return {readRate: 0.1, writeRate: 1, ttlMs: 5 * 60_000};
+}
 
 export interface CacheRequestPrefix {
   readonly requestIndex: number;
@@ -43,6 +86,7 @@ export interface CacheRequestTelemetry extends CacheRequestPrefix {
 }
 
 const MAX_ENTRIES = 256;
+const MAX_BINDINGS = 32;
 
 /** Chẩn đoán trực tiếp. Chỉ giữ lại request chuẩn hóa gần nhất để so sánh. */
 export class CacheTelemetry {
@@ -50,7 +94,14 @@ export class CacheTelemetry {
   private requestIndex = 0;
   private compactionRevision = 0;
   private readonly completed: CacheRequestTelemetry[] = [];
-  private latestSample?: SampleMetadata & {cacheKey: string; sampledAt: number; inputTokens: number};
+  private latestSample?: SampleMetadata & {
+    cacheKey: string;
+    sampledAt: number;
+    inputTokens: number;
+    estimate: number;
+  };
+  /** Trạng thái quan sát KV-cache tích lũy theo binding trong suốt phiên. */
+  private readonly bindingStates = new Map<string, BindingCacheState>();
 
   lastSample(selection: Selection, cacheKey: string) {
     const sample = this.latestSample;
@@ -60,6 +111,45 @@ export class CacheTelemetry {
       sample.replay.modelId === selection.modelId
     )
       return sample;
+  }
+
+  private sampleFor(selection: Selection, cacheKey?: string) {
+    if (cacheKey !== undefined) return this.lastSample(selection, cacheKey);
+    const sample = this.latestSample;
+    if (sample && sample.replay.accountId === selection.accountId && sample.replay.modelId === selection.modelId) {
+      return sample;
+    }
+  }
+
+  private findBindingStates(selection: Selection): BindingCacheState[] {
+    const latest = this.latestSample;
+    if (latest && latest.replay.accountId === selection.accountId && latest.replay.modelId === selection.modelId) {
+      const current = this.bindingStates.get(bindingKeyFor(latest.replay));
+      if (current) return [current];
+    }
+    const matches: BindingCacheState[] = [];
+    for (const state of this.bindingStates.values()) {
+      if (state.accountId === selection.accountId && state.modelId === selection.modelId) matches.push(state);
+    }
+    return matches;
+  }
+
+  cacheState(selection: Selection, cacheKey?: string): CacheObservationState {
+    if (this.sampleFor(selection, cacheKey)?.cache) return 'confirmed';
+    const states = this.findBindingStates(selection);
+    if (!states.length) return 'unknown';
+    if (states.some(state => state.confirmed)) return 'confirmed';
+    if (states.every(state => state.consecutiveZeroProbes >= CACHE_ABSENT_CONSECUTIVE_PROBES)) return 'absent';
+    return 'unknown';
+  }
+
+  effectiveEconomics(selection: Selection, cacheKey?: string): PromptCacheEconomics | undefined {
+    const explicit = this.sampleFor(selection, cacheKey)?.cache;
+    if (explicit) return explicit;
+    for (const state of this.findBindingStates(selection)) {
+      if (state.confirmed) return state.explicitEconomics ?? state.inferredEconomics;
+    }
+    return undefined;
   }
 
   noteAttempt(selection: Selection, cacheKey: string, requestedAt: number): number | undefined {
@@ -103,6 +193,70 @@ export class CacheTelemetry {
     }
   }
 
+  private updateBindingState(
+    old: CacheTelemetry['latestSample'],
+    prefix: CacheRequestPrefix | undefined,
+    usage: Usage,
+    metadata: SampleMetadata | undefined,
+    cacheKey: string | undefined,
+    estimate: number | undefined,
+    requestedAt: number | undefined,
+    previousSampleAt: number | undefined,
+    sampledAt: number,
+  ): void {
+    const replay = metadata?.replay;
+    if (!replay) return;
+    const key = bindingKeyFor(replay);
+    let state = this.bindingStates.get(key);
+    if (!state) {
+      state = {
+        accountId: replay.accountId,
+        modelId: replay.modelId,
+        confirmed: false,
+        consecutiveZeroProbes: 0,
+      };
+    }
+
+    const readTokens = usage.cacheReadTokens ?? 0;
+    const writeTokens = usage.cacheWriteTokens ?? 0;
+    if (metadata.cache !== undefined) {
+      state.confirmed = true;
+      state.explicitEconomics = metadata.cache;
+      state.consecutiveZeroProbes = 0;
+    } else if (readTokens > 0 || writeTokens > 0) {
+      state.confirmed = true;
+      state.consecutiveZeroProbes = 0;
+      state.inferredEconomics = inferCacheEconomics(writeTokens, replay.binding?.protocol, state.inferredEconomics);
+    } else if (!state.confirmed) {
+      const prev = state.lastSample;
+      const prevBindingMatches = old !== undefined && bindingKeyFor(old.replay) === key;
+      const baseSampledAt = prevBindingMatches && previousSampleAt !== undefined ? previousSampleAt : prev?.sampledAt;
+      const elapsedMs = baseSampledAt !== undefined ? (requestedAt ?? sampledAt) - baseSampledAt : undefined;
+      const probeEligible =
+        prev !== undefined &&
+        elapsedMs !== undefined &&
+        elapsedMs >= 0 &&
+        elapsedMs < CACHE_PROBE_MAX_ELAPSED_MS &&
+        cacheKey !== undefined &&
+        prev.cacheKey === cacheKey &&
+        prefix?.invalidationReason === 'stable_append' &&
+        prev.inputTokens >= CACHE_PROBE_MIN_TOKENS;
+      if (probeEligible) state.consecutiveZeroProbes++;
+    }
+
+    const inputTokens = usage.inputTokens ?? estimate;
+    if (cacheKey && inputTokens !== undefined) {
+      state.lastSample = {cacheKey, sampledAt: requestedAt ?? sampledAt, inputTokens};
+    }
+    // Duy trì thứ tự gần nhất và giới hạn kích thước bảng binding trong phiên.
+    this.bindingStates.delete(key);
+    this.bindingStates.set(key, state);
+    if (this.bindingStates.size > MAX_BINDINGS) {
+      const oldest = this.bindingStates.keys().next().value;
+      if (oldest !== undefined) this.bindingStates.delete(oldest);
+    }
+  }
+
   finish(
     prefix: CacheRequestPrefix | undefined,
     usage: Usage,
@@ -119,9 +273,10 @@ export class CacheTelemetry {
     const old = this.latestSample;
     const {metadata, cacheKey, estimate, requestedAt, previousSampleAt, providerCache, projection} = observation ?? {};
     const sampledAt = Date.now();
+    this.updateBindingState(old, prefix, usage, metadata, cacheKey, estimate, requestedAt, previousSampleAt, sampledAt);
     this.latestSample =
       metadata && cacheKey && estimate !== undefined
-        ? {...metadata, cacheKey, sampledAt, inputTokens: usage.inputTokens ?? estimate}
+        ? {...metadata, cacheKey, sampledAt, inputTokens: usage.inputTokens ?? estimate, estimate}
         : undefined;
     if (!prefix) return;
     const {inputTokens, outputTokens, costUSD} = usage;

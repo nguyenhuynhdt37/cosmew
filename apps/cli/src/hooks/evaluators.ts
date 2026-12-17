@@ -4,10 +4,16 @@ import {
   type HookAgentPort,
   type HookPromptEvaluation,
   type HookPromptPort,
+  type ModelInfo,
   type ModelPort,
   type Usage,
 } from '@cosmew/contracts';
 import type {HookAgentEvaluatorOptions, HookPromptEvaluatorOptions} from './types';
+
+type HookPromptResolvedModel = ReturnType<HookPromptEvaluatorOptions['resolveModel']> & {info?: ModelInfo};
+type ProviderHookPromptEvaluatorOptions = Omit<HookPromptEvaluatorOptions, 'resolveModel'> & {
+  resolveModel(requestedModel?: string): HookPromptResolvedModel;
+};
 
 const PROMPT_INSTRUCTIONS =
   'You are an independent, read-only hook policy evaluator. ' +
@@ -15,6 +21,34 @@ const PROMPT_INSTRUCTIONS =
   'Return ONLY one JSON object: {"ok": true} to allow or {"ok": false, "reason": "<concise explanation>"} to block.';
 
 const MAX_STREAM_TEXT_CHARS = 16_384;
+const LOW_EFFORT_PRIORITY = ['minimal', 'low', 'medium'] as const;
+
+function resolveLowReasoningEffort(info: ModelInfo | undefined): string | undefined {
+  if (info?.capabilities.reasoning !== 'supported') return undefined;
+  const efforts = info.reasoningEfforts ?? info.reasoningOptions?.efforts;
+  if (!efforts?.length) return undefined;
+  if (info.reasoningOptions?.toggle === true && efforts.includes('none')) return 'none';
+  return LOW_EFFORT_PRIORITY.find(level => efforts.includes(level));
+}
+
+function resolveHookMaxOutputTokens(info: ModelInfo | undefined): number {
+  if (info?.capabilities.reasoning !== 'supported') {
+    return info?.contextLimit && 512 >= info.contextLimit
+      ? Math.max(1, Math.min(512, Math.floor(info.contextLimit / 4)))
+      : 512;
+  }
+  let maxOutputTokens = Math.min(4096, info.outputLimit ?? 4096);
+  if (info.contextLimit && maxOutputTokens >= info.contextLimit) {
+    maxOutputTokens = Math.max(1, Math.min(maxOutputTokens, Math.floor(info.contextLimit / 4)));
+  }
+  return maxOutputTokens;
+}
+
+function isEffortFallbackError(error: unknown, signal?: AbortSignal): boolean {
+  return (
+    !signal?.aborted && error instanceof FutrynError && (error.code === 'UNSUPPORTED' || error.code === 'INVALID_INPUT')
+  );
+}
 
 function findClosingBrace(body: string, start: number): number {
   let depth = 0;
@@ -89,52 +123,83 @@ async function runVerdictStreamAttempt(
   modelId: string,
   content: string,
   instructions: string,
+  maxOutputTokens: number,
+  reasoningEffort: string | undefined,
   signal?: AbortSignal,
-): Promise<{text: string; sawToolCall: boolean; completed: boolean; reportedUsage?: Usage}> {
-  let text = '';
-  let sawToolCall = false;
-  let completed = false;
-  let reportedUsage: Usage | undefined;
-  for await (const event of model.stream(
-    {
-      requestId: randomUUID(),
-      modelId,
-      instructions,
-      messages: [{role: 'user', content}],
-      tools: [],
-      maxOutputTokens: 512,
-    },
-    signal,
-  )) {
+): Promise<{
+  text: string;
+  sawToolCall: boolean;
+  completed: boolean;
+  reportedUsage?: Usage;
+  effortRejected: boolean;
+}> {
+  const efforts: (string | undefined)[] = reasoningEffort ? [reasoningEffort, undefined] : [undefined];
+  let effortRejected = false;
+  for (let idx = 0; idx < efforts.length; idx++) {
     signal?.throwIfAborted();
-    switch (event.type) {
-      case 'responseDiscarded':
-        text = '';
-        sawToolCall = false;
-        break;
-      case 'textDelta':
-        if (text.length < MAX_STREAM_TEXT_CHARS) {
-          text += event.text.slice(0, MAX_STREAM_TEXT_CHARS - text.length);
+    const effort = efforts[idx];
+    let text = '';
+    let sawToolCall = false;
+    let sawOutputOrUsage = false;
+    let completed = false;
+    let reportedUsage: Usage | undefined;
+    try {
+      for await (const event of model.stream(
+        {
+          requestId: randomUUID(),
+          modelId,
+          instructions,
+          messages: [{role: 'user', content}],
+          tools: [],
+          maxOutputTokens,
+          ...(effort ? {reasoningEffort: effort} : {}),
+        },
+        signal,
+      )) {
+        signal?.throwIfAborted();
+        switch (event.type) {
+          case 'responseDiscarded':
+            text = '';
+            sawToolCall = false;
+            break;
+          case 'textDelta':
+            if (event.text.length > 0) sawOutputOrUsage = true;
+            if (text.length < MAX_STREAM_TEXT_CHARS) {
+              text += event.text.slice(0, MAX_STREAM_TEXT_CHARS - text.length);
+            }
+            break;
+          case 'reasoningDelta':
+            if (event.text.length > 0) sawOutputOrUsage = true;
+            break;
+          case 'toolCallComplete':
+            sawOutputOrUsage = true;
+            sawToolCall = true;
+            break;
+          case 'usage':
+            sawOutputOrUsage = true;
+            reportedUsage = event.usage;
+            break;
+          case 'completed':
+            sawOutputOrUsage = true;
+            completed = true;
+            reportedUsage = event.usage;
+            break;
         }
-        break;
-      case 'toolCallComplete':
-        sawToolCall = true;
-        break;
-      case 'usage':
-        reportedUsage = event.usage;
-        break;
-      case 'completed':
-        completed = true;
-        reportedUsage = event.usage;
-        break;
+      }
+      return {text, sawToolCall, completed, reportedUsage, effortRejected};
+    } catch (error) {
+      const canFallback =
+        effort !== undefined && idx + 1 < efforts.length && !sawOutputOrUsage && isEffortFallbackError(error, signal);
+      if (!canFallback) throw error;
+      effortRejected = true;
     }
   }
-  return {text, sawToolCall, completed, reportedUsage};
+  throw new FutrynError('PROTOCOL');
 }
 
 /** Bộ đánh giá LLM một lượt cho các hook `type: "prompt"` (ADR 0165). */
 export class ProviderHookPromptEvaluator implements HookPromptPort {
-  constructor(private readonly options: HookPromptEvaluatorOptions) {}
+  constructor(private readonly options: ProviderHookPromptEvaluatorOptions) {}
 
   async evaluate(
     request: {prompt: string; eventPayloadJson: string; model?: string},
@@ -142,7 +207,9 @@ export class ProviderHookPromptEvaluator implements HookPromptPort {
   ): Promise<HookPromptEvaluation> {
     signal?.throwIfAborted();
     const {resolveModel, redact} = this.options;
-    const {model, modelId, recordUsage} = resolveModel(request.model);
+    const {model, modelId, info, recordUsage} = resolveModel(request.model);
+    const maxOutputTokens = resolveHookMaxOutputTokens(info);
+    let effort = resolveLowReasoningEffort(info);
     const content = redact(request.prompt).slice(0, MAX_STREAM_TEXT_CHARS);
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -153,7 +220,16 @@ export class ProviderHookPromptEvaluator implements HookPromptPort {
           : PROMPT_INSTRUCTIONS +
             ' Previous output was invalid JSON. Reply ONLY with {"ok":true} or {"ok":false,"reason":"..."}.';
       // Dùng đường truyền streaming để các provider chỉ hỗ trợ SSE (vd ChatGPT OAuth / Responses) hoạt động ổn định.
-      const result = await runVerdictStreamAttempt(model, modelId, content, instructions, signal);
+      const result = await runVerdictStreamAttempt(
+        model,
+        modelId,
+        content,
+        instructions,
+        maxOutputTokens,
+        effort,
+        signal,
+      );
+      if (result.effortRejected) effort = undefined;
       if (result.reportedUsage) recordUsage(result.reportedUsage);
       signal?.throwIfAborted();
       if (!result.completed) throw new FutrynError('PROTOCOL');

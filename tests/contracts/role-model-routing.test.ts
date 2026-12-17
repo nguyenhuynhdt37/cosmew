@@ -2,8 +2,10 @@ import {
   FutrynError,
   modelSchema,
   providerSchema,
+  type Account,
   type CommandRuntime,
   type ModelEvent,
+  type ModelInfo,
   type ModelPort,
   type ModelRequest,
   type ToolPort,
@@ -12,12 +14,15 @@ import {
 import {COMPACTION_PROMPT, Conversation} from '@cosmew/core';
 import {loadHostModelRouting} from '@cosmew/models';
 import {openPrivateDatabase, SqliteConversations} from '@cosmew/persistence';
+import {Redactor} from '@cosmew/security';
 import {afterEach, expect, test} from 'bun:test';
 import {chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
+import type {EphemeralTasksDeps} from '../../apps/cli/src/runtime/ephemeral/model-routing';
+import {runGenerateSessionTitle} from '../../apps/cli/src/runtime/ephemeral/session-title';
 import {memoryVault, scriptedView} from '../fixtures';
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -352,6 +357,265 @@ test('generateSessionTitle follows title > small_model > main precedence and fal
   await expect(client.renameCurrentSession(undefined, abortInFlight.signal)).rejects.toThrow();
   expect(titleRequests).toEqual(['title-model']);
   abortInFlight = undefined;
+});
+
+test('runGenerateSessionTitle sizes maxOutputTokens for reasoning targets, selects low effort, and only falls back before output or usage', async () => {
+  const makeTitleModelInfo = (overrides: Partial<ModelInfo> = {}): ModelInfo =>
+    modelSchema.parse({
+      id: 'title-model',
+      name: 'Title Model',
+      capabilities: {
+        text: 'supported',
+        tools: 'supported',
+        streaming: 'supported',
+        vision: 'unknown',
+        reasoning: 'unsupported',
+      },
+      contextLimit: 128_000,
+      outputLimit: 16_384,
+      pricing: null,
+      source: 'provider',
+      fetchedAt: new Date(0).toISOString(),
+      metadataSource: null,
+      metadataFetchedAt: null,
+      ...overrides,
+    });
+
+  const reasoningCaps = {
+    text: 'supported' as const,
+    tools: 'supported' as const,
+    streaming: 'supported' as const,
+    vision: 'unknown' as const,
+    reasoning: 'supported' as const,
+  };
+
+  const runTitleCase = async (options: {
+    primaryInfo: ModelInfo;
+    routedInfo?: ModelInfo;
+    stream: (req: ModelRequest, attempt: number, signal?: AbortSignal) => AsyncIterable<ModelEvent>;
+    signal?: AbortSignal;
+  }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'cosmew-title-reasoning-'));
+    const db = openPrivateDatabase(dir);
+    cleanups.push(() => {
+      db.close();
+      rmSync(dir, {recursive: true, force: true});
+    });
+    const store = new SqliteConversations(db);
+    const accountId = crypto.randomUUID();
+    const account: Account = {
+      id: accountId,
+      providerId: 'fixture',
+      alias: 'main',
+      credential: {kind: 'none'},
+      status: 'valid',
+      validatedAt: new Date(0).toISOString(),
+    };
+    const selection = {accountId, modelId: options.primaryInfo.id};
+    const sessionId = store.create(selection);
+    store.append(sessionId, {role: 'user', content: 'Fix OAuth token refresh handling'}, 'committed');
+    store.append(sessionId, {role: 'assistant', content: 'Updated token refresh and added tests.'}, 'committed');
+
+    const requests: ModelRequest[] = [];
+    let attempt = 0;
+    const model: ModelPort = {
+      async generate() {
+        throw new FutrynError('UNSUPPORTED');
+      },
+      async *stream(req, signal) {
+        requests.push(structuredClone(req));
+        yield* options.stream(req, attempt++, signal);
+      },
+    };
+
+    const deps: EphemeralTasksDeps = {
+      accounts: {
+        get(id: string) {
+          if (id !== accountId) throw new FutrynError('NOT_FOUND');
+          return account;
+        },
+      } as unknown as EphemeralTasksDeps['accounts'],
+      cachedModel: (_acc, modelId) => {
+        if (modelId === options.primaryInfo.id) return options.primaryInfo;
+        if (options.routedInfo && modelId === options.routedInfo.id) return options.routedInfo;
+        return undefined;
+      },
+      modelPort: () => model,
+      redactor: new Redactor(),
+      conversations: store,
+      assertSessionWorkspace: () => {},
+      toolsEnabled: () => true,
+      memoriesAutoExtract: false,
+      memories: () => ({}) as ReturnType<EphemeralTasksDeps['memories']>,
+      activeSessionId: () => sessionId,
+      getMode: () => 'chat',
+      getPermissionMode: () => 'default',
+      ...(options.routedInfo
+        ? {
+            currentModelRouting: () => ({title: options.routedInfo!.id}),
+            resolveSubagentModel: (ref: string, defaultAccountId: string) =>
+              ref === options.routedInfo!.id
+                ? {
+                    selection: {accountId: defaultAccountId, modelId: options.routedInfo!.id},
+                    model: options.routedInfo!,
+                  }
+                : undefined,
+          }
+        : {}),
+    };
+
+    const run = () => runGenerateSessionTitle(deps, sessionId, options.signal);
+    return {run, requests};
+  };
+
+  const titleStream = (title: string) =>
+    async function* (req: ModelRequest): AsyncIterable<ModelEvent> {
+      yield {type: 'started', requestId: req.requestId};
+      yield {type: 'textDelta', text: title};
+      yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+    };
+
+  // 1. Reasoning target expands maxOutputTokens to 2048 and picks safe low effort.
+  const reasoningLow = await runTitleCase({
+    primaryInfo: makeTitleModelInfo({
+      id: 'reasoning-main',
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+      outputLimit: 16_384,
+      contextLimit: 128_000,
+    }),
+    stream: titleStream('OAuth Token Refresh Fix'),
+  });
+  expect(await reasoningLow.run()).toBe('OAuth Token Refresh Fix');
+  expect(reasoningLow.requests).toHaveLength(1);
+  expect(reasoningLow.requests[0]).toMatchObject({maxOutputTokens: 2048, reasoningEffort: 'low'});
+
+  // 2. Clamped by outputLimit and contextLimit; respects 'minimal' and toggle 'none'.
+  const outputClamped = await runTitleCase({
+    primaryInfo: makeTitleModelInfo({
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['minimal', 'low', 'medium'],
+      outputLimit: 1_024,
+      contextLimit: 128_000,
+    }),
+    stream: titleStream('Clamped Output Title'),
+  });
+  expect(await outputClamped.run()).toBe('Clamped Output Title');
+  expect(outputClamped.requests[0]).toMatchObject({maxOutputTokens: 1_024, reasoningEffort: 'minimal'});
+
+  const contextClamped = await runTitleCase({
+    primaryInfo: makeTitleModelInfo({
+      capabilities: reasoningCaps,
+      reasoningOptions: {toggle: true, efforts: ['none', 'minimal', 'low']},
+      outputLimit: 8_192,
+      contextLimit: 1_024,
+    }),
+    stream: titleStream('Clamped Context Title'),
+  });
+  expect(await contextClamped.run()).toBe('Clamped Context Title');
+  expect(contextClamped.requests[0]).toMatchObject({maxOutputTokens: 256, reasoningEffort: 'none'});
+
+  // 3. Non-reasoning and manual targets keep maxOutputTokens=256 and omit reasoningEffort.
+  const nonReasoning = await runTitleCase({
+    primaryInfo: makeTitleModelInfo({id: 'plain-model'}),
+    stream: titleStream('Plain Title'),
+  });
+  expect(await nonReasoning.run()).toBe('Plain Title');
+  expect(nonReasoning.requests[0]).toMatchObject({maxOutputTokens: 256});
+  expect('reasoningEffort' in nonReasoning.requests[0]!).toBe(false);
+
+  const manualTarget = await runTitleCase({
+    primaryInfo: makeTitleModelInfo({
+      id: 'manual-model',
+      source: 'manual',
+      capabilities: {
+        text: 'unknown',
+        tools: 'unknown',
+        streaming: 'unknown',
+        vision: 'unknown',
+        reasoning: 'unknown',
+      },
+      outputLimit: null,
+      contextLimit: null,
+    }),
+    stream: titleStream('Manual Title'),
+  });
+  expect(await manualTarget.run()).toBe('Manual Title');
+  expect(manualTarget.requests[0]).toMatchObject({maxOutputTokens: 256});
+  expect('reasoningEffort' in manualTarget.requests[0]!).toBe(false);
+
+  // 4. Fallback omits reasoningEffort on UNSUPPORTED and INVALID_INPUT before any output/usage.
+  const reasoningInfo = makeTitleModelInfo({
+    id: 'reasoning-fallback',
+    capabilities: reasoningCaps,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  });
+
+  for (const errorCode of ['UNSUPPORTED', 'INVALID_INPUT'] as const) {
+    const recovered = await runTitleCase({
+      primaryInfo: reasoningInfo,
+      async *stream(req, attempt) {
+        yield {type: 'started', requestId: req.requestId};
+        if (attempt === 0) throw new FutrynError(errorCode);
+        yield {type: 'textDelta', text: `Recovered After ${errorCode}`};
+        yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+      },
+    });
+    expect(await recovered.run()).toBe(`Recovered After ${errorCode}`);
+    expect(recovered.requests).toHaveLength(2);
+    expect(recovered.requests[0]!.reasoningEffort).toBe('low');
+    expect('reasoningEffort' in recovered.requests[1]!).toBe(false);
+  }
+
+  // 5. Do NOT fallback once output or usage has already been observed on the stream.
+  const midStreamCases: Array<{event: ModelEvent; errorCode: 'UNSUPPORTED' | 'INVALID_INPUT'}> = [
+    {event: {type: 'textDelta', text: 'Partial title output emitted. '}, errorCode: 'UNSUPPORTED'},
+    {event: {type: 'reasoningDelta', text: 'Thinking through conversation context. '}, errorCode: 'INVALID_INPUT'},
+    {event: {type: 'usage', usage: USAGE}, errorCode: 'UNSUPPORTED'},
+  ];
+  for (const scenario of midStreamCases) {
+    const midStream = await runTitleCase({
+      primaryInfo: reasoningInfo,
+      async *stream(req) {
+        yield {type: 'started', requestId: req.requestId};
+        yield scenario.event;
+        throw new FutrynError(scenario.errorCode);
+      },
+    });
+    await expect(midStream.run()).rejects.toMatchObject({code: scenario.errorCode});
+    expect(midStream.requests).toHaveLength(1);
+    expect(midStream.requests[0]!.reasoningEffort).toBe('low');
+  }
+
+  // 6. Routed reasoning title target applies the same sizing and pre-output fallback before falling back to primary.
+  const routedReasoning = await runTitleCase({
+    primaryInfo: makeTitleModelInfo({id: 'primary-plain'}),
+    routedInfo: makeTitleModelInfo({
+      id: 'routed-reasoning',
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['low', 'medium', 'high'],
+      outputLimit: 16_384,
+      contextLimit: 128_000,
+    }),
+    async *stream(req, attempt) {
+      yield {type: 'started', requestId: req.requestId};
+      if (attempt === 0) throw new FutrynError('UNSUPPORTED');
+      yield {type: 'textDelta', text: 'Routed Reasoning Title'};
+      yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+    },
+  });
+  expect(await routedReasoning.run()).toBe('Routed Reasoning Title');
+  expect(routedReasoning.requests).toHaveLength(2);
+  expect(routedReasoning.requests[0]).toMatchObject({
+    modelId: 'routed-reasoning',
+    maxOutputTokens: 2048,
+    reasoningEffort: 'low',
+  });
+  expect(routedReasoning.requests[1]).toMatchObject({
+    modelId: 'routed-reasoning',
+    maxOutputTokens: 2048,
+  });
+  expect('reasoningEffort' in routedReasoning.requests[1]!).toBe(false);
 });
 
 // ---------------------------------------------------------------------------------------------

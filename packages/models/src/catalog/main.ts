@@ -19,6 +19,21 @@ export class ModelCatalog {
       local?.supported ?? (local?.efforts ? true : (config?.supported ?? (config?.efforts ? true : undefined)));
     const efforts = local?.efforts ?? config?.efforts ?? model.reasoningEfforts ?? model.reasoningOptions?.efforts;
     const resolved = {...model, capabilities: {...model.capabilities}};
+    const declaredLimits = this.transport.provider.limits;
+    const modelLimits =
+      declaredLimits?.models && Object.hasOwn(declaredLimits.models, model.id)
+        ? declaredLimits.models[model.id]
+        : undefined;
+    const contextLimit = modelLimits?.contextLimit ?? declaredLimits?.contextLimit ?? model.contextLimit;
+    let outputLimit = modelLimits?.outputLimit ?? declaredLimits?.outputLimit ?? model.outputLimit;
+    const contextTier =
+      modelLimits?.contextLimit !== undefined ? 2 : declaredLimits?.contextLimit !== undefined ? 1 : 0;
+    const outputTier = modelLimits?.outputLimit !== undefined ? 2 : declaredLimits?.outputLimit !== undefined ? 1 : 0;
+    if (contextTier > outputTier && contextLimit !== null && outputLimit !== null && outputLimit >= contextLimit) {
+      outputLimit = contextLimit > 1 ? contextLimit - 1 : null;
+    }
+    if (contextLimit !== resolved.contextLimit) resolved.contextLimit = contextLimit;
+    if (outputLimit !== resolved.outputLimit) resolved.outputLimit = outputLimit;
     if (supported !== undefined) resolved.capabilities.reasoning = supported ? 'supported' : 'unsupported';
     if (resolved.capabilities.reasoning === 'unsupported') {
       delete resolved.reasoningEfforts;

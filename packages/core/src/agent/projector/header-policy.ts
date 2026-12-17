@@ -141,7 +141,9 @@ export function assemblePreparedRequest(params: {
     cacheProjection: {
       runtimeNotices: params.runtimeNotices,
       prunedHistory: params.prunedHistory,
-      ...(params.pruning && params.hasEconomics ? {pruning: params.pruning} : {}),
+      ...(params.pruning && (params.hasEconomics || params.pruning.trigger !== 'legacy')
+        ? {pruning: params.pruning}
+        : {}),
       ...(accountant.replayProfile && history.some(message => message.providerReplay || message.reasoning)
         ? {replayTokens: Math.max(0, estimate - (estimateTokens(history) + headerTokens))}
         : {}),

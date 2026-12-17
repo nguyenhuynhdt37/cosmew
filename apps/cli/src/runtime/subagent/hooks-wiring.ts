@@ -109,6 +109,7 @@ function createHookPromptEvaluator(deps: HooksAndAutomationDeps): ProviderHookPr
       return {
         model: deps.modelPort(account, targetSelection, info),
         modelId: targetSelection.modelId,
+        info,
         recordUsage: usage => {
           if (!usageSessionId) return;
           deps.conversations.addUsage(

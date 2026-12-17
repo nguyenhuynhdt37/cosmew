@@ -346,3 +346,290 @@ test('renderProviderToml preserves explicit discovery catalog when models list i
   expect(renderedImplicitManual).not.toContain('catalog =');
   expect(load(renderedImplicitManual).providers[0]!.provider).toEqual(implicitManual.provider);
 });
+
+test('provider-level shorthand context_limit and output_limit parse into provider.limits', () => {
+  const both = load(`
+[model_providers.router]
+base_url = "https://router.example/v1"
+context_limit = 1048576
+output_limit = 65536
+`);
+  expect(both.diagnostics).toEqual([]);
+  expect(both.providers[0]!.provider.limits).toEqual({
+    contextLimit: 1_048_576,
+    outputLimit: 65_536,
+  });
+
+  const contextOnly = load(`
+[model_providers.ctx]
+base_url = "https://ctx.example/v1"
+context_limit = 500000
+`);
+  expect(contextOnly.diagnostics).toEqual([]);
+  expect(contextOnly.providers[0]!.provider.limits).toEqual({contextLimit: 500_000});
+
+  const outputOnly = load(`
+[model_providers.out]
+base_url = "https://out.example/v1"
+output_limit = 16384
+`);
+  expect(outputOnly.diagnostics).toEqual([]);
+  expect(outputOnly.providers[0]!.provider.limits).toEqual({outputLimit: 16_384});
+
+  // Shorthand field can coexist with non-overlapping [limits] fields and per-model overrides.
+  const combined = load(`
+[model_providers.mix]
+base_url = "https://mix.example/v1"
+context_limit = 200000
+
+[model_providers.mix.limits]
+output_limit = 32768
+
+[model_providers.mix.limits.models."ag/gemini-4-neon-xhigh"]
+context_limit = 1048576
+`);
+  expect(combined.diagnostics).toEqual([]);
+  expect(combined.providers[0]!.provider.limits).toEqual({
+    contextLimit: 200_000,
+    outputLimit: 32_768,
+    models: {'ag/gemini-4-neon-xhigh': {contextLimit: 1_048_576}},
+  });
+
+  // Maximum permitted boundaries are accepted.
+  const maxBounds = load(`
+[model_providers.maxed]
+base_url = "https://maxed.example/v1"
+context_limit = 100000000
+output_limit = 10000000
+`);
+  expect(maxBounds.diagnostics).toEqual([]);
+  expect(maxBounds.providers[0]!.provider.limits).toEqual({
+    contextLimit: 100_000_000,
+    outputLimit: 10_000_000,
+  });
+});
+
+test('limits tables and per-model overrides parse slash/dot model IDs and camelCase keys', () => {
+  const standard = load(`
+[model_providers.router]
+name = "9Router"
+base_url = "https://router.example/v1"
+models = ["ag/gemini-4-neon-xhigh", "anthropic/claude-4.5-sonnet", "openai/gpt-5.2"]
+
+[model_providers.router.limits]
+context_limit = 200000
+output_limit = 32768
+
+[model_providers.router.limits.models."ag/gemini-4-neon-xhigh"]
+context_limit = 1048576
+output_limit = 65536
+
+[model_providers.router.limits.models."anthropic/claude-4.5-sonnet"]
+output_limit = 16384
+
+[model_providers.router.limits.models."openai/gpt-5.2"]
+context_limit = 400000
+`);
+  expect(standard.diagnostics).toEqual([]);
+  expect(standard.providers[0]!.provider.limits).toEqual({
+    contextLimit: 200_000,
+    outputLimit: 32_768,
+    models: {
+      'ag/gemini-4-neon-xhigh': {contextLimit: 1_048_576, outputLimit: 65_536},
+      'anthropic/claude-4.5-sonnet': {outputLimit: 16_384},
+      'openai/gpt-5.2': {contextLimit: 400_000},
+    },
+  });
+
+  const modelsOnly = load(`
+[model_providers.permodel]
+base_url = "https://permodel.example/v1"
+
+[model_providers.permodel.limits.models."ag/gemini-4-neon-xhigh"]
+context_limit = 1048576
+output_limit = 65536
+`);
+  expect(modelsOnly.diagnostics).toEqual([]);
+  expect(modelsOnly.providers[0]!.provider.limits).toEqual({
+    models: {'ag/gemini-4-neon-xhigh': {contextLimit: 1_048_576, outputLimit: 65_536}},
+  });
+
+  const camel = load(`
+[model_providers.camel]
+base_url = "https://camel.example/v1"
+
+[model_providers.camel.limits]
+contextLimit = 256000
+outputLimit = 16384
+
+[model_providers.camel.limits.models."vendor/model.v2"]
+contextLimit = 512000
+outputLimit = 32768
+`);
+  expect(camel.diagnostics).toEqual([]);
+  expect(camel.providers[0]!.provider.limits).toEqual({
+    contextLimit: 256_000,
+    outputLimit: 16_384,
+    models: {'vendor/model.v2': {contextLimit: 512_000, outputLimit: 32_768}},
+  });
+});
+
+test('invalid provider limits declarations are rejected with clear diagnostics', () => {
+  const tomlCases: [string, string][] = [
+    ['context_limit = -1', 'limits'],
+    ['output_limit = -10', 'limits'],
+    ['context_limit = 0', 'limits'],
+    ['output_limit = 0', 'limits'],
+    ['context_limit = 128000.5', 'limits'],
+    ['output_limit = 4096.25', 'limits'],
+    ['context_limit = "1048576"', 'limits'],
+    ['output_limit = "65536"', 'limits'],
+    ['context_limit = 100000001', 'limits'],
+    ['context_limit = 20000000\noutput_limit = 10000001', 'limits'],
+    ['context_limit = 65536\noutput_limit = 65536', 'outputLimit must be smaller than contextLimit'],
+    ['context_limit = 32768\noutput_limit = 65536', 'outputLimit must be smaller than contextLimit'],
+    ['[model_providers.x.limits]', 'must specify contextLimit, outputLimit, or models'],
+    ['[model_providers.x.limits.models]', 'must specify contextLimit, outputLimit, or models'],
+    ['[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]', 'must specify contextLimit or outputLimit'],
+    ['[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\ncontext_limit = -5', 'limits'],
+    ['[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\ncontext_limit = 0', 'limits'],
+    ['[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\noutput_limit = 12.5', 'limits'],
+    ['[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\noutput_limit = "8192"', 'limits'],
+    ['[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\ncontext_limit = 100000001', 'limits'],
+    [
+      '[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\ncontext_limit = 20000000\noutput_limit = 10000001',
+      'limits',
+    ],
+    [
+      '[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\ncontext_limit = 65536\noutput_limit = 65536',
+      'outputLimit must be smaller than contextLimit',
+    ],
+    [
+      '[model_providers.x.limits.models."ag/gemini-4-neon-xhigh"]\ncontext_limit = 32768\noutput_limit = 65536',
+      'outputLimit must be smaller than contextLimit',
+    ],
+    [
+      'context_limit = 65536\n[model_providers.x.limits]\noutput_limit = 65536',
+      'outputLimit must be smaller than contextLimit',
+    ],
+    ['context_limit = 100000\n[model_providers.x.limits]\ncontext_limit = 200000', 'not both'],
+    ['output_limit = 8192\n[model_providers.x.limits]\noutput_limit = 16384', 'not both'],
+    ['context_limit = 100000\n[model_providers.x.limits]\ncontextLimit = 200000', 'not both'],
+    ['[model_providers.x.limits]\ncontext_limit = 200000\noutputLimit = 16384', 'cannot mix'],
+    ['[model_providers.x.limits.models.m]\ncontextLimit = 200000\noutput_limit = 16384', 'cannot mix'],
+    ['[model_providers.x.limits]\nmax_tokens = 4096', 'limits.max_tokens is not supported'],
+    ['[model_providers.x.limits.models.m]\nunknown = 1', 'limits.models.m.unknown is not supported'],
+    ['[model_providers.x.limits.models.m]\nmodels = {}', 'limits.models.m.models is not supported'],
+    ['contextLimit = 100000', 'not a supported field'],
+    ['limits = 123', 'limits must be a table'],
+    ['[model_providers.x.limits]\nmodels = "bad"', 'limits.models must be a table'],
+    ['[model_providers.x.limits.models]\nm = 123', 'limits.models.m must be a table'],
+    ['[model_providers.x.limits.models."bad model id"]\ncontext_limit = 100000', 'limits'],
+  ];
+
+  for (const [fragment, message] of tomlCases) {
+    const toml = `[model_providers.x]\nbase_url = "https://h.example/v1"\n${fragment}\n`;
+    const result = load(toml);
+    expect({fragment, providers: result.providers.length}).toEqual({fragment, providers: 0});
+    expect(result.diagnostics.map(d => d.message).join(' ')).toContain(message);
+  }
+});
+
+test('provider limits round-trip cleanly through renderProviderToml, appendProvider, replaceProvider, and removeProvider', () => {
+  const shorthand = load(`
+[model_providers.short]
+name = "Short"
+base_url = "https://short.example/v1"
+context_limit = 1048576
+output_limit = 65536
+`).providers[0]!;
+  const renderedShort = renderProviderToml(shorthand);
+  expect(renderedShort).toContain('[model_providers.short.limits]');
+  expect(load(renderedShort).providers[0]!.provider).toEqual(shorthand.provider);
+
+  const modelsOnly = load(`
+[model_providers.permodel]
+name = "PerModel"
+base_url = "https://permodel.example/v1"
+
+[model_providers.permodel.limits.models."ag/gemini-4-neon-xhigh"]
+context_limit = 1048576
+output_limit = 65536
+`).providers[0]!;
+  const renderedModelsOnly = renderProviderToml(modelsOnly);
+  expect(renderedModelsOnly).not.toContain('[model_providers.permodel.limits]\n');
+  expect(renderedModelsOnly).toContain('[model_providers.permodel.limits.models."ag/gemini-4-neon-xhigh"]');
+  expect(load(renderedModelsOnly).providers[0]!.provider).toEqual(modelsOnly.provider);
+
+  const full = load(`
+[model_providers.router]
+name = "9Router"
+base_url = "https://router.example/v1"
+models = ["ag/gemini-4-neon-xhigh", "anthropic/claude-4.5-sonnet", "plain-model"]
+
+[model_providers.router.limits]
+context_limit = 200000
+output_limit = 32768
+
+[model_providers.router.limits.models."ag/gemini-4-neon-xhigh"]
+context_limit = 1048576
+output_limit = 65536
+
+[model_providers.router.limits.models."anthropic/claude-4.5-sonnet"]
+output_limit = 16384
+
+[model_providers.router.limits.models.plain-model]
+context_limit = 400000
+`).providers[0]!;
+  const renderedFull = renderProviderToml(full);
+  expect(load(renderedFull).providers[0]!.provider).toEqual(full.provider);
+
+  const baseFile = `# Keep top comment\n[agents]\nmax_threads = 4\n\n[model_providers.other]\nname = "Other"\nbase_url = "https://other.example/v1"\n`;
+  const appended = appendProvider(baseFile, full);
+  expect(appended).toContain('# Keep top comment');
+  expect(appended).toContain('max_threads = 4');
+  expect(load(appended).providers.map(p => p.provider)).toEqual([load(baseFile).providers[0]!.provider, full.provider]);
+
+  // replaceProvider replaces all [model_providers.router.limits*] sub-tables cleanly.
+  const replacementWithNewLimits = load(`
+[model_providers.router]
+name = "9Router v2"
+base_url = "https://router-v2.example/v1"
+
+[model_providers.router.limits.models."openai/gpt-5.2"]
+context_limit = 500000
+`).providers[0]!;
+  const replacedOnce = replaceProvider(appended, 'router', replacementWithNewLimits);
+  expect(replacedOnce).toContain('# Keep top comment');
+  expect(replacedOnce).toContain('max_threads = 4');
+  expect(replacedOnce).toContain('[model_providers.other]');
+  expect(replacedOnce).not.toContain('ag/gemini-4-neon-xhigh');
+  expect(replacedOnce).not.toContain('anthropic/claude-4.5-sonnet');
+  expect(replacedOnce).not.toContain('plain-model');
+  expect(replacedOnce).toContain('[model_providers.router.limits.models."openai/gpt-5.2"]');
+  expect(load(replacedOnce).providers.find(p => p.provider.id === 'router')!.provider).toEqual(
+    replacementWithNewLimits.provider,
+  );
+
+  // replaceProvider removing limits entirely leaves zero stale limits sub-tables behind.
+  const replacementNoLimits = load(`
+[model_providers.router]
+name = "9Router Plain"
+base_url = "https://router-plain.example/v1"
+`).providers[0]!;
+  const replacedNoLimits = replaceProvider(replacedOnce, 'router', replacementNoLimits);
+  expect(replacedNoLimits).not.toContain('model_providers.router.limits');
+  expect(replacedNoLimits).not.toContain('openai/gpt-5.2');
+  expect(load(replacedNoLimits).providers.find(p => p.provider.id === 'router')!.provider.limits).toBeUndefined();
+
+  // removeProvider strips the provider table and all nested [model_providers.router.limits*] sub-tables.
+  const removed = removeProvider(appended, 'router');
+  expect(removed).toContain('# Keep top comment');
+  expect(removed).toContain('max_threads = 4');
+  expect(removed).toContain('[model_providers.other]');
+  expect(removed).not.toContain('model_providers.router');
+  expect(removed).not.toContain('ag/gemini-4-neon-xhigh');
+  expect(removed).not.toContain('anthropic/claude-4.5-sonnet');
+  expect(removed).not.toContain('1048576');
+  expect(load(removed).providers.map(p => p.provider.id)).toEqual(['other']);
+});

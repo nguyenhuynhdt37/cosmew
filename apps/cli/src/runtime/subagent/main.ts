@@ -20,6 +20,7 @@ function createGoalEvaluator(deps: HooksAndAutomationDeps): ProviderGoalEvaluato
       return {
         model: deps.modelPort(account, selection, info),
         modelId: selection.modelId,
+        info,
         recordUsage: usage =>
           deps.conversations.addUsage(
             id,

@@ -1,5 +1,9 @@
 # Agent events và commands
 
+## Hợp đồng `1.118`
+
+Nâng `CONTRACT_VERSION` lên `'1.118'` (`packages/contracts/src/models/provider.ts`), bổ sung trường tùy chọn `Provider.limits` (`providerLimitsSchema`, `modelLimitsDeclarationSchema` tại `packages/contracts/src/models/provider-limits.ts`) cho phép khai báo tường minh `contextLimit` và `outputLimit` ở cấp provider và theo từng model trong `~/.cosmew/config.toml` (`[model_providers.<id>.limits]` / `.limits.models.<modelId>` hoặc `context_limit`/`output_limit` cấp gốc), với độ ưu tiên `model > provider > catalog`. Đồng thời gia cố bảo vệ KV-cache 3 trạng thái chống cắt mù `legacy`, vá tiền tố compaction khi bật `readElision` kèm fallback `useCachedPrefix`, chuẩn hóa SSE cho custom Responses gateways và nâng cấp ngân sách/`reasoningEffort` cho evaluator/hook/session-title trên model reasoning. `REMOTE_IPC_PROTOCOL_VERSION = 6`, SQLite `user_version = 17` và envelope JSONL giữ nguyên tương thích ngược. [ADR 0202](../adr/0202-provider-model-limits-and-kv-cache-hardening.md)
+
 ## Hợp đồng `1.117`
 
 Bổ sung hợp đồng cấu hình Tìm kiếm Web (`WebSearchStatus`, `WebSearchConfigPatch`, `WebSearchTestResult`, `WebSearchPort` tại `packages/contracts/src/tools/web-search.ts`), lưu tùy chọn `webSearch.provider` ở `~/.cosmew/settings.json` và khóa API mã hóa trong `SecureVault`, thêm lệnh slash `/search` (alias `/web-search`, overlay `web-search`), đồng bộ `webSearchStatus` trên `RemoteStateSnapshot` cùng RPC `updateWebSearch`/`testWebSearch` (`REMOTE_IPC_PROTOCOL_VERSION = 6` giữ nguyên với fallback `emptyWebSearchStatus()`), và đại tu giao diện + thao tác `Ctrl+R`. [ADR 0201](../adr/0201-web-search-tui-config-and-history-search-ux.md)
@@ -43,11 +47,12 @@ Checkpoint bỏ nội dung cũ của file bí mật và báo rõ lý do khi khô
 - **Tương thích ngược thụ động cho dữ liệu lịch sử:** 5 sự kiện journal SQLite cũ (`verification.started`, `verification.updated`, `verification.workspace`, `verification.qaProbe`, `verification.completed`) vẫn được giải mã dạng `passthrough` trong `executionEventDataSchema` và bỏ qua êm ái khi replay (`--resume`, trước hoặc sau `turn.finished`). Trường `result.verification` cũ trên `tool.result` và `inheritedContinuation` được lược bỏ êm ái khi nạp. Khóa `verification` trong `~/.cosmew/settings.json` và `sessionVerificationModes` trong bảng `settings` của SQLite cũ được bỏ qua êm ái khi đọc. Schema SQLite giữ nguyên.
 - **Cơ chế được bảo toàn:** `account_verifications` (`client.verifyAccount()`), xác thực tin cậy SHA-256 cho plugin và repository settings, `/goal` / `--goal`, hệ thống Learned Lessons (`lesson.completion`, `lesson.correction`, `textDelta {source: 'lesson-verification'}`), và nhóm mẫu hook `'verification'` không bị thay đổi.
 
-### Lịch sử phiên bản hợp đồng gần đây (1.86–1.117)
+### Lịch sử phiên bản hợp đồng gần đây (1.86–1.118)
 
 | Contract    | Nội dung chính                                                                                                              | Trạng thái      | Tham chiếu                                                                |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| `1.117`     | Cấu hình Web Search trong TUI (`/config`, `/search`, `SecureVault`, `WebSearchStatus`) & đại tu UX `Ctrl+R`                 | Hiện hành       | [ADR 0201](../adr/0201-web-search-tui-config-and-history-search-ux.md)    |
+| `1.118`     | `Provider.limits` (`contextLimit`/`outputLimit` cấp provider & per-model), bảo vệ KV-cache 3 trạng thái, vá compaction `readElision`, tương thích Responses SSE & evaluator model reasoning | Hiện hành       | [ADR 0202](../adr/0202-provider-model-limits-and-kv-cache-hardening.md)   |
+| `1.117`     | Cấu hình Web Search trong TUI (`/config`, `/search`, `SecureVault`, `WebSearchStatus`) & đại tu UX `Ctrl+R`                 | Đã thay ở `1.118` | [ADR 0201](../adr/0201-web-search-tui-config-and-history-search-ux.md)    |
 | `1.116`     | Công cụ tạo ảnh đa tài khoản `generate_image`, `settings.imageSelection`, `ImageModelStatus` và lệnh `/image-model` | Đã thay ở `1.117` | [ADR 0200](../adr/0200-multi-account-image-generation-and-visual-craft.md) |
 | `1.115`     | Tùy chọn ngôn ngữ giao diện terminal và lệnh `/language` | Đã thay ở `1.116` | [ADR 0197](../adr/0197-tui-display-language.md) |
 | `1.114`     | Checkpoint bỏ nội dung file bí mật, thông báo lỗi restore, hook compaction theo từng provider/model | Đã thay ở `1.115` | [ADR 0191](../adr/0191-secret-file-writes-ask.md), [ADR 0193](../adr/0193-core-models-persistence-and-provider-parity.md) |

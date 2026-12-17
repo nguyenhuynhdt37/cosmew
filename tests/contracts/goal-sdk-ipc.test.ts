@@ -1,10 +1,13 @@
 import {
   FutrynError,
+  GOAL_LIMITS,
+  modelSchema,
   parseGoalCommand,
   providerSchema,
   type GoalEvaluationInput,
   type GoalEvent,
   type ModelEvent,
+  type ModelInfo,
   type ModelPort,
   type ModelRequest,
   type Usage,
@@ -48,6 +51,7 @@ async function setup(decision: 'done' | 'continue' | 'blocked' = 'done', authent
     providerRequests.push(body);
     const base = {id: 'fixture', created: 123, model: 'fixture-model'};
     const tokenUsage = {prompt_tokens: 4, completion_tokens: 2, total_tokens: 6};
+    const isEvaluator = !body.tools?.length && JSON.stringify(body).includes('independent, read-only goal evaluator');
     if (!body.stream) {
       return Response.json({
         ...base,
@@ -56,8 +60,9 @@ async function setup(decision: 'done' | 'continue' | 'blocked' = 'done', authent
         usage: tokenUsage,
       });
     }
+    const content = isEvaluator ? verdict(decision) : 'Working turn summary.';
     const packets = [
-      {choices: [{index: 0, delta: {role: 'assistant', content: 'Working turn summary.'}, finish_reason: null}]},
+      {choices: [{index: 0, delta: {role: 'assistant', content}, finish_reason: null}]},
       {choices: [{index: 0, delta: {}, finish_reason: 'stop'}], usage: tokenUsage},
     ];
     return new Response(
@@ -187,7 +192,10 @@ test('SDK goal lifecycle reflects persisted state, cloned views, and reactive ev
   expect(notifications.filter(id => id.startsWith('goal:'))).toEqual([`goal:${started.id}:completed`]);
   stopNotifications();
   expect(reactive).toBeGreaterThan(changesBeforeResume);
-  expect(providerRequests.find(request => !request.stream)).toMatchObject({model: 'fixture-model'});
+  expect(providerRequests.every(request => request.stream === true)).toBe(true);
+  expect(
+    providerRequests.find(request => !request.tools?.length && JSON.stringify(request).includes('goal evaluator')),
+  ).toMatchObject({model: 'fixture-model', stream: true});
   expect(client.usage().inputTokens).toBe(8);
   expect(client.clearGoal()).toBe(true);
   expect(client.goal()).toBeNull();
@@ -339,14 +347,15 @@ function evaluationFixture(...responses: string[]) {
   const requests: {request: ModelRequest; signal?: AbortSignal}[] = [];
   const redactor = new Redactor();
   const model: ModelPort = {
-    async *stream() {
-      throw new Error('Evaluator must use generate');
-    },
-    async generate(request, signal) {
+    async *stream(request, signal) {
       requests.push({request, signal});
       const text = responses.shift();
       if (text === undefined) throw new Error('Unexpected evaluator retry');
-      return {text, calls: [], usage, finishReason: 'stop'};
+      if (text) yield {type: 'textDelta', text};
+      yield {type: 'completed', usage, finishReason: 'stop'};
+    },
+    async generate() {
+      throw new Error('Evaluator must use stream');
     },
   };
   let resolutions = 0;
@@ -380,7 +389,8 @@ test('evaluator validates fenced JSON and redacts all fields before generating',
   expect(requests).toHaveLength(1);
   const sent = requests[0]!;
   expect(sent.signal).toBe(signal);
-  expect(sent.request).toMatchObject({modelId: 'pinned-model', tools: [], maxOutputTokens: 512});
+  expect(sent.request).toMatchObject({modelId: 'pinned-model', tools: [], maxOutputTokens: 2048});
+  expect(sent.request.reasoningEffort).toBeUndefined();
   const prompt = sent.request.messages[0]!.content;
   expect(prompt).not.toContain('quoted');
   expect(prompt.match(/\[REDACTED\]/g)).toHaveLength(3);
@@ -403,6 +413,321 @@ test('evaluator makes one correction attempt on malformed or schema-invalid outp
   await expect(invalid.evaluator.evaluate(evaluationInput, signal)).rejects.toMatchObject({code: 'PROTOCOL'});
   expect(invalid.requests).toHaveLength(2);
   expect(invalid.recorded).toEqual([usage, usage]);
+});
+
+function makeEvaluatorModelInfo(overrides: Partial<ModelInfo> = {}): ModelInfo {
+  return modelSchema.parse({
+    id: 'pinned-model',
+    name: 'Pinned Model',
+    capabilities: {
+      text: 'supported',
+      tools: 'supported',
+      streaming: 'supported',
+      vision: 'unknown',
+      reasoning: 'unsupported',
+    },
+    contextLimit: 128_000,
+    outputLimit: 16_384,
+    pricing: null,
+    source: 'provider',
+    fetchedAt: new Date(0).toISOString(),
+    metadataSource: null,
+    metadataFetchedAt: null,
+    ...overrides,
+  });
+}
+
+function evaluationScenario(options: {info?: ModelInfo; steps: Array<string | Error | ModelEvent[]>}) {
+  const recorded: Usage[] = [];
+  const requests: {request: ModelRequest; signal?: AbortSignal}[] = [];
+  const redactor = new Redactor();
+  const queue = [...options.steps];
+  const model: ModelPort = {
+    async *stream(request, signal) {
+      requests.push({request: structuredClone(request), signal});
+      const step = queue.shift();
+      if (step === undefined) throw new Error('Unexpected evaluator call');
+      if (step instanceof Error) throw step;
+      if (Array.isArray(step)) {
+        for (const event of step) yield event;
+        return;
+      }
+      if (step) yield {type: 'textDelta', text: step};
+      yield {type: 'completed', usage, finishReason: 'stop'};
+    },
+    async generate() {
+      throw new Error('Evaluator must use stream');
+    },
+  };
+  let resolutions = 0;
+  const evaluator = new ProviderGoalEvaluator({
+    redact: text => redactor.text(text),
+    resolveModel: () => {
+      resolutions++;
+      return {
+        model,
+        modelId: options.info?.id ?? 'pinned-model',
+        ...(options.info ? {info: options.info} : {}),
+        recordUsage: entry => recorded.push(entry),
+      };
+    },
+  });
+  return {evaluator, redactor, requests, recorded, resolutions: () => resolutions};
+}
+
+test('evaluator sizes maxOutputTokens and selects safe reasoningEffort for reasoning and manual models', async () => {
+  const signal = new AbortController().signal;
+  const reasoningCaps = {
+    text: 'supported' as const,
+    tools: 'supported' as const,
+    streaming: 'supported' as const,
+    vision: 'unknown' as const,
+    reasoning: 'supported' as const,
+  };
+
+  // Reasoning model with low..xhigh gets maxOutputTokens=4096 and reasoningEffort='low'.
+  const lowReasoning = evaluationScenario({
+    info: makeEvaluatorModelInfo({
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+      outputLimit: 16_384,
+      contextLimit: 128_000,
+    }),
+    steps: [verdict('done')],
+  });
+  expect(await lowReasoning.evaluator.evaluate(evaluationInput, signal)).toMatchObject({decision: 'done'});
+  expect(lowReasoning.requests).toHaveLength(1);
+  expect(lowReasoning.requests[0]!.request).toMatchObject({maxOutputTokens: 4096, reasoningEffort: 'low'});
+
+  // Clamped by outputLimit when outputLimit < 4096.
+  const outputClamped = evaluationScenario({
+    info: makeEvaluatorModelInfo({
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['minimal', 'low', 'medium'],
+      outputLimit: 2_000,
+      contextLimit: 128_000,
+    }),
+    steps: [verdict('done')],
+  });
+  await outputClamped.evaluator.evaluate(evaluationInput, signal);
+  expect(outputClamped.requests[0]!.request).toMatchObject({maxOutputTokens: 2_000, reasoningEffort: 'minimal'});
+
+  // Clamped by contextLimit when desired budget >= contextLimit.
+  const contextClamped = evaluationScenario({
+    info: makeEvaluatorModelInfo({
+      capabilities: reasoningCaps,
+      reasoningOptions: {toggle: true, efforts: ['none', 'minimal', 'low']},
+      outputLimit: 8_192,
+      contextLimit: 2_048,
+    }),
+    steps: [verdict('done')],
+  });
+  await contextClamped.evaluator.evaluate(evaluationInput, signal);
+  expect(contextClamped.requests[0]!.request).toMatchObject({maxOutputTokens: 512, reasoningEffort: 'none'});
+
+  // 'none' is NOT selected unless reasoningOptions.toggle === true.
+  const noToggle = evaluationScenario({
+    info: makeEvaluatorModelInfo({
+      capabilities: reasoningCaps,
+      reasoningEfforts: ['none', 'low', 'high'],
+    }),
+    steps: [verdict('done')],
+  });
+  await noToggle.evaluator.evaluate(evaluationInput, signal);
+  expect(noToggle.requests[0]!.request.reasoningEffort).toBe('low');
+
+  // Manual model (reasoning: 'unknown', no reasoningEfforts) never sends reasoningEffort.
+  const manual = evaluationScenario({
+    info: makeEvaluatorModelInfo({
+      id: 'manual-custom',
+      source: 'manual',
+      capabilities: {
+        text: 'unknown',
+        tools: 'unknown',
+        streaming: 'unknown',
+        vision: 'unknown',
+        reasoning: 'unknown',
+      },
+      outputLimit: null,
+      contextLimit: null,
+    }),
+    steps: [verdict('done')],
+  });
+  await manual.evaluator.evaluate(evaluationInput, signal);
+  expect(manual.requests).toHaveLength(1);
+  expect(manual.requests[0]!.request.maxOutputTokens).toBe(2048);
+  expect('reasoningEffort' in manual.requests[0]!.request).toBe(false);
+});
+
+test('evaluator falls back without reasoningEffort on UNSUPPORTED/INVALID_INPUT without consuming correction attempt', async () => {
+  const signal = new AbortController().signal;
+  const reasoningInfo = makeEvaluatorModelInfo({
+    capabilities: {
+      text: 'supported',
+      tools: 'supported',
+      streaming: 'supported',
+      vision: 'unknown',
+      reasoning: 'supported',
+    },
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  });
+
+  // UNSUPPORTED retries immediately without reasoningEffort in attempt 0, leaving the correction attempt intact.
+  const unsupportedThenMalformed = evaluationScenario({
+    info: reasoningInfo,
+    steps: [new FutrynError('UNSUPPORTED'), 'not valid JSON', verdict('done')],
+  });
+  expect(await unsupportedThenMalformed.evaluator.evaluate(evaluationInput, signal)).toMatchObject({decision: 'done'});
+  expect(unsupportedThenMalformed.resolutions()).toBe(1);
+  expect(unsupportedThenMalformed.requests).toHaveLength(3);
+  expect(unsupportedThenMalformed.requests[0]!.request.reasoningEffort).toBe('low');
+  expect(unsupportedThenMalformed.requests[0]!.request.instructions).not.toContain('previous response was invalid');
+  expect('reasoningEffort' in unsupportedThenMalformed.requests[1]!.request).toBe(false);
+  expect(unsupportedThenMalformed.requests[1]!.request.instructions).not.toContain('previous response was invalid');
+  expect(unsupportedThenMalformed.requests[1]!.request.requestId).not.toBe(
+    unsupportedThenMalformed.requests[0]!.request.requestId,
+  );
+  // Attempt 1 correction also keeps reasoningEffort omitted after prior fallback.
+  expect('reasoningEffort' in unsupportedThenMalformed.requests[2]!.request).toBe(false);
+  expect(unsupportedThenMalformed.requests[2]!.request.instructions).toContain('previous response was invalid');
+  expect(unsupportedThenMalformed.recorded).toEqual([usage, usage]);
+
+  // INVALID_INPUT also falls back immediately without consuming the correction attempt.
+  const invalidInputFallback = evaluationScenario({
+    info: reasoningInfo,
+    steps: [new FutrynError('INVALID_INPUT'), verdict('continue')],
+  });
+  expect(await invalidInputFallback.evaluator.evaluate(evaluationInput, signal)).toMatchObject({decision: 'continue'});
+  expect(invalidInputFallback.requests).toHaveLength(2);
+  expect(invalidInputFallback.requests[0]!.request.reasoningEffort).toBe('low');
+  expect('reasoningEffort' in invalidInputFallback.requests[1]!.request).toBe(false);
+  expect(invalidInputFallback.requests[1]!.request.instructions).not.toContain('previous response was invalid');
+  expect(invalidInputFallback.recorded).toEqual([usage]);
+
+  // Unrelated errors (e.g. TRANSPORT) do not silently retry without reasoningEffort.
+  const transportError = evaluationScenario({
+    info: reasoningInfo,
+    steps: [new FutrynError('TRANSPORT')],
+  });
+  await expect(transportError.evaluator.evaluate(evaluationInput, signal)).rejects.toMatchObject({code: 'TRANSPORT'});
+  expect(transportError.requests).toHaveLength(1);
+});
+
+test('evaluator parses trailing JSON verdict past prose fragments, redacts before truncating >1000-char fields, and rejects extra keys', async () => {
+  const signal = new AbortController().signal;
+
+  // Prose containing earlier JSON objects (both metadata and quoted draft verdict) still extracts final verdict on attempt 1.
+  const trailing = evaluationFixture(
+    'Reviewed receipt {"status":"ok","exitCode":0} and quoted {"decision":"continue","summary":"quoted evidence","nextFocus":"wrong"}.\n' +
+      'Final verdict:\n' +
+      '{"decision":"done","summary":"All checks passed.","nextFocus":""}',
+  );
+  expect(await trailing.evaluator.evaluate(evaluationInput, signal)).toEqual({
+    decision: 'done',
+    summary: 'All checks passed.',
+    nextFocus: '',
+  });
+  expect(trailing.requests).toHaveLength(1);
+  expect(trailing.recorded).toEqual([usage]);
+
+  // Summary and nextFocus longer than 1000 chars redact boundary secrets BEFORE truncating to 1000 chars, passing on attempt 1.
+  const boundarySecret = 'sk-goal-boundary-secret-9999';
+  const longSummary = 's'.repeat(990) + boundarySecret + 't'.repeat(120);
+  const longNextFocus = 'f'.repeat(995) + boundarySecret + 'u'.repeat(120);
+  const oversized = evaluationFixture(
+    JSON.stringify({decision: 'continue', summary: longSummary, nextFocus: longNextFocus}),
+  );
+  oversized.redactor.register(boundarySecret);
+  const clipped = await oversized.evaluator.evaluate(evaluationInput, signal);
+  expect(oversized.requests).toHaveLength(1);
+  expect(clipped.decision).toBe('continue');
+  expect(clipped.summary).toHaveLength(GOAL_LIMITS.maxSummaryChars);
+  expect(clipped.summary.endsWith('[REDACTED]')).toBe(true);
+  expect(clipped.summary).not.toContain('sk-goal');
+  expect(clipped.nextFocus).toHaveLength(GOAL_LIMITS.maxSummaryChars);
+  expect(clipped.nextFocus).not.toContain('sk-go');
+  expect(clipped.nextFocus).not.toContain(boundarySecret);
+
+  // Extra unexpected keys on verdict objects are still rejected across both attempts.
+  const extraKeyPayload = JSON.stringify({decision: 'done', summary: 'ok', nextFocus: '', extra: 'forbidden'});
+  const extraKey = evaluationFixture(extraKeyPayload, extraKeyPayload);
+  await expect(extraKey.evaluator.evaluate(evaluationInput, signal)).rejects.toMatchObject({code: 'PROTOCOL'});
+  expect(extraKey.requests).toHaveLength(2);
+});
+
+test('evaluator handles streaming discards, tool calls, incomplete streams, and post-output effort errors safely', async () => {
+  const signal = new AbortController().signal;
+  const reasoningInfo = makeEvaluatorModelInfo({
+    capabilities: {
+      text: 'supported',
+      tools: 'supported',
+      streaming: 'supported',
+      vision: 'unknown',
+      reasoning: 'supported',
+    },
+    reasoningEfforts: ['low', 'medium'],
+  });
+
+  // responseDiscarded clears stale chunks before the final verdict.
+  const discarded = evaluationScenario({
+    info: reasoningInfo,
+    steps: [
+      [
+        {type: 'textDelta', text: '{"decision":"blocked","summary":"stale","nextFocus":""}'},
+        {type: 'responseDiscarded', reason: 'retry'},
+        {type: 'textDelta', text: verdict('done')},
+        {type: 'completed', usage, finishReason: 'stop'},
+      ],
+    ],
+  });
+  expect(await discarded.evaluator.evaluate(evaluationInput, signal)).toMatchObject({decision: 'done'});
+  expect(discarded.requests).toHaveLength(1);
+  expect(discarded.recorded).toEqual([usage]);
+
+  // toolCallComplete or missing completed event rejects the attempt and triggers correction.
+  const toolThenDone = evaluationScenario({
+    steps: [
+      [
+        {type: 'textDelta', text: verdict('done')},
+        {type: 'toolCallComplete', call: {id: 'c1', name: 'read', input: {}}},
+        {type: 'completed', usage, finishReason: 'tool-calls'},
+      ],
+      verdict('continue'),
+    ],
+  });
+  expect(await toolThenDone.evaluator.evaluate(evaluationInput, signal)).toMatchObject({decision: 'continue'});
+  expect(toolThenDone.requests).toHaveLength(2);
+
+  const incomplete = evaluationScenario({
+    steps: [[{type: 'textDelta', text: verdict('done')}], [{type: 'textDelta', text: verdict('done')}]],
+  });
+  await expect(incomplete.evaluator.evaluate(evaluationInput, signal)).rejects.toMatchObject({code: 'PROTOCOL'});
+  expect(incomplete.requests).toHaveLength(2);
+
+  // UNSUPPORTED after reasoningDelta has already streamed must not silently retry without effort.
+  const recorded: Usage[] = [];
+  let streamCalls = 0;
+  const postOutputError = new ProviderGoalEvaluator({
+    redact: text => text,
+    resolveModel: () => ({
+      modelId: reasoningInfo.id,
+      info: reasoningInfo,
+      recordUsage: entry => recorded.push(entry),
+      model: {
+        async *stream() {
+          streamCalls++;
+          yield {type: 'reasoningDelta', text: 'thinking'};
+          throw new FutrynError('UNSUPPORTED');
+        },
+        async generate() {
+          throw new Error('Evaluator must use stream');
+        },
+      },
+    }),
+  });
+  await expect(postOutputError.evaluate(evaluationInput, signal)).rejects.toMatchObject({code: 'UNSUPPORTED'});
+  expect(streamCalls).toBe(1);
+  expect(recorded).toEqual([]);
 });
 
 test('headless goal flags reject conflicting arguments and invalid durations', async () => {

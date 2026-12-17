@@ -1,5 +1,6 @@
 import {FutrynError, type Provider} from '@cosmew/contracts';
 import {isResponsesWire} from './prompt-cache';
+import {isResponsesPostRequest, maybeWrapResponsesCompatResponse} from './responses-stream-compat';
 
 const PROMPT_CACHE_RETENTION_REJECTION_MARKER = /\b(?:prompt_cache_retention|promptCacheRetention)\b/i;
 const TEXT_VERBOSITY_REJECTION_MARKER =
@@ -89,6 +90,12 @@ export type WireFetchTransform = (
   init: RequestInit | undefined,
   headers: Headers,
 ) => {url: string | URL | Request; body: RequestInit['body']};
+export type WireResponseTransform = (
+  response: Response,
+  url: string | URL | Request,
+  init: RequestInit | undefined,
+  body: RequestInit['body'],
+) => Response;
 
 function applyWireAuthHeaders(headers: Headers, provider: Provider, key: string | undefined, mode: WireAuthMode): void {
   if (mode === 'vertex') {
@@ -163,20 +170,24 @@ export function createWireFetch(
   responseHeaders: {value?: Headers},
   authMode: WireAuthMode,
   transform?: WireFetchTransform,
+  transformResponse?: WireResponseTransform,
 ): typeof fetch {
   return (async (url: string | URL | Request, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     applyWireAuthHeaders(headers, provider, key, authMode);
     const next = transform ? transform(url, init, headers) : {url, body: init?.body};
-    const response = await dispatch(next.url, {...init, headers, body: next.body});
-    responseHeaders.value = response.headers;
-    return response;
+    const rawResponse = await dispatch(next.url, {...init, headers, body: next.body});
+    responseHeaders.value = rawResponse.headers;
+    return transformResponse ? transformResponse(rawResponse, next.url, init, next.body) : rawResponse;
   }) as typeof fetch;
 }
 
 export interface StandardWireFetchConfig {
+  modelId?: string;
   resolvedCacheKey?: string;
   useChatSessionHeaders: boolean;
+  useCustomSessionHeaders?: boolean;
+  useCustomResponsesCompat?: boolean;
   useChatCacheKey: boolean;
   useDefaultReasoningSummary: boolean;
   textVerbositySent: boolean;
@@ -205,53 +216,67 @@ export function createStandardWireFetch(params: {
     onTextVerbositySent,
     onAnthropicFastModeSent,
   } = params;
-  return createWireFetch(p, key, dispatch, responseHeaders, 'standard', (url, init, headers) => {
-    // Định tuyến OpenAI/ChatGPT Responses API cần ĐỒNG THỜI `prompt_cache_key` trong JSON body VÀ
-    // header HTTP `session_id`: thiếu `session_id`, `chatgpt-api` sẽ ghi đè `prompt_cache_key`
-    // bằng UUID ngẫu nhiên mới ở mỗi yêu cầu, làm sụt tỷ lệ trúng KV-cache giữa các vòng.
-    if (
-      wire.resolvedCacheKey &&
-      isResponsesWire(p) &&
-      (p.id === 'openai' || p.id === 'chatgpt-api') &&
-      (providerCacheEnabled || !headers.has('session_id'))
-    ) {
-      headers.set('session_id', wire.resolvedCacheKey);
-    }
-    if (wire.useChatSessionHeaders && wire.resolvedCacheKey) {
-      const configuredHeader = (target: string) =>
-        Object.keys(p.httpHeaders ?? {}).some(name => name.toLowerCase() === target) ||
-        Object.keys(p.envHttpHeaders ?? {}).some(name => name.toLowerCase() === target);
-      if (!headers.has('x-session-id') && !configuredHeader('x-session-id')) {
-        headers.set('x-session-id', wire.resolvedCacheKey);
+  return createWireFetch(
+    p,
+    key,
+    dispatch,
+    responseHeaders,
+    'standard',
+    (url, init, headers) => {
+      // Định tuyến OpenAI/ChatGPT Responses API cần ĐỒNG THỜI `prompt_cache_key` trong JSON body VÀ
+      // header HTTP `session_id`: thiếu `session_id`, `chatgpt-api` sẽ ghi đè `prompt_cache_key`
+      // bằng UUID ngẫu nhiên mới ở mỗi yêu cầu, làm sụt tỷ lệ trúng KV-cache giữa các vòng.
+      if (
+        wire.resolvedCacheKey &&
+        isResponsesWire(p) &&
+        (p.id === 'openai' || p.id === 'chatgpt-api') &&
+        (providerCacheEnabled || !headers.has('session_id'))
+      ) {
+        headers.set('session_id', wire.resolvedCacheKey);
       }
-      if (!headers.has('x-session-affinity') && !configuredHeader('x-session-affinity')) {
-        headers.set('x-session-affinity', wire.resolvedCacheKey);
+      const useCustomSessionHeaders =
+        wire.useChatSessionHeaders ||
+        ((wire.useCustomSessionHeaders ?? false) &&
+          (!wire.useCustomResponsesCompat || isResponsesPostRequest(url, init)));
+      if (useCustomSessionHeaders && wire.resolvedCacheKey) {
+        const configuredHeader = (target: string) =>
+          Object.keys(p.httpHeaders ?? {}).some(name => name.toLowerCase() === target) ||
+          Object.keys(p.envHttpHeaders ?? {}).some(name => name.toLowerCase() === target);
+        if (!headers.has('x-session-id') && !configuredHeader('x-session-id')) {
+          headers.set('x-session-id', wire.resolvedCacheKey);
+        }
+        if (!headers.has('x-session-affinity') && !configuredHeader('x-session-affinity')) {
+          headers.set('x-session-affinity', wire.resolvedCacheKey);
+        }
       }
-    }
-    if (typeof init?.body === 'string' && init.body.includes('"prompt_cache_retention"')) {
-      onPromptCacheRetentionSent?.();
-    }
-    if (wire.textVerbositySent && typeof init?.body === 'string' && init.body.includes('"verbosity"')) {
-      onTextVerbositySent?.();
-    }
-    if (wire.anthropicFastModeSent && typeof init?.body === 'string' && init.body.includes('"speed"')) {
-      onAnthropicFastModeSent?.();
-    }
-    let body = init?.body;
-    if (wire.useChatCacheKey && wire.resolvedCacheKey && typeof body === 'string') {
-      body = JSON.stringify({...JSON.parse(body), prompt_cache_key: wire.resolvedCacheKey});
-    }
-    if (wire.useDefaultReasoningSummary && typeof body === 'string') {
-      // SDK bỏ reasoningSummary với các model ID không có trong danh mục reasoning của nó.
-      // Bổ sung phần tóm tắt được yêu cầu ở ranh giới wire và giữ effort mặc định của provider.
-      const payload: {reasoning?: {summary?: string}} = JSON.parse(body);
-      if (payload.reasoning?.summary === undefined) {
-        payload.reasoning = {...payload.reasoning, summary: 'auto'};
-        body = JSON.stringify(payload);
+      if (typeof init?.body === 'string' && init.body.includes('"prompt_cache_retention"')) {
+        onPromptCacheRetentionSent?.();
       }
-    }
-    return {url, body};
-  });
+      if (wire.textVerbositySent && typeof init?.body === 'string' && init.body.includes('"verbosity"')) {
+        onTextVerbositySent?.();
+      }
+      if (wire.anthropicFastModeSent && typeof init?.body === 'string' && init.body.includes('"speed"')) {
+        onAnthropicFastModeSent?.();
+      }
+      let body = init?.body;
+      if (wire.useChatCacheKey && wire.resolvedCacheKey && typeof body === 'string') {
+        body = JSON.stringify({...JSON.parse(body), prompt_cache_key: wire.resolvedCacheKey});
+      }
+      if (wire.useDefaultReasoningSummary && typeof body === 'string') {
+        // SDK bỏ reasoningSummary với các model ID không có trong danh mục reasoning của nó.
+        // Bổ sung phần tóm tắt được yêu cầu ở ranh giới wire và giữ effort mặc định của provider.
+        const payload: {reasoning?: {summary?: string}} = JSON.parse(body);
+        if (payload.reasoning?.summary === undefined) {
+          payload.reasoning = {...payload.reasoning, summary: 'auto'};
+          body = JSON.stringify(payload);
+        }
+      }
+      return {url, body};
+    },
+    wire.useCustomResponsesCompat
+      ? (response, url, init, body) => maybeWrapResponsesCompatResponse(response, url, init, body, wire.modelId)
+      : undefined,
+  );
 }
 
 export function createVertexAnthropicWireFetch(params: {

@@ -27,12 +27,15 @@ export type BedrockReasoningOptions = {
 };
 
 export interface WireConfiguration {
+  modelId: string;
   useOpenAIPriority: boolean;
   anthropicFastModeSent: boolean;
   directOpenAIResponses: boolean;
   directOpenAIChat: boolean;
   useChatCacheKey: boolean;
   useChatSessionHeaders: boolean;
+  useCustomSessionHeaders: boolean;
+  useCustomResponsesCompat: boolean;
   useDefaultReasoningSummary: boolean;
   textVerbositySent: boolean;
   resolvedCacheKey?: string;
@@ -198,12 +201,15 @@ export function resolveWireConfiguration(params: ResolveWireConfigurationParams)
     (reasoningSupport === 'supported' || Boolean(supportedEfforts?.length));
   const directOpenAIChat = isChatWire(p) && p.id === 'openai' && p.baseURL === 'https://api.openai.com/v1';
   const useChatCacheKey = providerCacheEnabled && directOpenAIChat;
+  const useCustomResponsesCompat =
+    isResponsesWire(p) && p.protocol !== 'azure' && p.id !== 'openai' && p.id !== 'chatgpt-api';
   // Các gateway/router tương thích OpenAI (vd 9Router, LiteLLM, OpenRouter, vLLM/SGLang) dựa vào
   // header HTTP sticky-session để bám dính KV-cache theo shard/tài khoản qua các lần `--resume`
-  // mà không làm biến đổi schema JSON nghiêm ngặt của Chat Completions (ADR 0183).
+  // trên cả Chat Completions lẫn custom Responses gateways mà không đụng `session_id` trực tiếp (ADR 0183).
   const useChatSessionHeaders = providerCacheEnabled && isChatWire(p) && !directOpenAIChat;
+  const useCustomSessionHeaders = useChatSessionHeaders || (providerCacheEnabled && useCustomResponsesCompat);
   const resolvedCacheKey =
-    (isResponsesWire(p) || useChatCacheKey || useChatSessionHeaders) && request.cacheKey
+    (isResponsesWire(p) || useChatCacheKey || useCustomSessionHeaders) && request.cacheKey
       ? resolveCacheKey(request.cacheKey)
       : undefined;
 
@@ -256,12 +262,15 @@ export function resolveWireConfiguration(params: ResolveWireConfigurationParams)
           : {[p.id]: providerOptions}));
 
   return {
+    modelId,
     useOpenAIPriority,
     anthropicFastModeSent: useAnthropicFastMode,
     directOpenAIResponses,
     directOpenAIChat,
     useChatCacheKey,
     useChatSessionHeaders,
+    useCustomSessionHeaders,
+    useCustomResponsesCompat,
     useDefaultReasoningSummary,
     textVerbositySent,
     resolvedCacheKey,

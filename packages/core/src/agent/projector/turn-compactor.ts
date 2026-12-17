@@ -87,15 +87,15 @@ export class TurnCompactor {
 
     if (!preCompactBlocked && !this.modelCompactionOff && host.options.modelCompaction !== false) {
       try {
+        const cacheState = host.cacheTracker.cacheState(host.selection, params.cacheKey);
         const cachePrefix = resolveCompactionCachePrefix({
-          raw: params.projected.raw,
+          // Dùng lịch sử đã chiếu (kể cả readElision) để tiền tố compaction khớp byte-for-byte với request chính.
+          raw: params.projected.messages,
           inTurn: ctx.steps.length > 0 || this._base !== undefined,
           uncommittedTailCount: params.taskMessage.length + params.current.length,
           providerCache: flags.providerCache,
           hasWarmCache:
-            Boolean(params.previousSample?.cache) ||
-            Boolean(params.previousSample?.keyRouting) ||
-            accountant.hasObservedCacheRead,
+            cacheState === 'confirmed' || accountant.hasObservedCacheRead || Boolean(params.previousSample?.cache),
           recoveringOverflow: params.recoveringOverflow,
           pruned: params.pruned,
           preserveEvidence,

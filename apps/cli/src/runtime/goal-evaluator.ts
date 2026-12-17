@@ -1,19 +1,25 @@
 import {randomUUID} from 'node:crypto';
 import {
   FutrynError,
+  GOAL_LIMITS,
   goalVerdictSchema,
   type GoalEvaluationInput,
   type GoalEvaluationResult,
   type GoalEvaluatorPort,
+  type ModelInfo,
   type ModelPort,
   type Usage,
 } from '@cosmew/contracts';
 import {redactJsonValue} from '../shared/redact-json';
 
 interface GoalEvaluatorOptions {
-  resolveModel(): {model: ModelPort; modelId: string; recordUsage(usage: Usage): void};
+  resolveModel(): {model: ModelPort; modelId: string; info?: ModelInfo; recordUsage(usage: Usage): void};
   redact(text: string): string;
 }
+
+const MAX_RESPONSE_CHARS = 32_768;
+const MAX_JSON_CANDIDATES = 256;
+const LOW_EFFORT_PRIORITY = ['minimal', 'low', 'medium'] as const;
 
 const verdictSchema = goalVerdictSchema.pick({decision: true, summary: true, nextFocus: true}).required();
 const instructions =
@@ -22,33 +28,194 @@ const instructions =
   'Return exactly one JSON object with keys "decision" ("done", "continue", or "blocked"), "summary" (a string), and ' +
   '"nextFocus" (a string, empty if there is no next step).';
 
-function firstJsonObject(text: string): unknown {
-  const body = text.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, '$1');
-  try {
-    return JSON.parse(body);
-  } catch {
-    // Chấp nhận một đối tượng hoàn chỉnh được nhúng trong văn bản giải thích.
+function resolveLowReasoningEffort(info: ModelInfo | undefined): string | undefined {
+  if (info?.capabilities.reasoning !== 'supported') return undefined;
+  const efforts = info.reasoningEfforts ?? info.reasoningOptions?.efforts;
+  if (!efforts?.length) return undefined;
+  if (info.reasoningOptions?.toggle === true && efforts.includes('none')) return 'none';
+  return LOW_EFFORT_PRIORITY.find(level => efforts.includes(level));
+}
+
+function resolveEvaluatorMaxOutputTokens(info: ModelInfo | undefined): number {
+  const desired = info?.capabilities.reasoning === 'supported' ? 4096 : 2048;
+  let maxOutputTokens = Math.min(desired, info?.outputLimit ?? desired);
+  if (info?.contextLimit && maxOutputTokens >= info.contextLimit) {
+    maxOutputTokens = Math.max(1, Math.min(maxOutputTokens, Math.floor(info.contextLimit / 4)));
   }
-  let start = body.indexOf('{');
+  return maxOutputTokens;
+}
+
+function isEffortFallbackError(error: unknown, signal: AbortSignal): boolean {
+  return (
+    !signal.aborted && error instanceof FutrynError && (error.code === 'UNSUPPORTED' || error.code === 'INVALID_INPUT')
+  );
+}
+
+function findClosingBrace(body: string, start: number): number {
   let depth = 0;
   let quoted = false;
-  for (let index = start; start >= 0 && index < body.length; index++) {
-    const character = body[index];
+  for (let cursor = start; cursor < body.length; cursor++) {
+    const ch = body[cursor];
     if (quoted) {
-      if (character === '\\') index++;
-      else if (character === '"') quoted = false;
-    } else if (character === '"') quoted = true;
-    else if (character === '{') depth++;
-    else if (character === '}' && --depth === 0) {
-      try {
-        return JSON.parse(body.slice(start, index + 1));
-      } catch {
-        start = body.indexOf('{', index + 1);
-        index = start - 1;
-      }
+      if (ch === '\\') cursor++;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return cursor;
+  }
+  return -1;
+}
+
+function tryParseJsonObject(slice: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(slice);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* bỏ qua đoạn không phải JSON */
+  }
+  return undefined;
+}
+
+function extractVerdictCandidates(body: string): Record<string, unknown>[] {
+  const candidates: Record<string, unknown>[] = [];
+  const push = (slice: string): boolean => {
+    const parsed = tryParseJsonObject(slice);
+    if (!parsed) return false;
+    candidates.push(parsed);
+    return true;
+  };
+  for (const match of body.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/gi)) {
+    if (match[1]) push(match[1]);
+  }
+  push(body);
+  let attempts = 0;
+  for (let i = 0; i < body.length && attempts < MAX_JSON_CANDIDATES;) {
+    const start = body.indexOf('{', i);
+    if (start < 0) break;
+    const matchedEnd = findClosingBrace(body, start);
+    if (matchedEnd >= 0) {
+      attempts++;
+      i = push(body.slice(start, matchedEnd + 1)) ? matchedEnd + 1 : start + 1;
+    } else {
+      i = start + 1;
+    }
+  }
+  return candidates;
+}
+
+function normalizeVerdictCandidate(candidate: Record<string, unknown>): Record<string, unknown> {
+  const normalized: Record<string, unknown> = {...candidate};
+  if (typeof normalized.summary === 'string') {
+    normalized.summary = normalized.summary.slice(0, GOAL_LIMITS.maxSummaryChars);
+  }
+  if (typeof normalized.nextFocus === 'string') {
+    normalized.nextFocus = normalized.nextFocus.slice(0, GOAL_LIMITS.maxSummaryChars);
+  }
+  return normalized;
+}
+
+/** Trích xuất kết luận JSON hợp lệ cuối cùng trong phản hồi để tránh khớp nhầm JSON từ evidence trích dẫn. */
+export function parseGoalVerdict(text: string, redact: (value: string) => string): GoalEvaluationResult | undefined {
+  const body = text.trim();
+  if (!body) return undefined;
+  const candidates = extractVerdictCandidates(body);
+  for (let idx = candidates.length - 1; idx >= 0; idx--) {
+    const candidate = candidates[idx]!;
+    const verdict = verdictSchema.safeParse(normalizeVerdictCandidate(candidate));
+    if (verdict.success) {
+      const rawSummary = typeof candidate.summary === 'string' ? candidate.summary : verdict.data.summary;
+      const rawNextFocus = typeof candidate.nextFocus === 'string' ? candidate.nextFocus : verdict.data.nextFocus;
+      return {
+        decision: verdict.data.decision,
+        summary: redact(rawSummary).slice(0, GOAL_LIMITS.maxSummaryChars),
+        nextFocus: redact(rawNextFocus).slice(0, GOAL_LIMITS.maxSummaryChars),
+      };
     }
   }
   return undefined;
+}
+
+async function runGoalStreamAttempt(
+  model: ModelPort,
+  modelId: string,
+  content: string,
+  promptInstructions: string,
+  maxOutputTokens: number,
+  reasoningEffort: string | undefined,
+  signal: AbortSignal,
+): Promise<{
+  text: string;
+  sawToolCall: boolean;
+  completed: boolean;
+  reportedUsage?: Usage;
+  effortRejected: boolean;
+}> {
+  const efforts: (string | undefined)[] = reasoningEffort ? [reasoningEffort, undefined] : [undefined];
+  let effortRejected = false;
+  for (let idx = 0; idx < efforts.length; idx++) {
+    signal.throwIfAborted();
+    const effort = efforts[idx];
+    let text = '';
+    let sawToolCall = false;
+    let sawOutputOrUsage = false;
+    let completed = false;
+    let reportedUsage: Usage | undefined;
+    try {
+      for await (const event of model.stream(
+        {
+          requestId: randomUUID(),
+          modelId,
+          instructions: promptInstructions,
+          messages: [{role: 'user', content}],
+          tools: [],
+          maxOutputTokens,
+          ...(effort ? {reasoningEffort: effort} : {}),
+        },
+        signal,
+      )) {
+        signal.throwIfAborted();
+        switch (event.type) {
+          case 'responseDiscarded':
+            text = '';
+            sawToolCall = false;
+            break;
+          case 'textDelta':
+            if (event.text.length > 0) sawOutputOrUsage = true;
+            if (text.length < MAX_RESPONSE_CHARS) {
+              text += event.text.slice(0, MAX_RESPONSE_CHARS - text.length);
+            }
+            break;
+          case 'reasoningDelta':
+            if (event.text.length > 0) sawOutputOrUsage = true;
+            break;
+          case 'toolCallComplete':
+            sawOutputOrUsage = true;
+            sawToolCall = true;
+            break;
+          case 'usage':
+            sawOutputOrUsage = true;
+            reportedUsage = event.usage;
+            break;
+          case 'completed':
+            sawOutputOrUsage = true;
+            completed = true;
+            reportedUsage = event.usage;
+            break;
+        }
+      }
+      return {text, sawToolCall, completed, reportedUsage, effortRejected};
+    } catch (error) {
+      const canFallback =
+        effort !== undefined && idx + 1 < efforts.length && !sawOutputOrUsage && isEffortFallbackError(error, signal);
+      if (!canFallback) throw error;
+      effortRejected = true;
+    }
+  }
+  throw new FutrynError('PROTOCOL');
 }
 
 export class ProviderGoalEvaluator implements GoalEvaluatorPort {
@@ -57,7 +224,9 @@ export class ProviderGoalEvaluator implements GoalEvaluatorPort {
   async evaluate(input: GoalEvaluationInput, signal: AbortSignal): Promise<GoalEvaluationResult> {
     signal.throwIfAborted();
     const {resolveModel, redact} = this.options;
-    const {model, modelId, recordUsage} = resolveModel();
+    const {model, modelId, info, recordUsage} = resolveModel();
+    const maxOutputTokens = resolveEvaluatorMaxOutputTokens(info);
+    let effort = resolveLowReasoningEffort(info);
     const content = [
       `Turn ${input.turn} of ${input.maxTurns}.`,
       `Objective:\n${redact(input.objective).slice(0, 4000)}`,
@@ -67,29 +236,24 @@ export class ProviderGoalEvaluator implements GoalEvaluatorPort {
 
     for (let attempt = 0; attempt < 2; attempt++) {
       signal.throwIfAborted();
-      const response = await model.generate(
-        {
-          requestId: randomUUID(),
-          modelId,
-          instructions: attempt
-            ? instructions + ' Your previous response was invalid. Use raw JSON with exactly the requested keys.'
-            : instructions,
-          messages: [{role: 'user', content}],
-          tools: [],
-          maxOutputTokens: 512,
-        },
+      const promptInstructions = attempt
+        ? instructions + ' Your previous response was invalid. Use raw JSON with exactly the requested keys.'
+        : instructions;
+      const result = await runGoalStreamAttempt(
+        model,
+        modelId,
+        content,
+        promptInstructions,
+        maxOutputTokens,
+        effort,
         signal,
       );
-      recordUsage(response.usage);
+      if (result.effortRejected) effort = undefined;
+      if (result.reportedUsage) recordUsage(result.reportedUsage);
       signal.throwIfAborted();
-      const verdict = verdictSchema.safeParse(firstJsonObject(response.text.slice(0, 16_384)));
-      if (verdict.success && response.calls.length === 0) {
-        return {
-          decision: verdict.data.decision,
-          summary: redact(verdict.data.summary).slice(0, 1000),
-          nextFocus: redact(verdict.data.nextFocus).slice(0, 1000),
-        };
-      }
+      if (!result.completed || result.sawToolCall) continue;
+      const verdict = parseGoalVerdict(result.text, redact);
+      if (verdict) return verdict;
     }
     throw new FutrynError('PROTOCOL');
   }

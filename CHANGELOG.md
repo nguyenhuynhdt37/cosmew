@@ -6,6 +6,17 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thêm
+
+- **Khai báo giới hạn ngữ cảnh/đầu ra `Provider.limits` trong `~/.cosmew/config.toml` (Contract `1.118`, ADR 0202):** hỗ trợ khai báo tường minh `context_limit` / `output_limit` ở cấp provider (`[model_providers.<id>]` hoặc `[model_providers.<id>.limits]`) và ghi đè theo từng model (`[model_providers.<id>.limits.models.<modelId>]`) với độ ưu tiên `model > provider > catalog`, bảo toàn round-trip khi ghi TOML và giúp custom gateway không trả đủ metadata vẫn nhận đúng cửa sổ ngữ cảnh thật (như 1M tokens) thay vì rơi về fallback `128k`.
+- **Lớp tương thích Responses API SSE cho custom gateways (ADR 0202):** tự động chuẩn hóa theo từng dòng `text/event-stream` (không đệm toàn bộ body nên giữ nguyên TTFT) các trường bắt buộc hay bị custom gateway bỏ sót (`response.id`, `response.created_at`, `response.model` ở `response.created`/`response.in_progress` và `item.status` cho `function_call`/`custom_tool_call` ở `response.output_item.done`), kèm header `x-session-id`/`x-session-affinity` để hỗ trợ sticky KV-cache. Chưa kiểm chứng live trên các gateway bên thứ ba ngoài 9Router.
+
+### Sửa lỗi
+
+- **Bảo vệ KV-Cache 3 trạng thái chống cắt mù `legacy` ở `60k` tokens khi thiếu pricing (ADR 0202):** `CacheTelemetry` nay theo dõi trạng thái cache `confirmed` / `unknown` / `absent` theo từng binding và tự suy diễn kinh tế học cache khi quan sát được `cacheReadTokens`/`cacheWriteTokens`; khi chưa có pricing tường minh và chưa xác nhận vắng cache sau 2 lượt thăm dò hợp lệ, `planCachePrune` dùng chế độ chỉ cắt theo áp lực cửa sổ (`>= 78%` `usableWindow`) thay vì cắt mù `legacy` làm gãy tiền tố KV-cache.
+- **Vá lệch tiền tố compaction khi bật `readElision` và bổ sung fallback cho `useCachedPrefix` (ADR 0202):** `TurnCompactor` truyền lịch sử đã chiếu (`projected.messages`) thay vì `projected.raw` vào `resolveCompactionCachePrefix()` để khớp byte-for-byte với request chính; `summarizeWithModel` giữ nguyên `reasoningEffort` của turn hiện tại khi replay tiền tố nóng và tự động fallback 1 lần về đường tóm tắt thuần nếu gateway từ chối `tools` + `toolChoice: 'none'` hoặc model vẫn gọi tool.
+- **Khắc phục cắt cụt JSON, gọi kép SSE và retry thừa của `ProviderGoalEvaluator`, `ProviderHookPromptEvaluator` và sinh tiêu đề phiên trên model reasoning (ADR 0202):** chuyển `ProviderGoalEvaluator` sang `model.stream()` (tránh lỗi gọi kép `doGenerate` → `sseFallback` trên các gateway luôn trả `text/event-stream` như 9Router), mở rộng ngân sách `maxOutputTokens` phù hợp cho model reasoning (`4096` cho Goal/Hook evaluator, `2048` cho sinh tiêu đề phiên và Goal non-reasoning, kẹp theo giới hạn model), tự chọn mức `reasoningEffort` thấp nhất có hỗ trợ kèm fallback bỏ effort nếu gateway từ chối, và trích xuất đối tượng JSON verdict hợp lệ cuối cùng.
+
 ## [0.5.7] - 2026-12-17
 
 ### Sửa lỗi

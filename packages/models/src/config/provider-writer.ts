@@ -71,6 +71,17 @@ export function renderProviderToml(entry: HostProviderEntry): string {
     for (const [id, value] of Object.entries(provider.reasoning.models ?? {}))
       declaration(`reasoning.models.${tomlKey(id)}`, value);
   }
+  const limitsDeclaration = (name: string, value: {contextLimit?: number; outputLimit?: number}) => {
+    if (value.contextLimit === undefined && value.outputLimit === undefined) return;
+    lines.push('', `[${head}.${name}]`);
+    if (value.contextLimit !== undefined) lines.push(`context_limit = ${value.contextLimit}`);
+    if (value.outputLimit !== undefined) lines.push(`output_limit = ${value.outputLimit}`);
+  };
+  if (provider.limits) {
+    limitsDeclaration('limits', provider.limits);
+    for (const [id, value] of Object.entries(provider.limits.models ?? {}))
+      limitsDeclaration(`limits.models.${tomlKey(id)}`, value);
+  }
   if (command) {
     lines.push('', `[${head}.auth]`, `command = ${tomlString(command.command)}`);
     if (command.args.length) lines.push(`args = [${command.args.map(tomlString).join(', ')}]`);

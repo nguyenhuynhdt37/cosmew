@@ -401,6 +401,8 @@ export {
   type ProviderAuthChallenge,
   type ProviderAuthProgress,
 } from './models/provider';
+export {modelLimitsDeclarationSchema, providerLimitsSchema} from './models/provider-limits';
+export type {ModelLimitsDeclaration, ProviderLimits} from './models/provider-limits';
 export {
   messageSchema,
   providerReplaySchema,

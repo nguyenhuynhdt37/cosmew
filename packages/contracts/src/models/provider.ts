@@ -1,7 +1,8 @@
 import {z} from 'zod';
 import {idSchema, modelIdSchema} from '../core/primitives';
+import {providerLimitsSchema} from './provider-limits';
 
-export const CONTRACT_VERSION = '1.117' as const;
+export const CONTRACT_VERSION = '1.118' as const;
 
 export const protocolSchema = z.enum([
   'chat',
@@ -140,6 +141,8 @@ export const providerSchema = z.strictObject({
   /** Gửi lại phần suy luận trước đó của assistant dưới dạng `reasoning_content` (DeepSeek, ADR 0048). */
   replayReasoning: z.boolean().optional(),
   reasoning: providerReasoningSchema.optional(),
+  /** Giới hạn ngữ cảnh/đầu ra khai báo thủ công cho custom provider (chỉ cấu hình host cấp người dùng). Contract 1.118. */
+  limits: providerLimitsSchema.optional(),
   /** Cấu hình không nhạy cảm của AWS Bedrock (chỉ cấu hình host cấp người dùng, ADR 0122). Contract 1.67. */
   aws: z
     .strictObject({

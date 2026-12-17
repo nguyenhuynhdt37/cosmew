@@ -1,5 +1,6 @@
 import {
   CosmewError,
+  combineUsage,
   type Message,
   type ModelInfo,
   type ModelPort,
@@ -162,12 +163,16 @@ function resolveCompactionEfforts(input: SummarizeWithModelInput, useCachedPrefi
   return [compactionEffort, ...fallbackEfforts];
 }
 
+type StreamSummaryOutcome =
+  | {ok: true; text: string; usage: Usage | null; finish: string | undefined}
+  | {ok: false; error: unknown; usage: Usage | null; fallbackPlain: boolean};
+
 async function streamSummaryWithRetries(params: {
   input: SummarizeWithModelInput;
   messages: Message[];
   useCachedPrefix: boolean;
   maxOutputTokens: number;
-}): Promise<{text: string; usage: Usage | null; finish: string | undefined}> {
+}): Promise<StreamSummaryOutcome> {
   const {input, messages, useCachedPrefix, maxOutputTokens} = params;
   const {model, selection, signal} = input;
   const prefix = input.preserveEvidence ? undefined : input.cachePrefix;
@@ -175,8 +180,10 @@ async function streamSummaryWithRetries(params: {
   let text = '';
   let usage: Usage | null = null;
   let finish: string | undefined;
+  let ignoredToolChoice = false;
 
   const streamOnce = async (effort: string | undefined) => {
+    ignoredToolChoice = false;
     const instructions = useCachedPrefix ? prefix?.instructions : input.additionalInstructions?.();
     if (useCachedPrefix) input.onCachePrefix?.();
     input.onDispatch?.();
@@ -199,9 +206,11 @@ async function streamSummaryWithRetries(params: {
       signal?.throwIfAborted();
       if (event.type === 'textDelta' && text.length <= SUMMARY_MAX_CHARS)
         text += event.text.slice(0, SUMMARY_MAX_CHARS + 1 - text.length);
-      else if (event.type === 'completed') {
-        finish = event.finishReason;
-      } else if (event.type === 'toolCallComplete') throw new CosmewError('PROTOCOL');
+      else if (event.type === 'completed') finish = event.finishReason;
+      else if (event.type === 'toolCallComplete') {
+        ignoredToolChoice = true;
+        throw new CosmewError('PROTOCOL');
+      }
     }
   };
 
@@ -250,10 +259,16 @@ async function streamSummaryWithRetries(params: {
       if (completed) break;
     }
     if (!completed) throw lastError;
-  } finally {
-    if (usage) input.onUsage?.(usage);
+    return {ok: true, text, usage, finish};
+  } catch (error) {
+    const fallbackPlain =
+      useCachedPrefix &&
+      !signal?.aborted &&
+      error instanceof CosmewError &&
+      ((ignoredToolChoice && error.code === 'PROTOCOL') ||
+        ((error.code === 'UNSUPPORTED' || error.code === 'INVALID_INPUT') && !text && !usage));
+    return {ok: false, error, usage, fallbackPlain};
   }
-  return {text, usage, finish};
 }
 
 /** Yêu cầu model hiện tại tạo bản tóm tắt handoff của `visible`; ném lỗi khi thất bại để caller fallback. */
@@ -271,24 +286,36 @@ export async function summarizeWithModel(input: SummarizeWithModelInput): Promis
     .filter(Boolean)
     .join('\n');
 
-  const {messages, useCachedPrefix} = fitSummaryMessages(input, prompt, maxOutputTokens);
-  const {
-    text: rawText,
-    usage,
-    finish,
-  } = await streamSummaryWithRetries({
-    input,
-    messages,
-    useCachedPrefix,
-    maxOutputTokens,
-  });
+  let totalUsage: Usage | null = null;
+  const recordUsage = (reported: Usage | null) => {
+    if (reported) totalUsage = combineUsage(totalUsage, reported);
+  };
+  const runStream = (requestInput: SummarizeWithModelInput) => {
+    const {messages, useCachedPrefix} = fitSummaryMessages(requestInput, prompt, maxOutputTokens);
+    return streamSummaryWithRetries({input: requestInput, messages, useCachedPrefix, maxOutputTokens});
+  };
 
-  signal?.throwIfAborted();
-  let text = rawText.trim();
-  const validLength = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/g, '').trim().length;
-  if (finish === undefined || !text || (finish === 'length' && validLength < 200)) throw new CosmewError('PROTOCOL');
-  if (text.length > SUMMARY_MAX_CHARS) text = text.slice(0, SUMMARY_MAX_CHARS) + '\n[summary truncated]';
-  return {text, usage};
+  try {
+    let outcome = await runStream(input);
+    recordUsage(outcome.usage);
+    // Gateway từ chối `tools` + `toolChoice: 'none'` hoặc model vẫn gọi tool: fallback 1 lần về đường thường.
+    if (!outcome.ok && outcome.fallbackPlain) {
+      signal?.throwIfAborted();
+      outcome = await runStream({...input, cachePrefix: undefined, onCachePrefix: undefined});
+      recordUsage(outcome.usage);
+    }
+    if (!outcome.ok) throw outcome.error;
+
+    signal?.throwIfAborted();
+    let text = outcome.text.trim();
+    const validLength = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/g, '').trim().length;
+    if (outcome.finish === undefined || !text || (outcome.finish === 'length' && validLength < 200))
+      throw new CosmewError('PROTOCOL');
+    if (text.length > SUMMARY_MAX_CHARS) text = text.slice(0, SUMMARY_MAX_CHARS) + '\n[summary truncated]';
+    return {text, usage: totalUsage};
+  } finally {
+    if (totalUsage) input.onUsage?.(totalUsage);
+  }
 }
 
 /**

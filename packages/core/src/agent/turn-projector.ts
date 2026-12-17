@@ -117,13 +117,11 @@ export class TurnProjector {
       this.toolHeader = undefined;
       accountant.resetMeasuredPrefix();
     });
-
     let cacheKey = contextLoader.forkArchiveUnavailable ? host.id : host.options.cacheKey?.() || host.id;
     const previousSample = host.cacheTracker.lastSample(host.selection, cacheKey);
     if (flags.cacheAwarePrune) {
       accountant.setReplayProfile(previousSample?.replay ?? {...host.selection, replayReasoning: false});
     }
-
     const offerState = resolveToolOffers(ctx, contextLoader, this.toolHeader, withdrawTools);
     const safeArchiveId = flags.cacheAwarePrune
       ? createPruningArchiveLookup(ctx, recovery, !withdrawTools && offerState.liveNames.has('tool_output'))
@@ -134,7 +132,6 @@ export class TurnProjector {
         !withdrawTools &&
         offerState.liveNames.has('read') &&
         !!host.tools?.descriptors().some(tool => tool.name === 'read'));
-
     const normalized = contextLoader.normalizedDurableMessages();
     const taskMessage = contextLoader.initialRecoveryMessage;
     const ephemeral = new Set([...ctx.runtimeNotices.map(notice => notice.message), ...taskMessage]);
@@ -156,13 +153,11 @@ export class TurnProjector {
         raw,
         prefixLen,
       );
-
     let source = compose();
     let projected = updateProjection(
       projections.applyModelVisible(source, exactPrefixLength, safeArchiveId, canReadSource),
       exactPrefixLength,
     );
-
     const offeredSchemas = resolveOfferedSchemas(offerState);
     const extra = offerState.cachedHeader
       ? offerState.cachedHeader.additionalInstructions
@@ -176,7 +171,10 @@ export class TurnProjector {
     const initialGuidanceText = guidance();
     const initialGuidanceTokens = accountant.instructionsTokenCount(initialGuidanceText);
 
-    const economics = flags.cacheAwarePrune ? previousSample?.cache : undefined;
+    const cacheState = flags.cacheAwarePrune ? host.cacheTracker.cacheState(host.selection, cacheKey) : 'absent';
+    const economics = flags.cacheAwarePrune
+      ? host.cacheTracker.effectiveEconomics(host.selection, cacheKey)
+      : undefined;
     const truncationPolicy = buildTruncationPolicy({
       ctx,
       ledger,
@@ -186,13 +184,13 @@ export class TurnProjector {
       safeArchiveId,
       canReadSource,
     });
-
     const pruneStep = projections.applyCachePrune({
       source,
       projected,
       exactPrefixLength,
       round,
       withdrawTools,
+      cacheState,
       previousSample,
       economics,
       offeredTokens,

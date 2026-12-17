@@ -15,6 +15,7 @@ import {
   resolveProviderBaseURL,
   validateBaseURL,
 } from './cloud-parser';
+import {parseProviderLimits} from './limits-parser';
 import {
   Invalid,
   defaultAuthForProtocol,
@@ -58,6 +59,9 @@ const ALLOWED_FIELDS = new Set([
   'auth_mode',
   'replay_reasoning',
   'reasoning',
+  'limits',
+  'context_limit',
+  'output_limit',
   'auth',
   'aws',
   'vertex',
@@ -250,6 +254,7 @@ function convert(id: string, raw: unknown): HostProviderEntry {
     fail(
       'reasoning must use known keys, a boolean supported, 1–20 unique effort strings (1–40 characters; default is reserved), and positive integer budgets keyed by minimal, low, medium, high, xhigh or max',
     );
+  const limits = parseProviderLimits(raw);
   const protocol = protocolSchema.safeParse(raw.wire_api ?? 'chat');
   if (!protocol.success)
     return fail('wire_api must be chat, responses, anthropic, gemini, azure, bedrock, vertex or vertex-anthropic');
@@ -292,6 +297,7 @@ function convert(id: string, raw: unknown): HostProviderEntry {
     ...(models?.length ? {models} : {}),
     ...(raw.replay_reasoning === true ? {replayReasoning: true} : {}),
     ...(reasoning?.success ? {reasoning: reasoning.data} : {}),
+    ...(limits ? {limits} : {}),
     ...(aws ? {aws} : {}),
     ...(vertex ? {vertex} : {}),
     ...(azure ? {azure} : {}),

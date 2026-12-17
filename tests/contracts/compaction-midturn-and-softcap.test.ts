@@ -5,15 +5,19 @@
  * `frontend-design` skill discovery/loading.
  */
 import {afterEach, describe, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
+  CosmewError,
   FutrynError,
+  SAMPLED_PROMPT,
+  combineUsage,
   type Message,
   type ModelEvent,
   type ModelPort,
   type ModelRequest,
+  type SampledPromptEvent,
   type ToolPort,
   type Usage,
 } from '@cosmew/contracts';
@@ -32,6 +36,7 @@ import {
   type PromptModelFamily,
 } from '@cosmew/core';
 import {summarizeWithModel} from '../../packages/core/src/context/model-compaction';
+import {openPrivateDatabase, SqliteConversations, SqliteToolOutputArchive} from '@cosmew/persistence';
 import {SessionGrants} from '@cosmew/security';
 import {EXEC_LIMITS, ToolDispatcher, execDescriptor} from '@cosmew/tools';
 import {SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
@@ -135,6 +140,7 @@ function createSqliteHarness(options: {
       return app;
     },
     home,
+    selection,
     requests,
     conversation,
     make,
@@ -770,5 +776,402 @@ describe('prompt profiles, exec/stdin/agent efficiency, and frontend-design syst
     expect(result.content).toContain('Adaptive Visual Craft: Choose the Right Mode & Color Discipline');
     expect(result.content).toContain('Generated Visual Assets (`generate_image`)');
     expect(result.content).toContain('Pre-Ship UI Self-Audit');
+  });
+});
+
+describe('readElision cachePrefix alignment, Ollama warm-cache guard & plain fallback', () => {
+  test('readElision sends elided projected.messages in auto-compaction cachePrefix byte-for-byte with latest main request', async () => {
+    const previousReadElision = process.env.COSMEW_OPT_READ_ELISION;
+    const previousCachePrune = process.env.COSMEW_OPT_CACHE_PRUNE;
+    process.env.COSMEW_OPT_READ_ELISION = 'on';
+    process.env.COSMEW_OPT_CACHE_PRUNE = 'on';
+    cleanups.push(() => {
+      if (previousReadElision === undefined) delete process.env.COSMEW_OPT_READ_ELISION;
+      else process.env.COSMEW_OPT_READ_ELISION = previousReadElision;
+      if (previousCachePrune === undefined) delete process.env.COSMEW_OPT_CACHE_PRUNE;
+      else process.env.COSMEW_OPT_CACHE_PRUNE = previousCachePrune;
+    });
+
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'cosmew-read-elision-prefix-')));
+    const db = openPrivateDatabase(root);
+    cleanups.push(() => {
+      try {
+        db.close();
+      } catch {
+        /* already closed */
+      }
+      rmSync(root, {recursive: true, force: true});
+    });
+
+    const fileContent = Array.from({length: 24}, (_, i) => `evidence-row-${i} ` + 'stable payload '.repeat(6)).join(
+      '\n',
+    );
+    writeFileSync(join(root, 'evidence.txt'), fileContent + '\n');
+    writeFileSync(join(root, 'note.txt'), 'short trailing note\n');
+
+    const store = new SqliteConversations(db);
+    const selection = {accountId: crypto.randomUUID(), modelId: 'cached-elision-model'};
+    let activeId = '';
+    const dispatcher = new ToolDispatcher({
+      workspace: new WorkspaceRoot(root),
+      grants: new SessionGrants(),
+      approve: async () => 'once',
+      redact: text => text,
+      sessionId: () => activeId,
+      outputArchive: {
+        store: new SqliteToolOutputArchive(db),
+        scope: () => ({workspace: root, session: activeId}),
+        permissionContext: () => 'rules',
+      },
+    });
+    const tools: ToolPort = {
+      descriptors: () => dispatcher.descriptors(),
+      outputArchiveAvailable: outputId => dispatcher.outputArchiveAvailable(outputId),
+      invoke: (call, signal, output, event) => dispatcher.invoke(call, signal, output, event),
+    };
+
+    const mainRequests: ModelRequest[] = [];
+    let summaryRequest: ModelRequest | undefined;
+    const sampleMeta = {replay: {...selection, replayReasoning: false}};
+    const model: ModelPort = {
+      async generate() {
+        throw new CosmewError('UNSUPPORTED');
+      },
+      async *stream(request) {
+        const snapshot = structuredClone(request);
+        if (isSummary(snapshot)) {
+          summaryRequest = snapshot;
+          yield* answer('ELISION-PREFIX-HANDOFF', SUMMARY_USAGE);
+          return;
+        }
+        const round = mainRequests.push(snapshot) - 1;
+        if (round === 0) {
+          yield {type: 'toolCallComplete', call: {id: 'read-1', name: 'read', input: {path: 'evidence.txt'}}};
+          const completed: SampledPromptEvent = {
+            type: 'completed',
+            finishReason: 'tool_calls',
+            usage: {inputTokens: 5_000, outputTokens: 20, cacheReadTokens: 0, costUSD: null},
+            [SAMPLED_PROMPT]: sampleMeta,
+          };
+          yield completed;
+          return;
+        }
+        if (round === 1) {
+          yield {type: 'toolCallComplete', call: {id: 'read-2', name: 'read', input: {path: 'evidence.txt'}}};
+          const completed: SampledPromptEvent = {
+            type: 'completed',
+            finishReason: 'tool_calls',
+            usage: {inputTokens: 12_000, outputTokens: 20, cacheReadTokens: 5_000, costUSD: null},
+            [SAMPLED_PROMPT]: sampleMeta,
+          };
+          yield completed;
+          return;
+        }
+        if (round === 2) {
+          yield {type: 'toolCallComplete', call: {id: 'read-3', name: 'read', input: {path: 'note.txt'}}};
+          const completed: SampledPromptEvent = {
+            type: 'completed',
+            finishReason: 'tool_calls',
+            usage: {inputTokens: 82_000, outputTokens: 500, cacheReadTokens: 70_000, costUSD: null},
+            [SAMPLED_PROMPT]: sampleMeta,
+          };
+          yield completed;
+          return;
+        }
+        yield* answer('Completed after elided cached compaction.');
+      },
+    };
+
+    const conversation = new Conversation(selection, model, store, undefined, tools, undefined, undefined, {
+      contextLimit: () => 100_000,
+      autoCompact: () => true,
+      sleep: async () => {},
+    });
+    activeId = conversation.id;
+
+    const events = await Array.fromAsync(conversation.send('Read evidence.txt twice, then inspect note.txt'));
+    expect(events.at(-1)).toMatchObject({type: 'completed'});
+    expect(compactedEvents(events)).toHaveLength(1);
+    expect(summaryRequest).toBeDefined();
+
+    const latestMainBeforeCompact = mainRequests[2]!;
+    const read1InMain = latestMainBeforeCompact.messages.find(m => m.toolCallId === 'read-1')?.content ?? '';
+    const read2InMain = latestMainBeforeCompact.messages.find(m => m.toolCallId === 'read-2')?.content ?? '';
+    const read2InSummary = summaryRequest!.messages.find(m => m.toolCallId === 'read-2')?.content ?? '';
+    const durableRead2 = store.recover(conversation.id).messages.find(m => m.toolCallId === 'read-2')?.content ?? '';
+
+    // Xác nhận read-2 thực sự đã bị elide ở request chính trong khi journal bền vững vẫn giữ nguyên văn.
+    expect(read1InMain).toContain('evidence-row-0');
+    expect(durableRead2).toContain('evidence-row-0');
+    expect(read2InMain).not.toContain('evidence-row-0');
+    expect(read2InMain.length).toBeLessThan(durableRead2.length / 2);
+
+    // Compaction với useCachedPrefix phải giữ nguyên tiền tố khớp byte-for-byte với request chính gần nhất.
+    expect(summaryRequest!.tools).toEqual(latestMainBeforeCompact.tools);
+    expect(summaryRequest!.tools.length).toBeGreaterThan(0);
+    expect(summaryRequest!.toolChoice).toBe('none');
+    expect(summaryRequest!.cacheKey).toBe(latestMainBeforeCompact.cacheKey);
+    expect(summaryRequest!.instructions).toBe(latestMainBeforeCompact.instructions);
+    expect(read2InSummary).toBe(read2InMain);
+    expect(read2InSummary).not.toBe(durableRead2);
+    expect(JSON.stringify(summaryRequest!.messages.slice(0, latestMainBeforeCompact.messages.length))).toBe(
+      JSON.stringify(latestMainBeforeCompact.messages),
+    );
+  });
+
+  test.each(['unknown', 'absent'] as const)(
+    'hasWarmCache does not false-positive for local Ollama chat with keyRouting only when cacheState is %s',
+    async state => {
+      let rounds = 0;
+      let summaryRequest: ModelRequest | undefined;
+      const h = createSqliteHarness({
+        contextLimit: 100_000,
+        toolContent: callId => `LOCAL-${callId} ` + 'v'.repeat(400),
+        brain: request => {
+          if (isSummary(request)) {
+            summaryRequest = structuredClone(request);
+            return answer('OLLAMA-PLAIN-HANDOFF', SUMMARY_USAGE);
+          }
+          const round = rounds++;
+          const sample: SampledPromptEvent[typeof SAMPLED_PROMPT] = {
+            replay: {
+              ...h.selection,
+              binding: {
+                providerId: 'ollama',
+                accountId: h.selection.accountId,
+                modelId: h.selection.modelId,
+                endpointHash: 'c'.repeat(64),
+                protocol: 'chat',
+              },
+              replayReasoning: false,
+            },
+            keyRouting: true,
+          };
+          const emitToolRound = (id: string, inputTokens: number): ModelEvent[] => {
+            const u: Usage = {inputTokens, outputTokens: 500, cacheReadTokens: 0, costUSD: null};
+            const completed: SampledPromptEvent = {
+              type: 'completed',
+              finishReason: 'tool_calls',
+              usage: u,
+              [SAMPLED_PROMPT]: sample,
+            };
+            return [
+              {type: 'toolCallComplete', call: {id, name: 'read', input: {path: `${id}.ts`}}},
+              {type: 'usage', usage: u},
+              completed,
+            ];
+          };
+          if (state === 'unknown') {
+            if (round === 0) return emitToolRound('u1', 82_000);
+            return answer('Done unknown.');
+          }
+          // 3 lượt với prevInputTokens >= 4096 và cacheReadTokens === 0 -> 2 probe-eligible misses -> absent.
+          if (round === 0) return emitToolRound('a1', 10_000);
+          if (round === 1) return emitToolRound('a2', 20_000);
+          if (round === 2) return emitToolRound('a3', 82_000);
+          return answer('Done absent.');
+        },
+      });
+
+      const events = await h.send(`Compact on local Ollama (${state})`);
+      expect(events.at(-1)).toMatchObject({type: 'completed'});
+      expect(compactedEvents(events)).toHaveLength(1);
+      // Xác nhận keyRouting: true thực sự đã được truyền qua SAMPLED_PROMPT nhưng không kích hoạt nhầm useCachedPrefix.
+      expect(h.conversation.cacheTelemetry().some(entry => entry.providerCache?.keyRouting === true)).toBe(true);
+      expect(summaryRequest).toBeDefined();
+      expect(summaryRequest!.tools).toEqual([]);
+      expect(summaryRequest!.toolChoice).toBeUndefined();
+      expect(summaryRequest!.cacheKey).toBeUndefined();
+    },
+  );
+
+  test.each(['UNSUPPORTED', 'INVALID_INPUT'] as const)(
+    'summarizeWithModel falls back once from useCachedPrefix to plain mode on %s before text/usage and calls onUsage once',
+    async code => {
+      const userMsg: Message = {role: 'user', content: 'Summarize workspace'};
+      const cachePrefix = {
+        cacheKey: 'sess-fallback',
+        messages: [userMsg],
+        instructions: 'Cached system prompt',
+        tools: [{name: 'read', description: 'read', inputSchema: {type: 'object'}}],
+      };
+
+      const seen: ModelRequest[] = [];
+      const reportedUsage: Usage[] = [];
+      let cachePrefixHits = 0;
+      const model: ModelPort = {
+        async *stream(request) {
+          seen.push(request);
+          if (seen.length === 1) throw new CosmewError(code);
+          yield* answer('PLAIN-FALLBACK-SUMMARY', SUMMARY_USAGE);
+        },
+        generate: async () => {
+          throw new CosmewError('UNSUPPORTED');
+        },
+      };
+
+      const result = await summarizeWithModel({
+        model,
+        selection: {accountId: crypto.randomUUID(), modelId: 'gateway-model'},
+        visible: [userMsg],
+        additionalInstructions: () => 'Plain extra instructions',
+        cachePrefix,
+        onCachePrefix: () => {
+          cachePrefixHits++;
+        },
+        onUsage: u => {
+          reportedUsage.push(u);
+        },
+        window: 200_000,
+        reasoningEffort: 'high',
+      });
+
+      expect(result).toEqual({text: 'PLAIN-FALLBACK-SUMMARY', usage: SUMMARY_USAGE});
+      expect(cachePrefixHits).toBe(1);
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).toMatchObject({
+        cacheKey: 'sess-fallback',
+        toolChoice: 'none',
+        instructions: 'Cached system prompt',
+        reasoningEffort: 'high',
+      });
+      expect(seen[0]!.tools).toHaveLength(1);
+      expect(seen[1]).toMatchObject({
+        tools: [],
+        instructions: 'Plain extra instructions',
+        reasoningEffort: 'medium',
+      });
+      expect(seen[1]!.toolChoice).toBeUndefined();
+      expect(seen[1]!.cacheKey).toBeUndefined();
+      expect(reportedUsage).toEqual([SUMMARY_USAGE]);
+
+      // Nếu lần fallback cũng thất bại, chỉ thử fallback tối đa 1 lần (không lặp vô hạn).
+      const failSeen: ModelRequest[] = [];
+      const alwaysFail: ModelPort = {
+        async *stream(request) {
+          failSeen.push(request);
+          throw new CosmewError(code);
+        },
+        generate: async () => {
+          throw new CosmewError('UNSUPPORTED');
+        },
+      };
+      await expect(
+        summarizeWithModel({
+          model: alwaysFail,
+          selection: {accountId: crypto.randomUUID(), modelId: 'gateway-model'},
+          visible: [userMsg],
+          cachePrefix,
+          window: 200_000,
+        }),
+      ).rejects.toMatchObject({code});
+      expect(failSeen).toHaveLength(2);
+      expect(failSeen[0]!.toolChoice).toBe('none');
+      expect(failSeen[1]!.tools).toEqual([]);
+      expect(failSeen[1]!.toolChoice).toBeUndefined();
+    },
+  );
+
+  test('summarizeWithModel falls back once when model ignores toolChoice: none, combines both usages, and calls onUsage once', async () => {
+    const userMsg: Message = {role: 'user', content: 'Summarize ignored toolChoice'};
+    const firstUsage: Usage = {inputTokens: 1_200, outputTokens: 40, cacheReadTokens: 1_000, costUSD: 0.01};
+    const secondUsage: Usage = {inputTokens: 800, outputTokens: 120, cacheReadTokens: 0, costUSD: 0.02};
+    const seen: ModelRequest[] = [];
+    const reportedUsage: Usage[] = [];
+    const model: ModelPort = {
+      async *stream(request) {
+        seen.push(request);
+        if (seen.length === 1) {
+          yield {type: 'usage', usage: firstUsage};
+          yield {type: 'toolCallComplete', call: {id: 'rogue-1', name: 'read', input: {path: 'index.ts'}}};
+          return;
+        }
+        yield* answer('RECOVERED-AFTER-ROGUE-TOOL', secondUsage);
+      },
+      generate: async () => {
+        throw new CosmewError('UNSUPPORTED');
+      },
+    };
+
+    const result = await summarizeWithModel({
+      model,
+      selection: {accountId: crypto.randomUUID(), modelId: 'rogue-tool-model'},
+      visible: [userMsg],
+      cachePrefix: {
+        cacheKey: 'sess-rogue',
+        messages: [userMsg],
+        instructions: 'Cached system prompt',
+        tools: [{name: 'read', description: 'read', inputSchema: {type: 'object'}}],
+      },
+      onUsage: u => {
+        reportedUsage.push(u);
+      },
+      window: 200_000,
+    });
+
+    const expectedUsage = combineUsage(firstUsage, secondUsage);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]!.toolChoice).toBe('none');
+    expect(seen[0]!.tools).toHaveLength(1);
+    expect(seen[1]!.tools).toEqual([]);
+    expect(seen[1]!.toolChoice).toBeUndefined();
+    expect(seen[1]!.cacheKey).toBeUndefined();
+    expect(result).toEqual({text: 'RECOVERED-AFTER-ROGUE-TOOL', usage: expectedUsage});
+    expect(reportedUsage).toHaveLength(1);
+    expect(reportedUsage[0]).toEqual(expectedUsage);
+  });
+
+  test('summarizeWithModel does not fall back on ineligible errors or UNSUPPORTED after text/usage', async () => {
+    const userMsg: Message = {role: 'user', content: 'Check ineligible fallback cases'};
+    const cachePrefix = {
+      cacheKey: 'sess-no-fallback',
+      messages: [userMsg],
+      instructions: 'Cached system prompt',
+      tools: [{name: 'read', description: 'read', inputSchema: {type: 'object'}}],
+    };
+    const partialUsage: Usage = {inputTokens: 900, outputTokens: 15, costUSD: null};
+
+    const cases: {
+      name: string;
+      code: 'CANCELLED' | 'BUDGET' | 'STORAGE' | 'UNSUPPORTED';
+      beforeThrow?: 'usage' | 'text';
+    }[] = [
+      {name: 'CANCELLED', code: 'CANCELLED'},
+      {name: 'BUDGET', code: 'BUDGET'},
+      {name: 'STORAGE', code: 'STORAGE'},
+      {name: 'UNSUPPORTED after usage', code: 'UNSUPPORTED', beforeThrow: 'usage'},
+      {name: 'UNSUPPORTED after text', code: 'UNSUPPORTED', beforeThrow: 'text'},
+    ];
+
+    for (const item of cases) {
+      const seen: ModelRequest[] = [];
+      const reportedUsage: Usage[] = [];
+      const model: ModelPort = {
+        async *stream(request) {
+          seen.push(request);
+          if (item.beforeThrow === 'usage') yield {type: 'usage', usage: partialUsage};
+          if (item.beforeThrow === 'text') yield {type: 'textDelta', text: 'partial text'};
+          throw new CosmewError(item.code);
+        },
+        generate: async () => {
+          throw new CosmewError('UNSUPPORTED');
+        },
+      };
+
+      await expect(
+        summarizeWithModel({
+          model,
+          selection: {accountId: crypto.randomUUID(), modelId: 'no-fallback-model'},
+          visible: [userMsg],
+          cachePrefix,
+          onUsage: u => {
+            reportedUsage.push(u);
+          },
+          window: 200_000,
+        }),
+      ).rejects.toMatchObject({code: item.code});
+      expect(seen, item.name).toHaveLength(1);
+      expect(reportedUsage, item.name).toEqual(item.beforeThrow === 'usage' ? [partialUsage] : []);
+    }
   });
 });
