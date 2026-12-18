@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-19
+
 ### Sửa lỗi
 
 - **Khắc phục lỗi Todo (`update_plan`) bị kẹt `in_progress` ở bước cuối, rò rỉ sang câu hỏi tiếp theo và không cập nhật theo thời gian thực:**
