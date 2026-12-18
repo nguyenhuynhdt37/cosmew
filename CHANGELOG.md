@@ -6,6 +6,12 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.11] - 2026-12-19
+
+### Sửa lỗi
+
+- **Không còn hỏi quyền thừa cho lệnh chỉ đọc (`known-safe-command`) khi chạy ở chế độ `bypassPermissions` kèm tắt sandbox (`sandbox.enabled = false`):** tách rõ cờ `blockBypass` qua `reviewKnownSafePaths` (`packages/tools/src/exec/shell/known-safe.ts`), `commandDecision` / `authorizeCommand`, `buildProcessPermissionInput` (`apps/cli/src/permissions/approval-reasons.ts`) và `requestPermission` (`packages/sdk/src/domains/permissions/network-and-trust.ts`) để các lệnh chỉ đọc như `ls -la /tmp/...`, `grep -r`, `cat .env` tự chạy khi không có ràng buộc tường minh ở `bypassPermissions + Sandbox off`, đồng thời vẫn bắt buộc hỏi với đường dẫn nhạy cảm dưới `HOME` (`SENSITIVE_HOME_PATHS`, kể cả qua symlink/dangling symlink), mọi rule `ask` (`Read`/`Bash`/`Tool`), lệnh quét đệ quy khi có rule `Read`, `Sandbox on`, `workspace-formatter` và `dangerouslyDisableSandbox`, cũng như giữ nguyên mọi chặn cứng (`deny`, `.git`, state Cosmew) và hành vi ở `default`/`acceptEdits`/`plan`.
+
 ## [0.5.10] - 2026-12-18
 
 ### Sửa lỗi
