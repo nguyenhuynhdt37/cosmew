@@ -190,6 +190,8 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     db: storage.db,
     canonicalWorkspace: session.canonicalWorkspace,
     conversations: storage.conversations,
+    plans: session.plans,
+    getClient: session.getClient,
     checkpointStore: storage.checkpointStore,
     redactor: security.redactor,
     toolPort: rootTools.toolPort,

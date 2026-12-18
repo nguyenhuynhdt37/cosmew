@@ -38,3 +38,15 @@ export function todosFromInput(input: unknown): PlanItem[] {
     )
     .slice(0, 50);
 }
+
+/** Chốt bước `in_progress` cuối cùng sang `completed` khi turn đã hoàn tất sạch và không còn bước `pending`. */
+export function settleTrailingTodoItems(items: readonly PlanItem[], shouldSettle: boolean): PlanItem[] {
+  if (
+    !shouldSettle ||
+    !items.some(item => item.status === 'in_progress') ||
+    items.some(item => item.status === 'pending')
+  ) {
+    return [...items];
+  }
+  return items.map(item => (item.status === 'in_progress' ? {...item, status: 'completed' as const} : item));
+}

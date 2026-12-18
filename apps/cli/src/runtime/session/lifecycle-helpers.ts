@@ -1,10 +1,13 @@
 import {resolve} from 'node:path';
 import {
   CosmewError,
+  isSyntheticSystemNotification,
   type CommandOutputChunk,
   type HookSessionStartSource,
   type Message,
+  type PlanState,
   type Selection,
+  type ToolResult,
 } from '@cosmew/contracts';
 import {Conversation, learnFromUserShell} from '@cosmew/core';
 import {SqliteConversations} from '@cosmew/persistence';
@@ -108,6 +111,75 @@ function completeCheckpointBestEffort(
   }
 }
 
+function readSessionPlan(deps: SessionLifecycleDeps, sessionId: string): PlanState | null {
+  if (!deps.plans.has(sessionId)) {
+    deps.plans.set(sessionId, deps.conversations.loadPlan(sessionId));
+  }
+  return deps.plans.get(sessionId) ?? null;
+}
+
+function isPlanSettled(plan: PlanState | null): boolean {
+  return Boolean(
+    plan &&
+    plan.items.length > 0 &&
+    plan.items.every(item => item.status === 'completed' || item.status === 'cancelled'),
+  );
+}
+
+function didToolResultFail(result: ToolResult): boolean {
+  return (
+    result.status !== 'ok' || (typeof result.exitCode === 'number' && result.exitCode !== 0) || result.exitCode === null
+  );
+}
+
+function clearSettledPlanBeforeNewTurn(deps: SessionLifecycleDeps, sessionId: string, content: string): void {
+  if (isSyntheticSystemNotification(content)) return;
+  try {
+    const existing = readSessionPlan(deps, sessionId);
+    if (!isPlanSettled(existing)) return;
+    deps.conversations.deletePlan(sessionId);
+    deps.plans.set(sessionId, null);
+    deps.getClient()?.planUpdated();
+  } catch {
+    // Không chặn turn mới nếu việc dọn checklist đã hoàn tất gặp lỗi lưu trữ tạm thời.
+  }
+}
+
+function settleTrailingPlanStepBestEffort(
+  deps: SessionLifecycleDeps,
+  sessionId: string,
+  failedAfterLastPlanUpdate: boolean,
+): void {
+  if (failedAfterLastPlanUpdate) return;
+  const client = deps.getClient();
+  const analysisOnly = client
+    ? client.mode() === 'plan' || client.mode() === 'review' || client.permissionMode() === 'plan'
+    : false;
+  if (analysisOnly) return;
+  try {
+    const current = readSessionPlan(deps, sessionId);
+    if (
+      !current ||
+      !current.items.some(item => item.status === 'in_progress') ||
+      current.items.some(item => item.status === 'pending')
+    ) {
+      return;
+    }
+    const settled: PlanState = {
+      ...current,
+      items: current.items.map(item =>
+        item.status === 'in_progress' ? {...item, status: 'completed' as const} : item,
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    deps.conversations.savePlan(sessionId, settled);
+    deps.plans.set(sessionId, settled);
+    client?.planUpdated();
+  } catch {
+    // Turn đã hoàn tất bền vững; lỗi lưu plan phụ trợ không được làm gãy luồng kết thúc turn.
+  }
+}
+
 async function* streamWorkspaceTurn(
   deps: SessionLifecycleDeps,
   openStoredConversation: SessionLifecycleHelpers['openStoredConversation'],
@@ -131,6 +203,7 @@ async function* streamWorkspaceTurn(
   try {
     deps.checkpointStore.clearRedo(deps.canonicalWorkspace);
     if (deps.toolsEnabled()) deps.conversations.promoteEmptyGlobalSession(sessionId, deps.canonicalWorkspace);
+    clearSettledPlanBeforeNewTurn(deps, sessionId, content);
     const stored = deps.conversations.get(sessionId);
     const conv = deps.activeConversations.get(sessionId) ?? openStoredConversation(sessionId).conv;
     deps.ensureTurnSnapshot(sessionId, stored);
@@ -144,6 +217,7 @@ async function* streamWorkspaceTurn(
     deps.setActiveCheckpoint(checkpoint);
     deps.persistTurnSnapshot(checkpoint, sessionId);
     deps.setCurrentTurnConversation(conv);
+    let failedAfterLastPlanUpdate = false;
     for await (const event of conv.send(
       content,
       signal,
@@ -154,7 +228,18 @@ async function* streamWorkspaceTurn(
       attachments,
       fastMode,
     )) {
-      if (event.type === 'completed') completeCheckpointBestEffort(deps.checkpointStore, checkpoint);
+      if (event.type === 'toolResult') {
+        if (event.result.name === 'update_plan' && event.result.status === 'ok') {
+          failedAfterLastPlanUpdate = false;
+        } else if (didToolResultFail(event.result)) {
+          failedAfterLastPlanUpdate = true;
+        }
+      } else if (event.type === 'completed') {
+        completeCheckpointBestEffort(deps.checkpointStore, checkpoint);
+        if (event.endTurn !== false && !signal?.aborted) {
+          settleTrailingPlanStepBestEffort(deps, sessionId, failedAfterLastPlanUpdate);
+        }
+      }
       yield event;
     }
   } finally {

@@ -27,6 +27,7 @@ import {
 } from './fallback-policy';
 import {buildAdapterOptions, createReplayBinding, resolveProbeEffort} from './options-builder';
 import {
+  EarlyPlanCallTracker,
   classifyStreamToolCall,
   collectStreamEvents,
   filterStreamReplay,
@@ -145,6 +146,7 @@ export class ProviderAdapter implements ModelPort {
     let invalidToolError = false;
     const afterInvalidTool: ToolCall[] = [];
     const emittedCallIds: string[] = [];
+    const earlyPlan = new EarlyPlanCallTracker(options.toolNames.has('update_plan'));
     try {
       if (!skipStarted) yield {type: 'started', requestId: request.requestId};
       const result = streamText({...options, onError: () => {}});
@@ -161,9 +163,15 @@ export class ProviderAdapter implements ModelPort {
           if (!held.has(part.toolCallId)) throw new FutrynError('PROTOCOL');
           invalidToolError = true;
         }
-        if (part.type === 'tool-input-start') {
-          pending.add(part.id);
-        }
+        const early = earlyPlan.consumeStreamPart(part as {type: string}, {
+          calls,
+          pending,
+          emittedCallIds,
+          invalidToolError,
+          normalize: normalizeToolCall,
+        });
+        if (early.earlyCall) yield {type: 'toolCallComplete', call: early.earlyCall};
+        if (early.skipToolCall) continue;
         if (part.type === 'abort') throw new FutrynError('CANCELLED');
         if (part.type === 'reasoning-delta') {
           yield {type: 'reasoningDelta', text: part.text};

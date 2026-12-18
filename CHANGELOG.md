@@ -6,6 +6,13 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Khắc phục lỗi Todo (`update_plan`) bị kẹt `in_progress` ở bước cuối, rò rỉ sang câu hỏi tiếp theo và không cập nhật theo thời gian thực:**
+  - Bổ sung chế độ khoá trạng thái tuần tự `{kind: 'state', key: 'plan'}` trong `ExecutionGate` (`packages/core/src/agent/tool-runtime.ts`, `tool-locks.ts`) để `update_plan` thực thi ngay lập tức mà không bị nghẽn sau các tool `shared` (kể cả wildcard `grep`/`glob`/`web_fetch`) hay `exclusive-keys` (`edit`/`write`/`apply_patch`) đang chạy song song, vẫn giữ thứ tự tuần tự giữa các lệnh `update_plan` và tôn trọng `barrier` (`exec_command`).
+  - Trích phát sớm `toolCallComplete(update_plan)` ngay khi luồng SSE `/chat/completions` chuyển sang phần tử tiếp theo trong `ProviderAdapter` (`packages/models/src/adapter/stream-helpers.ts`, `main.ts`) kèm khử trùng lặp lúc `flush()`, giúp các custom gateway / OpenAI-compatible hiển thị tiến độ Todo theo thời gian thực thay vì giữ đến cuối phản hồi, đồng thời siết chỉ dẫn đặt `update_plan` ở đầu mỗi bước chuyển tiếp (`packages/core/src/agent/guidance.ts`, `packages/tools/src/handlers/workflow/plan.ts`, `packages/agents/src/profiles/builtins.ts`).
+  - Tự động chốt mục `in_progress` cuối cùng sang `completed` khi turn hoàn tất sạch sẽ và không còn mục `pending` (`apps/cli/src/runtime/session/lifecycle-helpers.ts`, `apps/cli/src/runtime/subagent/child-stream.ts`), đồng bộ hiển thị thẻ `⏺ Update Todos` cuối trong lịch sử Transcript (`apps/tui/src/features/plan/logic.ts`, `apps/tui/src/features/transcript/tool-entry/tools.tsx`, `entry.tsx`), và dọn checklist đã hoàn tất (`SqliteConversations.deletePlan` trong `packages/persistence/src/sessions/plans.ts`) khi người dùng bắt đầu turn mới (vẫn bảo toàn nguyên vẹn checklist còn dở dang khi turn trước ở chế độ Plan, bị hủy hoặc gặp lỗi).
+
 ## [0.5.11] - 2026-12-19
 
 ### Sửa lỗi

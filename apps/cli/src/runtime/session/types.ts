@@ -71,6 +71,8 @@ export interface SessionLifecycleDeps {
   db: PersistenceDb;
   canonicalWorkspace: string;
   conversations: SqliteConversations;
+  plans: Map<string, PlanState | null>;
+  getClient: () => CosmewClient | undefined;
   checkpointStore: CheckpointStore;
   redactor: Redactor;
   toolPort: ToolPort;

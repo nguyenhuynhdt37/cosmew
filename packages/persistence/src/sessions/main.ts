@@ -58,7 +58,7 @@ import {
   saveContextSnapshot,
   saveTask,
 } from './mutations';
-import {loadPlan, loadPlanProposal, savePlan, savePlanProposal} from './plans';
+import {deletePlan, loadPlan, loadPlanProposal, savePlan, savePlanProposal} from './plans';
 import {getSession, getSessionWorkspace, listQuotaSources, projectedSessions, queryPromptHistory} from './queries';
 import {getSubagentSession, listSubagentSessions, saveSubagentSession, updateSubagentSession} from './subagents';
 import {MAX_SESSION_ATTACHMENT_BYTES, MAX_SESSION_INSTRUCTION_DIRECTORIES, type SessionStoreContext} from './types';
@@ -149,6 +149,10 @@ export class SqliteConversations implements ConversationStore {
 
   loadPlan(id: string): PlanState | null {
     return loadPlan(this.ctx.db, id);
+  }
+
+  deletePlan(id: string): void {
+    deletePlan(this.ctx, id);
   }
 
   saveSubagentSession(record: SubagentSessionRecord): void {

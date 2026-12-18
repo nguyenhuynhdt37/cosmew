@@ -85,6 +85,8 @@ export function executionLockMode(
     return key ? {kind: 'shared', keys: [key]} : {kind: 'shared'};
   };
   switch (call.name) {
+    case 'update_plan':
+      return {kind: 'state', key: 'plan'};
     case 'read':
       return shared(args?.path);
     case 'edit':

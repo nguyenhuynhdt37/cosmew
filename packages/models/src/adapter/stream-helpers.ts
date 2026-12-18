@@ -28,6 +28,117 @@ export type StreamToolCallPart = {
 export type ClassifiedStreamToolCall =
   {kind: 'held'; recoverable: boolean; name: string; input: unknown} | {kind: 'emit'; unknown: boolean};
 
+const MAX_EARLY_PLAN_ARGS_CHARS = 131_072;
+
+/**
+ * Trích phát sớm lời gọi `update_plan` từ chuỗi `tool-input-start` / `tool-input-delta` trên các
+ * giao thức gom `tool-call` đến cuối luồng (`/chat/completions`), giúp UI cập nhật checklist theo
+ * thời gian thực ngay khi model chuyển sang stream tham số của phần tử kế tiếp.
+ */
+export class EarlyPlanCallTracker {
+  private active: {id: string; args: string; overflowed: boolean} | undefined;
+  private readonly emittedIds = new Set<string>();
+
+  constructor(private readonly enabled: boolean) {}
+
+  wasEmitted(toolCallId: string): boolean {
+    return this.emittedIds.has(toolCallId);
+  }
+
+  onInputStart(id: string, toolName: string | undefined): {id: string; name: string; input: unknown} | undefined {
+    const flushed = this.active && this.active.id !== id ? this.flushActive() : undefined;
+    if (this.enabled && toolName === 'update_plan' && !this.emittedIds.has(id)) {
+      this.active = {id, args: '', overflowed: false};
+    }
+    return flushed;
+  }
+
+  onInputDelta(id: string, delta: string): {id: string; name: string; input: unknown} | undefined {
+    if (!this.active) return undefined;
+    if (this.active.id !== id) return this.flushActive();
+    if (this.active.overflowed) return undefined;
+    if (this.active.args.length + delta.length > MAX_EARLY_PLAN_ARGS_CHARS) {
+      this.active.overflowed = true;
+      this.active.args = '';
+      return undefined;
+    }
+    this.active.args += delta;
+    return undefined;
+  }
+
+  onInputEnd(id: string): {id: string; name: string; input: unknown} | undefined {
+    if (!this.active || this.active.id !== id) return undefined;
+    return this.flushActive();
+  }
+
+  onNonToolBoundary(): {id: string; name: string; input: unknown} | undefined {
+    return this.active ? this.flushActive() : undefined;
+  }
+
+  markObservedToolCall(id: string): void {
+    if (this.active?.id === id) this.active = undefined;
+  }
+
+  private flushActive(): {id: string; name: string; input: unknown} | undefined {
+    const candidate = this.active;
+    this.active = undefined;
+    if (!candidate || candidate.overflowed || this.emittedIds.has(candidate.id)) return undefined;
+    const raw = candidate.args.trim();
+    if (!raw.startsWith('{') || !raw.endsWith('}')) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        Array.isArray(parsed) ||
+        !Array.isArray((parsed as {plan?: unknown}).plan)
+      ) {
+        return undefined;
+      }
+      this.emittedIds.add(candidate.id);
+      return {id: candidate.id, name: 'update_plan', input: parsed};
+    } catch {
+      return undefined;
+    }
+  }
+
+  consumeStreamPart(
+    part: {type: string; id?: string; toolName?: string; delta?: string; toolCallId?: string},
+    state: {
+      calls: Set<string>;
+      pending: Set<string>;
+      emittedCallIds: string[];
+      invalidToolError: boolean;
+      normalize: (id: string, name: string, input: unknown) => ToolCall;
+    },
+  ): {earlyCall?: ToolCall; skipToolCall?: boolean} {
+    let early: {id: string; name: string; input: unknown} | undefined;
+    if (part.type === 'tool-input-start' && part.id) {
+      early = this.onInputStart(part.id, part.toolName);
+      state.pending.add(part.id);
+    } else if (part.type === 'tool-input-delta' && part.id && typeof part.delta === 'string') {
+      early = this.onInputDelta(part.id, part.delta);
+    } else if (part.type === 'tool-input-end' && part.id) {
+      early = this.onInputEnd(part.id);
+    } else if (part.type === 'reasoning-delta' || part.type === 'text-delta') {
+      early = this.onNonToolBoundary();
+    } else if (part.type === 'tool-call' && part.toolCallId) {
+      this.markObservedToolCall(part.toolCallId);
+      if (this.wasEmitted(part.toolCallId)) {
+        state.pending.delete(part.toolCallId);
+        return {skipToolCall: true};
+      }
+      early = this.onNonToolBoundary();
+    }
+    if (!early || state.invalidToolError || state.calls.has(early.id)) return {};
+    state.calls.add(early.id);
+    state.pending.delete(early.id);
+    const call = state.normalize(early.id, early.name, early.input);
+    state.emittedCallIds.push(call.id);
+    return {earlyCall: call};
+  }
+}
+
 export function classifyStreamToolCall(
   part: StreamToolCallPart,
   reportHiddenTools: readonly string[] | undefined,

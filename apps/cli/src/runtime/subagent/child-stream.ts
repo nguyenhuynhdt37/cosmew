@@ -1,4 +1,4 @@
-import {CosmewError, type ModelEvent, type Selection} from '@cosmew/contracts';
+import {CosmewError, type ModelEvent, type PlanState, type Selection, type ToolResult} from '@cosmew/contracts';
 import type {ChildRunContext} from '@cosmew/agents';
 import type {ChildTurnMutableState} from './child-dispatcher';
 import type {ConversationWiring, HooksAndAutomationDeps, SubagentManagerFactoryOptions} from './types';
@@ -120,6 +120,7 @@ async function* streamChildAttempt(params: {
   deps.activeConversations.set(conv.id, conv);
   deps.subagentConversationIds.add(conv.id);
   try {
+    let failedAfterLastPlanUpdate = false;
     for await (const event of conv.send(
       runContext.prompt,
       childSignal,
@@ -128,6 +129,44 @@ async function* streamChildAttempt(params: {
       targetEffort,
     )) {
       if (isProgressEvent(event)) onProgress();
+      if (event.type === 'toolResult') {
+        const res: ToolResult = event.result;
+        if (res.name === 'update_plan' && res.status === 'ok') {
+          failedAfterLastPlanUpdate = false;
+        } else if (
+          res.status !== 'ok' ||
+          (typeof res.exitCode === 'number' && res.exitCode !== 0) ||
+          res.exitCode === null
+        ) {
+          failedAfterLastPlanUpdate = true;
+        }
+      } else if (
+        event.type === 'completed' &&
+        event.endTurn !== false &&
+        !childSignal.aborted &&
+        !failedAfterLastPlanUpdate &&
+        !runContext.profile.readOnly
+      ) {
+        try {
+          const current = deps.conversations.loadPlan(runContext.agentId);
+          if (
+            current &&
+            current.items.some(item => item.status === 'in_progress') &&
+            !current.items.some(item => item.status === 'pending')
+          ) {
+            const settled: PlanState = {
+              ...current,
+              items: current.items.map(item =>
+                item.status === 'in_progress' ? {...item, status: 'completed' as const} : item,
+              ),
+              updatedAt: new Date().toISOString(),
+            };
+            deps.conversations.savePlan(runContext.agentId, settled);
+          }
+        } catch {
+          // Bỏ qua lỗi lưu plan phụ trợ của subagent sau khi turn đã commit.
+        }
+      }
       yield event;
     }
   } finally {

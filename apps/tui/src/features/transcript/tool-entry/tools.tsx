@@ -40,6 +40,9 @@ export function TranscriptTools(props: {
       return (
         a.item.id === b.item.id &&
         a.item.streaming === b.item.streaming &&
+        a.item.interrupted === b.item.interrupted &&
+        a.item.errorText === b.item.errorText &&
+        Boolean(a.item.content.trim()) === Boolean(b.item.content.trim()) &&
         same(a.block.callIds, b.block.callIds) &&
         same(a.item.toolCalls, b.item.toolCalls) &&
         same(a.item.toolResults, b.item.toolResults) &&
@@ -75,6 +78,31 @@ export function TranscriptTools(props: {
     const {width, detailed, verbose, expandedIds, focusedId, animate, searchQuery} = settings();
     const expandTools = detailed || verbose;
     const {calls, results} = itemPresentation(item);
+    const settledPlanCallId = (() => {
+      if (item.streaming || item.interrupted || item.errorText || !item.content.trim()) return undefined;
+      const allCalls = item.toolCalls ?? [];
+      let lastPlanIdx = -1;
+      for (let idx = allCalls.length - 1; idx >= 0; idx--) {
+        const candidate = allCalls[idx]!;
+        if (candidate.name === 'update_plan' && results.get(candidate.id)?.status === 'ok') {
+          lastPlanIdx = idx;
+          break;
+        }
+      }
+      if (lastPlanIdx < 0) return undefined;
+      for (let idx = lastPlanIdx + 1; idx < allCalls.length; idx++) {
+        const subsequent = results.get(allCalls[idx]!.id);
+        if (
+          !subsequent ||
+          subsequent.status !== 'ok' ||
+          (typeof subsequent.exitCode === 'number' && subsequent.exitCode !== 0) ||
+          subsequent.exitCode === null
+        ) {
+          return undefined;
+        }
+      }
+      return allCalls[lastPlanIdx]!.id;
+    })();
     const short = width < 60;
     const keyLabel = toggleKey?.();
     const navigationHint = navigation
@@ -156,6 +184,7 @@ export function TranscriptTools(props: {
           width={width}
           animate={animate}
           searchQuery={searchQuery}
+          settleTrailingTodo={call.id === settledPlanCallId}
         />
       );
     };

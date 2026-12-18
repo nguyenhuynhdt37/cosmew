@@ -2,13 +2,20 @@ import {join} from 'node:path';
 import {FutrynError} from '@cosmew/contracts';
 
 export type ExecutionLockMode =
-  {kind: 'barrier'} | {kind: 'shared'; keys?: readonly string[]} | {kind: 'exclusive-keys'; keys: readonly string[]};
+  | {kind: 'barrier'}
+  | {kind: 'state'; key: string}
+  | {kind: 'shared'; keys?: readonly string[]}
+  | {kind: 'exclusive-keys'; keys: readonly string[]};
 
-type Lock = {kind: 'barrier'} | {kind: 'shared' | 'exclusive-keys'; keys: ReadonlySet<string>};
+type Lock =
+  {kind: 'barrier'} | {kind: 'state'; key: string} | {kind: 'shared' | 'exclusive-keys'; keys: ReadonlySet<string>};
 
 function normalizeLock(mode: boolean | ExecutionLockMode): Lock {
   if (typeof mode === 'boolean') mode = mode ? {kind: 'barrier'} : {kind: 'shared'};
   if (mode.kind === 'barrier') return {kind: 'barrier'};
+  if (mode.kind === 'state') {
+    return mode.key && !mode.key.includes('\0') ? {kind: 'state', key: mode.key} : {kind: 'barrier'};
+  }
   const keys = new Set<string>();
   for (const key of mode.keys ?? []) {
     if (!key || key.includes('\0')) {
@@ -22,6 +29,9 @@ function normalizeLock(mode: boolean | ExecutionLockMode): Lock {
 
 function conflicts(a: Lock, b: Lock): boolean {
   if (a.kind === 'barrier' || b.kind === 'barrier') return true;
+  if (a.kind === 'state' || b.kind === 'state') {
+    return a.kind === 'state' && b.kind === 'state' && a.key === b.key;
+  }
   if (a.kind === 'shared' && b.kind === 'shared') return false;
   // Khoá chia sẻ dạng wildcard (vd grep/glob toàn thư mục hoặc lsp không đường dẫn) có thể đọc
   // bất kỳ file nào trong workspace nên không được chạy chồng với lệnh ghi độc quyền.
@@ -75,9 +85,17 @@ export class ExecutionGate {
     });
   }
 
+  private activeIoSlots(): number {
+    let count = 0;
+    for (const holder of this.active) {
+      if (holder.kind !== 'state') count++;
+    }
+    return count;
+  }
+
   private fits(lock: Lock): boolean {
     if (lock.kind === 'barrier') return this.active.size === 0;
-    if (this.active.size >= this.maxShared) return false;
+    if (lock.kind !== 'state' && this.activeIoSlots() >= this.maxShared) return false;
     for (const holder of this.active) if (conflicts(holder, lock)) return false;
     return true;
   }
@@ -85,7 +103,6 @@ export class ExecutionGate {
   private pump(): void {
     const blocked: Lock[] = [];
     for (let i = 0; i < this.queue.length;) {
-      if (this.active.size > 0 && this.active.size >= this.maxShared) return;
       const {lock, grant} = this.queue[i]!;
       if (!this.fits(lock) || blocked.some(earlier => conflicts(earlier, lock))) {
         // Không lệnh chờ nào phía sau được vượt qua barrier đang xếp hàng.

@@ -1,4 +1,5 @@
 import type {PlanState} from '@cosmew/contracts';
+import {CosmewIpcHost, RemoteCosmewClient, type RemoteBackendMessage, type RemoteClientMessage} from '@cosmew/sdk';
 import {SessionGrants} from '@cosmew/security';
 import {ToolDispatcher} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
@@ -137,4 +138,178 @@ test('the plan is durable, offered in Plan mode, pinned above the composer and s
   expect(second.client.plan()).toBeNull();
   second.client.resumeSession(id);
   expect(second.client.plan()?.items.map(i => i.status)).toEqual(['completed', 'in_progress', 'pending', 'cancelled']);
+});
+
+test('chat turn auto-settles final in_progress step on completion and clears settled todos when a new user turn begins', async () => {
+  const d = dirs();
+  let releaseTurn2!: () => void;
+  const turn2Gate = new Promise<void>(resolve => {
+    releaseTurn2 = resolve;
+  });
+  let round = 0;
+  const sseServer = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith('/models')) {
+        return Response.json({data: [{id: 'fixture-model', context_length: 128000}]});
+      }
+      round++;
+      if (round === 1) {
+        return new Response(
+          `data: ${JSON.stringify({
+            id: 'c1',
+            object: 'chat.completion.chunk',
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_plan_last',
+                      type: 'function',
+                      function: {
+                        name: 'update_plan',
+                        arguments: JSON.stringify({
+                          plan: [
+                            {step: 'Regenerate diagrams', status: 'completed'},
+                            {step: 'Apply login updates', status: 'completed'},
+                            {
+                              step: 'Write final v10.docx and v10_ban_in.pdf outputs',
+                              status: 'in_progress',
+                              activeForm: 'Writing final v10.docx and v10_ban_in.pdf outputs',
+                            },
+                          ],
+                        }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: null,
+              },
+            ],
+          })}\n\ndata: ${JSON.stringify({
+            id: 'c1',
+            object: 'chat.completion.chunk',
+            choices: [{index: 0, delta: {}, finish_reason: 'tool_calls'}],
+            usage: {prompt_tokens: 10, completion_tokens: 10, total_tokens: 20},
+          })}\n\ndata: [DONE]\n\n`,
+          {headers: {'content-type': 'text/event-stream'}},
+        );
+      }
+      if (round === 2) {
+        return new Response(
+          `data: ${JSON.stringify({
+            id: 'c2',
+            object: 'chat.completion.chunk',
+            choices: [{index: 0, delta: {content: 'All outputs generated.'}, finish_reason: null}],
+          })}\n\ndata: ${JSON.stringify({
+            id: 'c2',
+            object: 'chat.completion.chunk',
+            choices: [{index: 0, delta: {}, finish_reason: 'stop'}],
+            usage: {prompt_tokens: 10, completion_tokens: 8, total_tokens: 18},
+          })}\n\ndata: [DONE]\n\n`,
+          {headers: {'content-type': 'text/event-stream'}},
+        );
+      }
+      await turn2Gate;
+      return new Response(
+        `data: ${JSON.stringify({
+          id: 'c3',
+          object: 'chat.completion.chunk',
+          choices: [{index: 0, delta: {content: 'Summary of edits.'}, finish_reason: null}],
+        })}\n\ndata: ${JSON.stringify({
+          id: 'c3',
+          object: 'chat.completion.chunk',
+          choices: [{index: 0, delta: {}, finish_reason: 'stop'}],
+          usage: {prompt_tokens: 10, completion_tokens: 6, total_tokens: 16},
+        })}\n\ndata: [DONE]\n\n`,
+        {headers: {'content-type': 'text/event-stream'}},
+      );
+    },
+  });
+  cleanup.push(() => sseServer.stop(true));
+
+  const template = fixtureServer();
+  cleanup.push(() => template.server.stop(true));
+  const app = startup(d.home, {vault: memoryVault()});
+  cleanup.push(async () => {
+    await app.shutdownCommands();
+    app.db.close();
+  });
+  app.registry.add({
+    ...template.provider('chat', {id: 'plan-e2e', auth: 'none'}),
+    baseURL: `http://127.0.0.1:${sseServer.port}/v1`,
+  });
+  await app.accounts.add('plan-e2e', 'fixture', {kind: 'none'});
+  const backendClient = app.createCosmewClient(d.root);
+  for (const step of ['theme', 'auth', 'security'] as const) backendClient.completeOnboardingStep(step);
+  await backendClient.discoverModels();
+  backendClient.selectModel('fixture-model');
+  backendClient.trustWorkspace();
+  backendClient.setToolsEnabled(true);
+
+  const toHost = new Set<(msg: RemoteClientMessage) => void>();
+  const toClient = new Set<(msg: RemoteBackendMessage) => void>();
+  const host = new CosmewIpcHost(
+    backendClient,
+    {
+      send(msg) {
+        queueMicrotask(() => toClient.forEach(fn => fn(msg)));
+      },
+      onMessage(fn) {
+        toHost.add(fn);
+        return () => toHost.delete(fn);
+      },
+    },
+    {detachOnDisconnect: true},
+  );
+  cleanup.push(() => host.dispose());
+
+  const remote = await RemoteCosmewClient.connect(
+    {
+      send(msg) {
+        queueMicrotask(() => toHost.forEach(fn => fn(msg)));
+      },
+      onMessage(fn) {
+        toClient.add(fn);
+        return () => toClient.delete(fn);
+      },
+      onExit: () => () => {},
+      close: () => toClient.clear(),
+    },
+    {immutableSnapshotReads: true},
+  );
+  cleanup.push(() => remote.shutdown(50));
+
+  const tui = await openSolid(remote as any, {width: 110, skipOnboarding: false, consent: false});
+  cleanup.push(() => tui.shutdown());
+
+  // Turn 1 hoàn tất không cần vòng solo closing call
+  await tui.submitPrompt('Build v10 outputs');
+  await tui.idle();
+  await tui.flush();
+
+  const sessionId = remote.activeSession()!.id;
+  expect(remote.plan()?.items.map(item => item.status)).toEqual(['completed', 'completed', 'completed']);
+  expect(app.conversations.loadPlan(sessionId)?.items.map(item => item.status)).toEqual([
+    'completed',
+    'completed',
+    'completed',
+  ]);
+  expect(tui.frame()).toContain('☒ Write final v10.docx and v10_ban_in.pdf outputs');
+
+  // Turn 2 bắt đầu câu hỏi mới -> không được hiện lại checklist cũ của Turn 1 dưới Working…
+  await tui.type('bạn đã sửa những gì v');
+  await tui.press('\r');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await tui.flush();
+  const midTurn2Frame = tui.frame();
+  expect(midTurn2Frame).not.toContain('Writing final v10.docx and v10_ban_in.pdf outputs');
+  expect(midTurn2Frame).not.toContain('3/3 completed');
+  expect(remote.plan()).toBeNull();
+
+  releaseTurn2();
+  await tui.idle();
 });

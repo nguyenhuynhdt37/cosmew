@@ -13,7 +13,7 @@ import {ToolDiff} from '../../diff/views/tool-diff';
 import {changeReceipt} from '../../diff/logic';
 import {toolDetailSections, toolDisplay} from '../tool-display';
 import {previewToolLines} from '../presentation';
-import {todosFromInput} from '../../plan/logic';
+import {settleTrailingTodoItems, todosFromInput} from '../../plan/logic';
 import {ActivityNavigation} from '../activity';
 import {ActivityRow} from '../views/activity';
 import {Emphasis, ToolDot, WindowedOutput, renderMatched} from './parts';
@@ -33,6 +33,7 @@ export interface ToolEntryProps {
   interactive?: boolean;
   fullOutput?: boolean;
   searchQuery?: string;
+  settleTrailingTodo?: boolean;
 }
 
 /** Một tool dạng `⏺ Name(argument)` kèm các dòng kết quả `  ⎿  ` (Update/Write đi kèm diff). */
@@ -183,7 +184,10 @@ export function ToolEntry(props: ToolEntryProps) {
               <Text color={color(textRoles.meta.token)}>{safeText(detail.outputHeading)}</Text>
             ) : null}
             {call.name === 'update_plan' && result?.status === 'ok' ? (
-              <TodoItems items={todosFromInput(call.input)} width={innerWidth} />
+              <TodoItems
+                items={settleTrailingTodoItems(todosFromInput(call.input), Boolean(props.settleTrailingTodo))}
+                width={innerWidth}
+              />
             ) : fullOutput ? (
               <>
                 {outputControl()}

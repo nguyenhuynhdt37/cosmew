@@ -18,7 +18,7 @@ export const planInput = z.strictObject({
 export const planDescriptor: ToolDescriptor = {
   name: 'update_plan',
   capability: 'agent.state',
-  description: 'Checklist (3+ steps). Batch; skip solo closing call. <=1 in_progress; activeForm labels it.',
+  description: 'Checklist (3+ steps). Call first per step; skip closing call. <=1 in_progress; activeForm.',
   inputSchema: {
     type: 'object',
     properties: {

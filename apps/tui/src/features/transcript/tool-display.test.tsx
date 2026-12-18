@@ -169,6 +169,40 @@ test('Update Todos renders acknowledged checklist and never renders denied propo
   expect(view.lastFrame()).not.toContain('☒ Read');
 });
 
+test('Update Todos settles trailing in_progress step on a cleanly completed turn when no pending steps remain', async () => {
+  const planCall = {
+    ...call('update_plan', {
+      plan: [
+        {step: 'Step 1 diagrams', status: 'completed'},
+        {step: 'Write final v10.docx and v10_ban_in.pdf outputs', status: 'in_progress'},
+      ],
+    }),
+    id: 'c-plan',
+  };
+  const readCall = {...call('read', {path: 'v10.docx'}), id: 'c-read'};
+  const finishedItem = {
+    id: 'settled-turn',
+    role: 'assistant' as const,
+    content: 'All outputs written.',
+    streaming: false,
+    toolCalls: [planCall, readCall],
+    toolResults: [
+      {...result(planCall.name, 'Plan updated'), callId: planCall.id},
+      {...result(readCall.name, 'ok'), callId: readCall.id},
+    ],
+  };
+  const view = await renderTranscript(() => <TranscriptItem item={finishedItem} />);
+  await settle();
+  expect(view.lastFrame()).toContain('☒ Step 1 diagrams');
+  expect(view.lastFrame()).toContain('☒ Write final v10.docx and v10_ban_in.pdf outputs');
+  expect(view.lastFrame()).not.toContain('☐ Write final v10.docx and v10_ban_in.pdf outputs');
+
+  // Nếu turn bị interrupted hoặc tool phía sau thất bại thì không được đánh dấu completed giả
+  await view.rerender(() => <TranscriptItem item={{...finishedItem, interrupted: true}} />);
+  await settle();
+  expect(view.lastFrame()).toContain('☐ Write final v10.docx and v10_ban_in.pdf outputs');
+});
+
 test('terminal control bytes in titles and tool output are sanitized before Ink rendering', async () => {
   const c = call('read', {path: 'a\x1b]52;c;payload\x07'});
   const view = await renderTranscript(() => (

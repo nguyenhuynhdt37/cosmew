@@ -132,6 +132,15 @@ export function loadPlan(db: Database, id: string): PlanState | null {
   }
 }
 
+export function deletePlan(ctx: SessionStoreContext, id: string): void {
+  try {
+    ctx.db.query('DELETE FROM session_plan WHERE conversation=?').run(id);
+    invalidateSession(ctx, id);
+  } catch {
+    throw new FutrynError('STORAGE');
+  }
+}
+
 export function unlinkUnreferencedPlanFiles(db: Database, paths: readonly string[]): void {
   try {
     const database = db.query('PRAGMA database_list').get() as {file: string} | null;
