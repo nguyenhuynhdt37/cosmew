@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-18
+
 ### Thêm
 
 - **Nâng cấp toàn diện `/btw` (Side Question) chuẩn Claude Code (chạy song song mid-turn, KV-cache nóng, stream Ephemeral Card):**
