@@ -164,7 +164,7 @@ export function buildFormatterPermissionInput(request: ApprovalRequest, kind: Ap
     ruleTool: namedAsk ? 'Tool' : 'Bash',
     ruleTarget: namedAsk ?? command,
     ruleSegments: request.commands,
-    ...(local ? {requiresApproval: true, ignoreAllowRules: true} : {}),
+    ...(local ? {requiresApproval: true, ignoreAllowRules: true, blockBypass: true} : {}),
     action: 'Format edited file',
     target: request.target,
     reason: local ? localReason : reason,
@@ -191,6 +191,12 @@ export function buildProcessPermissionInput(request: ApprovalRequest, kind: Appr
   const outsideCwd = request.reason === 'outside-working-directories';
   const safeReview = request.reason === 'outside-command-path' || request.reason === 'known-safe-command-ask';
   const forceReview = safeReview || request.unsandboxed || request.reason === 'command-rule-ask';
+  const blockBypass =
+    request.unsandboxed || request.reason === 'command-rule-ask'
+      ? true
+      : outsideCwd || safeReview
+        ? Boolean(request.blockBypass) || request.commandSandbox !== 'disabled'
+        : request.blockBypass;
   const workdir = request.workdir ?? '.';
   const displayDir = workdir.length > 159 ? `${workdir.slice(0, 79)}…${workdir.slice(-79)}` : workdir;
   const longCommand = request.target.length > 1024;
@@ -217,6 +223,7 @@ export function buildProcessPermissionInput(request: ApprovalRequest, kind: Appr
     ruleTarget: request.target,
     ...(outsideCwd || request.unsandboxed ? {ignoreAllowRules: true} : {}),
     ...(forceReview ? {requiresApproval: true, ignoreAllowRules: true} : {}),
+    ...(blockBypass !== undefined ? {blockBypass} : {}),
     action: outsideCwd
       ? `Run in ${displayDir} (outside the working directories)`
       : request.unsandboxed

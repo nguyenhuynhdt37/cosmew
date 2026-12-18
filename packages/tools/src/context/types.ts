@@ -91,6 +91,8 @@ export interface ApprovalRequest {
   formatter?: {command: string; namedAsk?: 'exec_command' | 'formatter'};
   /** Lý do model cung cấp hiển thị cho người dùng khi xin thêm quyền. */
   justification?: string;
+  /** Khi `true`, yêu cầu hỏi quyền không thể bị chế độ `bypassPermissions` tự duyệt (rule ask, đường dẫn nhạy cảm, thoát sandbox). */
+  blockBypass?: boolean;
 }
 
 /** Một bản ghi trong dấu vết audit tool. `requested` được ghi trước mọi prompt hay thực thi. */

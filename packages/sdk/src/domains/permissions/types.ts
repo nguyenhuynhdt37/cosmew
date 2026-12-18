@@ -58,6 +58,12 @@ export interface RequestPermissionInput {
   extraRule?: {tool: PermissionRuleTool; target: string};
   /** Rule allow không bao giờ duyệt yêu cầu này (vượt khỏi sandbox); rule deny và ask vẫn áp dụng. */
   ignoreAllowRules?: boolean;
+  /**
+   * Khi `true`, yêu cầu vẫn hỏi người dùng ngay cả ở `bypassPermissions`; khi `false`, cho phép
+   * `bypassPermissions` tự duyệt nếu không có rule `ask`/`deny` khớp; khi `undefined`, giữ hành vi
+   * tương thích ngược cho `process.execute && requiresApproval && ignoreAllowRules`.
+   */
+  blockBypass?: boolean;
   /** Thông tin quy thuộc subagent khi yêu cầu đến từ một subagent lồng nhau (Wave 2 S5a). */
   subagent?: SubagentPromptAttribution;
 }

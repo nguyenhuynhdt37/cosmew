@@ -23,7 +23,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
+import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
@@ -1597,4 +1597,178 @@ test('blanket deny rules hide unconditionally denied tools from discovery while 
 
   const stdinAttempt = await c.attempt('write_stdin', {session_id: SHELL_SESSION, chars: 'ls\n'});
   expect(stdinAttempt).toMatchObject({status: 'denied', code: 'DENIED', prompts: 0});
+});
+
+describe('known-safe commands in bypassPermissions and sandbox matrix', () => {
+  for (const [mode, sandbox, allowBash, expected] of [
+    ['bypassPermissions', 'off', false, 'ran'],
+    ['bypassPermissions', 'off', true, 'ran'],
+    ['bypassPermissions', 'on', false, 'prompt'],
+    ['bypassPermissions', 'on', true, 'prompt'],
+    ['default', 'off', false, 'prompt'],
+    ['default', 'off', true, 'prompt'],
+    ['default', 'on', true, 'prompt'],
+    ['acceptEdits', 'off', false, 'prompt'],
+    ['acceptEdits', 'off', true, 'prompt'],
+    ['acceptEdits', 'on', true, 'prompt'],
+    ['plan', 'off', false, 'prompt'],
+    ['plan', 'off', true, 'prompt'],
+    ['plan', 'on', true, 'prompt'],
+  ] as const) {
+    test(`ls on external dirs in ${mode}, sandbox=${sandbox}, Bash allow=${allowBash} -> ${expected}`, async () => {
+      const {granted: external1, third: external2} = outsideDirs();
+      writeFileSync(join(external1, 'a.txt'), 'a\n');
+      writeFileSync(join(external2, 'b.txt'), 'b\n');
+      const c = await chain({
+        mode,
+        user: {sandbox: {enabled: sandbox === 'on', autoAllowBashIfSandboxed: sandbox === 'on'}},
+      });
+      if (allowBash) c.client.addPermissionRule('allow', 'Bash(ls:*)');
+      const cmd = `ls -la ${quote(external1)} && ls -la ${quote(external2)}`;
+      const result = await c.attempt('exec_command', exec(cmd));
+      expect(result.outcome).toBe(expected);
+      if (expected === 'ran') {
+        expect(result.prompts).toBe(0);
+        expect(c.ran).toEqual([cmd]);
+        expect(c.launches.at(-1)?.sandbox?.unsandboxed).toBe(true);
+      } else {
+        expect(result.prompts).toBe(1);
+        expect(result.prompt?.decisions).toEqual(['once', 'session']);
+        expect(result.prompt?.alwaysRule).toBeUndefined();
+        expect(c.ran).toEqual([]);
+      }
+    });
+  }
+
+  test('bypassPermissions with sandbox off runs recursive reads and .env without explicit Read rules, but prompts with sandbox on or non-bypass modes', async () => {
+    const bypassOff = await chain({mode: 'bypassPermissions', defaults: true});
+    writeFileSync(join(bypassOff.root, '.env'), 'TOKEN=1\n');
+    writeFileSync(join(bypassOff.root, 'README.md'), 'token\n');
+    for (const cmd of ['grep -r token .', 'rg token', 'cat .env']) {
+      const result = await bypassOff.attempt('exec_command', exec(cmd));
+      expect({cmd, outcome: result.outcome, prompts: result.prompts}).toEqual({cmd, outcome: 'ran', prompts: 0});
+    }
+
+    const bypassOn = await chain({mode: 'bypassPermissions'});
+    writeFileSync(join(bypassOn.root, '.env'), 'TOKEN=1\n');
+    for (const cmd of ['grep -r token .', 'rg token', 'cat .env']) {
+      expect({cmd, outcome: (await bypassOn.attempt('exec_command', exec(cmd))).outcome}).toEqual({
+        cmd,
+        outcome: 'prompt',
+      });
+    }
+
+    for (const mode of ['default', 'acceptEdits', 'plan'] as const) {
+      const c = await chain({mode, defaults: true});
+      c.client.addPermissionRule('allow', 'Bash');
+      writeFileSync(join(c.root, '.env'), 'TOKEN=1\n');
+      for (const cmd of ['grep -r token .', 'cat .env']) {
+        expect({mode, cmd, outcome: (await c.attempt('exec_command', exec(cmd))).outcome}).toEqual({
+          mode,
+          cmd,
+          outcome: 'prompt',
+        });
+      }
+    }
+  });
+
+  test('explicit Read, Bash and Tool ask rules still prompt in bypassPermissions with sandbox off', async () => {
+    const {third: external} = outsideDirs();
+    const externalNote = join(external, 'note.txt');
+    writeFileSync(externalNote, 'hello\n');
+
+    const withSecretAsk = await chain({mode: 'bypassPermissions', defaults: true});
+    mkdirSync(join(withSecretAsk.root, 'secret'));
+    writeFileSync(join(withSecretAsk.root, 'secret', 'x'), 'secret\n');
+    writeFileSync(join(withSecretAsk.root, 'README.md'), 'readme\n');
+    withSecretAsk.client.addPermissionRule('ask', 'Read(secret/**)');
+    expect((await withSecretAsk.attempt('exec_command', exec('grep -r token .'))).outcome).toBe('prompt');
+    expect((await withSecretAsk.attempt('exec_command', exec('rg token'))).outcome).toBe('prompt');
+    expect((await withSecretAsk.attempt('exec_command', exec('cat README.md'))).outcome).toBe('ran');
+
+    const withEnvAsk = await chain({mode: 'bypassPermissions', defaults: true});
+    writeFileSync(join(withEnvAsk.root, '.env'), 'TOKEN=1\n');
+    withEnvAsk.client.addPermissionRule('ask', 'Read(.env)');
+    expect((await withEnvAsk.attempt('exec_command', exec('cat .env'))).outcome).toBe('prompt');
+
+    const withExternalReadAsk = await chain({mode: 'bypassPermissions', defaults: true});
+    withExternalReadAsk.client.addPermissionRule('ask', `Read(/${external}/**)`);
+    expect((await withExternalReadAsk.attempt('exec_command', exec(`ls -la ${quote(external)}`))).outcome).toBe(
+      'prompt',
+    );
+    expect((await withExternalReadAsk.attempt('exec_command', exec(`cat ${quote(externalNote)}`))).outcome).toBe(
+      'prompt',
+    );
+
+    const withBashAsk = await chain({mode: 'bypassPermissions', defaults: true});
+    withBashAsk.client.addPermissionRule('ask', 'Bash(ls:*)');
+    expect((await withBashAsk.attempt('exec_command', exec(`ls -la ${quote(external)}`))).outcome).toBe('prompt');
+
+    const withToolAsk = await chain({mode: 'bypassPermissions', defaults: true});
+    withToolAsk.client.addPermissionRule('ask', 'Tool(exec_command)');
+    expect((await withToolAsk.attempt('exec_command', exec(`ls -la ${quote(external)}`))).outcome).toBe('prompt');
+  });
+
+  test('sensitive home paths, symlinks into them, and ambiguous cd fan-out still prompt in bypassPermissions with sandbox off', async () => {
+    const {third: external} = outsideDirs();
+    const c = await chain({mode: 'bypassPermissions', defaults: true});
+    const sshCanary = join(homedir(), '.ssh', 'cosmew-canary');
+    const awsCanary = join(homedir(), '.aws', 'cosmew-canary');
+    symlinkSync(sshCanary, join(c.root, 'ssh-link'));
+
+    for (const cmd of [
+      `ls ${quote(sshCanary)}`,
+      `ls ${quote(awsCanary)}`,
+      'cat ssh-link',
+      `ls -la ${quote(external)} && ls ${quote(sshCanary)}`,
+    ]) {
+      const result = await c.attempt('exec_command', exec(cmd));
+      expect({cmd, outcome: result.outcome, prompts: result.prompts}).toEqual({
+        cmd,
+        outcome: 'prompt',
+        prompts: 1,
+      });
+    }
+
+    const dirs = Array.from({length: 17}, (_, index) => {
+      const name = `d${index}`;
+      mkdirSync(join(c.root, name));
+      return name;
+    });
+    const manyCds = dirs.map(name => `cd ${name}`).join(' && ');
+    expect((await c.attempt('exec_command', exec(manyCds))).outcome).toBe('prompt');
+    expect(c.ran).toEqual([]);
+  });
+
+  test('deny rules, .git internals and Cosmew state stay hard-refused across all modes with sandbox off', async () => {
+    const {third: external, state} = outsideDirs();
+    const externalNote = join(external, 'note.txt');
+    writeFileSync(externalNote, 'blocked\n');
+    const stateFile = join(state, 'session.json');
+    writeFileSync(stateFile, '{}\n');
+
+    for (const mode of ['default', 'acceptEdits', 'plan', 'bypassPermissions'] as const) {
+      const c = await chain({mode, defaults: true, stateDirectory: state});
+      mkdirSync(join(c.root, '.git'));
+      writeFileSync(join(c.root, '.git', 'config'), '[core]\n');
+      c.client.addPermissionRule('deny', 'Bash(ls:*)');
+      c.client.addPermissionRule('deny', `Read(/${external}/**)`);
+
+      for (const cmd of [
+        `ls -la ${quote(external)}`,
+        `cat ${quote(externalNote)}`,
+        'cat .git/config',
+        `cat ${quote(stateFile)}`,
+      ]) {
+        const result = await c.attempt('exec_command', exec(cmd));
+        expect({mode, cmd, outcome: result.outcome, prompts: result.prompts}).toEqual({
+          mode,
+          cmd,
+          outcome: 'refused',
+          prompts: 0,
+        });
+      }
+      expect(c.ran).toEqual([]);
+    }
+  });
 });

@@ -11,6 +11,12 @@ import type {AuthRuntime} from './types';
 export type PreparedCommand = Extract<PreparedTool, {kind: 'command'}>;
 export type CommandPathReview = ReturnType<typeof reviewKnownSafePaths>;
 
+export interface CommandAuthorizationDecision {
+  decision: PermissionDecision;
+  /** Khi `true`, yêu cầu hỏi quyền không được phép tự duyệt ở chế độ `bypassPermissions`. */
+  blockBypass: boolean;
+}
+
 const APPROVED_PROGRAM_SESSION_LIMIT = 128;
 
 /** Chế độ hiện tại của OS sandbox dùng để xét stdin: giới hạn mà terminal đang chạy không được vượt qua. */
@@ -103,7 +109,7 @@ export function commandDecision(
   prepared: PreparedCommand,
   file: ResolvedPath,
   pathReview?: CommandPathReview,
-): PermissionDecision {
+): CommandAuthorizationDecision {
   const {options} = runtime;
   const config = sandboxConfig(options);
   const decision = prepared.stdin
@@ -118,7 +124,7 @@ export function commandDecision(
         classification: prepared.classification,
       });
   // Giữ nguyên các chặn cứng và thao tác truyền tải terminal (thăm dò và ngắt).
-  if (decision.effect !== 'ask') return decision;
+  if (decision.effect !== 'ask') return {decision, blockBypass: false};
   const tool = prepared.toolName ?? 'exec_command';
   const named = options.toolPolicy?.(tool);
   const bash = options.commandPolicy?.({
@@ -126,19 +132,30 @@ export function commandDecision(
     target: prepared.command,
     ...(prepared.classification ? {segments: prepared.classification.commands?.map(commandText) ?? null} : {}),
   });
-  if (named === 'deny' || bash === 'deny') return {effect: 'deny', reason: 'command-rule-denied'};
-  if (pathReview?.decision.effect === 'deny') return pathReview.decision;
+  if (named === 'deny' || bash === 'deny') {
+    return {decision: {effect: 'deny', reason: 'command-rule-denied'}, blockBypass: false};
+  }
+  if (pathReview?.decision.effect === 'deny') return {decision: pathReview.decision, blockBypass: false};
   if (options.analysisOnly?.() || (config.permissionMode === 'plan' && (!pathReview || prepared.outsideCwd))) {
-    return {effect: 'deny', reason: 'plan-mode'};
+    return {decision: {effect: 'deny', reason: 'plan-mode'}, blockBypass: false};
   }
-  if (prepared.outsideCwd) return {effect: 'ask', reason: 'outside-working-directories'};
-  if (prepared.escapeRequested) return {effect: 'ask', reason: 'unsandboxed-escalation'};
+  const explicitRuleAsk = named === 'ask' || bash === 'ask';
+  const pathBlocksBypass = Boolean(pathReview?.explicitAskRule || pathReview?.sensitivePath);
+  const escapeBlocksBypass = Boolean(prepared.escapeRequested || prepared.escalation);
+  const blockBypass = explicitRuleAsk || pathBlocksBypass || escapeBlocksBypass;
+
+  if (prepared.outsideCwd) {
+    return {decision: {effect: 'ask', reason: 'outside-working-directories'}, blockBypass};
+  }
+  if (prepared.escapeRequested) {
+    return {decision: {effect: 'ask', reason: 'unsandboxed-escalation'}, blockBypass: true};
+  }
   if (pathReview) {
-    if (pathReview.decision.effect === 'ask') return pathReview.decision;
-    if (named === 'ask' || bash === 'ask') return {effect: 'ask', reason: 'known-safe-command-ask'};
-    return pathReview.decision;
+    if (pathReview.decision.effect === 'ask') return {decision: pathReview.decision, blockBypass};
+    if (explicitRuleAsk) return {decision: {effect: 'ask', reason: 'known-safe-command-ask'}, blockBypass: true};
+    return {decision: pathReview.decision, blockBypass: false};
   }
-  if (named === 'ask') return {effect: 'ask', reason: 'command-rule-ask'};
+  if (named === 'ask') return {decision: {effect: 'ask', reason: 'command-rule-ask'}, blockBypass: true};
   if (
     decision.reason === 'stdin-unsandboxed' &&
     bash !== 'ask' &&
@@ -147,9 +164,9 @@ export function commandDecision(
     runtime.approvedProgramSessions.get(prepared.sessionId) ===
       stdinLaunchIdentity(options, prepared, prepared.sessionId)
   ) {
-    return {effect: 'allow', reason: 'stdin-approved-program'};
+    return {decision: {effect: 'allow', reason: 'stdin-approved-program'}, blockBypass: false};
   }
-  return decision;
+  return {decision, blockBypass};
 }
 
 export function commandGrant(prepared: PreparedCommand): string {

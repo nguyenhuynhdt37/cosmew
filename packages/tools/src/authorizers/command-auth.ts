@@ -1,4 +1,3 @@
-import type {PermissionDecision} from '@cosmew/contracts';
 import {classifyCommand, commandText, isKnownSafeCommand, isProgramLaunch} from '@cosmew/security';
 import {createHash} from 'node:crypto';
 import {effectiveSandboxMode, sandboxConfig, type ApprovalRequest, type Audit, type ToolOutput} from '../context/main';
@@ -64,7 +63,7 @@ async function authorizeCommand(
       prepared.safeTargets = createHash('sha256').update(JSON.stringify(pathReview.targets)).digest('hex');
     }
   }
-  const decision: PermissionDecision = commandDecision(runtime, prepared, file, pathReview);
+  const {decision, blockBypass: decisionBlocksBypass} = commandDecision(runtime, prepared, file, pathReview);
   prepared.authorizedEffect = decision.effect;
   // Sau khi xét loại trừ và vượt sandbox, từ chối sớm lệnh không thể chạy trong sandbox trước khi hỏi.
   // Giữ các từ chối policy (gồm plan/chỉ đọc) đi theo nhánh quyền hiện hành.
@@ -89,6 +88,9 @@ async function authorizeCommand(
   const grant = commandGrant(prepared);
   const sandboxEnabled = sandboxConfig(options).enabled;
   const stdinUnsandboxedEscape = prepared.stdin?.launch.unsandboxed === true && sandboxEnabled;
+  const blockBypass =
+    decision.effect === 'ask' &&
+    (decisionBlocksBypass || prepared.escapeRequested || prepared.escalation || stdinUnsandboxedEscape);
   let commandSandbox: ApprovalRequest['commandSandbox'] = prepared.stdin?.launch.unsandboxed
     ? sandboxEnabled
       ? 'escape'
@@ -125,6 +127,7 @@ async function authorizeCommand(
       scopeKey: grant,
       reason: decision.reason,
       ...(prepared.escapeRequested || prepared.escalation || stdinUnsandboxedEscape ? {unsandboxed: true} : {}),
+      ...(blockBypass ? {blockBypass: true} : {}),
       ...(prepared.excluded ? {excluded: true} : {}),
       ...(prepared.classification?.dangerous ? {dangerous: true} : {}),
       ...(prepared.justification ? {justification: options.redact(prepared.justification)} : {}),
@@ -180,7 +183,7 @@ function revalidateCommand(
     );
   }
   const pathReview = prepared.safeCommands && reviewKnownSafePaths(options, prepared.safeCommands, again.absolute);
-  const current = commandDecision(runtime, prepared, again, pathReview);
+  const {decision: current} = commandDecision(runtime, prepared, again, pathReview);
   // Cấu hình sandbox là một phần của chấp thuận: thay đổi trước lúc chạy sẽ làm vô hiệu nó (không áp bù).
   const config = sandboxConfig(options);
   const expectedWritableRoots =

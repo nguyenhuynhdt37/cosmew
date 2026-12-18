@@ -204,6 +204,7 @@ export function requestPermission(
     extraRule: _extraRule,
     ignoreAllowRules,
     requiresApproval,
+    blockBypass,
     ...prompt
   } = input;
   const kind: PermissionKind = explicitKind ?? DEFAULT_PERMISSION_KINDS[input.capability] ?? 'other';
@@ -211,7 +212,8 @@ export function requestPermission(
   const commandRule = COMMAND_RULE_TOOLS.includes(tool);
   const ruled = evaluateRequestRule(host, permissionRules(state), input, tool, commandRule);
   const mode = state.permissionModeValue;
-  const explicitCommandApproval = input.capability === 'process.execute' && requiresApproval && ignoreAllowRules;
+  const explicitCommandApproval =
+    blockBypass ?? (input.capability === 'process.execute' && requiresApproval && ignoreAllowRules);
   let decision: 'allow' | 'ask' | 'deny';
   if (ruled === 'deny') decision = 'deny';
   // Chế độ Plan từ chối mọi thao tác ghi và thực thi bất kể rule allow quy định gì.
