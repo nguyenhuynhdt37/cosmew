@@ -11,15 +11,29 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import {redactJsonValue} from '../shared/redact-json';
+import {
+  isAuxiliaryAbortError,
+  isEffortFallbackError,
+  resolveAuxiliaryMaxOutputTokens,
+  resolveLowReasoningEffort,
+} from './low-effort';
+
+export interface GoalEvaluatorResolvedModel {
+  model: ModelPort;
+  modelId: string;
+  info?: ModelInfo;
+  recordUsage(usage: Usage): void;
+}
 
 interface GoalEvaluatorOptions {
-  resolveModel(): {model: ModelPort; modelId: string; info?: ModelInfo; recordUsage(usage: Usage): void};
+  resolveModel(): GoalEvaluatorResolvedModel;
+  /** Model định tuyến tùy chọn (`[model_routing].goal_evaluator` / `small_model`; ADR 0188). Lỗi sẽ fallback về model chính. */
+  resolveRoutedModel?: () => GoalEvaluatorResolvedModel | undefined;
   redact(text: string): string;
 }
 
 const MAX_RESPONSE_CHARS = 32_768;
 const MAX_JSON_CANDIDATES = 256;
-const LOW_EFFORT_PRIORITY = ['minimal', 'low', 'medium'] as const;
 
 const verdictSchema = goalVerdictSchema.pick({decision: true, summary: true, nextFocus: true}).required();
 const instructions =
@@ -27,29 +41,6 @@ const instructions =
   'Judge completion against the objective and the available evidence. An assistant claim alone does not establish completion. ' +
   'Return exactly one JSON object with keys "decision" ("done", "continue", or "blocked"), "summary" (a string), and ' +
   '"nextFocus" (a string, empty if there is no next step).';
-
-function resolveLowReasoningEffort(info: ModelInfo | undefined): string | undefined {
-  if (info?.capabilities.reasoning !== 'supported') return undefined;
-  const efforts = info.reasoningEfforts ?? info.reasoningOptions?.efforts;
-  if (!efforts?.length) return undefined;
-  if (info.reasoningOptions?.toggle === true && efforts.includes('none')) return 'none';
-  return LOW_EFFORT_PRIORITY.find(level => efforts.includes(level));
-}
-
-function resolveEvaluatorMaxOutputTokens(info: ModelInfo | undefined): number {
-  const desired = info?.capabilities.reasoning === 'supported' ? 4096 : 2048;
-  let maxOutputTokens = Math.min(desired, info?.outputLimit ?? desired);
-  if (info?.contextLimit && maxOutputTokens >= info.contextLimit) {
-    maxOutputTokens = Math.max(1, Math.min(maxOutputTokens, Math.floor(info.contextLimit / 4)));
-  }
-  return maxOutputTokens;
-}
-
-function isEffortFallbackError(error: unknown, signal: AbortSignal): boolean {
-  return (
-    !signal.aborted && error instanceof FutrynError && (error.code === 'UNSUPPORTED' || error.code === 'INVALID_INPUT')
-  );
-}
 
 function findClosingBrace(body: string, start: number): number {
   let depth = 0;
@@ -218,15 +209,45 @@ async function runGoalStreamAttempt(
   throw new FutrynError('PROTOCOL');
 }
 
+async function evaluateWithGoalTarget(
+  target: GoalEvaluatorResolvedModel,
+  content: string,
+  redact: (text: string) => string,
+  signal: AbortSignal,
+): Promise<GoalEvaluationResult | undefined> {
+  const {model, modelId, info, recordUsage} = target;
+  const maxOutputTokens = resolveAuxiliaryMaxOutputTokens(info, {reasoning: 4096, nonReasoning: 2048});
+  let effort = resolveLowReasoningEffort(info);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal.throwIfAborted();
+    const promptInstructions = attempt
+      ? instructions + ' Your previous response was invalid. Use raw JSON with exactly the requested keys.'
+      : instructions;
+    const result = await runGoalStreamAttempt(
+      model,
+      modelId,
+      content,
+      promptInstructions,
+      maxOutputTokens,
+      effort,
+      signal,
+    );
+    if (result.effortRejected) effort = undefined;
+    if (result.reportedUsage) recordUsage(result.reportedUsage);
+    signal.throwIfAborted();
+    if (!result.completed || result.sawToolCall) continue;
+    const verdict = parseGoalVerdict(result.text, redact);
+    if (verdict) return verdict;
+  }
+  return undefined;
+}
+
 export class ProviderGoalEvaluator implements GoalEvaluatorPort {
   constructor(private readonly options: GoalEvaluatorOptions) {}
 
   async evaluate(input: GoalEvaluationInput, signal: AbortSignal): Promise<GoalEvaluationResult> {
     signal.throwIfAborted();
-    const {resolveModel, redact} = this.options;
-    const {model, modelId, info, recordUsage} = resolveModel();
-    const maxOutputTokens = resolveEvaluatorMaxOutputTokens(info);
-    let effort = resolveLowReasoningEffort(info);
+    const {resolveModel, resolveRoutedModel, redact} = this.options;
     const content = [
       `Turn ${input.turn} of ${input.maxTurns}.`,
       `Objective:\n${redact(input.objective).slice(0, 4000)}`,
@@ -234,27 +255,21 @@ export class ProviderGoalEvaluator implements GoalEvaluatorPort {
       `Host evidence:\n${JSON.stringify(redactJsonValue(input.evidence, redact)).slice(0, 4000)}`,
     ].join('\n\n');
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      signal.throwIfAborted();
-      const promptInstructions = attempt
-        ? instructions + ' Your previous response was invalid. Use raw JSON with exactly the requested keys.'
-        : instructions;
-      const result = await runGoalStreamAttempt(
-        model,
-        modelId,
-        content,
-        promptInstructions,
-        maxOutputTokens,
-        effort,
-        signal,
-      );
-      if (result.effortRejected) effort = undefined;
-      if (result.reportedUsage) recordUsage(result.reportedUsage);
-      signal.throwIfAborted();
-      if (!result.completed || result.sawToolCall) continue;
-      const verdict = parseGoalVerdict(result.text, redact);
-      if (verdict) return verdict;
+    if (resolveRoutedModel) {
+      try {
+        const routed = resolveRoutedModel();
+        if (routed) {
+          const routedVerdict = await evaluateWithGoalTarget(routed, content, redact, signal);
+          if (routedVerdict) return routedVerdict;
+        }
+      } catch (error) {
+        if (isAuxiliaryAbortError(error, signal)) throw error;
+        /* Fallback êm về model chính của phiên khi model định tuyến phụ trợ lỗi. */
+      }
     }
+
+    const verdict = await evaluateWithGoalTarget(resolveModel(), content, redact, signal);
+    if (verdict) return verdict;
     throw new FutrynError('PROTOCOL');
   }
 }

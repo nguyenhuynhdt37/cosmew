@@ -10,28 +10,51 @@ import type {ConversationWiring, HooksAndAutomationDeps, SubagentManagerFactoryO
 export type {ConversationWiring, HooksAndAutomationDeps};
 
 function createGoalEvaluator(deps: HooksAndAutomationDeps): ProviderGoalEvaluator {
+  const buildTarget = (sessionId: string, selection: {accountId: string; modelId: string}) => {
+    const {account, info} = deps.requireSessionSelection(selection);
+    return {
+      model: deps.modelPort(account, selection, info),
+      modelId: selection.modelId,
+      info,
+      recordUsage: (usage: Parameters<typeof attributeUsage>[0]) =>
+        deps.conversations.addUsage(
+          sessionId,
+          attributeUsage(usage, {
+            sessionId,
+            accountId: account.id,
+            providerId: account.providerId,
+            modelId: info.id,
+          }),
+        ),
+    };
+  };
+
   return new ProviderGoalEvaluator({
     redact: text => deps.redactor.text(text),
     resolveModel: () => {
       const session = deps.activeSession();
       if (!session) throw new CosmewError('AUTH');
-      const {id, selection} = session;
-      const {account, info} = deps.requireSessionSelection(selection);
-      return {
-        model: deps.modelPort(account, selection, info),
-        modelId: selection.modelId,
-        info,
-        recordUsage: usage =>
-          deps.conversations.addUsage(
-            id,
-            attributeUsage(usage, {
-              sessionId: id,
-              accountId: account.id,
-              providerId: account.providerId,
-              modelId: info.id,
-            }),
-          ),
-      };
+      return buildTarget(session.id, session.selection);
+    },
+    resolveRoutedModel: () => {
+      const routing = deps.currentModelRouting?.();
+      const routedRef = routing?.goalEvaluator ?? routing?.smallModel;
+      if (!routedRef) return undefined;
+      const session = deps.activeSession();
+      if (!session) return undefined;
+      const resolved = deps.resolveSubagentModel(routedRef, session.selection.accountId);
+      if (
+        !resolved ||
+        (resolved.selection.accountId === session.selection.accountId &&
+          resolved.selection.modelId === session.selection.modelId)
+      ) {
+        return undefined;
+      }
+      try {
+        return buildTarget(session.id, resolved.selection);
+      } catch {
+        return undefined;
+      }
     },
   });
 }

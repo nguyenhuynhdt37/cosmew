@@ -91,38 +91,64 @@ export function createSubagentWorktreeRuntime(deps: HooksAndAutomationDeps) {
 }
 
 function createHookPromptEvaluator(deps: HooksAndAutomationDeps): ProviderHookPromptEvaluator {
+  const resolveBaseContext = () => {
+    const session = deps.activeSession();
+    const rootConv = deps.resolveRootConversation();
+    const baseSelection =
+      session?.selection ??
+      (rootConv ? deps.conversations.get(rootConv.id)?.selection : undefined) ??
+      deps.router.resolve(deps.workspaceRoot);
+    return {baseSelection, usageSessionId: session?.id ?? rootConv?.id};
+  };
+
+  const buildTarget = (targetSelection: {accountId: string; modelId: string}, usageSessionId: string | undefined) => {
+    const {account, info} = deps.requireSessionSelection(targetSelection);
+    return {
+      model: deps.modelPort(account, targetSelection, info),
+      modelId: targetSelection.modelId,
+      info,
+      recordUsage: (usage: Parameters<typeof attributeUsage>[0]) => {
+        if (!usageSessionId) return;
+        deps.conversations.addUsage(
+          usageSessionId,
+          attributeUsage(usage, {
+            sessionId: usageSessionId,
+            accountId: account.id,
+            providerId: account.providerId,
+            modelId: info.id,
+          }),
+        );
+      },
+    };
+  };
+
   return new ProviderHookPromptEvaluator({
     redact: text => terminalText(deps.redactor.text(text)),
     resolveModel: requestedModel => {
-      const session = deps.activeSession();
-      const rootConv = deps.resolveRootConversation();
-      const baseSelection =
-        session?.selection ??
-        (rootConv ? deps.conversations.get(rootConv.id)?.selection : undefined) ??
-        deps.router.resolve(deps.workspaceRoot);
+      const {baseSelection, usageSessionId} = resolveBaseContext();
       const resolvedOverride = requestedModel
         ? deps.resolveSubagentModel(requestedModel, baseSelection.accountId)
         : undefined;
       const targetSelection = resolvedOverride?.selection ?? baseSelection;
-      const {account, info} = deps.requireSessionSelection(targetSelection);
-      const usageSessionId = session?.id ?? rootConv?.id;
-      return {
-        model: deps.modelPort(account, targetSelection, info),
-        modelId: targetSelection.modelId,
-        info,
-        recordUsage: usage => {
-          if (!usageSessionId) return;
-          deps.conversations.addUsage(
-            usageSessionId,
-            attributeUsage(usage, {
-              sessionId: usageSessionId,
-              accountId: account.id,
-              providerId: account.providerId,
-              modelId: info.id,
-            }),
-          );
-        },
-      };
+      return buildTarget(targetSelection, usageSessionId);
+    },
+    resolveRoutedModel: () => {
+      const smallModelRef = deps.currentModelRouting?.().smallModel;
+      if (!smallModelRef) return undefined;
+      const {baseSelection, usageSessionId} = resolveBaseContext();
+      const resolved = deps.resolveSubagentModel(smallModelRef, baseSelection.accountId);
+      if (
+        !resolved ||
+        (resolved.selection.accountId === baseSelection.accountId &&
+          resolved.selection.modelId === baseSelection.modelId)
+      ) {
+        return undefined;
+      }
+      try {
+        return buildTarget(resolved.selection, usageSessionId);
+      } catch {
+        return undefined;
+      }
     },
   });
 }

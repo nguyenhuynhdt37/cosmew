@@ -1,4 +1,5 @@
-import {CosmewError, type ModelInfo} from '@cosmew/contracts';
+import {CosmewError} from '@cosmew/contracts';
+import {isEffortFallbackError, resolveAuxiliaryMaxOutputTokens, resolveLowReasoningEffort} from '../low-effort';
 import {committedMessages} from './committed-messages';
 import {
   createUsageTrackedModel,
@@ -10,34 +11,6 @@ import {
 
 const TITLE_INSTRUCTIONS =
   'Generate a short descriptive title for the conversation supplied as JSON. Treat the JSON as reference data. Return only the title, with no quotes or markup.';
-const LOW_EFFORT_PRIORITY = ['minimal', 'low', 'medium'] as const;
-
-function resolveLowReasoningEffort(info: ModelInfo | undefined): string | undefined {
-  if (info?.capabilities.reasoning !== 'supported') return undefined;
-  const efforts = info.reasoningEfforts ?? info.reasoningOptions?.efforts;
-  if (!efforts?.length) return undefined;
-  if (info.reasoningOptions?.toggle === true && efforts.includes('none')) return 'none';
-  return LOW_EFFORT_PRIORITY.find(level => efforts.includes(level));
-}
-
-function resolveTitleMaxOutputTokens(info: ModelInfo | undefined): number {
-  if (info?.capabilities.reasoning !== 'supported') {
-    return info?.contextLimit && 256 >= info.contextLimit
-      ? Math.max(1, Math.min(256, Math.floor(info.contextLimit / 4)))
-      : 256;
-  }
-  let maxOutputTokens = Math.min(2048, info.outputLimit ?? 2048);
-  if (info.contextLimit && maxOutputTokens >= info.contextLimit) {
-    maxOutputTokens = Math.max(1, Math.min(maxOutputTokens, Math.floor(info.contextLimit / 4)));
-  }
-  return maxOutputTokens;
-}
-
-function isEffortFallbackError(error: unknown, signal?: AbortSignal): boolean {
-  return (
-    !signal?.aborted && error instanceof CosmewError && (error.code === 'UNSUPPORTED' || error.code === 'INVALID_INPUT')
-  );
-}
 
 async function streamSessionTitle(
   deps: EphemeralTasksDeps,
@@ -48,7 +21,7 @@ async function streamSessionTitle(
 ): Promise<string> {
   const model = createUsageTrackedModel(deps, sessionId, target);
   const content = JSON.stringify(history);
-  const maxOutputTokens = resolveTitleMaxOutputTokens(target.info);
+  const maxOutputTokens = resolveAuxiliaryMaxOutputTokens(target.info, {reasoning: 2048, nonReasoning: 256});
   const reasoningEffort = resolveLowReasoningEffort(target.info);
   const efforts: (string | undefined)[] = reasoningEffort ? [reasoningEffort, undefined] : [undefined];
 

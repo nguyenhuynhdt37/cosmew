@@ -485,3 +485,44 @@ for (const protocol of ['chat', 'responses'] as const) {
     }
   });
 }
+
+test('catalog discovery reads explicit thinking_levels and capabilities.thinkingLevels safely', async () => {
+  const x = fixture('responses');
+  x.advertise({
+    capabilities: {reasoning: true},
+    thinking_levels: ['low', 'medium', 'high', 'xhigh', 'low', 'default', '', 'bad level', 'x'.repeat(41)],
+  });
+  const catalog = new ModelCatalog(x.store, x.transport);
+  const discovered = (await catalog.discover()).models[0]!;
+  expect(discovered.capabilities.reasoning).toBe('supported');
+  expect(discovered.reasoningEfforts).toEqual(['low', 'medium', 'high', 'xhigh']);
+
+  // Serializes low effort through real Responses wire without manual config.toml overrides.
+  await new ProviderAdapter(x.transport, discovered.id, discovered).generate({
+    ...x.request,
+    reasoningEffort: 'low',
+  });
+  expect(x.bodies.at(-1)?.reasoning).toEqual({effort: 'low'});
+
+  // capabilities.thinkingLevels is used when top-level reasoning_efforts and thinking_levels are absent.
+  x.advertise({capabilities: {reasoning: true, thinkingLevels: ['minimal', 'high']}});
+  const nested = (await catalog.discover()).models[0]!;
+  expect(nested.reasoningEfforts).toEqual(['minimal', 'high']);
+
+  // Explicit reasoning_efforts takes precedence over thinking_levels.
+  x.advertise({reasoning_efforts: ['medium'], thinking_levels: ['low', 'high']});
+  const precedence = (await catalog.discover()).models[0]!;
+  expect(precedence.reasoningEfforts).toEqual(['medium']);
+
+  // Explicit capabilities.reasoning = false is never overridden by thinking_levels.
+  x.advertise({capabilities: {reasoning: false}, thinking_levels: ['low', 'high']});
+  const disabled = (await catalog.discover()).models[0]!;
+  expect(disabled.capabilities.reasoning).toBe('unsupported');
+  expect(disabled.reasoningEfforts).toBeUndefined();
+
+  // User-declared [model_providers.<id>.reasoning] still wins over discovered thinking_levels.
+  x.advertise({capabilities: {reasoning: true}, thinking_levels: ['low', 'medium', 'high', 'xhigh']});
+  x.provider.reasoning = {models: {'fixture-model': {efforts: ['low', 'medium']}}};
+  const overridden = (await new ModelCatalog(x.store, x.transport).discover()).models[0]!;
+  expect(overridden.reasoningEfforts).toEqual(['low', 'medium']);
+});

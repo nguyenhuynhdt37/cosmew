@@ -21,8 +21,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startup} from '../../apps/cli/src/bootstrap/startup';
 import {HostConfigStore} from '../../apps/cli/src/config/host-config-store';
+import {ProviderHookPromptEvaluator} from '../../apps/cli/src/hooks/evaluators';
 import type {EphemeralTasksDeps} from '../../apps/cli/src/runtime/ephemeral/model-routing';
 import {runGenerateSessionTitle} from '../../apps/cli/src/runtime/ephemeral/session-title';
+import {ProviderGoalEvaluator} from '../../apps/cli/src/runtime/goal-evaluator';
 import {memoryVault, scriptedView} from '../fixtures';
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -1275,4 +1277,250 @@ test('compaction PreModelRequest/PostModelRequest hooks identify each provider a
     ['PostModelRequest', 'compact-provider'],
     ['PreModelRequest', 'primary-provider'],
   ]);
+});
+
+test('loadHostModelRouting parses goal_evaluator and validates invalid values', () => {
+  const valid = loadHostModelRouting({
+    model_routing: {
+      small_model: 'mini-small',
+      goal_evaluator: 'eval-fast',
+    },
+  });
+  expect(valid.smallModel).toBe('mini-small');
+  expect(valid.goalEvaluator).toBe('eval-fast');
+  expect(valid.diagnostics).toEqual([]);
+
+  const invalid = loadHostModelRouting({
+    model_routing: {
+      goal_evaluator: 123,
+    },
+  });
+  expect(invalid.goalEvaluator).toBeUndefined();
+  expect(invalid.diagnostics.map(d => d.message)).toContain('model_routing.goal_evaluator must be a valid model id.');
+});
+
+test('ProviderGoalEvaluator uses low effort, routes via resolveRoutedModel, and falls back safely', async () => {
+  const baseInfo = modelSchema.parse({
+    id: 'neon-xhigh',
+    name: 'neon-xhigh',
+    capabilities: {reasoning: 'supported'},
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+    contextLimit: 200_000,
+    outputLimit: 32_768,
+    pricing: null,
+    source: 'provider',
+    fetchedAt: new Date().toISOString(),
+    metadataSource: null,
+    metadataFetchedAt: null,
+  });
+
+  const makeStreamModel = (
+    handler: (req: ModelRequest, signal?: AbortSignal) => AsyncIterable<ModelEvent>,
+  ): ModelPort => ({
+    async generate() {
+      throw new Error('generate must not be called');
+    },
+    stream: handler,
+  });
+
+  const routedRequests: ModelRequest[] = [];
+  const primaryRequests: ModelRequest[] = [];
+  const recorded: string[] = [];
+
+  // 1) Routed model succeeds after retrying once without effort on pre-output UNSUPPORTED.
+  let rejectEffortOnce = true;
+  const routedModel = makeStreamModel(async function* (req) {
+    routedRequests.push(req);
+    if (rejectEffortOnce && req.reasoningEffort === 'low') {
+      rejectEffortOnce = false;
+      throw new FutrynError('UNSUPPORTED');
+    }
+    yield {type: 'textDelta', text: '{"decision":"done","summary":"Verified","nextFocus":""}'};
+    yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+  });
+  const primaryModel = makeStreamModel(async function* (req) {
+    primaryRequests.push(req);
+    yield {type: 'textDelta', text: '{"decision":"continue","summary":"From primary","nextFocus":"Fix"}'};
+    yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+  });
+
+  const evaluator = new ProviderGoalEvaluator({
+    redact: text => text,
+    resolveModel: () => ({
+      model: primaryModel,
+      modelId: baseInfo.id,
+      info: baseInfo,
+      recordUsage: () => recorded.push('primary'),
+    }),
+    resolveRoutedModel: () => ({
+      model: routedModel,
+      modelId: 'eval-mini',
+      info: {...baseInfo, id: 'eval-mini', name: 'eval-mini'},
+      recordUsage: () => recorded.push('routed'),
+    }),
+  });
+
+  const input = {
+    objective: 'Finish tests',
+    turn: 1,
+    maxTurns: 4,
+    lastAssistantText: 'All checks passed.',
+    evidence: {openFailedChecks: [], modifiedFiles: []},
+  };
+
+  const first = await evaluator.evaluate(input, new AbortController().signal);
+  expect(first).toEqual({decision: 'done', summary: 'Verified', nextFocus: ''});
+  expect(routedRequests.map(r => r.reasoningEffort)).toEqual(['low', undefined]);
+  expect(routedRequests[0]?.maxOutputTokens).toBe(4096);
+  expect(primaryRequests).toHaveLength(0);
+  expect(recorded).toEqual(['routed']);
+
+  // 2) Routed model fails with PROTOCOL error -> falls back cleanly to primary model with low effort.
+  const failingRouted = makeStreamModel(async function* () {
+    throw new FutrynError('PROTOCOL');
+  });
+  const fallbackEvaluator = new ProviderGoalEvaluator({
+    redact: text => text,
+    resolveModel: () => ({
+      model: primaryModel,
+      modelId: baseInfo.id,
+      info: baseInfo,
+      recordUsage: () => recorded.push('primary'),
+    }),
+    resolveRoutedModel: () => ({
+      model: failingRouted,
+      modelId: 'eval-mini',
+      info: {...baseInfo, id: 'eval-mini', name: 'eval-mini'},
+      recordUsage: () => recorded.push('routed'),
+    }),
+  });
+  const second = await fallbackEvaluator.evaluate(input, new AbortController().signal);
+  expect(second).toEqual({decision: 'continue', summary: 'From primary', nextFocus: 'Fix'});
+  expect(primaryRequests).toHaveLength(1);
+  expect(primaryRequests[0]?.reasoningEffort).toBe('low');
+
+  // 3) Cancellation on routed model does NOT fall back to primary model.
+  const abortingRouted = makeStreamModel(async function* () {
+    throw new FutrynError('CANCELLED');
+  });
+  const abortEvaluator = new ProviderGoalEvaluator({
+    redact: text => text,
+    resolveModel: () => ({
+      model: primaryModel,
+      modelId: baseInfo.id,
+      info: baseInfo,
+      recordUsage: () => recorded.push('primary'),
+    }),
+    resolveRoutedModel: () => ({
+      model: abortingRouted,
+      modelId: 'eval-mini',
+      info: {...baseInfo, id: 'eval-mini', name: 'eval-mini'},
+      recordUsage: () => recorded.push('routed'),
+    }),
+  });
+  await expect(abortEvaluator.evaluate(input, new AbortController().signal)).rejects.toMatchObject({code: 'CANCELLED'});
+  expect(primaryRequests).toHaveLength(1);
+});
+
+test('ProviderHookPromptEvaluator routes via small_model only when hook omits explicit model', async () => {
+  const info = modelSchema.parse({
+    id: 'main-model',
+    name: 'main-model',
+    capabilities: {reasoning: 'supported'},
+    reasoningEfforts: ['low', 'high'],
+    contextLimit: 128_000,
+    outputLimit: 16_384,
+    pricing: null,
+    source: 'provider',
+    fetchedAt: new Date().toISOString(),
+    metadataSource: null,
+    metadataFetchedAt: null,
+  });
+  const calls: Array<{target: string; effort?: string}> = [];
+  const makeModel = (target: string, fail = false): ModelPort => ({
+    async generate() {
+      throw new Error('generate must not be called');
+    },
+    async *stream(req) {
+      calls.push({target, effort: req.reasoningEffort});
+      if (fail) throw new FutrynError('PROTOCOL');
+      yield {type: 'textDelta', text: '{"ok":true}'};
+      yield {type: 'completed', finishReason: 'stop', usage: USAGE};
+    },
+  });
+
+  let failRouted = false;
+  const hookEvaluator = new ProviderHookPromptEvaluator({
+    redact: text => text,
+    resolveModel: requested => ({
+      model: makeModel(requested ?? 'primary'),
+      modelId: requested ?? 'main-model',
+      info,
+      recordUsage: () => {},
+    }),
+    resolveRoutedModel: () => ({
+      model: makeModel('routed', failRouted),
+      modelId: 'small-model',
+      info: {...info, id: 'small-model', name: 'small-model'},
+      recordUsage: () => {},
+    }),
+  });
+
+  expect(await hookEvaluator.evaluate({prompt: 'Check policy', eventPayloadJson: '{}'})).toEqual({ok: true});
+  expect(calls).toEqual([{target: 'routed', effort: 'low'}]);
+
+  // Explicit request.model bypasses routed small_model.
+  calls.length = 0;
+  expect(
+    await hookEvaluator.evaluate({prompt: 'Check policy', eventPayloadJson: '{}', model: 'explicit-model'}),
+  ).toEqual({ok: true});
+  expect(calls).toEqual([{target: 'explicit-model', effort: 'low'}]);
+
+  // Routed error falls back cleanly to primary model.
+  calls.length = 0;
+  failRouted = true;
+  expect(await hookEvaluator.evaluate({prompt: 'Check policy', eventPayloadJson: '{}'})).toEqual({ok: true});
+  expect(calls).toEqual([
+    {target: 'routed', effort: 'low'},
+    {target: 'primary', effort: 'low'},
+  ]);
+});
+
+test('startup wires [model_routing].goal_evaluator from host config only and ignores repository config', async () => {
+  const seenModels: Array<{model: string; system: string}> = [];
+  let counter = 0;
+  const hostToml = `
+[model_providers.custom]
+name = "Custom"
+base_url = "https://api.example.test/v1"
+wire_api = "chat"
+env_key = "CUSTOM_KEY"
+
+[model_routing]
+goal_evaluator = "eval-mini"
+`;
+  const repoToml = `
+[model_routing]
+goal_evaluator = "repo-hijack"
+`;
+  const {client} = await createRoutingApp({
+    configToml: hostToml,
+    repoConfigToml: repoToml,
+    models: [{id: 'main-big'}, {id: 'eval-mini'}, {id: 'repo-hijack'}],
+    primaryModel: 'main-big',
+    onStream: ({model, system}) => {
+      seenModels.push({model, system});
+      if (system.includes('independent, read-only goal evaluator')) {
+        return sseChatResponse(model, {text: '{"decision":"done","summary":"All good","nextFocus":""}'}, ++counter);
+      }
+      return sseChatResponse(model, {text: 'Implemented the requested change.'}, ++counter);
+    },
+  });
+
+  client.startGoal({objective: 'Complete feature cleanly', maxTurns: 2});
+  expect(await client.waitForGoal()).toMatchObject({status: 'completed'});
+  const evalCalls = seenModels.filter(entry => entry.system.includes('independent, read-only goal evaluator'));
+  expect(evalCalls).toHaveLength(1);
+  expect(evalCalls[0]?.model).toBe('eval-mini');
+  expect(seenModels.some(entry => entry.model === 'repo-hijack')).toBe(false);
 });

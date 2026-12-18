@@ -212,7 +212,14 @@ export function loadHostAgents(parsed: unknown): HostAgentsLoadedConfig {
   return result;
 }
 
-const MODEL_ROUTING_FIELDS = new Set(['small_model', 'compact', 'title', 'image_model', 'image_fallback']);
+const MODEL_ROUTING_FIELDS = new Set([
+  'small_model',
+  'compact',
+  'title',
+  'goal_evaluator',
+  'image_model',
+  'image_fallback',
+]);
 const IMAGE_MODEL_SCOPE_RE = /^[^\x00-\x1f\x7f]{1,100}$/;
 
 function isValidImageModelConfig(raw: string): boolean {
@@ -227,7 +234,7 @@ function isValidImageModelConfig(raw: string): boolean {
 /**
  * Định tuyến model theo vai trò ở cấp người dùng trong `~/.cosmew/config.toml` (`[model_routing]`, ADR 0188, ADR 0200).
  * Phản chiếu `small_model` và định tuyến vai trò của OpenCode bằng khóa TOML kiểu Codex
- * (`small_model`, `compact`, `title`, `image_model`, `image_fallback`).
+ * (`small_model`, `compact`, `title`, `goal_evaluator`, `image_model`, `image_fallback`).
  * Bộ phân tích thuần: giá trị sai hoặc khóa lạ chỉ phát chẩn đoán và bỏ qua mà không làm hỏng bước tải cấu hình.
  */
 export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
@@ -262,6 +269,7 @@ export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
     if (key === 'small_model') result.smallModel = modelId;
     else if (key === 'compact') result.compact = modelId;
     else if (key === 'title') result.title = modelId;
+    else if (key === 'goal_evaluator') result.goalEvaluator = modelId;
     else if (key === 'image_model') result.imageModel = modelId;
   }
 

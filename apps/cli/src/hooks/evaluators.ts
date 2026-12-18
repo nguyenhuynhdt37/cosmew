@@ -9,10 +9,18 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import type {HookAgentEvaluatorOptions, HookPromptEvaluatorOptions} from './types';
+import {
+  isAuxiliaryAbortError,
+  isEffortFallbackError,
+  resolveAuxiliaryMaxOutputTokens,
+  resolveLowReasoningEffort,
+} from '../runtime/low-effort';
 
 type HookPromptResolvedModel = ReturnType<HookPromptEvaluatorOptions['resolveModel']> & {info?: ModelInfo};
 type ProviderHookPromptEvaluatorOptions = Omit<HookPromptEvaluatorOptions, 'resolveModel'> & {
   resolveModel(requestedModel?: string): HookPromptResolvedModel;
+  /** Model định tuyến tùy chọn (`[model_routing].small_model`; ADR 0188) khi hook không chỉ định `model` tường minh. */
+  resolveRoutedModel?: () => HookPromptResolvedModel | undefined;
 };
 
 const PROMPT_INSTRUCTIONS =
@@ -21,34 +29,6 @@ const PROMPT_INSTRUCTIONS =
   'Return ONLY one JSON object: {"ok": true} to allow or {"ok": false, "reason": "<concise explanation>"} to block.';
 
 const MAX_STREAM_TEXT_CHARS = 16_384;
-const LOW_EFFORT_PRIORITY = ['minimal', 'low', 'medium'] as const;
-
-function resolveLowReasoningEffort(info: ModelInfo | undefined): string | undefined {
-  if (info?.capabilities.reasoning !== 'supported') return undefined;
-  const efforts = info.reasoningEfforts ?? info.reasoningOptions?.efforts;
-  if (!efforts?.length) return undefined;
-  if (info.reasoningOptions?.toggle === true && efforts.includes('none')) return 'none';
-  return LOW_EFFORT_PRIORITY.find(level => efforts.includes(level));
-}
-
-function resolveHookMaxOutputTokens(info: ModelInfo | undefined): number {
-  if (info?.capabilities.reasoning !== 'supported') {
-    return info?.contextLimit && 512 >= info.contextLimit
-      ? Math.max(1, Math.min(512, Math.floor(info.contextLimit / 4)))
-      : 512;
-  }
-  let maxOutputTokens = Math.min(4096, info.outputLimit ?? 4096);
-  if (info.contextLimit && maxOutputTokens >= info.contextLimit) {
-    maxOutputTokens = Math.max(1, Math.min(maxOutputTokens, Math.floor(info.contextLimit / 4)));
-  }
-  return maxOutputTokens;
-}
-
-function isEffortFallbackError(error: unknown, signal?: AbortSignal): boolean {
-  return (
-    !signal?.aborted && error instanceof FutrynError && (error.code === 'UNSUPPORTED' || error.code === 'INVALID_INPUT')
-  );
-}
 
 function findClosingBrace(body: string, start: number): number {
   let depth = 0;
@@ -197,6 +177,42 @@ async function runVerdictStreamAttempt(
   throw new FutrynError('PROTOCOL');
 }
 
+async function evaluateWithHookTarget(
+  target: HookPromptResolvedModel,
+  content: string,
+  redact: (input: string) => string,
+  signal?: AbortSignal,
+): Promise<HookPromptEvaluation | undefined> {
+  const {model, modelId, info, recordUsage} = target;
+  const maxOutputTokens = resolveAuxiliaryMaxOutputTokens(info, {reasoning: 4096, nonReasoning: 512});
+  let effort = resolveLowReasoningEffort(info);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal?.throwIfAborted();
+    const instructions =
+      attempt === 0
+        ? PROMPT_INSTRUCTIONS
+        : PROMPT_INSTRUCTIONS +
+          ' Previous output was invalid JSON. Reply ONLY with {"ok":true} or {"ok":false,"reason":"..."}.';
+    // Dùng đường truyền streaming để các provider chỉ hỗ trợ SSE (vd ChatGPT OAuth / Responses) hoạt động ổn định.
+    const result = await runVerdictStreamAttempt(
+      model,
+      modelId,
+      content,
+      instructions,
+      maxOutputTokens,
+      effort,
+      signal,
+    );
+    if (result.effortRejected) effort = undefined;
+    if (result.reportedUsage) recordUsage(result.reportedUsage);
+    signal?.throwIfAborted();
+    if (!result.completed) throw new FutrynError('PROTOCOL');
+    const verdict = parseHookVerdictObject(result.text, redact);
+    if (verdict && !result.sawToolCall) return verdict;
+  }
+  return undefined;
+}
+
 /** Bộ đánh giá LLM một lượt cho các hook `type: "prompt"` (ADR 0165). */
 export class ProviderHookPromptEvaluator implements HookPromptPort {
   constructor(private readonly options: ProviderHookPromptEvaluatorOptions) {}
@@ -206,36 +222,24 @@ export class ProviderHookPromptEvaluator implements HookPromptPort {
     signal?: AbortSignal,
   ): Promise<HookPromptEvaluation> {
     signal?.throwIfAborted();
-    const {resolveModel, redact} = this.options;
-    const {model, modelId, info, recordUsage} = resolveModel(request.model);
-    const maxOutputTokens = resolveHookMaxOutputTokens(info);
-    let effort = resolveLowReasoningEffort(info);
+    const {resolveModel, resolveRoutedModel, redact} = this.options;
     const content = redact(request.prompt).slice(0, MAX_STREAM_TEXT_CHARS);
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      signal?.throwIfAborted();
-      const instructions =
-        attempt === 0
-          ? PROMPT_INSTRUCTIONS
-          : PROMPT_INSTRUCTIONS +
-            ' Previous output was invalid JSON. Reply ONLY with {"ok":true} or {"ok":false,"reason":"..."}.';
-      // Dùng đường truyền streaming để các provider chỉ hỗ trợ SSE (vd ChatGPT OAuth / Responses) hoạt động ổn định.
-      const result = await runVerdictStreamAttempt(
-        model,
-        modelId,
-        content,
-        instructions,
-        maxOutputTokens,
-        effort,
-        signal,
-      );
-      if (result.effortRejected) effort = undefined;
-      if (result.reportedUsage) recordUsage(result.reportedUsage);
-      signal?.throwIfAborted();
-      if (!result.completed) throw new FutrynError('PROTOCOL');
-      const verdict = parseHookVerdictObject(result.text, redact);
-      if (verdict && !result.sawToolCall) return verdict;
+    if (!request.model && resolveRoutedModel) {
+      try {
+        const routed = resolveRoutedModel();
+        if (routed) {
+          const routedVerdict = await evaluateWithHookTarget(routed, content, redact, signal);
+          if (routedVerdict) return routedVerdict;
+        }
+      } catch (error) {
+        if (isAuxiliaryAbortError(error, signal)) throw error;
+        /* Fallback êm về model chính của phiên khi model định tuyến phụ trợ lỗi. */
+      }
     }
+
+    const verdict = await evaluateWithHookTarget(resolveModel(request.model), content, redact, signal);
+    if (verdict) return verdict;
     throw new FutrynError('PROTOCOL');
   }
 }

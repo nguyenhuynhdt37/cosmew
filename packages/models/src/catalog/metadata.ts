@@ -41,6 +41,16 @@ export const firstNonNegativeNumber = (...values: unknown[]): number | null => {
   return null;
 };
 
+const EFFORT_LEVEL_RE = /^[^\s\x00-\x1f\x7f]{1,40}$/;
+
+const parseAdvertisedEfforts = (raw: unknown): string[] => {
+  if (!Array.isArray(raw)) return [];
+  const values = raw.filter(
+    (value): value is string => typeof value === 'string' && EFFORT_LEVEL_RE.test(value) && value !== 'default',
+  );
+  return [...new Set(values)].slice(0, 20);
+};
+
 const capability = (value: unknown): ModelInfo['capabilities'][keyof ModelInfo['capabilities']] | null => {
   if (value === true || value === 'supported') return 'supported';
   if (value === false || value === 'unsupported') return 'unsupported';
@@ -74,7 +84,13 @@ export const applyAdvertisedCapabilities = (model: ModelInfo, item: Record<strin
     params.filter((value): value is string => typeof value === 'string').map(value => value.toLowerCase()),
   );
   if (names.has('tools') || names.has('tool_choice')) model.capabilities.tools = 'supported';
-  if (names.has('reasoning') || names.has('reasoning_effort') || names.has('reasoning_efforts'))
+  if (
+    names.has('reasoning') ||
+    names.has('reasoning_effort') ||
+    names.has('reasoning_efforts') ||
+    names.has('thinking_level') ||
+    names.has('thinking_levels')
+  )
     model.capabilities.reasoning = 'supported';
   const modalities = record(item.modalities);
   const output = modalities ? modalities.output : item.output_modalities;
@@ -82,12 +98,19 @@ export const applyAdvertisedCapabilities = (model: ModelInfo, item: Record<strin
   if (['image', 'embedding', 'video', 'transcription', 'speech', 'reranking', 'realtime'].includes(String(item.type)))
     model.capabilities.text = 'unsupported';
   if (typeof item.tool_call === 'boolean') model.capabilities.tools = item.tool_call ? 'supported' : 'unsupported';
-  const efforts = item.reasoning_efforts;
-  if (Array.isArray(efforts)) {
-    const values = efforts.filter((value): value is string => typeof value === 'string' && value.length > 0);
-    if (values.length) {
-      model.reasoningEfforts = [...new Set(values)].slice(0, 20);
+  const explicitEfforts = parseAdvertisedEfforts(item.reasoning_efforts);
+  if (explicitEfforts.length) {
+    model.reasoningEfforts = explicitEfforts;
+    model.capabilities.reasoning = 'supported';
+    return;
+  }
+  if (model.capabilities.reasoning === 'unsupported') return;
+  for (const candidate of [item.thinking_levels, advertised?.thinkingLevels, advertised?.thinking_levels]) {
+    const levels = parseAdvertisedEfforts(candidate);
+    if (levels.length) {
+      model.reasoningEfforts = levels;
       model.capabilities.reasoning = 'supported';
+      break;
     }
   }
 };
