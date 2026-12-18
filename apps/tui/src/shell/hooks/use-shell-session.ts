@@ -4,10 +4,12 @@ import {TaskNotifications} from '../../features/background-tasks/notifications';
 import {editorName} from '../../features/composer/logic';
 import {useComposer} from '../../features/composer/hooks/use-composer';
 import {createPasteState} from '../../features/paste/main';
+import {useSideQuestion} from '../../features/side-question/main';
 import {useStartupGate} from '../../features/startup-gate/main';
 import {useSubmission} from '../../features/startup-gate/submission';
 import type {useTranscript} from '../../features/transcript/use-transcript';
 import {callClient} from '../../platform/client-call';
+import {copyToClipboard} from '../../platform/clipboard/main';
 import {safeText} from '../../ui/primitives/text-line';
 import {useFeatureDialogs} from '../dialogs/dialog-router';
 import type {
@@ -48,7 +50,29 @@ export function useShellSession(options: ShellSessionOptions) {
 
   const [session, setSession] = createSignal(client.status().activeSessionId ?? undefined);
 
+  const copyText = async (text: string): Promise<boolean> => {
+    if (!text) return false;
+    if (props.copyText) return props.copyText(text);
+    const terminalWrite =
+      props.writeTerminal ??
+      (process.stdout.isTTY
+        ? (sequence: string) => {
+            process.stdout.write(sequence);
+          }
+        : undefined);
+    if (!terminalWrite) return false;
+    return copyToClipboard(text, {terminal: terminalWrite});
+  };
+
+  const sideQuestion = useSideQuestion({
+    client,
+    copyText,
+    isMounted: () => flags.mounted && !flags.closing,
+    onErrorNotice: message => notices.addNotice(message),
+  });
+
   const reset = () => {
+    sideQuestion.dismiss();
     transcript.reset();
     notifications.reset(client.status().activeSessionId ?? undefined);
     setSession(client.status().activeSessionId ?? undefined);
@@ -110,6 +134,8 @@ export function useShellSession(options: ShellSessionOptions) {
     runSuspended: surface.runSuspended,
     onEdit: props.onEdit,
     writeTerminal: props.writeTerminal,
+    copyText,
+    startSideQuestion: sideQuestion.ask,
     checkForUpdate: props.checkForUpdate,
     runUpdate: props.runUpdate,
     onUpdateCheckResult: result => updateBanner.applyUpdateCheckResult(result, true),
@@ -202,6 +228,7 @@ export function useShellSession(options: ShellSessionOptions) {
   return {
     reset,
     changed,
+    sideQuestion,
     inlineShell,
     submission,
     shellCommands,

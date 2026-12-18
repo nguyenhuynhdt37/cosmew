@@ -23,6 +23,7 @@ export function compactShortcutLine(line: string): string {
     .replace(' for shell mode', ' shell')
     .replace(' for commands', ' commands')
     .replace(' for file paths', ' files')
+    .replace(' for side question', ' side question')
     .replace(' to search history', ' history')
     .replace(' for newline', ' newline')
     .replace(' to clear input', ' clear / rewind')

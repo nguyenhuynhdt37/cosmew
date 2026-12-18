@@ -4,6 +4,9 @@ import type {LessonTurn} from '../../context/lesson-turn';
 import type {ReadVisibility} from '../../context/read-visibility';
 import type {TurnTools} from '../turn-tools';
 import type {RuntimeNoticeEntry, TurnHost, TurnSharedContext} from '../turn-types';
+import type {PersistentNoticeMeta, ToolOutputProjection} from './session-projections';
+
+export type {ToolOutputProjection};
 
 export type ArchiveLookup = (message: Message) => string | undefined;
 
@@ -34,12 +37,6 @@ export interface TrailingNoticesResult {
   estimate: number;
   integrity: ContextIntegrityCounts | undefined;
   lessonNotice: {message: Message; ids: string[]; correction: boolean} | undefined;
-}
-
-export interface ToolOutputProjection {
-  content: string;
-  archiveId?: string;
-  requiresSourceRead?: true;
 }
 
 export type ReadProjectionResult = ReturnType<ReadVisibility['project']>;
@@ -80,7 +77,7 @@ export interface TurnProjectorContext extends TurnSharedContext {
   readonly steps: readonly Message[];
   readonly runtimeNotices: readonly RuntimeNoticeEntry[];
   readonly deliveredSteering: ReadonlySet<string>;
-  anchorNotice(message: Message): void;
+  anchorNotice(message: Message, persist?: PersistentNoticeMeta): void;
   pushNotices(...events: ModelEvent[]): void;
   getLessonCorrection(): string | undefined;
   clearLessonCorrection(): void;

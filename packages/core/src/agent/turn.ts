@@ -163,7 +163,13 @@ export class TurnRun {
       steps: this.steps,
       runtimeNotices: this.runtimeNotices,
       deliveredSteering: this.deliveredSteering,
-      anchorNotice: message => this.runtimeNotices.push({afterStep: this.steps.length, message, artifact: false}),
+      anchorNotice: (message, persist) =>
+        this.runtimeNotices.push({
+          afterStep: this.steps.length,
+          message,
+          artifact: false,
+          ...(persist ? {persist} : {}),
+        }),
       pushNotices: (...events) => this.notices.push(...events),
       getLessonCorrection: () => this.completion.lessonCorrectionText,
       clearLessonCorrection: () => this.completion.clearLessonCorrection(),
@@ -188,7 +194,12 @@ export class TurnRun {
         this.projector.noteMeasuredUsage(inputTokens, outputTokens, cacheReadTokens),
       onToolHeader: header => this.projector.noteToolHeader(header),
       onLessonNoticeShown: ({message, ids, correction}) => {
-        this.runtimeNotices.push({afterStep: this.steps.length, message, artifact: false});
+        this.runtimeNotices.push({
+          afterStep: this.steps.length,
+          message,
+          artifact: false,
+          persist: {kind: 'lesson'},
+        });
         this.completion.lessons?.markShown(ids);
         if (correction) this.completion.clearLessonCorrection();
       },
@@ -311,6 +322,7 @@ export class TurnRun {
         resolution.suffix,
         next => this.completion.finalTaskState(next),
         (messages, carriedCount) => this.projector.commitMidTurnCompaction(messages, carriedCount),
+        carriedCount => this.projector.commitTurnProjections(carriedCount),
       );
       return;
     }

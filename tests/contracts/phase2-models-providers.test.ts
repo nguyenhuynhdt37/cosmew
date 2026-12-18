@@ -1413,4 +1413,154 @@ describe('Phase 2B: CLI model routing fixes & /btw small_model', () => {
     expect(unconfigured.text).toBe('Answer from main-model');
     expect(calls).toEqual(['main-model']);
   });
+
+  test('/btw small_model uses low reasoning effort with UNSUPPORTED fallback, reads forkableHistory(), streams onDelta/onReset, and skips hot prefix over contextLimit', async () => {
+    const dir = makeTempDir();
+    const db = openPrivateDatabase(dir);
+    cleanups.push(() => db.close());
+    const settings = new SqliteSettings(db);
+    const registry = new ProviderRegistry(settings);
+    const vault = memoryVault();
+    const accounts = new AccountManager(settings, vault);
+    const conversations = new SqliteConversations(db);
+    const redactor = new Redactor();
+
+    const provider = registry.add({
+      id: 'fixture',
+      name: 'Fixture',
+      protocol: 'chat',
+      baseURL: 'https://fixture.invalid/v1',
+      auth: 'none',
+      catalog: 'manual',
+      metadataVersion: 1,
+    });
+    const acc = await accounts.add(provider.id, 'main', {kind: 'none'});
+    const baseMain = normalizeModel('main-model', 'Main');
+    const baseSmall = normalizeModel('small-model', 'Small');
+    const mainInfo = {
+      ...baseMain,
+      contextLimit: 200,
+      outputLimit: 50,
+      capabilities: {...baseMain.capabilities, tools: 'supported' as const, reasoning: 'supported' as const},
+      reasoningEfforts: ['low', 'medium', 'high'],
+    };
+    const smallInfo = {
+      ...baseSmall,
+      capabilities: {...baseSmall.capabilities, tools: 'unsupported' as const, reasoning: 'supported' as const},
+      reasoningEfforts: ['low', 'high'],
+    };
+
+    const requests: Array<{modelId: string; reasoningEffort?: string; promptText: string; forkedKey?: string}> = [];
+    let smallRejectLowEffort = true;
+    let smallShouldError = false;
+    let routedConfig: {smallModel?: string} = {smallModel: 'small-model'};
+
+    const fakeSessionId = conversations.create({accountId: acc.id, modelId: 'main-model'});
+    const fakeConversation = {
+      sideQuestionContext: () => ({
+        messages: [
+          {role: 'user' as const, content: 'Inspect bar.ts'},
+          {role: 'assistant' as const, content: 'bar.ts has helper baz()'},
+        ],
+        // Prefix is larger than contextLimit * 0.95 (200 * 0.95 = 190 tokens), so Tier 2 must be skipped cleanly.
+        prefix: {
+          prefix: {
+            cacheKey: 'hot-key',
+            instructions: 'System prompt '.repeat(40),
+            usesReasoningEffort: true,
+            tools: [],
+            projectMessages: [],
+            messages: [{role: 'user' as const, content: 'Large message '.repeat(40)}],
+          },
+          selection: {accountId: acc.id, modelId: 'main-model'},
+          reasoningEffort: 'high',
+          cacheWarm: true,
+        },
+      }),
+    };
+
+    const tasks = createEphemeralTasks({
+      accounts,
+      cachedModel: (_a, id) => (id === 'main-model' ? mainInfo : id === 'small-model' ? smallInfo : undefined),
+      modelPort: (_a, selection, _info, forkedPrompt) => ({
+        async *stream(request) {
+          requests.push({
+            modelId: selection.modelId,
+            reasoningEffort: request.reasoningEffort,
+            promptText: JSON.stringify(request.messages),
+            forkedKey: forkedPrompt?.cacheKey,
+          });
+          if (selection.modelId === 'small-model') {
+            if (smallShouldError) {
+              yield {type: 'textDelta', text: 'partial small '};
+              throw new CosmewError('PROTOCOL');
+            }
+            if (smallRejectLowEffort && request.reasoningEffort === 'low') {
+              throw new CosmewError('UNSUPPORTED');
+            }
+            yield {type: 'textDelta', text: 'Small '};
+            yield {type: 'textDelta', text: 'ok'};
+            yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 10, outputTokens: 2, costUSD: null}};
+            return;
+          }
+          yield {type: 'textDelta', text: 'Main low effort ok'};
+          yield {type: 'completed', finishReason: 'stop', usage: {inputTokens: 10, outputTokens: 3, costUSD: null}};
+        },
+        async generate() {
+          throw new Error('unused');
+        },
+      }),
+      redactor,
+      conversations,
+      assertSessionWorkspace: () => {},
+      toolsEnabled: () => false,
+      memoriesAutoExtract: false,
+      memories: () => ({list: () => [], write: () => {}}) as never,
+      activeSessionId: () => fakeSessionId,
+      activeConversations: new Map([[fakeSessionId, fakeConversation as never]]),
+      getMode: () => 'chat',
+      getPermissionMode: () => 'default',
+      currentModelRouting: () => routedConfig,
+      resolveSubagentModel: ref =>
+        ref === 'small-model' ? {selection: {accountId: acc.id, modelId: 'small-model'}, model: smallInfo} : undefined,
+    });
+
+    const primarySelection: Selection = {accountId: acc.id, modelId: 'main-model'};
+    // 1. small_model retries without effort when UNSUPPORTED, reads forkableHistory(), and streams onDelta.
+    const deltas1: string[] = [];
+    const res1 = await tasks.askSideQuestion(
+      {selection: primarySelection, messages: [], question: 'What is in bar.ts?'},
+      {onDelta: chunk => deltas1.push(chunk)},
+    );
+    expect(res1.text).toBe('Small ok');
+    expect(deltas1.join('')).toBe('Small ok');
+    expect(requests[0]?.reasoningEffort).toBe('low');
+    expect(requests[1]?.reasoningEffort).toBeUndefined();
+    expect(requests[1]?.promptText).toContain('bar.ts has helper baz()');
+
+    // 2. When small_model errors mid-stream, onReset is called, oversized Tier 2 prefix is skipped, and Tier 3 uses low effort.
+    smallRejectLowEffort = false;
+    smallShouldError = true;
+    requests.length = 0;
+    let buf2 = '';
+    let resets2 = 0;
+    const res2 = await tasks.askSideQuestion(
+      {selection: primarySelection, messages: [], question: 'Fallback check?'},
+      {
+        onDelta: chunk => {
+          buf2 += chunk;
+        },
+        onReset: () => {
+          resets2++;
+          buf2 = '';
+        },
+      },
+    );
+    expect(res2.text).toBe('Main low effort ok');
+    expect(resets2).toBeGreaterThanOrEqual(1);
+    expect(buf2).toBe('Main low effort ok');
+    expect(requests.at(-1)?.modelId).toBe('main-model');
+    expect(requests.at(-1)?.reasoningEffort).toBe('low');
+    expect(requests.at(-1)?.forkedKey).toBeUndefined();
+  });
 });

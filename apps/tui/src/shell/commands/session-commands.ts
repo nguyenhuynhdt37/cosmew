@@ -228,6 +228,10 @@ export const sessionHandlers = {
     );
   },
   btw: async ({host, args}) => {
+    if (host.startSideQuestion) {
+      host.startSideQuestion(args!);
+      return true;
+    }
     await host.beforeWork?.();
     const answer = await host.client.askSideQuestion(args!, host.signal);
     host.notice(answer.text);

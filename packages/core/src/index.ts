@@ -4,6 +4,8 @@ export {
   estimateTokens,
   type CompactionModelTarget,
   type ConversationOptions,
+  type PromptPrefixSnapshot,
+  type SideQuestionContext,
   type TurnLimitsSnapshot,
 } from './agent/engine';
 export type {CacheInvalidationReason, CacheRequestPrefix, CacheRequestTelemetry} from './agent/cache-telemetry';

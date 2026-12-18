@@ -10,7 +10,7 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import type {AgentMode, ClientSessionState} from '../types/client-types';
-import type {CosmewBackendPorts} from '../types/ports';
+import type {AskSideQuestionOptions, CosmewBackendPorts} from '../types/ports';
 
 export interface AutomationAndExportsHost {
   readonly ports: CosmewBackendPorts;
@@ -27,15 +27,34 @@ export interface AutomationAndExportsHost {
   notifyStateChange(): void;
 }
 
+function isAbortSignalLike(value: unknown): value is AbortSignal {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'aborted' in value &&
+    typeof (value as AbortSignal).addEventListener === 'function'
+  );
+}
+
+function normalizeSideQuestionOptions(options?: AbortSignal | AskSideQuestionOptions): AskSideQuestionOptions {
+  if (options === undefined) return {};
+  if (isAbortSignalLike(options)) return {signal: options};
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    throw new CosmewError('INVALID_INPUT');
+  }
+  return options;
+}
+
 /** Đặt câu hỏi phụ tức thời (`/btw`) mà không chạy tool hay sửa đổi lịch sử session bền vững. */
 export async function askSideQuestion(
   host: AutomationAndExportsHost,
   question: string,
-  signal?: AbortSignal,
+  options?: AbortSignal | AskSideQuestionOptions,
 ): Promise<{text: string; usage?: Usage}> {
+  const normalized = normalizeSideQuestionOptions(options);
+  if (normalized.signal?.aborted) throw new CosmewError('CANCELLED');
   const trimmed = question.trim();
   if (!trimmed) throw new CosmewError('INVALID_INPUT');
-  if (host.isSending()) throw new CosmewError('POLICY');
   if (!host.ports.askSideQuestion) throw new CosmewError('UNSUPPORTED');
   const selection = host.selection();
   if (!selection) throw new CosmewError('AUTH');
@@ -43,7 +62,35 @@ export async function askSideQuestion(
     const {providerReplay: _replay, ...visible} = message;
     return visible;
   });
-  const result = await host.ports.askSideQuestion({selection, messages, question: trimmed}, signal);
+  const safeOnDelta = normalized.onDelta
+    ? (delta: string) => {
+        const sanitized = host.ports.sanitizeText(delta);
+        if (!sanitized) return;
+        try {
+          normalized.onDelta!(sanitized);
+        } catch {
+          /* Lỗi callback UI không được làm hỏng luồng /btw */
+        }
+      }
+    : undefined;
+  const safeOnReset = normalized.onReset
+    ? () => {
+        try {
+          normalized.onReset!();
+        } catch {
+          /* Lỗi callback UI không được làm hỏng luồng /btw */
+        }
+      }
+    : undefined;
+  const forwardOptions: AbortSignal | AskSideQuestionOptions | undefined =
+    safeOnDelta || safeOnReset
+      ? {
+          ...(normalized.signal ? {signal: normalized.signal} : {}),
+          ...(safeOnDelta ? {onDelta: safeOnDelta} : {}),
+          ...(safeOnReset ? {onReset: safeOnReset} : {}),
+        }
+      : normalized.signal;
+  const result = await host.ports.askSideQuestion({selection, messages, question: trimmed}, forwardOptions);
   return {
     text: host.ports.sanitizeText(result.text),
     ...(result.usage ? {usage: result.usage} : {}),

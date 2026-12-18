@@ -10,7 +10,13 @@ import {withModelHooks, type ModelHooksContext} from './model-hooks';
 import {requestInstructions} from './request-context';
 import {stable, toolMessage, type InFlight} from './tool-locks';
 import {defaultRetrySleep, publicTurnError, readModelStream, type TurnSamplerContext} from './turn-stream';
-import {SAFETY_LIMITS, type PreparedRequest, type SampleResult, type StagnationAction} from './turn-types';
+import {
+  SAFETY_LIMITS,
+  type PreparedRequest,
+  type PromptPrefixSnapshot,
+  type SampleResult,
+  type StagnationAction,
+} from './turn-types';
 
 const MAX_CONSECUTIVE_ERROR_ROUNDS = 12;
 
@@ -110,7 +116,7 @@ export class TurnSampler {
             turn.tokenOptimization = prepared.tokenOptimization;
             const {cacheKey, additionalInstructions} = prepared;
             const instructions = requestInstructions(prepared.instructions, additionalInstructions);
-            turn.promptPrefix = () =>
+            const buildPromptPrefix = () =>
               structuredClone({
                 cacheKey,
                 instructions: prepared.instructions,
@@ -121,6 +127,13 @@ export class TurnSampler {
                 messages: prepared.history,
                 ...(prepared.archiveOutputIds.length ? {archiveOutputIds: prepared.archiveOutputIds} : {}),
               });
+            turn.promptPrefix = buildPromptPrefix;
+            turn.promptPrefixSnapshot = (): PromptPrefixSnapshot => ({
+              prefix: buildPromptPrefix(),
+              selection: structuredClone(host.selection),
+              ...(ctx.request.reasoningEffort ? {reasoningEffort: ctx.request.reasoningEffort} : {}),
+              ...(ctx.request.fastMode ? {fastMode: true} : {}),
+            });
             const hiddenTools = prepared.offerTools ? (host.tools?.hiddenToolNames?.() ?? []) : [];
             const request: ModelRequest = {
               requestId: requests === 0 ? receipt.requestId : crypto.randomUUID(),
@@ -172,7 +185,11 @@ export class TurnSampler {
               !result.text.trim() &&
               !result.calls.length;
             if (!terminal || emptyStop) result.streamError = new CosmewError('PROTOCOL', true);
-            else ctx.record({type: 'model.completed', stepId});
+            else {
+              ctx.record({type: 'model.completed', stepId});
+              const snapshot = turn.promptPrefixSnapshot?.();
+              if (snapshot) host.recordPromptPrefix?.(snapshot);
+            }
           }
 
           if (flights.length) {

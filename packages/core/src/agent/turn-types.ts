@@ -34,8 +34,9 @@ import type {CacheProjection, CacheRequestPrefix, CacheTelemetry} from './cache-
 import type {ContextCompactor} from '../context/compaction';
 import type {ProgressQueue} from './progress-queue';
 import type {ReadInvocation, ReadVisibility} from '../context/read-visibility';
+import type {PersistentNoticeKind, PersistentNoticeMeta, SessionProjections} from './projector/session-projections';
 
-export type {CompactionModelTarget};
+export type {CompactionModelTarget, PersistentNoticeKind, PersistentNoticeMeta};
 
 /**
  * Giới hạn an toàn nội bộ (ADR 0030). Không phải ngân sách làm việc: turn bình thường sẽ không chạm tới,
@@ -110,6 +111,18 @@ export interface PendingInput {
   message: Message;
 }
 
+export interface PromptPrefixSnapshot {
+  prefix: ForkedPromptPrefix;
+  selection: Selection;
+  reasoningEffort?: string;
+  fastMode?: boolean;
+}
+
+export interface SideQuestionContext {
+  messages: Message[];
+  prefix?: PromptPrefixSnapshot & {cacheWarm: boolean};
+}
+
 /** Chủ sở hữu duy nhất của turn đang chạy. Steering chỉ được nhận khi `accepting` bằng true. */
 export interface ActiveTurn {
   id: string;
@@ -120,6 +133,7 @@ export interface ActiveTurn {
   requestContext?: RequestContext;
   tokenOptimization?: TokenOptimizationAudit;
   promptPrefix?: () => ForkedPromptPrefix;
+  promptPrefixSnapshot?: () => PromptPrefixSnapshot;
   /** Gộp mức dùng token/chi phí của subagent vào biên nhận của turn đang chạy (Wave 2 S5). */
   addUsage?: (usage: Usage) => void;
   /** Snapshot các message đã commit + trong turn đến vòng hiện tại cho `fork_context` (Wave 2 S5). */
@@ -164,12 +178,15 @@ export interface TurnHost {
   state: ConversationState;
   cacheTracker: CacheTelemetry;
   readVisibility: ReadVisibility;
+  sessionProjections?: SessionProjections;
   /** Turn đã lưu bền vững và có thể tiếp nhận steering. */
   activate(turn: ActiveTurn): void;
   /** Turn đã kết thúc và không còn giữ quyền sở hữu hội thoại. */
   release(turn: ActiveTurn): void;
   /** Đồng bộ lại metadata tối ưu token đã cache sau khi nạp lại lịch sử turn bền vững. */
   refreshTokenAudit?(turn: ActiveTurn): void;
+  /** Lưu snapshot prefix của request model hợp lệ gần nhất phục vụ `/btw` dùng lại KV-cache. */
+  recordPromptPrefix?(snapshot: PromptPrefixSnapshot): void;
   /** Trả về nguồn SessionStart một lần mỗi hội thoại để các hook SessionStart chỉ chạy ở turn đầu. */
   claimSessionStartHooks?(): HookSessionStartSource | undefined;
 }
@@ -248,6 +265,8 @@ export interface RuntimeNoticeEntry {
   afterStep: number;
   message: Message;
   artifact: boolean;
+  /** Chỉ gắn cho khung ngữ cảnh neo lịch sử (`integrity`, `prune_recall`, `lesson`) cần giữ xuyên turn. */
+  persist?: PersistentNoticeMeta;
 }
 
 export type StagnationAction = 'none' | 'notice' | 'stalled';

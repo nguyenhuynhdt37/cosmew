@@ -1,6 +1,8 @@
 import {createEffect, createMemo, type Accessor} from 'solid-js';
 import {useBindingLabel} from '../../contexts/keymap';
+import {useUiLanguage} from '../../contexts/ui-language';
 import {visualRows} from '../../features/composer/logic';
+import {computeSideQuestionCardRows} from '../../features/side-question/main';
 import {taskNotificationSummary} from '../../features/transcript/model';
 import type {useTranscript} from '../../features/transcript/use-transcript';
 import type {ShellCore, ShellDiffController, SolidShellProps, UpdateBannerController} from '../types';
@@ -25,7 +27,8 @@ export interface ShellLayoutOptions {
 export function useShellLayout(options: ShellLayoutOptions) {
   const {core, props, transcript, session, shellDiff, telemetry, updateBanner} = options;
   const {theme, status, overlay, display, terminal, fullscreen, ready, detail, notices, plan} = core;
-  const {composer, submission, inlineShell} = session;
+  const {composer, submission, inlineShell, sideQuestion} = session;
+  const {language} = useUiLanguage();
   const previousActivityKey = useBindingLabel('Transcript', 'transcript:focusPrevious');
   const nextActivityKey = useBindingLabel('Transcript', 'transcript:focusNext');
   const toggleActivityKey = useBindingLabel('Transcript', 'transcript:toggleItem');
@@ -73,6 +76,7 @@ export function useShellLayout(options: ShellLayoutOptions) {
       !composer.search &&
       !composer.shortcuts &&
       !composer.busy &&
+      !sideQuestion.open() &&
       composer.tasks.length === 0 &&
       status().mode === 'chat',
   );
@@ -93,6 +97,12 @@ export function useShellLayout(options: ShellLayoutOptions) {
       (updateBanner.visibleUpdateBanner() ? 1 : 0) +
       (status().sessionTitle ? 1 : 0);
     const noticeRows = notices.notices().length + (toastInTranscript() && !composer.exitKey && composer.toast ? 1 : 0);
+    const sideQuestionRows = computeSideQuestionCardRows({
+      state: sideQuestion.state(),
+      terminalColumns: cols,
+      terminalRows: termRows,
+      language: language(),
+    });
     const height = computeInlineFooterHeight({
       terminalRows: termRows,
       ready: ready(),
@@ -110,6 +120,7 @@ export function useShellLayout(options: ShellLayoutOptions) {
       queuedCount: composer.queued.length,
       bannerRows,
       noticeRows,
+      sideQuestionRows,
     });
     display.setFooterHeight(height);
   });

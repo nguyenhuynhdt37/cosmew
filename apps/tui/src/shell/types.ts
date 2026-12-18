@@ -13,6 +13,7 @@ import type {diffPanelLayout} from '../features/diff/logic';
 import type {useDiff} from '../features/diff/use-diff';
 import type {useNotices} from '../ui/feedback/notices';
 import type {usePlan} from '../features/plan/main';
+import type {SideQuestionController} from '../features/side-question/main';
 import type {useStartupGate} from '../features/startup-gate/main';
 import type {useDetailedTranscript} from '../features/transcript/main';
 import type {useTranscript} from '../features/transcript/use-transcript';
@@ -46,6 +47,7 @@ export interface SolidShellProps {
   suspend?: (work: () => void | Promise<void>) => Promise<void>;
   writeTranscript?: (text: string) => void;
   writeTerminal?: (sequence: string) => void;
+  copyText?: (text: string) => Promise<boolean>;
   setTerminalTitle?: (title: string) => void;
   detachOnExit?: boolean;
   registerShutdown?: (shutdown: () => Promise<void>) => void;
@@ -157,6 +159,7 @@ export interface ShellController extends ShellCore {
   gate?: ReturnType<typeof useStartupGate>;
   transcript: ReturnType<typeof useTranscript>;
   composer: ComposerController;
+  sideQuestion: SideQuestionController;
   shellDiff: ShellDiffController;
   updateBanner: UpdateBannerController;
   chrome: ShellChromeActions;

@@ -1,6 +1,6 @@
 import type {Message} from '@cosmew/contracts';
 import {normalizeHistory} from '../context/builder';
-import {deriveContinuationLedger} from '../context/continuation-ledger';
+import {deriveContinuationLedger, type LedgerFrame} from '../context/continuation-ledger';
 import {autoCompactThreshold} from '../context/model-compaction';
 import {
   assemblePreparedRequest,
@@ -17,6 +17,7 @@ import {
   buildTruncationPolicy,
   createPruningArchiveLookup,
 } from './projector/projection-policy';
+import {interleavePriorNotices, recordTurnAnchoredNotices} from './projector/session-projections';
 import {TokenBudgetAccountant} from './projector/token-accounting';
 import {ToolOutputProjections} from './projector/tool-output-projections';
 import {TurnCompactor} from './projector/turn-compactor';
@@ -43,6 +44,9 @@ export class TurnProjector {
   private toolHeader?: TurnToolHeader;
   /** Khi tool schema chiếm gần hết cửa sổ nhỏ, giữ hướng dẫn host ngắn gọn. */
   private compactGuidance = false;
+  /** Mốc `priorVisible` và revision snapshot đầu turn để neo notice bền vững sau khi turn hoàn tất. */
+  private lastPriorVisibleLength?: number;
+  private lastSnapshotThroughRevision = 0;
 
   constructor(private readonly ctx: TurnProjectorContext) {
     this.accountant = new TokenBudgetAccountant(ctx.request.maxOutputTokens);
@@ -97,6 +101,27 @@ export class TurnProjector {
   }
 
   /**
+   * Lưu các thông báo neo lịch sử (`integrity`, `prune_recall`, `lesson`) của turn vừa hoàn tất
+   * vào `SessionProjections` cấp hội thoại. Chỉ gọi từ `TurnSettlement.complete()` sau khi turn
+   * đã commit xong; bỏ qua nếu turn có mid-turn compaction đã thay thế nền lịch sử.
+   */
+  commitTurnProjections(carriedCount: number): void {
+    const sessionProjections = this.ctx.host.sessionProjections;
+    if (!sessionProjections || this.compactor.activeBase !== undefined || this.lastPriorVisibleLength === undefined) {
+      return;
+    }
+    recordTurnAnchoredNotices({
+      sessionProjections,
+      user: this.ctx.user,
+      steps: this.ctx.steps,
+      runtimeNotices: this.ctx.runtimeNotices,
+      priorVisibleLength: this.lastPriorVisibleLength,
+      carriedCount,
+      snapshotThroughRevision: this.lastSnapshotThroughRevision,
+    });
+  }
+
+  /**
    * Cửa sổ ngữ cảnh (ADR 0030): lấy mức lớn hơn giữa input đo ở vòng trước và ước lượng an toàn.
    * Gần giới hạn, model trả lời không dùng tool; vượt ngưỡng thì turn báo lỗi trung thực.
    * Lịch sử bền vững giữ nguyên; các checkpoint hiển thị cho model đều tường minh.
@@ -140,10 +165,39 @@ export class TurnProjector {
       ...normalizeHistory(interleaveRuntimeNotices(ctx.steps, ctx.runtimeNotices, 0), ephemeral),
     ];
     const checkpoint = () => contextLoader.resolvePriorVisible(normalized, recovery, ledger, window);
-    let visible = contextLoader.inheritedHistory
+    const rawPriorVisible = contextLoader.inheritedHistory
       ? {messages: contextLoader.inheritedHistory.slice(contextLoader.projectMessages.length), frame: undefined}
       : checkpoint();
     let exactPrefixLength = contextLoader.inheritedHistory?.length ?? 0;
+    let priorIntegrityFrames: LedgerFrame[] = [];
+    let priorRecalledKeys = new Set<string>();
+    let priorRecallMessages = new Set<Message>();
+    let visible = rawPriorVisible;
+    if (!contextLoader.inheritedHistory && !compactor.activeBase) {
+      const snapshotRevision = host.state.snapshot?.throughRevision ?? 0;
+      this.lastPriorVisibleLength = rawPriorVisible.messages.length;
+      this.lastSnapshotThroughRevision = snapshotRevision;
+      if (host.sessionProjections) {
+        const activeArchivedIds = projections.resolveActiveArchivedIds(
+          rawPriorVisible.messages,
+          safeArchiveId,
+          canReadSource,
+        );
+        const resolved = host.sessionProjections.resolveAnchoredNotices(
+          rawPriorVisible.messages,
+          snapshotRevision,
+          activeArchivedIds,
+        );
+        if (resolved.length > 0) {
+          const interleaved = interleavePriorNotices(rawPriorVisible.messages, resolved);
+          visible = {messages: interleaved.messages, frame: rawPriorVisible.frame};
+          for (const message of interleaved.ephemeral) ephemeral.add(message);
+          priorIntegrityFrames = interleaved.integrityFrames;
+          priorRecalledKeys = interleaved.recalledKeys;
+          priorRecallMessages = interleaved.recallMessages;
+        }
+      }
+    }
     const compose = (priorVisible = visible) =>
       contextLoader.composeSource(priorVisible, compactor.activeBase, current, ephemeral);
     const updateProjection = (raw: Message[], prefixLen: number) =>
@@ -218,7 +272,7 @@ export class TurnProjector {
       ledger,
       raw: projected.raw,
       frame: compactor.activeBase?.frame ?? visible.frame,
-      recordedFrames: trailingNotices.recordedIntegrityFrames,
+      recordedFrames: [...priorIntegrityFrames, ...trailingNotices.recordedIntegrityFrames],
       usableWindow: window,
     });
 
@@ -228,7 +282,7 @@ export class TurnProjector {
         measure,
         recoveringOverflow,
         normalized,
-        visibleMessages: visible.messages,
+        visibleMessages: rawPriorVisible.messages,
         current,
         ledger,
         source,
@@ -245,7 +299,19 @@ export class TurnProjector {
         safeArchiveId,
         canReadSource,
       });
-      if (compacted) (({visible, source, projected} = compacted), (exactPrefixLength = 0));
+      if (compacted) {
+        ({visible, source, projected} = compacted);
+        exactPrefixLength = 0;
+        priorIntegrityFrames = [];
+        priorRecalledKeys = new Set();
+        priorRecallMessages = new Set();
+        if (!compactor.activeBase) {
+          this.lastPriorVisibleLength = visible.messages.length;
+          this.lastSnapshotThroughRevision = host.state.snapshot?.throughRevision ?? 0;
+        } else {
+          this.lastPriorVisibleLength = undefined;
+        }
+      }
     }
 
     if (recoveringOverflow || measure() >= compactThreshold) {
@@ -278,8 +344,23 @@ export class TurnProjector {
         visible = checkpoint();
         exactPrefixLength = 0;
         source = compose();
+        if (!compactor.activeBase) {
+          this.lastPriorVisibleLength = visible.messages.length;
+          this.lastSnapshotThroughRevision = host.state.snapshot?.throughRevision ?? 0;
+        }
       }
-      if (restoreInherited || (projections.hasProjections && projections.hasRetrievalProjected(source))) {
+      const hasRecallToDrop = priorRecallMessages.size > 0;
+      if (
+        restoreInherited ||
+        hasRecallToDrop ||
+        (projections.hasProjections && projections.hasRetrievalProjected(source))
+      ) {
+        if (hasRecallToDrop) {
+          source = source.filter(message => !priorRecallMessages.has(message));
+          for (const message of priorRecallMessages) ephemeral.delete(message);
+          priorRecallMessages = new Set();
+          priorRecalledKeys = new Set();
+        }
         projected = updateProjection(projections.applyModelVisible(source, exactPrefixLength), exactPrefixLength);
         pruning = undefined;
       }
@@ -318,6 +399,8 @@ export class TurnProjector {
       runtimeNotices,
       ledger,
       checkpointFrame: compactor.activeBase ? compactor.activeBase.frame : visible.frame,
+      priorIntegrityFrames,
+      priorRecalledKeys,
       round,
       compactThreshold,
       allowPruneRecall: flags.pruneRecall && !toolsWithdrawn && !recoveringOverflow && projections.hasProjections,

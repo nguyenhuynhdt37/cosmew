@@ -2,12 +2,14 @@ import {
   CosmewError,
   attributeUsage,
   type Account,
+  type ForkedPromptPrefix,
   type ModelInfo,
   type ModelPort,
   type PermissionMode,
   type PermissionRuleSet,
   type Selection,
 } from '@cosmew/contracts';
+import type {Conversation} from '@cosmew/core';
 import type {AccountManager, HostModelRoutingConfig} from '@cosmew/models';
 import type {FileMemories, SqliteConversations} from '@cosmew/persistence';
 import {redactModel, type Redactor} from '@cosmew/security';
@@ -16,7 +18,12 @@ import {accountModelUsage} from '../../shared/usage-model';
 export interface EphemeralTasksDeps {
   accounts: AccountManager;
   cachedModel: (account: Account, modelId: string) => ModelInfo | undefined;
-  modelPort: (account: Account, selection: Selection, info: ModelInfo) => ModelPort;
+  modelPort: (
+    account: Account,
+    selection: Selection,
+    info: ModelInfo,
+    forkedPrompt?: Pick<ForkedPromptPrefix, 'cacheKey' | 'usesReasoningEffort'>,
+  ) => ModelPort;
   redactor: Redactor;
   conversations: SqliteConversations;
   assertSessionWorkspace: (id: string) => void;
@@ -24,6 +31,7 @@ export interface EphemeralTasksDeps {
   memoriesAutoExtract: boolean;
   memories: () => FileMemories;
   activeSessionId: () => string | undefined;
+  activeConversations?: ReadonlyMap<string, Conversation>;
   getMode: () => 'chat' | 'plan' | 'review';
   getPermissionMode: () => PermissionMode;
   getPermissionRules?: () => PermissionRuleSet | undefined;
@@ -73,8 +81,12 @@ export function createUsageTrackedModel(
   deps: Pick<EphemeralTasksDeps, 'modelPort' | 'redactor' | 'conversations'>,
   sessionId: string | undefined,
   target: ResolvedModelTarget,
+  forkedPrompt?: Pick<ForkedPromptPrefix, 'cacheKey' | 'usesReasoningEffort'>,
 ): ModelPort {
-  const baseModel = redactModel(deps.modelPort(target.account, target.selection, target.info), deps.redactor);
+  const baseModel = redactModel(
+    deps.modelPort(target.account, target.selection, target.info, forkedPrompt),
+    deps.redactor,
+  );
   if (!sessionId) return baseModel;
   return accountModelUsage(baseModel, usage =>
     deps.conversations.addUsage(

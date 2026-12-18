@@ -131,7 +131,7 @@ function createWorkspaceClient(
   const ephemeralTasks = createEphemeralTasks({
     accounts: providers.accounts,
     cachedModel,
-    modelPort: (account, selection, info) => modelPort(account, selection, info),
+    modelPort: (account, selection, info, forkedPrompt) => modelPort(account, selection, info, forkedPrompt),
     redactor: security.redactor,
     conversations: storage.conversations,
     assertSessionWorkspace: id => deps.assertSessionWorkspace(id, session.canonicalWorkspace),
@@ -139,6 +139,7 @@ function createWorkspaceClient(
     memoriesAutoExtract: catalogs.memoriesAutoExtract,
     memories: catalogs.memories,
     activeSessionId: () => session.getClient()?.activeSession()?.id,
+    activeConversations: session.activeConversations,
     getMode: () => session.getClient()?.mode() ?? 'chat',
     getPermissionMode: () => session.getClient()?.permissionMode() ?? 'default',
     getPermissionRules: () => session.getClient()?.permissionRules(),

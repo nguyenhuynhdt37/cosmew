@@ -16,6 +16,8 @@ export interface RecallEntryRef {
   message: Message;
   /** Archive id do host cấp và hiện đang truy xuất được. */
   archiveId: string;
+  /** Khóa bền vững xuyên turn từ `SessionProjections` để khử trùng lặp recall qua các turn. */
+  key?: string;
 }
 
 export interface RecallCandidate {

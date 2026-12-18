@@ -17,6 +17,7 @@ import {
   type Usage,
 } from '@cosmew/contracts';
 import type {GoalTurnExecutionResult} from '../types/client-types';
+import type {AskSideQuestionOptions} from '../types/ports';
 import {
   askSideQuestion,
   exportSession,
@@ -231,8 +232,11 @@ export class AutomationAndExportsController {
     return result;
   }
 
-  askSideQuestion(question: string, signal?: AbortSignal): Promise<{text: string; usage?: Usage}> {
-    return askSideQuestion(this.host, question, signal);
+  askSideQuestion(
+    question: string,
+    options?: AbortSignal | AskSideQuestionOptions,
+  ): Promise<{text: string; usage?: Usage}> {
+    return askSideQuestion(this.host, question, options);
   }
 
   exportSession(format: 'markdown' | 'json'): string {

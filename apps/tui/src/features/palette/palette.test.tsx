@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import {afterEach, expect, test} from 'bun:test';
 import {createSignal} from 'solid-js';
-import {SLASH_COMMANDS} from '@cosmew/sdk';
+import {PALETTE_COMMANDS} from './catalog';
 import {DEFAULT_BINDINGS} from '../../keymap/defaults';
 import {formatChord, parseChord} from '../../keymap/keystroke';
 import {dialogFixture, selection, session} from '../../testing/dialog-fixture';
@@ -174,7 +174,8 @@ test('busy palette keeps all commands visible, disables non-duringRequest ones w
   expect(picked).toEqual(['/permissions']);
 
   await view.press('\x15');
-  const duringRequest = SLASH_COMMANDS.filter(def => def.duringRequest).map(def => def.command);
+  const duringRequest = PALETTE_COMMANDS.filter(entry => entry.item.duringRequest).map(entry => entry.item.command);
+  expect(duringRequest).not.toContain('/btw');
   for (const _ of duringRequest) await view.press('\r\x1b[B');
   expect(picked.slice(1)).toEqual(duringRequest);
 });

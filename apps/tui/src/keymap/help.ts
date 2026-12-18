@@ -70,6 +70,7 @@ const LINES: readonly Line[] = [
   {column: 0, fixed: '! for shell mode'},
   {column: 0, fixed: '/ for commands'},
   {column: 0, fixed: '@ for file paths'},
+  {column: 0, fixed: '/btw for side question'},
   {column: 0, context: 'Global', action: 'history:search', text: 'to search history'},
   {column: 0, context: 'Chat', action: 'chat:newline', text: 'for newline'},
   {

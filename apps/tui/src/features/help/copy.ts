@@ -29,6 +29,7 @@ const vietnamese: Readonly<Record<string, string>> = {
   '! for shell mode': '! để chạy lệnh shell',
   '/ for commands': '/ để mở danh sách lệnh',
   '@ for file paths': '@ để chèn đường dẫn tệp',
+  '/btw for side question': '/btw để hỏi bên lề',
   'to search history': 'để tìm trong lịch sử',
   'for newline': 'để xuống dòng',
   'previous activity': 'hoạt động trước',

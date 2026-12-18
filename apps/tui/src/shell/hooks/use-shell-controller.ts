@@ -211,6 +211,7 @@ export function useShellController(props: SolidShellProps, options: ShellControl
     gate: session.gate,
     transcript,
     composer: session.composer,
+    sideQuestion: session.sideQuestion,
     shellDiff,
     updateBanner,
     chrome,

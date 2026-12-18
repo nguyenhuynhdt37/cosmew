@@ -318,7 +318,8 @@ test('shortcut table has three columns when wide and stacks when narrow, and onl
   expect(wide[0]).toMatch(/^! for shell mode\s+esc esc to clear input\s+ctrl\+shift\+_ to undo$/);
   expect(wide).toHaveLength(Math.max(...HELP_SHORTCUT_COLUMNS.map(c => c.length)));
   expect(shortcutRows(60)).toEqual(HELP_SHORTCUT_COLUMNS.flat());
-  expect(HELP_SHORTCUT_COLUMNS.flat().join('\n')).not.toMatch(/\/btw|alt\+o|alt\+t/);
+  expect(HELP_SHORTCUT_COLUMNS.flat().join('\n')).toContain('/btw for side question');
+  expect(HELP_SHORTCUT_COLUMNS.flat().join('\n')).not.toMatch(/alt\+o|alt\+t/);
 });
 
 test('MCP metadata is grouped by real source and preserves all status glyphs', async () => {

@@ -44,20 +44,30 @@ export interface RecallFrame {
   /** Các tin nhắn gốc được khung này khôi phục; `commit()` đánh dấu chúng đã xong. */
   restored: Message[];
   stale: Message[];
+  archiveIds: string[];
+  keys: string[];
   commit(): void;
 }
 
 /** Trạng thái recall theo turn: mỗi bản gốc bị tỉa chỉ khôi phục tối đa một lần trong hạn mức. */
 export class PruneRecall {
   private readonly done = new WeakSet<Message>();
+  private readonly doneKeys: Set<string>;
   private spent = 0;
 
-  constructor(private readonly turnBudgetTokens: number) {}
+  constructor(
+    private readonly turnBudgetTokens: number,
+    initialDoneKeys?: ReadonlySet<string>,
+  ) {
+    this.doneKeys = new Set(initialDoneKeys);
+  }
 
   plan({entries, history, frameBudgetTokens}: RecallPlanInput): RecallFrame | undefined {
     const budget = Math.min(frameBudgetTokens, this.turnBudgetTokens - this.spent);
     if (budget < 200 || !entries.length) return;
-    const pending = entries.filter(entry => !this.done.has(entry.message)).slice(-MAX_ENTRIES_SCANNED);
+    const pending = entries
+      .filter(entry => !this.done.has(entry.message) && (entry.key === undefined || !this.doneKeys.has(entry.key)))
+      .slice(-MAX_ENTRIES_SCANNED);
     if (!pending.length) return;
     const tail = readTail(history);
     if (!tail.strongPaths.size && !tail.weakPaths.size && !tail.identifiers.size) return;
@@ -98,13 +108,20 @@ export class PruneRecall {
       .filter(section => !section.candidate.stale)
       .map(section => section.candidate.entry.message);
     const stale = sections.filter(section => section.candidate.stale).map(section => section.candidate.entry.message);
+    const archiveIds = [...new Set(sections.map(section => section.candidate.entry.archiveId))];
+    const keys = sections.flatMap(section =>
+      section.candidate.entry.key !== undefined ? [section.candidate.entry.key] : [],
+    );
     return {
       message,
       tokens,
       restored,
       stale,
+      archiveIds,
+      keys,
       commit: () => {
         for (const original of [...restored, ...stale]) this.done.add(original);
+        for (const key of keys) this.doneKeys.add(key);
         this.spent += tokens;
       },
     };

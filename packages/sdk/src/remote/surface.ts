@@ -186,7 +186,9 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   setGoalTurnExecutor: reverseRpc('Registers a UI executor for goal turns via reverse-RPC', false),
   executeGoalTurn: rpc('Executes an autonomous goal turn on backend', true),
   runBatch: rpc('Runs parallel subagent batch on backend (supports onProgress reverse-RPC callback)', true),
-  askSideQuestion: rpc('Runs ephemeral side question on backend without mutating session history'),
+  askSideQuestion: rpc(
+    'Runs ephemeral side question on backend without mutating session history (supports onDelta/onReset reverse-RPC callbacks while a turn is busy)',
+  ),
   runShellCommand: rpc('Runs !command through backend ToolDispatcher (supports onOutput reverse-RPC callback)', true),
 
   // --- MCP ---

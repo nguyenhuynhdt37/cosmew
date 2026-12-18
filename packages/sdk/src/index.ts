@@ -1,6 +1,6 @@
 export {HannesClient, LocalCosmewClient, type CosmewClient, type FutrynBackendPorts} from './client';
 
-export type {CosmewBackendPorts} from './domains/types/ports';
+export type {AskSideQuestionOptions, CosmewBackendPorts} from './domains/types/ports';
 export type {
   AccountVerification,
   AccountVerificationFailure,

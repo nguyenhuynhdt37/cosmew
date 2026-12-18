@@ -66,7 +66,14 @@ export class TurnCompactor {
     const pending = this.pendingMidTurnCompaction;
     this.pendingMidTurnCompaction = undefined;
     if (!pending) return;
-    persistPendingMidTurnCompaction(this.ctx, pending, committedMessages, carriedCount, this.accountant.usableWindow);
+    const persisted = persistPendingMidTurnCompaction(
+      this.ctx,
+      pending,
+      committedMessages,
+      carriedCount,
+      this.accountant.usableWindow,
+    );
+    if (persisted) this.ctx.host.sessionProjections?.clear();
   }
 
   async runAutoCompaction(params: AutoCompactionParams) {
@@ -139,6 +146,8 @@ export class TurnCompactor {
     }
     if (!strategy) return undefined;
 
+    if (!this._base) ctx.host.sessionProjections?.clear();
+    else ctx.host.sessionProjections?.clearAnchoredNotices();
     host.cacheTracker.markCompacted();
     contextLoader.clearInheritedHistory();
     const postCompact = await this.runCompactHook('PostCompact');

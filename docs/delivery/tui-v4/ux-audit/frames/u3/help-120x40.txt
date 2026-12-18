@@ -32,9 +32,9 @@
   ! for shell mode                   esc esc to clear input                         ctrl+shift+_ to undo
   / for commands                     shift+tab to cycle modes                       ctrl+enter to send now
   @ for file paths                   shift+↑/↓ to change effort                     ctrl+z to suspend
-  ctrl+r to search history           ctrl+o to see full transcript                  opt+p to switch model
-  ctrl+j for newline                 opt+v to switch inline/fullscreen              ctrl+s to stash prompt
-                                     ctrl+t to toggle tasks                         ctrl+g to edit in $EDITOR
+  /btw for side question             ctrl+o to see full transcript                  opt+p to switch model
+  ctrl+r to search history           opt+v to switch inline/fullscreen              ctrl+s to stash prompt
+  ctrl+j for newline                 ctrl+t to toggle tasks                         ctrl+g to edit in $EDITOR
                                      backslash (\) then enter for newline           ctrl+v to paste image
                                                                                     ctrl+b to background task
                                                                                     /keybindings to customize

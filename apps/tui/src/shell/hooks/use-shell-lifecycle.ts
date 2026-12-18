@@ -50,7 +50,7 @@ export interface ShellLifecycleOptions {
 export function useShellLifecycle(options: ShellLifecycleOptions) {
   const {core, props, remote, transcript, notifications, session, shellDiff, telemetry, updateBanner, flags} = options;
   const {client, theme, overlay, notices, terminal, ready, detail} = core;
-  const {submission, composer, shellCommands, inlineShell} = session;
+  const {submission, composer, shellCommands, inlineShell, sideQuestion} = session;
   let shutdownTask: Promise<void> | undefined;
   let startupUpdateChecked = false;
   let started = false;
@@ -85,6 +85,7 @@ export function useShellLifecycle(options: ShellLifecycleOptions) {
   const shutdown = () => {
     shutdownTask ??= (async () => {
       flags.closing = true;
+      sideQuestion.dismiss();
       for (const abort of shellCommands.commands.keys()) abort.abort();
       for (const abort of overlay.tasks.keys()) abort.abort();
       composer.interrupt();

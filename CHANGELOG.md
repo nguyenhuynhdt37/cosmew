@@ -6,6 +6,20 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thêm
+
+- **Nâng cấp toàn diện `/btw` (Side Question) chuẩn Claude Code (chạy song song mid-turn, KV-cache nóng, stream Ephemeral Card):**
+  - Cho phép gọi `/btw <câu hỏi>` ngay cả khi lượt chính hoặc `/goal` đang chạy (`duringRequest: true`, `argumentsDuringRequest: true`, bỏ chặn `isSending()` ở SDK); ô nhập xóa bản nháp và giải phóng ngay lập tức, không làm bẩn lịch sử phiên hay transcript.
+  - Bổ sung `Conversation.sideQuestionContext()` / `lastPromptPrefix` và chiến lược 3 tầng trong `apps/cli/src/runtime/ephemeral/side-question.ts`: ưu tiên `[model_routing].small_model` (nếu cấu hình, kèm `forkableHistory()` & `resolveLowReasoningEffort`), tiếp theo tái sử dụng **KV-cache nóng** của phiên chính qua `ForkedPromptPrefix` kèm bảo vệ cứng chặn `toolCall` (tuyệt đối không thực thi tool), và tự động fallback sạch về đường không-tool (`24 KB` excerpt + `lowEffort`) khi cache lạnh/đầy/lỗi hoặc model cố gọi tool.
+  - Hỗ trợ stream từng chunk (`AskSideQuestionOptions`: `onDelta`/`onReset`) tương thích ngược trên cả Local & Remote IPC (`REMOTE_IPC_PROTOCOL_VERSION = 6` giữ nguyên), có bộ đệm ~32ms và redaction bí mật trên toàn văn bản tích lũy để chặn rò rỉ qua ranh giới chunk.
+  - Bổ sung hộp nổi Ephemeral `SideQuestionCard` trên cả chế độ **Fullscreen** và **Inline (`split-footer`)** cùng phím tắt `/btw` trong bảng `?`: `Esc` ưu tiên hủy/đóng `/btw` mà **không hủy nhầm lượt chính**, `Enter`/`Space` (khi ô nhập rỗng) đóng hộp, và `c` sao chép nhanh câu trả lời vào clipboard.
+- **Đọc tường minh trường `thinking_levels` / `capabilities.thinkingLevels` trong khám phá danh mục model và định tuyến `[model_routing].goal_evaluator`:** `applyAdvertisedCapabilities` (`@cosmew/models`) nay đọc các mức suy luận công bố tường minh qua `thinking_levels` và `capabilities.thinkingLevels` (vẫn tuân thủ ADR 0078: không đoán theo tên model, giữ ưu tiên cao nhất cho khai báo của người dùng), đồng thời mở rộng `[model_routing]` (ADR 0188) với khóa `goal_evaluator` cấp người dùng (ưu tiên `goal_evaluator → small_model → model chính`, kèm fallback an toàn) và nối `small_model` cho `ProviderHookPromptEvaluator` khi hook không chỉ định model tường minh.
+
+### Sửa lỗi
+
+- **Chấm dứt Pruning Rebound và lệch tiền tố KV-cache xuyên turn (`SessionProjections` cấp `Conversation`):** nâng vòng đời trạng thái `prunedToolOutputs`, `truncatedToolOutputs`, `retrievalProjectedKeys` (`MAX_TOOL_PROJECTIONS = 2_048`) và các khung ngữ cảnh neo lịch sử (`ledgerFrame`, `PruneRecall`, `lessonNotice`; `MAX_ANCHORED_NOTICES = 256`) từ cấp turn (`TurnProjector`) lên cấp hội thoại (`SessionProjections`) dùng khóa bền vững `(toolCallId, occurrence, toolName, sha256(content))` và neo `(snapshotThroughRevision, visibleAnchorIndex, anchorHash)` trong RAM (không ghi vào SQLite, giữ nguyên `CONTRACT_VERSION` và `--resume`). Nhờ đó đầu Turn 2 trở đi không còn bung lại các tool output đã tỉa, không kích hoạt nhịp tỉa lặp vô ích, giữ tiền tố KV-cache khớp từng byte (`stable_append`), không phát trùng `ledgerFrame` hay `PruneRecall`, giữ nguyên hành vi rớt bỏ cho các turn-control transient notice (`OUTPUT_CONTINUATION_NOTICE`, `STAGNATION_NOTICE`, `PostCompact`), thu hồi an toàn khi archive hết hạn hoặc rút tool, và quản lý bộ nhớ bằng dọn sạch khi compact + `sweepUnreachable()` + Tail-stop phòng vệ.
+- **Hợp nhất chọn `reasoningEffort` thấp cho các lời gọi phụ trợ (`ProviderGoalEvaluator`, `ProviderHookPromptEvaluator`, `generateSessionTitle`):** dùng chung bộ chọn mức suy luận thấp (`apps/cli/src/runtime/low-effort.ts`), giúp các lời gọi đánh giá phụ trợ trên custom gateway công bố `thinking_levels` (như 9Router) gửi mức effort thấp (`low`/`minimal`/`none`) kèm fallback khi gateway từ chối, đồng thời giữ nguyên 100% tính bất biến KV-cache của vòng lặp chính.
+
 ## [0.5.8] - 2026-12-17
 
 ### Thêm

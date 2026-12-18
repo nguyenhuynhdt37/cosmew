@@ -25,14 +25,25 @@ import {ReadVisibility} from '../context/read-visibility';
 import {CacheTelemetry, type CacheRequestTelemetry} from './cache-telemetry';
 import {compactConversation} from './compact';
 import {ContextPreviewCache, isLiveToolOffer} from './context-preview';
+import {SessionProjections} from './projector/session-projections';
 import {TurnRun, markNonPreemptivePending} from './turn';
-import type {ActiveTurn, ConversationOptions, ConversationState, TurnHost, TurnLimitsSnapshot} from './turn-types';
+import type {
+  ActiveTurn,
+  ConversationOptions,
+  ConversationState,
+  PromptPrefixSnapshot,
+  SideQuestionContext,
+  TurnHost,
+  TurnLimitsSnapshot,
+} from './turn-types';
 
 export {
   SAFETY_LIMITS,
   estimateTokens,
   type CompactionModelTarget,
   type ConversationOptions,
+  type PromptPrefixSnapshot,
+  type SideQuestionContext,
   type TurnLimitsSnapshot,
 } from './turn-types';
 
@@ -50,6 +61,7 @@ export class Conversation {
   private running = false;
   private readonly cacheTracker = new CacheTelemetry();
   private readonly readVisibility = new ReadVisibility();
+  private readonly sessionProjections = new SessionProjections();
   private readonly previewCache = new ContextPreviewCache();
   private active?: ActiveTurn;
   private lastSteer?: {turnId: string; content: string; steerId: string; at: number};
@@ -57,6 +69,7 @@ export class Conversation {
   private readonly sessionStartSource: HookSessionStartSource;
   private sessionEnded = false;
   private builtinToolOffers?: ToolDescriptor[];
+  private lastPromptPrefix?: PromptPrefixSnapshot & {turnId?: string};
 
   constructor(
     private readonly selection: Selection,
@@ -120,6 +133,8 @@ export class Conversation {
     if (this.running) throw new FutrynError('POLICY');
     if (!this.store.supersedeRequirement) throw new FutrynError('UNSUPPORTED');
     this.store.supersedeRequirement(this.id, id, byId);
+    this.sessionProjections.clearLedgerNotices();
+    this.lastPromptPrefix = undefined;
   }
 
   /** Các chỉ dẫn đã nhận chưa turn nào xử lý; lần `send` kế tiếp sẽ chuyển chúng trước. */
@@ -165,6 +180,25 @@ export class Conversation {
   /** Request đang được turn hoạt động lấy mẫu, gồm cả các phép chiếu lịch sử chỉ dành cho model. */
   promptPrefix(): ForkedPromptPrefix | undefined {
     return this.active?.promptPrefix?.();
+  }
+
+  /** Snapshot prefix gần nhất (khi turn đang chạy hoặc đã hoàn tất) để `/btw` tái sử dụng KV-cache. */
+  sideQuestionPrefix(): (PromptPrefixSnapshot & {cacheWarm: boolean}) | undefined {
+    const activeSnapshot = this.active?.promptPrefixSnapshot?.();
+    if (activeSnapshot) return {...activeSnapshot, cacheWarm: true};
+    if (!this.lastPromptPrefix) return undefined;
+    const {turnId: _turnId, ...snapshot} = this.lastPromptPrefix;
+    const cacheState = this.cacheTracker.cacheState(snapshot.selection, snapshot.prefix.cacheKey);
+    return {...structuredClone(snapshot), cacheWarm: cacheState === 'confirmed'};
+  }
+
+  /** Ngữ cảnh đầy đủ cho `/btw`, gồm lịch sử trong turn hiện tại và prefix KV-cache nếu còn hợp lệ. */
+  sideQuestionContext(): SideQuestionContext {
+    const prefix = this.sideQuestionPrefix();
+    return {
+      messages: this.forkableHistory(),
+      ...(prefix ? {prefix} : {}),
+    };
   }
 
   /**
@@ -255,10 +289,29 @@ export class Conversation {
       queuedInputId,
     });
     this.running = true;
+    let completedTurnId: string | undefined;
     try {
-      yield* turn.run();
+      for await (const event of turn.run()) {
+        if (event.type === 'context.compacted') this.lastPromptPrefix = undefined;
+        if (event.type === 'completed' && event.endTurn !== false) completedTurnId = turn.receipt.requestId;
+        yield event;
+      }
     } finally {
       this.running = false;
+      if (completedTurnId && this.lastPromptPrefix?.turnId === completedTurnId) {
+        const tail = this.state.messages.at(-1);
+        if (tail && tail.role === 'assistant' && !tail.toolCalls?.length) {
+          this.lastPromptPrefix = {
+            ...this.lastPromptPrefix,
+            prefix: {
+              ...this.lastPromptPrefix.prefix,
+              messages: [...this.lastPromptPrefix.prefix.messages, structuredClone(tail)],
+            },
+          };
+        }
+      } else if (!completedTurnId) {
+        this.lastPromptPrefix = undefined;
+      }
     }
   }
 
@@ -266,6 +319,7 @@ export class Conversation {
   async endSession(reason: HookSessionEndReason = 'other', signal?: AbortSignal): Promise<HookOutcome> {
     if (this.sessionEnded || !this.options.hooks) return {action: 'continue', events: []};
     this.sessionEnded = true;
+    this.lastPromptPrefix = undefined;
     return await this.options.hooks.run(
       {
         event: 'SessionEnd',
@@ -291,8 +345,10 @@ export class Conversation {
     try {
       const outcome = await compactConversation(this.host(), instructions, signal);
       if (outcome.compacted) {
+        this.sessionProjections.clear();
         this.cacheTracker.markCompacted();
         this.previewCache.invalidateAudit();
+        this.lastPromptPrefix = undefined;
       }
       return outcome;
     } finally {
@@ -314,6 +370,7 @@ export class Conversation {
       state: this.state,
       cacheTracker: this.cacheTracker,
       readVisibility: this.readVisibility,
+      sessionProjections: this.sessionProjections,
       activate: turn => {
         this.active = turn;
       },
@@ -326,6 +383,9 @@ export class Conversation {
       },
       refreshTokenAudit: turn => {
         this.previewCache.recordTurnAudit(this.state.messages, turn.tokenOptimization);
+      },
+      recordPromptPrefix: snapshot => {
+        this.lastPromptPrefix = {...snapshot, turnId: this.active?.id};
       },
       claimSessionStartHooks: () => {
         if (this.sessionStartHooksClaimed) return undefined;

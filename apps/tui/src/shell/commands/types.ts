@@ -16,6 +16,7 @@ export interface CommandHost {
   checkForUpdate?(options?: {force?: boolean; signal?: AbortSignal}): Promise<TuiUpdateCheck | null>;
   runUpdate?(options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}): Promise<TuiUpdateResult>;
   copyText?(text: string): Promise<boolean>;
+  startSideQuestion?(question: string): void;
   responseText?(index: number): string | undefined;
   choose?(
     title: string,

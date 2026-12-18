@@ -1,35 +1,70 @@
-import {estimateUtf8Tokens, type Message, type ModelRequest, type PromptCacheEconomics} from '@cosmew/contracts';
+import {
+  estimateTextTokens,
+  estimateUtf8Tokens,
+  type Message,
+  type ModelRequest,
+  type PromptCacheEconomics,
+} from '@cosmew/contracts';
 import {compactModelVisibleHistory, contextSize, truncateToolResults} from '../../context/builder';
 import {planCachePrune, type CachePressureOnlyPolicy, type CachePrunePolicy} from '../../context/cache-pruning';
 import type {RecallEntry} from '../../context/prune-recall';
 import type {CacheObservationState} from '../cache-telemetry';
 import type {TurnHost} from '../turn-types';
 import {buildProjectedHistoryState, computePressureRecutLimit, type TruncationPolicy} from './projection-policy';
+import {SessionProjections} from './session-projections';
 import type {TokenBudgetAccountant} from './token-accounting';
-import type {ArchiveLookup, ProjectedHistoryState, ToolOutputProjection, TurnProjectorContext} from './types';
+import type {ArchiveLookup, ProjectedHistoryState, TurnProjectorContext} from './types';
 
 /**
- * Quản lý các bản chiếu output tool chỉ dành cho model trong một turn: thay thế tỉa có nhận thức cache,
- * cắt bớt khi áp lực ngữ cảnh cao, cổng kiểm tra khả năng truy xuất archive và tìm mục recall.
+ * Quản lý các bản chiếu output tool chỉ dành cho model qua `SessionProjections` cấp hội thoại:
+ * thay thế tỉa có nhận thức cache, cắt bớt khi áp lực ngữ cảnh cao, cổng kiểm tra truy xuất archive
+ * và thu thập mục recall xuyên turn.
  */
 export class ToolOutputProjections {
-  /** Các bản thay thế chỉ dành cho model được giữ ổn định sau mỗi lượt tỉa. */
-  private readonly prunedToolOutputs = new WeakMap<Message, ToolOutputProjection>();
-  /** Bản ghi đè chỉ dành cho model đối với kết quả tool bị cắt khi áp lực ngữ cảnh tăng. */
-  private readonly truncatedToolOutputs = new WeakMap<Message, ToolOutputProjection>();
-  /** Compaction vẫn cần kết quả gốc ngay cả khi bản chiếu phụ thuộc truy xuất đã bị huỷ. */
-  private readonly retrievalProjectedOutputs = new WeakSet<Message>();
-  /** Bằng true ngay khi có bất kỳ bản chiếu output tool nào được ghi nhận trong turn này. */
-  private _hasProjections = false;
+  private readonly store: SessionProjections;
 
-  constructor(private readonly ctx: TurnProjectorContext) {}
+  constructor(private readonly ctx: TurnProjectorContext) {
+    this.store = ctx.host?.sessionProjections ?? new SessionProjections();
+  }
 
   get hasProjections(): boolean {
-    return this._hasProjections;
+    return this.store.hasActiveToolProjections;
   }
 
   hasRetrievalProjected(source: readonly Message[]): boolean {
-    return source.some(message => this.retrievalProjectedOutputs.has(message));
+    return this.store.hasRetrievalProjected(source);
+  }
+
+  /**
+   * Thu thập tập `archiveId` thực sự còn đang bị chiếu ẩn trong `messages` sau khi đối chiếu cổng
+   * quyền hiện hành (`archiveLookup` & `canReadSource`), dùng để lọc `AnchoredHistoryNotice` loại `prune_recall`.
+   */
+  resolveActiveArchivedIds(
+    messages: readonly Message[],
+    archiveLookup?: ArchiveLookup,
+    canReadSource?: () => boolean,
+  ): Set<string> {
+    const active = new Set<string>();
+    if (!this.store.hasActiveToolProjections) return active;
+    const counts = new Map<string, number>();
+    for (const message of messages) {
+      if (message.role !== 'tool' || !message.toolCallId) continue;
+      const occurrence = counts.get(message.toolCallId) ?? 0;
+      counts.set(message.toolCallId, occurrence + 1);
+      if (!this.store.hasKnownToolCallId(message.toolCallId)) continue;
+      const key = this.store.buildKey(message, occurrence);
+      if (!key) continue;
+      const projection = this.store.getActiveProjection(key);
+      if (!projection) continue;
+      if (
+        (projection.archiveId && archiveLookup?.(message) !== projection.archiveId) ||
+        (projection.requiresSourceRead && !canReadSource?.())
+      ) {
+        continue;
+      }
+      if (projection.archiveId) active.add(projection.archiveId);
+    }
+    return active;
   }
 
   applyModelVisible(
@@ -44,19 +79,25 @@ export class ToolOutputProjections {
           ...compactModelVisibleHistory(messages.slice(exactPrefixLength)),
         ]
       : compactModelVisibleHistory(messages);
-    if (!this._hasProjections) return history;
-    // normalizeHistory giữ nguyên đối tượng message tool thực tế qua các vòng. Dùng định danh của chúng
-    // để nội dung giống nhau hoặc call ID tái dùng ở vòng khác không kế thừa nhầm vết cắt.
-    for (let index = exactPrefixLength; index < messages.length; index++) {
+    if (!this.store.hasActiveToolProjections) return history;
+    // Khóa bền vững `(toolCallId, occurrence, toolName, sha256(content))` đảm bảo đối tượng phục hồi từ
+    // SQLite giữ nguyên vết cắt xuyên turn mà vẫn không va chạm khi nội dung giống nhau hoặc call ID tái dùng.
+    const counts = new Map<string, number>();
+    for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
-      const projection = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
+      if (message.role !== 'tool' || !message.toolCallId) continue;
+      const occurrence = counts.get(message.toolCallId) ?? 0;
+      counts.set(message.toolCallId, occurrence + 1);
+      if (index < exactPrefixLength || !this.store.hasKnownToolCallId(message.toolCallId)) continue;
+      const key = this.store.buildKey(message, occurrence);
+      if (!key) continue;
+      const projection = this.store.getActiveProjection(key);
       if (!projection) continue;
       if (
         (projection.archiveId && archiveLookup?.(message) !== projection.archiveId) ||
         (projection.requiresSourceRead && !canReadSource?.())
       ) {
-        this.prunedToolOutputs.delete(message);
-        this.truncatedToolOutputs.delete(message);
+        this.store.revokeToolProjection(key);
         continue;
       }
       history[index]!.content = projection.content;
@@ -129,15 +170,30 @@ export class ToolOutputProjections {
     const pruning = planCachePrune(projected.raw.slice(exactPrefixLength), policy, params.pinned, safeArchiveId);
     if (!pruning) return {pruning: undefined, projected};
 
-    this._hasProjections = true;
-    for (const [index, content] of pruning.pruned) {
-      const message = params.source[index + exactPrefixLength]!;
-      if (!this.truncatedToolOutputs.has(message)) {
+    const targets = new Set<number>();
+    for (const index of pruning.pruned.keys()) targets.add(index + exactPrefixLength);
+    const keys = this.keysForTargets(params.source, targets);
+    if (this.store.needsToolSweep) this.store.sweepToolProjections(params.source);
+
+    let savedTokens = pruning.savedTokens;
+    for (const [index, content] of [...pruning.pruned.entries()]) {
+      const sourceIndex = index + exactPrefixLength;
+      const message = params.source[sourceIndex]!;
+      const key = keys.get(sourceIndex);
+      if (!key) continue;
+      if (!this.store.hasTruncated(key)) {
         const archiveId = safeArchiveId?.(message);
-        if (archiveId) this.retrievalProjectedOutputs.add(message);
-        this.prunedToolOutputs.set(message, {content, archiveId});
+        if (!this.store.setPruned(key, {content, archiveId}, message.toolCallId)) {
+          pruning.pruned.delete(index);
+          pruning.messages[index] = projected.raw[sourceIndex]!;
+          savedTokens -= Math.max(0, estimateTextTokens(message.content) - estimateTextTokens(content));
+          continue;
+        }
+        if (archiveId) this.store.markRetrievalProjected(key, message.toolCallId);
       }
     }
+    if (!pruning.pruned.size) return {pruning: undefined, projected};
+    pruning.savedTokens = Math.max(0, savedTokens);
     const nextRaw = exactPrefixLength
       ? [...projected.raw.slice(0, exactPrefixLength), ...pruning.messages]
       : pruning.messages;
@@ -194,15 +250,28 @@ export class ToolOutputProjections {
     }
     if (reduced >= projected.tokens) return projected;
 
-    this._hasProjections = true;
+    const changedOffsets = new Set<number>();
     for (const [index, message] of truncated.entries()) {
       const offset = exactPrefixLength + index;
-      if (message.content !== projected.raw[offset]!.content) {
-        const original = params.source[offset]!;
-        const archiveId = params.safeArchiveId?.(original);
-        const requiresSourceRead = params.safeArchiveId && !archiveId ? true : undefined;
-        if (archiveId || requiresSourceRead) this.retrievalProjectedOutputs.add(original);
-        this.truncatedToolOutputs.set(original, {content: message.content, archiveId, requiresSourceRead});
+      if (message.content !== projected.raw[offset]!.content) changedOffsets.add(offset);
+    }
+    const keys = this.keysForTargets(params.source, changedOffsets);
+    if (this.store.needsToolSweep) this.store.sweepToolProjections(params.source);
+
+    for (const offset of changedOffsets) {
+      const original = params.source[offset]!;
+      const message = truncated[offset - exactPrefixLength]!;
+      const key = keys.get(offset);
+      if (!key) continue;
+      const archiveId = params.safeArchiveId?.(original);
+      const requiresSourceRead = params.safeArchiveId && !archiveId ? true : undefined;
+      const stored = this.store.setTruncated(
+        key,
+        {content: message.content, archiveId, requiresSourceRead},
+        original.toolCallId,
+      );
+      if (stored && (archiveId || requiresSourceRead)) {
+        this.store.markRetrievalProjected(key, original.toolCallId);
       }
     }
     // Mức dùng của provider phản ánh request lớn hơn nên không còn là cận dưới nữa.
@@ -224,12 +293,18 @@ export class ToolOutputProjections {
     const runtimeNotices = new Set<number>();
     const prunedHistory = new Set<number>();
     const archiveOutputIds = new Set(exactPrefixLength ? forkedArchiveOutputIds : undefined);
-    if (ephemeral.size > 0 || this._hasProjections) {
+    const hasProjections = this.hasProjections;
+    if (ephemeral.size > 0 || hasProjections) {
+      const counts = hasProjections ? new Map<string, number>() : undefined;
       for (let index = 0; index < source.length; index++) {
         const message = source[index]!;
         if (ephemeral.has(message)) runtimeNotices.add(index);
-        if (this._hasProjections) {
-          const projection = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
+        if (counts && message.role === 'tool' && message.toolCallId) {
+          const occurrence = counts.get(message.toolCallId) ?? 0;
+          counts.set(message.toolCallId, occurrence + 1);
+          if (!this.store.hasKnownToolCallId(message.toolCallId)) continue;
+          const key = this.store.buildKey(message, occurrence);
+          const projection = key ? this.store.getActiveProjection(key) : undefined;
           if (projection) {
             prunedHistory.add(index);
             if (projection.archiveId && history[index]?.content === projection.content) {
@@ -248,12 +323,36 @@ export class ToolOutputProjections {
     exactPrefixLength: number,
   ): RecallEntry[] {
     const entries: RecallEntry[] = [];
-    for (let index = exactPrefixLength; index < source.length; index++) {
+    if (!this.hasProjections) return entries;
+    const counts = new Map<string, number>();
+    for (let index = 0; index < source.length; index++) {
       const message = source[index]!;
-      const projection = this.prunedToolOutputs.get(message) ?? this.truncatedToolOutputs.get(message);
+      if (message.role !== 'tool' || !message.toolCallId) continue;
+      const occurrence = counts.get(message.toolCallId) ?? 0;
+      counts.set(message.toolCallId, occurrence + 1);
+      if (index < exactPrefixLength || !this.store.hasKnownToolCallId(message.toolCallId)) continue;
+      const key = this.store.buildKey(message, occurrence);
+      if (!key) continue;
+      const projection = this.store.getActiveProjection(key);
       if (!projection?.archiveId || history[index]?.content !== projection.content) continue;
-      entries.push({index, message, archiveId: projection.archiveId});
+      entries.push({index, message, archiveId: projection.archiveId, key});
     }
     return entries;
+  }
+
+  private keysForTargets(messages: readonly Message[], targets: ReadonlySet<number>): Map<number, string> {
+    const keys = new Map<number, string>();
+    if (!targets.size) return keys;
+    const counts = new Map<string, number>();
+    for (let index = 0; index < messages.length; index++) {
+      const message = messages[index]!;
+      if (message.role !== 'tool' || !message.toolCallId) continue;
+      const occurrence = counts.get(message.toolCallId) ?? 0;
+      counts.set(message.toolCallId, occurrence + 1);
+      if (!targets.has(index)) continue;
+      const key = this.store.buildKey(message, occurrence);
+      if (key) keys.set(index, key);
+    }
+    return keys;
   }
 }

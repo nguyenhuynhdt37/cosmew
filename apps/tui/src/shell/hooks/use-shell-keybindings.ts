@@ -4,6 +4,7 @@ import {createKeybindings, type useKeyRouter} from '../../contexts/keymap';
 import {useTranslateText} from '../../contexts/ui-language';
 import {completionContext} from '../../features/autocomplete/main';
 import type {usePermissions} from '../../features/permissions/use-permissions';
+import {canHandleSideQuestionShortcut} from '../../features/side-question/main';
 import type {useTranscript} from '../../features/transcript/use-transcript';
 import {callClient} from '../../platform/client-call';
 import type {
@@ -35,7 +36,7 @@ export interface ShellKeybindingsOptions {
 export function useShellKeybindings(options: ShellKeybindingsOptions): void {
   const {core, permissions, transcript, session, shellDiff, chrome, flags} = options;
   const {client, overlay, display, terminal, notices, plan, ready, detail} = core;
-  const {composer, submission, shellCommands, inlineShell} = session;
+  const {composer, submission, shellCommands, inlineShell, sideQuestion} = session;
   const tr = useTranslateText();
 
   createKeybindings(
@@ -109,11 +110,15 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
       composer.interrupt();
       return;
     }
+    if (composer.search || composer.items.length > 0) {
+      composer.interrupt();
+      return;
+    }
+    if (sideQuestion.open()) {
+      sideQuestion.dismiss();
+      return;
+    }
     if (!submission.busy()) {
-      if (composer.search || composer.items.length > 0) {
-        composer.interrupt();
-        return;
-      }
       if (shellCommands.commands.size > 0) {
         pauseActiveGoal();
         for (const abort of shellCommands.commands.keys()) abort.abort();
@@ -147,6 +152,8 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
         if (detail.detailed) queueMicrotask(() => detail.setDetailed(false));
         else if (overlay.active) dialogExit('Ctrl-C');
         else if (!ready()) session.gate?.exit();
+        else if (composer.shortcuts || composer.search) composer.interrupt();
+        else if (sideQuestion.open()) sideQuestion.dismiss();
         else if (submission.busy() || inlineShell.shellCall() || composer.busy || shellCommands.commands.size)
           stopWork();
         else if (composer.confirmExit()) options.requestExit();
@@ -212,6 +219,86 @@ export function useShellKeybindings(options: ShellKeybindingsOptions): void {
     },
   });
   useOverlayDismissals(overlay, shellCommands.closeOverlay, () => detail.detailed);
+
+  const sideQuestionShortcuts = () =>
+    canHandleSideQuestionShortcut({
+      state: sideQuestion.state(),
+      overlayActive: Boolean(overlay.active),
+      detailed: detail.detailed,
+      composerEmpty: !composer.content && !composer.draft.value && client.imageAttachments().length === 0,
+      hasAttachments: client.imageAttachments().length > 0,
+      autocompleteOpen: composer.items.length > 0,
+      searchOpen: Boolean(composer.search),
+      shortcutsOpen: composer.shortcuts,
+      inlineShellActive: Boolean(inlineShell.shellCall()),
+      footerFocused: composer.selectedTask !== undefined,
+      diffFocused: shellDiff.diffHasFocus(),
+    });
+
+  createKeybindings(
+    {
+      Vim: {
+        'vim:escape': () => {
+          if (!sideQuestion.open() || composer.draft.value) return false;
+          sideQuestion.dismiss();
+          return true;
+        },
+        'vim:enter': () => {
+          if (!sideQuestionShortcuts().canDismiss) return false;
+          sideQuestion.dismiss();
+          return true;
+        },
+        'vim:space': () => {
+          if (!sideQuestionShortcuts().canDismiss) return false;
+          sideQuestion.dismiss();
+          return true;
+        },
+        'vim:c': () => {
+          if (!sideQuestionShortcuts().canCopy) return false;
+          void sideQuestion.copy();
+          return true;
+        },
+      },
+      Chat: {
+        'chat:submit': () => {
+          if (!sideQuestionShortcuts().canDismiss) return false;
+          sideQuestion.dismiss();
+          return true;
+        },
+      },
+    },
+    {
+      isActive: () =>
+        ready() &&
+        !flags.closing &&
+        sideQuestion.open() &&
+        !overlay.active &&
+        !detail.detailed &&
+        !composer.search &&
+        !composer.shortcuts &&
+        !inlineShell.shellCall() &&
+        !shellDiff.diffHasFocus() &&
+        composer.selectedTask === undefined,
+      rawFirst: true,
+      onKey: (text, key, stroke) => {
+        if (key.eventType === 'release' || key.ctrl || key.meta || key.super || key.hyper || stroke?.alt) return false;
+        const {canDismiss, canCopy} = sideQuestionShortcuts();
+        if (!key.shift && (text === ' ' || stroke?.key === 'space') && canDismiss) {
+          sideQuestion.dismiss();
+          return true;
+        }
+        if (!key.shift && text === 'c' && canCopy) {
+          void sideQuestion.copy();
+          return true;
+        }
+        if (key.return && !key.shift && canDismiss) {
+          sideQuestion.dismiss();
+          return true;
+        }
+        return false;
+      },
+    },
+  );
 
   options.router?.configure({
     onNotice: text => composer.flash(text, 1500),

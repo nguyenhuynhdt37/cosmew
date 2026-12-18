@@ -98,6 +98,27 @@ describe('computeInlineFooterHeight', () => {
       });
       expect(notReady).toBeGreaterThanOrEqual(10);
       expect(notReady).toBeLessThanOrEqual(terminalRows - 1);
+
+      const withBtw = computeInlineFooterHeight({
+        terminalRows,
+        ready: true,
+        hasInContextOverlay: false,
+        liveItemCount: 0,
+        working: true,
+        composerVisualRows: 1,
+        composerMaxRows: terminalRows < 16 ? 1 : 6,
+        autocompleteItems: 0,
+        hasShortcuts: false,
+        hasSearch: false,
+        hasPlan: false,
+        planSteps: 0,
+        queuedCount: 0,
+        bannerRows: 0,
+        noticeRows: 0,
+        sideQuestionRows: 6,
+      });
+      expect(withBtw).toBeGreaterThan(idle);
+      expect(withBtw).toBeLessThanOrEqual(terminalRows - 1);
     }
   });
 });

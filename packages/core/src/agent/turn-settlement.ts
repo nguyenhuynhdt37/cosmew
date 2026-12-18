@@ -149,6 +149,7 @@ export class TurnSettlement {
     suffix: string | undefined,
     finalTaskState: (step: Extract<NextStep, {kind: 'complete'}>) => ActiveTaskCheckpoint['state'],
     commitMidTurnCompaction: (messages: Message[], carriedCount: number) => void,
+    commitTurnProjections?: (carriedCount: number) => void,
   ): AsyncGenerator<ModelEvent> {
     const {host, receipt, turn, textBuffer, carried, user, steps} = this.deps;
     const {state, store} = host;
@@ -180,6 +181,7 @@ export class TurnSettlement {
     } catch {
       // Turn đã commit bền vững; lỗi tạm khi lưu snapshot không được làm mất trạng thái `completed`.
     }
+    commitTurnProjections?.(carried.length);
 
     if (deferred.length) yield {type: 'inputDeferred', steerIds: deferred, reason: this.stop ?? 'completed'};
     if (suffix) yield {type: 'textDelta', text: suffix, source: 'lesson-verification'};

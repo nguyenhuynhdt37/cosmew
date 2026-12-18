@@ -82,6 +82,12 @@ import type {
   UserPreferencesStore,
 } from './client-types';
 
+export interface AskSideQuestionOptions {
+  signal?: AbortSignal;
+  onDelta?: (text: string) => void;
+  onReset?: () => void;
+}
+
 export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   /** Tuỳ chọn riêng người dùng; bản nhúng không có kho lưu sẽ áp dụng thay đổi trong bộ nhớ. */
   userPreferencesStore?: UserPreferencesStore;
@@ -145,7 +151,7 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   /** Câu hỏi phụ tức thời (`/btw`) dùng ngữ cảnh hiện tại mà không gọi tool hay sửa lịch sử bền vững. */
   askSideQuestion?(
     input: {selection: Selection; messages: readonly Message[]; question: string},
-    signal?: AbortSignal,
+    options?: AbortSignal | AskSideQuestionOptions,
   ): Promise<{text: string; usage?: Usage}>;
   /** Hook sau turn tuỳ chọn cho tác vụ nền có kiểm soát của host như trích xuất auto-memory (ADR 0124). */
   afterTurnCompleted?(

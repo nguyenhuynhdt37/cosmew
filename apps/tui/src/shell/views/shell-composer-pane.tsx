@@ -6,6 +6,7 @@ import {useInputEnabled} from '../../contexts/input-scope';
 import {useUiLanguage} from '../../contexts/ui-language';
 import {ComposerView} from '../../features/composer/main';
 import {Plan} from '../../features/plan/main';
+import {SideQuestionCard} from '../../features/side-question/main';
 import {isThinking} from '../../features/transcript/model';
 import {describeActiveProgress} from '../../features/transcript/progress';
 import {Spinner, spinnerTip} from '../../ui/feedback/spinner';
@@ -69,6 +70,22 @@ export function ShellComposerPane(props: ShellComposerPaneProps) {
             </TextLine>
           </Box>
         )}
+      </Show>
+      <Show
+        when={
+          !props.controller.overlay.active && !props.controller.detail.detailed && props.controller.sideQuestion.open()
+        }
+      >
+        <SideQuestionCard
+          state={props.controller.sideQuestion.state()}
+          width={props.controller.terminal().columns}
+          terminalRows={
+            props.controller.terminal().rows > 0
+              ? props.controller.terminal().rows
+              : props.controller.terminal().terminalRows
+          }
+          submissionBusy={props.controller.submissionBusy()}
+        />
       </Show>
       {props.composerSlot ?? (
         <ComposerView

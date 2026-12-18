@@ -46,6 +46,8 @@ export interface ShellCommandsOptions {
   runSuspended: (work: () => void | Promise<void>) => Promise<boolean>;
   onEdit?: (draft: string) => Promise<string | undefined>;
   writeTerminal?: (sequence: string) => void;
+  copyText?: (text: string) => Promise<boolean>;
+  startSideQuestion?: (question: string) => void;
   checkForUpdate?: (options?: {force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateCheck | null>;
   runUpdate?: (options?: {targetVersion?: string; force?: boolean; signal?: AbortSignal}) => Promise<TuiUpdateResult>;
   onUpdateCheckResult?: (result: TuiUpdateCheck | null) => void;
@@ -184,18 +186,21 @@ export function useShellCommands(options: ShellCommandsOptions) {
           if (text && --index === 0) return text;
         }
       },
-      copyText: async text => {
-        if (!text) return false;
-        const terminalWrite =
-          options.writeTerminal ??
-          (process.stdout.isTTY
-            ? (sequence: string) => {
-                process.stdout.write(sequence);
-              }
-            : undefined);
-        if (!terminalWrite) return false;
-        return copyToClipboard(text, {terminal: terminalWrite});
-      },
+      copyText:
+        options.copyText ??
+        (async text => {
+          if (!text) return false;
+          const terminalWrite =
+            options.writeTerminal ??
+            (process.stdout.isTTY
+              ? (sequence: string) => {
+                  process.stdout.write(sequence);
+                }
+              : undefined);
+          if (!terminalWrite) return false;
+          return copyToClipboard(text, {terminal: terminalWrite});
+        }),
+      startSideQuestion: options.startSideQuestion,
       choose: (title, choices, writeKey) =>
         openCommandChoiceDialog(overlay, abort.signal, title, choices, writeKey, options.terminalColumns),
       beforeWork: async () => {

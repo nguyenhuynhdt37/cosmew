@@ -128,7 +128,7 @@ import type {
   UserPreferences,
   VerifyAccountOptions,
 } from './domains/types/client-types';
-import type {CosmewBackendPorts} from './domains/types/ports';
+import type {AskSideQuestionOptions, CosmewBackendPorts} from './domains/types/ports';
 import {WorkspaceResourcesController} from './domains/workspace/main';
 
 export interface FutrynBackendPorts extends CosmewBackendPorts {}
@@ -699,8 +699,11 @@ export class LocalCosmewClient {
   ): Promise<BatchRunResult> {
     return this.automationAndExports.runBatch(request, options);
   }
-  async askSideQuestion(question: string, signal?: AbortSignal): Promise<{text: string; usage?: Usage}> {
-    return this.automationAndExports.askSideQuestion(question, signal);
+  async askSideQuestion(
+    question: string,
+    options?: AbortSignal | AskSideQuestionOptions,
+  ): Promise<{text: string; usage?: Usage}> {
+    return this.automationAndExports.askSideQuestion(question, options);
   }
   async runShellCommand(
     command: string,

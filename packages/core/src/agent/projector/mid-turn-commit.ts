@@ -124,7 +124,7 @@ export function persistPendingMidTurnCompaction(
   committedMessages: readonly Message[],
   carriedCount: number,
   usableWindow: number,
-): void {
+): boolean {
   const {host, carried, user} = ctx;
   const {state, store} = host;
   const minThrough = state.snapshot?.throughRevision ?? 0;
@@ -138,7 +138,7 @@ export function persistPendingMidTurnCompaction(
   try {
     normalizedAll = normalizeHistory(durableSource);
   } catch {
-    return;
+    return false;
   }
 
   const coveredCount = resolveCoveredCount(normalizedAll, pending, safeCarriedCount, carried, user);
@@ -148,7 +148,7 @@ export function persistPendingMidTurnCompaction(
     coveredCount >= normalizedAll.length ||
     normalizedAll[coveredCount]?.role === 'tool'
   ) {
-    return;
+    return false;
   }
 
   const covered = normalizedAll.slice(0, coveredCount);
@@ -168,21 +168,22 @@ export function persistPendingMidTurnCompaction(
   if (pending.ledger) {
     bindContinuationCursor(snapshot, continuationCursor(pending.ledger, usableWindow));
   }
-  if (snapshot.throughRevision <= minThrough) return;
+  if (snapshot.throughRevision <= minThrough) return false;
 
   let projected: Message[];
   try {
     projected = useContextSnapshot(normalizedAll, snapshot);
   } catch {
-    return;
+    return false;
   }
   if (
     projected.length < tail.length ||
     !tail.every((message, index) => projected[projected.length - tail.length + index] === message)
   ) {
-    return;
+    return false;
   }
 
   store.saveContextSnapshot?.(host.id, snapshot);
   state.snapshot = snapshot;
+  return true;
 }

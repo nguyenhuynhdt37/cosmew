@@ -34,6 +34,7 @@ export class TurnTrailingNotices {
     runtimeNotices: Set<number>;
     ledger: Ledger | undefined;
     checkpointFrame: LedgerFrame | undefined;
+    priorIntegrityFrames?: readonly LedgerFrame[];
     measureEstimate: (rawEstimate: number) => number;
   }): {
     history: Message[];
@@ -47,11 +48,15 @@ export class TurnTrailingNotices {
     const window = accountant.usableWindow;
     const replayProfile = accountant.replayProfile;
     let {history, historySize, estimate} = params;
-    const {headerTokens, runtimeNotices, ledger, checkpointFrame, measureEstimate} = params;
+    const {headerTokens, runtimeNotices, ledger, checkpointFrame, priorIntegrityFrames, measureEstimate} = params;
 
     let integrity: ContextIntegrityCounts | undefined;
     if (ledger) {
-      const frames = [...(checkpointFrame ? [checkpointFrame] : []), ...this.integrityFrames];
+      const frames = [
+        ...(checkpointFrame ? [checkpointFrame] : []),
+        ...(priorIntegrityFrames ?? []),
+        ...this.integrityFrames,
+      ];
       const {items, counts} = missingLedgerItems(history, ledger, frames, window);
       let restored = ledgerFrame(items);
       let restoredSize = restored
@@ -78,7 +83,7 @@ export class TurnTrailingNotices {
         historySize = restoredSize;
         estimate = size;
         this.integrityFrames.push(restored);
-        ctx.anchorNotice(restored.message);
+        ctx.anchorNotice(restored.message, {kind: 'integrity', ledgerFrame: restored});
       }
     }
 
@@ -117,13 +122,14 @@ export class TurnTrailingNotices {
     headerTokens: number;
     runtimeNotices: Set<number>;
     ceiling: number;
+    priorRecalledKeys?: ReadonlySet<string>;
     measureEstimate: (rawEstimate: number) => number;
   }): {history: Message[]; estimate: number} {
     const {entries, history, historySize, estimate, headerTokens, runtimeNotices, ceiling, measureEstimate} = params;
     if (!entries.length) return {history, estimate};
 
     const window = this.accountant.usableWindow;
-    this.pruneRecall ??= new PruneRecall(Math.floor(window * 0.06));
+    this.pruneRecall ??= new PruneRecall(Math.floor(window * 0.06), params.priorRecalledKeys);
     const frame = this.pruneRecall.plan({
       entries,
       history,
@@ -138,7 +144,10 @@ export class TurnTrailingNotices {
 
     frame.commit();
     runtimeNotices.add(history.length);
-    this.ctx.anchorNotice(frame.message);
+    this.ctx.anchorNotice(frame.message, {
+      kind: 'prune_recall',
+      recall: {keys: frame.keys, archiveIds: frame.archiveIds},
+    });
     return {history: [...history, frame.message], estimate: next};
   }
 
@@ -151,6 +160,8 @@ export class TurnTrailingNotices {
     runtimeNotices: Set<number>;
     ledger: Ledger | undefined;
     checkpointFrame: LedgerFrame | undefined;
+    priorIntegrityFrames?: readonly LedgerFrame[];
+    priorRecalledKeys?: ReadonlySet<string>;
     round: number;
     compactThreshold: number;
     allowPruneRecall: boolean;
@@ -165,6 +176,7 @@ export class TurnTrailingNotices {
       runtimeNotices: params.runtimeNotices,
       ledger: params.ledger,
       checkpointFrame: params.checkpointFrame,
+      priorIntegrityFrames: params.priorIntegrityFrames,
       measureEstimate,
     });
     let {history, estimate} = appended;
@@ -177,6 +189,7 @@ export class TurnTrailingNotices {
         headerTokens: params.headerTokens,
         runtimeNotices: params.runtimeNotices,
         ceiling: params.compactThreshold * 0.95,
+        priorRecalledKeys: params.priorRecalledKeys,
         measureEstimate,
       }));
     }

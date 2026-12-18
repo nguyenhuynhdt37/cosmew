@@ -21,6 +21,7 @@ export interface InlineFooterHeightInput {
   queuedCount: number;
   bannerRows: number;
   noticeRows: number;
+  sideQuestionRows?: number;
 }
 
 /** Ngân sách chiều cao footer tất định, chống giật cho chế độ Inline split-footer của OpenTUI. */
@@ -51,6 +52,7 @@ export function computeInlineFooterHeight(input: InlineFooterHeightInput): numbe
   const liveRows = input.liveItemCount > 0 ? Math.max(4, Math.min(12, Math.floor(input.terminalRows * 0.35))) : 0;
   // Đường kẻ trên + các hàng trình soạn thảo + đường kẻ dưới + gợi ý + footer trạng thái + banner/thông báo
   const chromeRows = 4 + editorRows + input.bannerRows + Math.min(3, input.noticeRows);
-  const total = chromeRows + autocompleteRows + queuedRows + spinnerRows + planRows + liveRows;
+  const total =
+    chromeRows + autocompleteRows + queuedRows + spinnerRows + planRows + liveRows + (input.sideQuestionRows ?? 0);
   return Math.max(5, Math.min(maxRows, total));
 }

@@ -315,6 +315,8 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     requires: 'model',
     aliases: [],
     arguments: 'required',
+    duringRequest: true,
+    argumentsDuringRequest: true,
     title: 'Side Question',
     description: 'Ask a quick side question using current context without modifying session history or running tools',
     category: 'Sessions',
