@@ -6,6 +6,16 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-18
+
+### Sửa lỗi
+
+- **Bảo toàn tiền tố KV-Cache khi tỉa ngữ cảnh (ADR 0203):** tắt nhánh `cache_savings` trong `planCachePrune()` (`packages/core/src/context/cache-pruning.ts`) khi KV-Cache đang sống (`confirmed`/`unknown`) và ngữ cảnh chưa chạm ngưỡng áp lực cửa sổ `78%` (`window_pressure`), chấm dứt các cú cắt giữa lịch sử làm tụt mạnh Cache Hit. Tỉa chủ động chỉ chạy khi model không hỗ trợ cache (`cacheState === 'absent'` → `legacy`, được kiểm tra tường minh trong `ToolOutputProjections.applyCachePrune()`) hoặc khi cache đã hết hạn TTL (`cache_expired`).
+- **Tối ưu phần output thừa/trùng lặp không mất thông tin cho `exec_command`/`write_stdin` và `grep` (ADR 0203):**
+  - `foldCommandOutput()` (`packages/tools/src/output/output-folding.ts`) kiểm tra dòng test PASS (`noiseMatcher`) trước `DIAGNOSTIC` để tên ca kiểm thử PASS chứa từ `"error"`/`"warn"`/`"deprecated"` không vô hiệu hóa gấp 11 dòng `✓` xung quanh (vẫn bảo vệ 100% lỗi thật và giữ nguyên toàn văn trong `tool_output` archive); mở rộng nhận diện `pnpm vitest`, `yarn vitest`, `pnpm --filter/-C ... test*` và chuỗi lệnh nối tuần tự sạch bằng `&&` (vẫn từ chối pipe, redirect, `;`, `||`, subshell).
+  - `OutputPresentation` (`packages/tools/src/output/output-archive.ts`) lưu `command` gốc theo `sessionId` để các lượt poll `write_stdin` tiếp nối vẫn áp dụng đúng bộ gấp routine của lệnh gốc.
+  - `formatGrep()` (`packages/tools/src/builtin/search.ts`) nhóm thích ứng tiêu đề tệp (`<path>:\n<line>:<text>`) khi cùng một tệp có `≥ 3` dòng trên trang hiện tại (lossless 100%, giữ dạng phẳng `<path>:<line>:<text>` cho `1–2` dòng và bảo toàn nguyên vẹn phân trang `offset`/`head_limit`).
+
 ## [0.5.9] - 2026-12-18
 
 ### Thêm
