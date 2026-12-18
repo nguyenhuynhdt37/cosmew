@@ -112,18 +112,11 @@ describe.each(backends)('grep (%s backend)', (_name, ripgrep) => {
 });
 
 describe.skipIf(!RG)('grep ripgrep-only features', () => {
-  test('context lines use path-line-text and -- separates groups', async () => {
+  test('context lines use grouped file header for >=3 lines and -- separates groups', async () => {
     const {root} = workspace();
     const result = await dispatcher(root, RG)({pattern: 'needle', glob: '**/*.ts', context: 1});
     expect(result.content.split('\n\n')[0]).toBe(
-      [
-        'src/a.ts-1-one',
-        'src/a.ts:2:const needle = 1;',
-        'src/a.ts-3-three',
-        '--',
-        'src/a.ts-5-five',
-        'src/a.ts:6:const needle2 = 2;',
-      ].join('\n'),
+      ['src/a.ts:', '1-one', '2:const needle = 1;', '3-three', '--', '5-five', '6:const needle2 = 2;'].join('\n'),
     );
   });
 

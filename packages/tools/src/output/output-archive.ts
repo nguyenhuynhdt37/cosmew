@@ -45,7 +45,7 @@ interface Presentation {
  */
 export class OutputPresentation {
   private readonly invocation = new AsyncLocalStorage<Presentation>();
-  private readonly tails = new Map<string, {streams: Tails; previewBudget: number}>();
+  private readonly tails = new Map<string, {streams: Tails; previewBudget: number; command?: string}>();
 
   constructor(private readonly redact: ToolDispatcherOptions['redact']) {}
 
@@ -120,7 +120,11 @@ export class OutputPresentation {
     const id = polledSession ?? output.sessionId;
     const previous = id ? this.tails.get(id) : undefined;
     if (id) this.tails.delete(id);
-    if (previous) current.previewBudget = previous.previewBudget;
+    if (previous) {
+      current.previewBudget = previous.previewBudget;
+      // Giữ lại tên lệnh gốc khi `write_stdin` poll tiếp phiên `exec_command` để bộ gấp routine nhận diện đúng.
+      if (polledSession && previous.command) current.command = previous.command;
+    }
     const gap = capture.omittedBytes > 0;
     const open = !!output.sessionId;
     const incomplete = open || capture.incomplete || gap;
@@ -170,6 +174,7 @@ export class OutputPresentation {
       this.tails.set(output.sessionId, {
         streams: {stdout: stdout.tail, stderr: stderr.tail},
         previewBudget: current.previewBudget,
+        command: current.command,
       });
       while (this.tails.size > SESSION_LIMIT) {
         const oldest = this.tails.keys().next().value;

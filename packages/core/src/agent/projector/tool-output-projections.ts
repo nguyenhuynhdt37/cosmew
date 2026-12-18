@@ -131,7 +131,7 @@ export class ToolOutputProjections {
       params.round,
     );
     let policy: CachePrunePolicy | CachePressureOnlyPolicy | undefined;
-    if (params.economics && params.previousSample && safeArchiveId) {
+    if (params.cacheState !== 'absent' && params.economics && params.previousSample && safeArchiveId) {
       const prevSample = params.previousSample;
       policy = {
         economics: params.economics,

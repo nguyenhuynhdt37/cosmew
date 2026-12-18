@@ -117,6 +117,12 @@ export function clipLineAroundMatch(
   return {text: (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : ''), clipped: true};
 }
 
+/** Số dòng tối thiểu trên cùng một trang để nhóm đường dẫn tệp thành tiêu đề chung (lossless). */
+const GREP_GROUP_MIN_LINES = 3;
+
+type GrepContentEntry =
+  {kind: 'sep'} | {kind: 'line'; path: string; line: number; marker: ':' | '-'; text: string; clipped: boolean};
+
 /** Kết xuất kết quả backend thành văn bản cho model, phân trang theo head_limit/offset và giới hạn byte. */
 export function formatGrep(
   hits: FileHits[],
@@ -125,34 +131,124 @@ export function formatGrep(
   notes: string[],
 ): {status: 'ok'; content: string; target: string; truncated?: true} {
   const mode = input.output_mode ?? 'content';
-  const entries: string[] = [];
   const offset = input.offset ?? 0;
   const limit = input.head_limit ?? LIMITS.results;
   let lineClipped = false;
-  for (const hit of hits) {
-    if (mode === 'files_with_matches' || mode === 'count') {
+
+  if (mode === 'files_with_matches' || mode === 'count') {
+    const entries: string[] = [];
+    for (const hit of hits) {
       entries.push(mode === 'count' ? `${hit.path}:${hit.count}` : hit.path);
-    } else {
-      let previous = -1;
-      for (const entry of hit.lines) {
-        if (entries.length && previous !== -1 && entry.line > previous + 1) entries.push('--');
-        else if (entries.length && previous === -1) entries.push('--');
-        const {text, clipped} = clipLineAroundMatch(entry.text, LIMITS.lineChars, entry.submatch);
-        if (clipped && entries.length >= offset && entries.length < offset + limit) lineClipped = true;
-        const marker = entry.match ? ':' : '-';
-        entries.push(`${hit.path}${marker}${entry.line}${marker}${text}${clipped ? ' [line truncated]' : ''}`);
-        previous = entry.line;
-      }
+    }
+    const page = entries.slice(offset, offset + limit);
+    const clipped = clipBytes(page.join('\n'), LIMITS.readOutputBytes);
+    const lastNewline = clipped.clipped ? clipped.text.lastIndexOf('\n') : -1;
+    const shown = clipped.clipped
+      ? lastNewline >= 0
+        ? clipped.text.slice(0, lastNewline).split('\n').length
+        : 1
+      : page.length;
+    const more = offset + shown < entries.length;
+    const all = [
+      ...(more
+        ? [
+            `showing entries ${offset + 1}-${offset + shown} of ${entries.length}; continue with offset ${offset + shown}`,
+          ]
+        : []),
+      ...notes,
+    ];
+    const body = !entries.length
+      ? mode === 'files_with_matches'
+        ? 'No files matched.'
+        : 'No matches.'
+      : !page.length
+        ? `[offset ${offset} is past the ${entries.length} entries]`
+        : clipped.clipped
+          ? lastNewline >= 0
+            ? clipped.text.slice(0, lastNewline)
+            : clipped.text
+          : clipped.text;
+    return {
+      status: 'ok',
+      content: body + (all.length ? `\n\n[${all.join('; ')}]` : ''),
+      target: base,
+      ...(more || notes.some(n => n.includes('cut short')) ? {truncated: true as const} : {}),
+    };
+  }
+
+  const entries: GrepContentEntry[] = [];
+  for (const hit of hits) {
+    let previous = -1;
+    for (const entry of hit.lines) {
+      if (entries.length && (previous === -1 || entry.line > previous + 1)) entries.push({kind: 'sep'});
+      const {text, clipped} = clipLineAroundMatch(entry.text, LIMITS.lineChars, entry.submatch);
+      if (clipped && entries.length >= offset && entries.length < offset + limit) lineClipped = true;
+      entries.push({
+        kind: 'line',
+        path: hit.path,
+        line: entry.line,
+        marker: entry.match ? ':' : '-',
+        text,
+        clipped,
+      });
+      previous = entry.line;
     }
   }
+
   const page = entries.slice(offset, offset + limit);
-  const clipped = clipBytes(page.join('\n'), LIMITS.readOutputBytes);
-  const lastNewline = clipped.clipped ? clipped.text.lastIndexOf('\n') : -1;
-  const shown = clipped.clipped
-    ? lastNewline >= 0
-      ? clipped.text.slice(0, lastNewline).split('\n').length
-      : 1
-    : page.length;
+  const fileLineCounts = new Map<string, number>();
+  for (const item of page) {
+    if (item.kind === 'line') fileLineCounts.set(item.path, (fileLineCounts.get(item.path) ?? 0) + 1);
+  }
+  const groupedPaths = new Set<string>();
+  for (const [path, count] of fileLineCounts) {
+    if (count >= GREP_GROUP_MIN_LINES) groupedPaths.add(path);
+  }
+
+  const rendered: string[] = [];
+  let usedBytes = 0;
+  let shown = 0;
+  let activeGroup: string | undefined;
+  let budgetCut = false;
+
+  for (const item of page) {
+    if (item.kind === 'sep') {
+      const sepCost = 2 + (rendered.length ? 1 : 0);
+      if (usedBytes + sepCost > LIMITS.readOutputBytes) {
+        if (shown === 0) {
+          rendered.push('--');
+          shown = 1;
+        }
+        budgetCut = true;
+        break;
+      }
+      rendered.push('--');
+      usedBytes += sepCost;
+      shown++;
+      continue;
+    }
+
+    const suffix = item.clipped ? ' [line truncated]' : '';
+    const isGrouped = groupedPaths.has(item.path);
+    const block = isGrouped
+      ? [...(activeGroup !== item.path ? [`${item.path}:`] : []), `${item.line}${item.marker}${item.text}${suffix}`]
+      : [`${item.path}${item.marker}${item.line}${item.marker}${item.text}${suffix}`];
+    const blockText = block.join('\n');
+    const blockBytes = Buffer.byteLength(blockText, 'utf8') + (rendered.length ? 1 : 0);
+    if (usedBytes + blockBytes > LIMITS.readOutputBytes) {
+      if (shown === 0) {
+        rendered.push(clipBytes(blockText, LIMITS.readOutputBytes).text);
+        shown = 1;
+      }
+      budgetCut = true;
+      break;
+    }
+    rendered.push(...block);
+    usedBytes += blockBytes;
+    activeGroup = isGrouped ? item.path : undefined;
+    shown++;
+  }
+
   const more = offset + shown < entries.length;
   const all = [
     ...(more
@@ -161,21 +257,15 @@ export function formatGrep(
     ...notes,
   ];
   const body = !entries.length
-    ? mode === 'files_with_matches'
-      ? 'No files matched.'
-      : 'No matches.'
+    ? 'No matches.'
     : !page.length
       ? `[offset ${offset} is past the ${entries.length} entries]`
-      : clipped.clipped
-        ? lastNewline >= 0
-          ? clipped.text.slice(0, lastNewline)
-          : clipped.text
-        : clipped.text;
+      : rendered.join('\n');
   return {
     status: 'ok',
     content: body + (all.length ? `\n\n[${all.join('; ')}]` : ''),
     target: base,
-    ...(more || lineClipped || notes.some(n => n.includes('cut short')) ? {truncated: true as const} : {}),
+    ...(more || budgetCut || lineClipped || notes.some(n => n.includes('cut short')) ? {truncated: true as const} : {}),
   };
 }
 

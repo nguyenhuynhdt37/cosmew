@@ -55,7 +55,7 @@ const descriptor = (name: string, capability: ToolDescriptor['capability'] = 'fs
   inputSchema: {type: 'object'},
 });
 
-test('warm Anthropic cache resists pruning, with independent pressure, expiry and savings triggers', () => {
+test('warm Anthropic cache resists pruning, with independent pressure and expiry triggers (no cache_savings cut)', () => {
   const output: Message = {role: 'tool', toolName: 'read', content: 'x'.repeat(63_000) + '\n\n' + reference};
   const protectedOutput: Message = {...output, toolName: 'request_user_input'};
   const unarchived: Message = {...output, content: 'unarchived'.repeat(6_000)};
@@ -78,10 +78,11 @@ test('warm Anthropic cache resists pruning, with independent pressure, expiry an
   expect(expired?.messages[0]?.content).toContain(`"output_id":"${archiveId}","offset":0`);
   expect(expired?.messages.slice(1)).toEqual(messages.slice(1));
   expect(planCachePrune(messages, {...policy, inputTokens: 40_000, elapsedMs: 300_000})).toBeUndefined();
-  expect(planCachePrune(messages, {...policy, remainingRounds: 60})?.trigger).toBe('cache_savings');
+  // Cache còn sống và dưới ngưỡng window_pressure: không tự cắt theo cache_savings dù remainingRounds cao hay readRate = 0.5.
+  expect(planCachePrune(messages, {...policy, remainingRounds: 60})).toBeUndefined();
   expect(
-    planCachePrune(messages, {...policy, remainingRounds: 10, economics: {readRate: 0.5, writeRate: 1}})?.trigger,
-  ).toBe('cache_savings');
+    planCachePrune(messages, {...policy, remainingRounds: 10, economics: {readRate: 0.5, writeRate: 1}}),
+  ).toBeUndefined();
   expect(planCachePrune(messages, {...policy, inputTokens: 40_000, remainingRounds: 60})).toBeUndefined();
   const recentWindow: Message = {role: 'tool', toolName: 'read', content: 'y'.repeat(45_000) + '\n\n' + reference};
   const recentWindow2: Message = {role: 'tool', toolName: 'read', content: 'z'.repeat(45_000) + '\n\n' + reference};
@@ -928,8 +929,7 @@ test('absent cache state transitions after 2 probe-eligible misses, enables lega
   }
 });
 
-test('cache_savings picks minimum firstChanged index and calibrates unchangedPrefixTokens against provider inputTokens', () => {
-  // 1. firstChanged phải là chỉ số nhỏ nhất (pruneOldToolOutputs duyệt ngược nên Map keys theo thứ tự giảm dần).
+test('warm confirmed cache preserves prefix under 78% without cache_savings cuts for both Anthropic and OpenAI rates', () => {
   const earlyTool: Message = {
     role: 'tool',
     toolCallId: 'early',
@@ -955,7 +955,6 @@ test('cache_savings picks minimum firstChanged index and calibrates unchangedPre
     return undefined;
   };
   const multiMessages: Message[] = [user, earlyTool, midTool, recentTool, user];
-  const seenIndices: number[] = [];
   const decision = planCachePrune(multiMessages, {
     economics,
     usableWindow: 150_000,
@@ -963,18 +962,13 @@ test('cache_savings picks minimum firstChanged index and calibrates unchangedPre
     previousInputTokens: 100_000,
     elapsedMs: 1_000,
     remainingRounds: 8,
-    // Nếu lấy nhầm key đầu tiên (index 2) thì penalty chỉ 5_000 * 1.15 = 5_750 < savings (~12_800) và sẽ cắt sai.
-    // Lấy đúng chỉ số nhỏ nhất (index 1) thì penalty là 90_000 * 1.15 = 103_500 > savings -> giữ nguyên cache.
-    unchangedPrefixTokens: index => {
-      seenIndices.push(index);
-      return index === 1 ? 10_000 : 95_000;
-    },
+    unchangedPrefixTokens: () => 10_000,
     archiveId: lookup,
   });
-  expect(seenIndices).toEqual([1]);
   expect(decision).toBeUndefined();
 
-  // 2. ToolOutputProjections.applyCachePrune hiệu chỉnh unchangedPrefixTokens theo tỷ lệ prevSample.inputTokens / prevSample.estimate.
+  // Trên ToolOutputProjections.applyCachePrune với cacheState = 'confirmed', cả Anthropic lẫn OpenAI (không có TTL hết hạn)
+  // đều giữ nguyên tiền tố khi dưới ngưỡng window_pressure (78%).
   const accountant = new TokenBudgetAccountant();
   accountant.initializeLimits(100_000, undefined);
   const source: Message[] = [
@@ -988,8 +982,6 @@ test('cache_savings picks minimum firstChanged index and calibrates unchangedPre
   ];
   const projected = buildProjectedHistoryState(undefined, undefined, source, 0);
   const prevEstimate = projected.tokens;
-  // UTF-8 raw estimate (~97k) lớn hơn nhiều provider inputTokens (~53.5k), và rawPrefix (~60k) > prevInputTokens (~53.5k).
-  // Không hiệu chỉnh sẽ cho affectedTokens = max(0, 53.5k - 60k) = 0 -> cắt nhầm; có hiệu chỉnh giữ đúng penalty ~20k * 1.15.
   const prevInputTokens = Math.floor(prevEstimate * 0.55);
   accountant.notePreparedEstimate(prevEstimate);
   accountant.noteMeasuredUsage(prevInputTokens, 100, 30_000);
@@ -1024,7 +1016,6 @@ test('cache_savings picks minimum firstChanged index and calibrates unchangedPre
   });
   expect(anthropicResult.pruning).toBeUndefined();
 
-  // Khi tỷ lệ tiết kiệm cao hơn penalty đã hiệu chỉnh (vd readRate = 0.5, writeRate = 1), cache_savings vẫn kích hoạt bình thường.
   const openAiResult = projections.applyCachePrune({
     source,
     projected,
@@ -1041,6 +1032,6 @@ test('cache_savings picks minimum firstChanged index and calibrates unchangedPre
     accountant,
     updateProjection: (raw, prefixLen) => buildProjectedHistoryState(undefined, undefined, raw, prefixLen),
   });
-  expect(openAiResult.pruning?.trigger).toBe('cache_savings');
-  expect(openAiResult.projected.messages[2]?.content).toStartWith('[pruned earlier read output');
+  expect(openAiResult.pruning).toBeUndefined();
+  expect(openAiResult.projected.messages[2]?.content).toBe(source[2]?.content);
 });

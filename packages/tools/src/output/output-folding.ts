@@ -27,12 +27,11 @@ function normalizeFoldCommand(command: string): string {
   return cmd.replace(/(?:\s+(?:2>&1|1>&2|>&2))+\s*$/, '').trim();
 }
 
-function noiseMatcher(command: string): ((line: string) => boolean) | undefined {
-  const cmd = normalizeFoldCommand(command);
-  // Lệnh shell ghép hoặc chưa quen chỉ áp dụng kiểu gấp terminal và gấp tổng quát.
+function singleCommandNoiseMatcher(cmd: string): ((line: string) => boolean) | undefined {
+  // Lệnh shell ghép phức tạp (pipe, redirect, subshell, background) chỉ áp dụng gấp tổng quát.
   if (/[&;|<>$`\n]/.test(cmd)) return;
   if (
-    /^(?:(?:bun|npm|pnpm|yarn) (?:run )?test\b|(?:bunx|npx|pnpm exec) (?:vitest|jest)\b|(?:vitest|jest|(?:python(?:3)? -m )?pytest)\b|go test\b|cargo test\b)/.test(
+    /^(?:(?:bun|npm|pnpm|yarn)\s+(?:(?:--filter|-F|--dir|-C|--cwd|--prefix)\s+\S+\s+)*(?:(?:run|exec)\s+)?(?:test(?:[-:\w]*)?|vitest|jest)(?:\s|$)|(?:bunx|npx)\s+(?:vitest|jest)\b|(?:vitest|jest|(?:python(?:3)?\s+-m\s+)?pytest)\b|go\s+test\b|cargo\s+test\b)/.test(
       cmd,
     )
   ) {
@@ -58,7 +57,28 @@ function noiseMatcher(command: string): ((line: string) => boolean) | undefined 
     return line => PROGRESS.test(line);
 }
 
-function normalizeAndProtectLines(lines: string[]): {
+function noiseMatcher(command: string): ((line: string) => boolean) | undefined {
+  const cmd = normalizeFoldCommand(command);
+  if (!cmd.includes('&&')) return singleCommandNoiseMatcher(cmd);
+  // Chỉ tách chuỗi nối tuần tự sạch bằng `&&` (vd `pnpm run build && pnpm run test-unit`);
+  // bất kỳ vế nào chứa pipe, redirect, `;`, `||`, `&` đơn hay subshell đều từ chối để giữ an toàn.
+  const segments = cmd.split(/\s*&&\s*/);
+  const matchers: ((line: string) => boolean)[] = [];
+  for (const raw of segments) {
+    const part = normalizeFoldCommand(raw);
+    if (!part || /[&;|<>$`\n]/.test(part)) return;
+    const matcher = singleCommandNoiseMatcher(part);
+    if (matcher) matchers.push(matcher);
+  }
+  if (matchers.length === 0) return;
+  if (matchers.length === 1) return matchers[0];
+  return line => matchers.some(matcher => matcher(line));
+}
+
+function normalizeAndProtectLines(
+  lines: string[],
+  isNoise?: (line: string) => boolean,
+): {
   protectedLines: Uint8Array;
   rewrites: number;
   hasDiagnostic: boolean;
@@ -77,11 +97,14 @@ function normalizeAndProtectLines(lines: string[]): {
       rewrites += segments.length - 1 - Math.max(0, visible.length - 1);
       lines[index] = visible.join('\n');
     }
-    if (DIAGNOSTIC.test(lines[index]!)) {
+    const line = lines[index]!;
+    // Dòng đã khớp tường minh mẫu test PASS/nhiễu routine (vd "✓ throws error on bad input")
+    // không được gắn nhầm cờ DIAGNOSTIC để tránh mở vùng bảo vệ 11 dòng PASS xung quanh.
+    if (!(isNoise?.(line) ?? false) && DIAGNOSTIC.test(line)) {
       hasDiagnostic = true;
       protectedLines.fill(1, Math.max(0, index - 5), Math.min(lines.length, index + 6));
     }
-    if (index >= lines.length - 16 || lines[index] === '[stderr]' || SUMMARY.test(lines[index]!)) {
+    if (index >= lines.length - 16 || line === '[stderr]' || SUMMARY.test(line)) {
       protectedLines[index] = 1;
     }
   }
@@ -253,8 +276,9 @@ export function foldCommandOutput(text: string, command: string, budget: number,
   const trailingNewline = text.endsWith('\n');
   if (trailingNewline) lines.pop();
 
-  const {protectedLines, rewrites, hasDiagnostic} = normalizeAndProtectLines(lines);
-  const noise = !failed || hasDiagnostic ? noiseMatcher(command) : undefined;
+  const matcher = noiseMatcher(command);
+  const {protectedLines, rewrites, hasDiagnostic} = normalizeAndProtectLines(lines, matcher);
+  const noise = !failed || hasDiagnostic ? matcher : undefined;
   const {omitted, repeatedBlocks, repeats, routine} = markRepeatedAndRoutineLines(lines, protectedLines, noise);
   const render = () => renderFoldedLines(lines, omitted, repeatedBlocks, trailingNewline);
 
