@@ -16,6 +16,7 @@ import {
   NETWORK_ANSWER_TTL_MS,
   PLAN_REFUSED_KINDS,
   strongest,
+  type PermissionDenialReason,
   type PermissionGateHost,
   type PermissionGateState,
   type RequestPermissionInput,
@@ -192,6 +193,7 @@ export function requestPermission(
   input: RequestPermissionInput,
   signal?: AbortSignal,
   onPromptUnavailable?: () => void,
+  onDenialReason?: (reason: PermissionDenialReason) => void,
 ): Promise<PermissionResolutionScope> {
   if (signal?.aborted) return Promise.resolve('deny');
   reviewSettingsTrust(host, state);
@@ -224,6 +226,9 @@ export function requestPermission(
     if (decision === 'ask' && mode === 'bypassPermissions' && ruled !== 'ask') decision = 'allow';
   }
   if (decision !== 'ask') {
+    if (decision === 'deny') {
+      onDenialReason?.(ruled === 'deny' ? 'policy-rule' : 'mode-restricted');
+    }
     host.emitReactiveEvent(
       decision === 'allow' ? 'done' : 'error',
       `Permission ${decision === 'allow' ? 'approved' : 'denied'} by ${ruled ? 'rule' : `${mode} mode`}: ${input.action}`,
@@ -231,13 +236,14 @@ export function requestPermission(
     return Promise.resolve(decision === 'allow' ? 'once' : 'deny');
   }
   if (!state.promptsAvailable) {
+    onDenialReason?.('prompt-unavailable');
     onPromptUnavailable?.();
     return Promise.resolve('deny');
   }
   // Với bản xem trước lệnh, làm sạch toàn bộ chuỗi trước để cắt ngắn không làm tách đôi bí mật.
   if (commandRule && ruleTarget && ruleTarget.length > 1024 && prompt.target === `${ruleTarget.slice(0, 1023)}…`)
     prompt.target = ruleTarget;
-  return askPermission(host, state, prompt, signal);
+  return askPermission(host, state, prompt, signal, onDenialReason);
 }
 
 /** Cổng kiểm soát mạng của sandbox (ADR 0061): lệnh có được phép kết nối tới host này không? */
@@ -247,17 +253,34 @@ export function authorizeNetwork(
   hostName: string,
   port: number,
   signal?: AbortSignal,
+  onDenialReason?: (reason: PermissionDenialReason) => void,
 ): Promise<boolean> {
   const name = hostName.toLowerCase().replace(/\.$/, '');
   const snapshot = state.settingsPort.snapshot();
   const verdict = permissionRuleDecision(snapshot.rules, {tool: 'WebFetch', target: name});
-  if (verdict === 'deny' || state.permissionModeValue === 'plan') return Promise.resolve(false);
+  if (verdict === 'deny') {
+    onDenialReason?.('policy-rule');
+    return Promise.resolve(false);
+  }
+  if (state.permissionModeValue === 'plan') {
+    onDenialReason?.('mode-restricted');
+    return Promise.resolve(false);
+  }
   if (verdict !== 'ask' && (verdict === 'allow' || domainAllowed(name, snapshot.sandbox.allowedDomains)))
     return Promise.resolve(true);
   const cached = state.networkOnce.get(name);
-  if (cached && Date.now() - cached.at < NETWORK_ANSWER_TTL_MS) return Promise.resolve(cached.allowed);
+  if (cached && Date.now() - cached.at < NETWORK_ANSWER_TTL_MS) {
+    if (!cached.allowed) onDenialReason?.(cached.denialReason ?? 'policy-rule');
+    return Promise.resolve(cached.allowed);
+  }
   const pending = state.networkAsks.get(name);
-  if (pending) return pending;
+  if (pending) {
+    return pending.then(result => {
+      if (!result.allowed) onDenialReason?.(result.denialReason ?? 'policy-rule');
+      return result.allowed;
+    });
+  }
+  let denialReason: PermissionDenialReason | undefined;
   const ask = requestPermission(
     host,
     state,
@@ -276,13 +299,28 @@ export function authorizeNetwork(
       ruleTarget: name,
     },
     signal,
-  )
-    .then(answer => {
+    undefined,
+    reason => {
+      denialReason = reason;
+    },
+  ).then(
+    answer => {
+      state.networkAsks.delete(name);
       const allowed = answer !== 'deny';
-      if (answer === 'once' || answer === 'deny') state.networkOnce.set(name, {allowed, at: Date.now()});
-      return allowed;
-    })
-    .finally(() => state.networkAsks.delete(name));
+      const reason = allowed ? undefined : denialReason;
+      if (answer === 'once' || answer === 'deny') {
+        state.networkOnce.set(name, {allowed, at: Date.now(), ...(reason ? {denialReason: reason} : {})});
+      }
+      return {allowed, denialReason: reason};
+    },
+    error => {
+      state.networkAsks.delete(name);
+      throw error;
+    },
+  );
   state.networkAsks.set(name, ask);
-  return ask;
+  return ask.then(result => {
+    if (!result.allowed && result.denialReason) onDenialReason?.(result.denialReason);
+    return result.allowed;
+  });
 }

@@ -214,6 +214,7 @@ const vietnamese: Readonly<Record<string, string>> = {
   'API duration': 'Thời gian gọi API',
   'Wall-clock duration': 'Thời gian thực',
   'Code changes': 'Thay đổi mã',
+  Interventions: 'Can thiệp',
   'Last turn cache': 'Bộ đệm của lượt trước',
   'Cache read': 'Đọc bộ đệm',
   'Cache write': 'Ghi bộ đệm',

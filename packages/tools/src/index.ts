@@ -6,6 +6,7 @@ export {commandGrantTarget} from './context/main';
 export {
   DEFAULT_SANDBOX_CONFIG,
   type ApprovalDecision,
+  type ApprovalDenialReason,
   type ApprovalRequest,
   type CheckpointRestore,
   type FormatterOverride,

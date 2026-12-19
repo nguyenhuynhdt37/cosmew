@@ -145,6 +145,7 @@ export interface RemoteStateSnapshot {
   cachedModelsByAccount: Record<string, ModelInfo[]>;
   defaultCachedModels: ModelInfo[];
   usage: ReturnType<CosmewClient['usage']>;
+  sessionInterventions?: ReturnType<CosmewClient['sessionInterventions']>;
   limits: AccountLimits[];
   context: ReturnType<CosmewClient['context']>;
   customThemes: {themes: ThemeManifest[]; errors: {file: string; message: string}[]};

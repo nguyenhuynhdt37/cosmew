@@ -10,6 +10,7 @@ import {
   type PromptHistoryEntry,
   type PromptHistoryScope,
   type RecoveredConversation,
+  type SessionInterventionStats,
   type SessionRecord,
   type SessionSummary,
   type UsageBreakdown,
@@ -33,6 +34,55 @@ export function getSessionWorkspace(db: Database, id: string): string | null | u
     workspace: string | null;
   } | null;
   return row?.workspace;
+}
+
+/** Thống kê số lần người dùng tự tay từ chối tool, hủy lượt hoặc sửa/quay lui trong một phiên (không dùng git). */
+export function getSessionInterventionStats(db: Database, id: string): SessionInterventionStats {
+  try {
+    const row = db
+      .query(
+        `
+      WITH RECURSIVE
+        lineage(session_id) AS (
+          SELECT ?
+          UNION
+          SELECT r.session_id
+          FROM rewind_events r
+          JOIN lineage l ON r.target_session_id = l.session_id
+          WHERE r.scope NOT IN ('redo', 'summarize')
+            AND r.session_id <> r.target_session_id
+        ),
+        session_tree(session_id) AS (
+          SELECT session_id FROM lineage
+          UNION
+          SELECT s.id
+          FROM subagent_sessions s
+          JOIN session_tree t ON s.parent_conversation = t.session_id
+        )
+      SELECT
+        (SELECT COUNT(*) FROM tool_audit
+          WHERE conversation IN (SELECT session_id FROM session_tree)
+            AND phase='decided' AND decision='deny' AND reason='user') AS rejected,
+        (SELECT COUNT(*) FROM execution_turns
+          WHERE conversation IN (SELECT session_id FROM lineage)
+            AND state='cancelled') AS cancelled,
+        (SELECT COUNT(*) FROM rewind_events
+          WHERE target_session_id IN (SELECT session_id FROM lineage)
+            AND scope NOT IN ('redo', 'summarize'))
+        + (SELECT COUNT(*) FROM input_retractions
+          WHERE conversation IN (SELECT session_id FROM lineage)
+            AND COALESCE(reason, 'user') <> 'move-to-inbox') AS reverted
+    `,
+      )
+      .get(id) as {rejected: number; cancelled: number; reverted: number} | null;
+    return {
+      rejected: row?.rejected ?? 0,
+      cancelled: row?.cancelled ?? 0,
+      reverted: row?.reverted ?? 0,
+    };
+  } catch {
+    throw new FutrynError('STORAGE');
+  }
 }
 
 export function queryPromptHistory(

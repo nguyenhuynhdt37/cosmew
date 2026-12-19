@@ -52,6 +52,8 @@ export interface ReadCursorReceipt {
  * tương tự `once`.
  */
 export type ApprovalDecision = 'once' | 'session' | 'always' | 'deny';
+export type ApprovalDenialReason =
+  'user' | 'policy-rule' | 'mode-restricted' | 'prompt-unavailable' | 'expired' | 'approval-revoked';
 export const SETTINGS_VIEW_SECTIONS = ['mcp', 'model', 'appearance', 'permissions'] as const;
 export type SettingsViewSection = (typeof SETTINGS_VIEW_SECTIONS)[number];
 
@@ -107,6 +109,7 @@ export interface ToolAuditRecord {
   outcome?: ToolResult['status'];
   code?: string;
   scopeHash?: string;
+  conversation?: string | null;
 }
 
 export type ToolOutput = Omit<ToolResult, 'callId' | 'name'> & {
@@ -168,8 +171,13 @@ export interface ToolDispatcherOptions {
   /** Ràng buộc luồng Plan/Review, được kiểm tra lại sau khi chờ người dùng duyệt. */
   analysisOnly?: () => boolean;
   grants: SessionGrants;
-  /** Trả về 'deny' khi prompt bị bỏ qua hoặc huỷ. Thông báo khi không có UI để hỏi. */
-  approve(request: ApprovalRequest, signal?: AbortSignal, onPromptUnavailable?: () => void): Promise<ApprovalDecision>;
+  /** Trả về 'deny' khi prompt bị bỏ qua hoặc huỷ. Thông báo khi không có UI để hỏi hoặc khi từ chối không phải do người dùng. */
+  approve(
+    request: ApprovalRequest,
+    signal?: AbortSignal,
+    onPromptUnavailable?: () => void,
+    onDenialReason?: (reason: ApprovalDenialReason) => void,
+  ): Promise<ApprovalDecision>;
   /** Redact mọi đầu ra; tiền tố chưa đủ phải giữ lại mọi hậu tố nghi khớp một phần bí mật đã đăng ký. */
   redact(text: string, incomplete?: boolean): string;
   /** Bộ redact có trạng thái cho con trỏ Read, giữ nguyên ngắt dòng gốc. Đăng ký bí mật mới làm vô hiệu nó. */

@@ -5,6 +5,26 @@ import {join, resolve} from 'node:path';
 import {migrateRemovedCodexRuntime, migrateRemovedRuntimes} from './runtime-removal';
 
 const CURRENT_SCHEMA_VERSION = 17;
+const COVERING_TOOL_AUDIT_INDEX_COLUMNS = ['conversation', 'phase', 'decision', 'reason'] as const;
+
+function hasCoveringToolAuditIndex(db: Database): boolean {
+  const row = db.query("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_tool_audit_conv'").get() as {
+    sql: string | null;
+  } | null;
+  if (!row?.sql) return false;
+  const match = /\bON\s+["'`[]?tool_audit["'`\]]?\s*\(([^)]+)\)/i.exec(row.sql);
+  if (!match) return false;
+  const columns = match[1]!.split(',').map(column =>
+    column
+      .trim()
+      .replace(/^["'`[]+|["'`\]]+$/g, '')
+      .toLowerCase(),
+  );
+  return (
+    columns.length === COVERING_TOOL_AUDIT_INDEX_COLUMNS.length &&
+    COVERING_TOOL_AUDIT_INDEX_COLUMNS.every((name, index) => columns[index] === name)
+  );
+}
 
 export const databasesWithSettingsRevision = new WeakSet<Database>();
 
@@ -89,7 +109,7 @@ export function openPrivateDatabase(directory: string): Database {
         const columns = db.query('PRAGMA table_info(messages)').all() as {name: string}[];
         if (!columns.some(column => column.name === 'parts')) db.exec('ALTER TABLE messages ADD COLUMN parts TEXT');
         db.exec(`CREATE TABLE IF NOT EXISTS tool_audit (at TEXT NOT NULL, call_id TEXT NOT NULL, tool TEXT NOT NULL, target TEXT,
-        phase TEXT NOT NULL, decision TEXT, reason TEXT, outcome TEXT, code TEXT);`);
+        phase TEXT NOT NULL, decision TEXT, reason TEXT, outcome TEXT, code TEXT, conversation TEXT);`);
         db.exec(`CREATE TABLE IF NOT EXISTS execution_turns (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
         user_revision INTEGER NOT NULL, end_revision INTEGER, state TEXT NOT NULL,
@@ -103,6 +123,8 @@ export function openPrivateDatabase(directory: string): Database {
         const auditColumns = db.query('PRAGMA table_info(tool_audit)').all() as {name: string}[];
         if (!auditColumns.some(column => column.name === 'scope_hash'))
           db.exec('ALTER TABLE tool_audit ADD COLUMN scope_hash TEXT');
+        if (!auditColumns.some(column => column.name === 'conversation'))
+          db.exec('ALTER TABLE tool_audit ADD COLUMN conversation TEXT');
         db.exec(`CREATE TABLE IF NOT EXISTS next_turn_input (
         position INTEGER PRIMARY KEY AUTOINCREMENT,
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL UNIQUE, content TEXT NOT NULL);
@@ -147,7 +169,10 @@ export function openPrivateDatabase(directory: string): Database {
         // v9 (ADR 0069): biên nhận thu hồi đầu vào chỉ ghi nối thêm; không bao giờ viết lại bằng chứng thực thi.
         db.exec(`CREATE TABLE IF NOT EXISTS input_retractions (
         conversation TEXT NOT NULL REFERENCES conversations(id), id TEXT NOT NULL,
-        at TEXT NOT NULL, PRIMARY KEY(conversation,id));`);
+        at TEXT NOT NULL, reason TEXT, PRIMARY KEY(conversation,id));`);
+        const retractionColumns = db.query('PRAGMA table_info(input_retractions)').all() as {name: string}[];
+        if (!retractionColumns.some(column => column.name === 'reason'))
+          db.exec('ALTER TABLE input_retractions ADD COLUMN reason TEXT');
         db.exec(
           `CREATE TABLE IF NOT EXISTS turn_checkpoints (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES conversations(id), workspace TEXT NOT NULL, data TEXT NOT NULL);`,
         );
@@ -230,7 +255,8 @@ export function openPrivateDatabase(directory: string): Database {
           db.exec(`CREATE INDEX IF NOT EXISTS idx_execution_turns_conv_rev ON execution_turns(conversation, user_revision);
           CREATE INDEX IF NOT EXISTS idx_execution_turns_conv_state ON execution_turns(conversation, state);
           CREATE INDEX IF NOT EXISTS idx_bg_task_history_conv_updated ON background_task_history(conversation, updated_at DESC);
-          CREATE INDEX IF NOT EXISTS idx_tool_audit_at ON tool_audit(at);`);
+          CREATE INDEX IF NOT EXISTS idx_tool_audit_at ON tool_audit(at);
+          CREATE INDEX IF NOT EXISTS idx_tool_audit_conv ON tool_audit(conversation, phase, decision, reason);`);
           const hasArchive = !!db
             .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_output_archive'")
             .get();
@@ -239,6 +265,34 @@ export function openPrivateDatabase(directory: string): Database {
             CREATE INDEX IF NOT EXISTS idx_tool_output_archive_session ON tool_output_archive(session);`);
           }
           db.exec('PRAGMA user_version=17;');
+        }
+      }).immediate();
+    }
+    // Guard tương thích ngược cho DB v17 cũ (giữ fast-path chỉ đọc khi đã có đủ cột và covering index).
+    const toolAuditColumns = db.query('PRAGMA table_info(tool_audit)').all() as {name: string}[];
+    const retractionColumns = db.query('PRAGMA table_info(input_retractions)').all() as {name: string}[];
+    const hasToolAuditTable = toolAuditColumns.length > 0;
+    const needsToolAuditConversation =
+      hasToolAuditTable && !toolAuditColumns.some(column => column.name === 'conversation');
+    const needsRetractionReason =
+      retractionColumns.length > 0 && !retractionColumns.some(column => column.name === 'reason');
+    const needsToolAuditIndex = hasToolAuditTable && !hasCoveringToolAuditIndex(db);
+    if (needsToolAuditConversation || needsRetractionReason || needsToolAuditIndex) {
+      db.transaction(() => {
+        const latestToolAuditColumns = db.query('PRAGMA table_info(tool_audit)').all() as {name: string}[];
+        if (
+          latestToolAuditColumns.length > 0 &&
+          !latestToolAuditColumns.some(column => column.name === 'conversation')
+        ) {
+          db.exec('ALTER TABLE tool_audit ADD COLUMN conversation TEXT');
+        }
+        const latestRetractionColumns = db.query('PRAGMA table_info(input_retractions)').all() as {name: string}[];
+        if (latestRetractionColumns.length > 0 && !latestRetractionColumns.some(column => column.name === 'reason')) {
+          db.exec('ALTER TABLE input_retractions ADD COLUMN reason TEXT');
+        }
+        if (latestToolAuditColumns.length > 0 && !hasCoveringToolAuditIndex(db)) {
+          db.exec(`DROP INDEX IF EXISTS idx_tool_audit_conv;
+          CREATE INDEX idx_tool_audit_conv ON tool_audit(conversation, phase, decision, reason);`);
         }
       }).immediate();
     }

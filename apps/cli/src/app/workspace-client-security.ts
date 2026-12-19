@@ -8,7 +8,7 @@ import {
 } from '@cosmew/contracts';
 import type {Conversation} from '@cosmew/core';
 import type {CheckpointStore, SqliteConversations} from '@cosmew/persistence';
-import type {CosmewClient} from '@cosmew/sdk';
+import type {CosmewClient, PermissionDenialReason} from '@cosmew/sdk';
 import {SessionGrants} from '@cosmew/security';
 import {SandboxProxy, type CheckpointRestore, type SandboxConfig} from '@cosmew/tools';
 import {WorkspaceRoot} from '@cosmew/workspace';
@@ -147,12 +147,46 @@ export function createWorkspaceSecurityState(params: {
       process.env.HOME ?? homedir(),
     );
 
+  const pendingNetworkDenials = new Map<string, (PermissionDenialReason | 'user' | 'denied')[]>();
+  const pushNetworkDenial = (key: string, reason: PermissionDenialReason | 'user' | 'denied') => {
+    const queue = pendingNetworkDenials.get(key);
+    if (queue) queue.push(reason);
+    else pendingNetworkDenials.set(key, [reason]);
+  };
+  const shiftNetworkDenial = (key: string): PermissionDenialReason | 'user' | 'denied' | undefined => {
+    const queue = pendingNetworkDenials.get(key);
+    if (!queue) return undefined;
+    const reason = queue.shift();
+    if (queue.length === 0) pendingNetworkDenials.delete(key);
+    return reason;
+  };
+
   const sandboxProxy = new SandboxProxy({
-    decide: (target, signal) => {
+    decide: async (target, signal) => {
+      const key = `${target.host}:${target.port}`;
       const client = session.getClient();
-      return client ? client.authorizeNetwork(target.host, target.port, signal) : Promise.resolve(false);
+      if (!client) {
+        pushNetworkDenial(key, 'prompt-unavailable');
+        return false;
+      }
+      let denialReason: PermissionDenialReason | undefined;
+      try {
+        const allowed = await client.authorizeNetwork(target.host, target.port, signal, reason => {
+          denialReason = reason;
+        });
+        if (!allowed) {
+          pushNetworkDenial(key, denialReason ?? (signal.aborted ? 'denied' : 'user'));
+        }
+        return allowed;
+      } catch {
+        pushNetworkDenial(key, denialReason ?? 'denied');
+        return false;
+      }
     },
-    onEvent: event =>
+    onEvent: event => {
+      const client = session.getClient();
+      const denialReason = event.reason === 'denied' ? shiftNetworkDenial(`${event.host}:${event.port}`) : undefined;
+      const auditReason = event.reason === 'denied' ? (denialReason ?? event.reason) : event.reason;
       storage.toolAudit.append({
         at: new Date().toISOString(),
         callId: 'sandbox-proxy',
@@ -160,8 +194,13 @@ export function createWorkspaceSecurityState(params: {
         target: `${event.host}:${event.port}`,
         phase: 'decided',
         decision: event.allowed ? 'allow' : 'deny',
-        reason: event.reason,
-      }),
+        reason: auditReason,
+        conversation: client?.activeSession()?.id ?? null,
+      });
+      if (!event.allowed && auditReason === 'user') {
+        client?.emitReactiveEvent(client.currentReactiveEvent().kind, 'state-changed');
+      }
+    },
   });
   security.sandboxProxies.add(sandboxProxy);
 

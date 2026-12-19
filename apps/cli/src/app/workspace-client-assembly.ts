@@ -1,5 +1,6 @@
 import {CosmewError} from '@cosmew/contracts';
 import type {CosmewClient} from '@cosmew/sdk';
+import type {ApprovalDenialReason} from '@cosmew/tools';
 import {toolPermissionRequest} from '../permissions/approvals';
 import {createHistoryController, type WorkspaceDiffTracker} from '../runtime/rewind-diff/main';
 import {createConversationWiring, createSessionLifecycleHelpers, type WorkspaceCatalogs} from '../runtime/session/main';
@@ -64,10 +65,17 @@ function buildClientAutomationCallbacks(
       signal: AbortSignal | undefined,
       onPromptUnavailable: (() => void) | undefined,
       attribution: Parameters<typeof toolPermissionRequest>[1],
+      onDenialReason?: (reason: ApprovalDenialReason) => void,
     ) => {
       const client = getClient();
       if (client)
-        return client.requestPermission(toolPermissionRequest(request, attribution), signal, onPromptUnavailable);
+        return client.requestPermission(
+          toolPermissionRequest(request, attribution),
+          signal,
+          onPromptUnavailable,
+          onDenialReason,
+        );
+      onDenialReason?.('prompt-unavailable');
       onPromptUnavailable?.();
       return Promise.resolve('deny' as const);
     },

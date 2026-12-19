@@ -12,6 +12,11 @@ import type {
 import type {ReactiveAgentEventKind} from '../types/client-types';
 import type {CosmewBackendPorts} from '../types/ports';
 
+export type PermissionDenialReason =
+  'policy-rule' | 'mode-restricted' | 'prompt-unavailable' | 'expired' | 'approval-revoked';
+
+export type PermissionWaiterDenialReason = 'expired' | 'approval-revoked';
+
 export interface EnqueuePermissionInput {
   capability: PermissionPromptRequest['capability'];
   action: string;
@@ -83,8 +88,8 @@ export interface PermissionGateState {
   permissionModeValue: PermissionMode;
   readonly settingsPort: PermissionSettingsPort;
   readonly trustOffered: Set<string>;
-  readonly networkOnce: Map<string, {allowed: boolean; at: number}>;
-  readonly networkAsks: Map<string, Promise<boolean>>;
+  readonly networkOnce: Map<string, {allowed: boolean; at: number; denialReason?: PermissionDenialReason}>;
+  readonly networkAsks: Map<string, Promise<{allowed: boolean; denialReason?: PermissionDenialReason}>>;
   readonly trustPrompts: Map<string, {path: string; hash: string; key: string}>;
   trustPromptsEnabled: boolean;
   promptsAvailable: boolean;
@@ -92,7 +97,10 @@ export interface PermissionGateState {
   readonly sandboxDeniedCalls: Set<string>;
   readonly permissions: Map<string, {request: PermissionPromptRequest; sessionId: string | undefined}>;
   readonly sessionGrants: Map<string, string>;
-  readonly permissionWaiters: Map<string, (resolution: PermissionPromptResolution) => void>;
+  readonly permissionWaiters: Map<
+    string,
+    (resolution: PermissionPromptResolution, denialReason?: PermissionWaiterDenialReason) => void
+  >;
   toolsAllowed: boolean;
   workspacePrep: Promise<void> | null;
   workspacePrepAbort: AbortController | null;

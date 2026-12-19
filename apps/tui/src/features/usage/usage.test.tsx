@@ -6,6 +6,7 @@ import {settle} from '../../testing/wait';
 import {dialogFixture} from '../../testing/dialog-fixture';
 
 import {renderSolid} from '../../testing/render-solid';
+import {formatInterventions, hasInterventions, usageReportRows} from './usage-report';
 import {ContextBlockView, Usage, contextBlock, useUsage} from './main';
 
 const normalize = (frame: string) =>
@@ -108,4 +109,33 @@ test('/context shows toggle details hint, uses distinct NO_COLOR glyphs for inst
   } finally {
     await colored.unmount();
   }
+});
+
+test('formatInterventions and usageReportRows render session interventions consistently in summary and detail modes', () => {
+  const fixture = dialogFixture();
+  const baseUsage = fixture.client.usage();
+
+  expect(hasInterventions(undefined)).toBe(false);
+  expect(hasInterventions({rejected: 0, cancelled: 0, reverted: 0})).toBe(false);
+  expect(hasInterventions({rejected: 0, cancelled: 1, reverted: 0})).toBe(true);
+  expect(formatInterventions({rejected: 1200, cancelled: 3, reverted: 4})).toBe(
+    '1,200 rejected · 3 cancelled · 4 reverted',
+  );
+
+  // Summary with 0 turns + 0 interventions omits Interventions row.
+  const emptySummary = usageReportRows(baseUsage, [], false, {rejected: 0, cancelled: 0, reverted: 0});
+  expect(emptySummary.join('\n')).not.toContain('Interventions');
+
+  // Summary with 0 turns + >0 interventions includes Interventions row.
+  const nonzeroEmptySummary = usageReportRows(baseUsage, [], false, {rejected: 1, cancelled: 0, reverted: 2});
+  expect(nonzeroEmptySummary.join('\n')).toContain('Interventions   1 rejected · 0 cancelled · 2 reverted');
+
+  // Summary with turns always includes Interventions row even when counts are zero.
+  const activeSummary = usageReportRows({...baseUsage, turns: 1}, [], false, {rejected: 0, cancelled: 0, reverted: 0});
+  expect(activeSummary.join('\n')).toContain('Interventions   0 rejected · 0 cancelled · 0 reverted');
+
+  // Detailed mode renders dedicated USER INTERVENTIONS section.
+  const detailed = usageReportRows({...baseUsage, turns: 1}, [], true, {rejected: 2, cancelled: 1, reverted: 3});
+  expect(detailed).toContain('USER INTERVENTIONS');
+  expect(detailed).toContain('Rejected / cancelled / reverted: 2 rejected · 1 cancelled · 3 reverted');
 });

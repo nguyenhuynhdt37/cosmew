@@ -627,7 +627,7 @@ test('Usage groups quota windows and can reach accounts with no reported quota i
   await key(view, down);
   expect(view.frame()).not.toBe(top);
   await key(view, '\x1b[6~');
-  await key(view, down);
+  await key(view, '\x1b[6~');
   expect(view.frame()).toContain('Other provider / work');
   expect(view.frame()).toContain('Quota not reported');
   expect(view.frame()).toContain('Esc to close');
@@ -1283,5 +1283,64 @@ test('Settings Studio stays safe and hides ✕ Esc and footerDivider in fullScre
     expect(frame).toContain('Esc close');
   } finally {
     await view.unmount();
+  }
+});
+
+test('Stats and Usage show session interventions in English and Vietnamese while keeping wide Usage metrics aligned', async () => {
+  const fixture = dialogFixture();
+  const baseUsage = fixture.client.usage();
+  let currentUsage = {...baseUsage, turns: 0, historicalTurns: 0};
+  let currentInterventions = {rejected: 0, cancelled: 0, reverted: 0};
+  fixture.client.usage = () => currentUsage;
+  fixture.client.sessionInterventions = () => currentInterventions;
+
+  // Empty session with 0 turns and 0 interventions: Usage omits Interventions line; Stats shows 0 counts.
+  const emptyUsage = await render(() => <SettingsDialog initialTab="Usage" />, fixture, {width: 90, rows: 24});
+  try {
+    expect(emptyUsage.frame()).toContain('No usage yet in this session.');
+    expect(emptyUsage.frame()).not.toContain('Interventions:');
+  } finally {
+    await emptyUsage.unmount();
+  }
+
+  // Empty session with 0 turns but >0 interventions: Usage summary shows Interventions line (matches usageReportRows).
+  currentInterventions = {rejected: 2, cancelled: 1, reverted: 3};
+  const activeInterventionsOnly = await render(() => <SettingsDialog initialTab="Usage" />, fixture, {
+    width: 90,
+    rows: 24,
+  });
+  try {
+    expect(activeInterventionsOnly.frame()).toContain('No usage yet in this session.');
+    expect(activeInterventionsOnly.frame()).toContain('Interventions: 2 rejected · 1 cancelled · 3 reverted');
+  } finally {
+    await activeInterventionsOnly.unmount();
+  }
+
+  // Session with turns: both Usage summary and Stats show Interventions, and Vietnamese translates label only.
+  currentUsage = {...baseUsage, turns: 2, inputTokens: 12000, outputTokens: 3400, estimatedCostUSD: 0.42};
+  currentInterventions = {rejected: 1200, cancelled: 4, reverted: 5};
+  const statsView = await render(() => <SettingsDialog initialTab="Stats" />, fixture, {width: 90, rows: 24});
+  try {
+    expect(statsView.frame()).toContain('Session totals');
+    expect(statsView.frame()).toMatch(/Interventions:\s+1,200 rejected · 4 cancelled · 5 reverted/);
+  } finally {
+    await statsView.unmount();
+  }
+
+  await fixture.client.updateUserPreferences({uiLanguage: 'vi'});
+  const viStats = await render(() => <SettingsDialog initialTab="Stats" />, fixture, {width: 90, rows: 24});
+  try {
+    expect(viStats.frame()).toContain('Tổng của phiên');
+    expect(viStats.frame()).toMatch(/Can thiệp:\s+1,200 rejected · 4 cancelled · 5 reverted/);
+  } finally {
+    await viStats.unmount();
+  }
+
+  const viUsage = await render(() => <SettingsDialog initialTab="Usage" />, fixture, {width: 90, rows: 24});
+  try {
+    expect(viUsage.frame()).toContain('Mức sử dụng của phiên');
+    expect(viUsage.frame()).toContain('Can thiệp: 1,200 rejected · 4 cancelled · 5 reverted');
+  } finally {
+    await viUsage.unmount();
   }
 });

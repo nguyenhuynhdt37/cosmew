@@ -51,6 +51,8 @@ SDK contract 1.117 bổ sung trường `webSearchStatus` (`WebSearchStatus`, ch�
 
 SDK contract 1.119 bổ sung trường `voiceStatus` (`VoiceStatus`, chỉ chứa metadata nguồn khóa `vault|env|account|none`, không chứa khóa thô) vào `RemoteStateSnapshot`, đồng thời đăng ký `updateVoice`, `testVoice` (`mutatesState: true`) và `transcribeVoice` (truyền payload `Uint8Array` WAV 16kHz + `AbortSignal` qua `wire-codec`) trên `COSMEW_CLIENT_SURFACE`. `REMOTE_IPC_PROTOCOL_VERSION = 6` giữ nguyên với fallback `emptyVoiceStatus()`. [ADR 0204](../adr/0204-multilingual-voice-dictation-and-routing.md)
 
+Trường tùy chọn `sessionInterventions` (`SessionInterventionStats`: `{rejected, cancelled, reverted}`) được bổ sung vào `RemoteStateSnapshot` và đăng ký dạng `snap` (`sessionInterventions`) trên `COSMEW_CLIENT_SURFACE` để đồng bộ thống kê can thiệp người dùng của phiên đang hoạt động qua snapshot. `REMOTE_IPC_PROTOCOL_VERSION = 6` giữ nguyên; `RemoteSnapshotCache.init()` áp dụng fallback `{rejected: 0, cancelled: 0, reverted: 0}` để tương thích ngược với snapshot cũ không có trường này.
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 6` (`packages/sdk/src/remote/protocol.ts`).

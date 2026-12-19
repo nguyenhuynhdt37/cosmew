@@ -1,7 +1,13 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash} from 'node:crypto';
 import {PROTECTED_STATE_READ_REASON} from '@cosmew/security';
-import {sandboxConfig, type ApprovalDecision, type ApprovalRequest, type ToolDispatcherOptions} from '../context/main';
+import {
+  sandboxConfig,
+  type ApprovalDecision,
+  type ApprovalDenialReason,
+  type ApprovalRequest,
+  type ToolDispatcherOptions,
+} from '../context/main';
 import type {ActiveHookTurnContext, Authorization, PermissionCheckParams, PermissionGateway} from './types';
 
 export function readDenialMessage(reason: string): string {
@@ -20,7 +26,7 @@ export class PermissionService implements PermissionGateway {
     request: ApprovalRequest,
     signal?: AbortSignal,
     onPromptUnavailable?: () => void,
-  ): Promise<{answer: ApprovalDecision; blockedReason?: string}> {
+  ): Promise<{answer: ApprovalDecision; blockedReason?: string; denialReason?: ApprovalDenialReason}> {
     const ctx = this.activeHookContext.getStore();
     if (ctx?.enabled && this.options.hooks) {
       const permOutcome = await this.options.hooks.run(
@@ -50,8 +56,19 @@ export class PermissionService implements PermissionGateway {
     }
     // Bất biến bảo mật (AGENTS.md): hook PermissionRequest KHÔNG BAO GIỜ tự cấp duyệt; ngay cả khi hook
     // trả về "allow", luồng vẫn đi tiếp tới bước người dùng duyệt và tái xác thực policy.
-    const answer = await this.options.approve(request, signal, onPromptUnavailable);
-    return {answer};
+    let denialReason: ApprovalDenialReason | undefined;
+    const answer = await this.options.approve(
+      request,
+      signal,
+      () => {
+        denialReason ??= 'prompt-unavailable';
+        onPromptUnavailable?.();
+      },
+      reason => {
+        denialReason = reason;
+      },
+    );
+    return {answer, ...(answer === 'deny' && denialReason ? {denialReason} : {})};
   }
 
   async permission(params: PermissionCheckParams): Promise<Authorization> {
@@ -80,7 +97,7 @@ export class PermissionService implements PermissionGateway {
         viaSession: false,
         scopeHash,
       };
-    const {answer, blockedReason} = await this.requestUserApproval(request, signal);
+    const {answer, blockedReason, denialReason} = await this.requestUserApproval(request, signal);
     signal?.throwIfAborted();
     if (blockedReason !== undefined) {
       audit({target, phase: 'decided', decision: 'deny', reason: 'hook-blocked', scopeHash});
@@ -103,7 +120,13 @@ export class PermissionService implements PermissionGateway {
         scopeHash,
       };
     }
-    audit({target, phase: 'decided', decision: answer, reason: 'user', scopeHash});
+    audit({
+      target,
+      phase: 'decided',
+      decision: answer,
+      reason: answer === 'deny' ? (denialReason ?? 'user') : 'user',
+      scopeHash,
+    });
     // Đóng an toàn ngay cả khi approval adapter được tiêm trả về giá trị lạ. `always` đã được adapter
     // lưu thành rule dự án; nó cấp quyền cho lệnh gọi hiện tại tương đương `once` (ADR 0055).
     if (answer !== 'once' && answer !== 'session' && answer !== 'always')

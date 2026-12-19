@@ -109,7 +109,7 @@ export function moveQueuedInputToInbox(
 ): void {
   ctx.db
     .transaction(() => {
-      const items = retractQueuedInput(ctx, id, live, {includeSynthetic: true});
+      const items = retractQueuedInput(ctx, id, live, {includeSynthetic: true, retractionReason: 'move-to-inbox'});
       for (const item of items) enqueueNextTurn(ctx, id, item.content);
     })
     .immediate();
@@ -120,7 +120,10 @@ export function retractQueuedInput(
   ctx: SessionStoreContext,
   id: string,
   live: readonly {steerId: string; content: string}[] = [],
-  options: RetractQueuedOptions & {claimedIds?: readonly string[]} = {},
+  options: RetractQueuedOptions & {
+    claimedIds?: readonly string[];
+    retractionReason?: 'user' | 'move-to-inbox';
+  } = {},
 ): {steerId: string; content: string}[] {
   return ctx.db
     .transaction(() => {
@@ -155,10 +158,11 @@ export function retractQueuedInput(
           (!p.content.startsWith('!') ||
             (options.includeShell !== false && (!options.shellOnlyWhenAlone || candidates.length === 1))),
       );
+      const retractionReason = options.retractionReason ?? 'user';
       for (const item of unique)
         ctx.db
-          .query('INSERT OR IGNORE INTO input_retractions VALUES(?,?,?)')
-          .run(id, item.steerId, new Date().toISOString());
+          .query('INSERT OR IGNORE INTO input_retractions(conversation,id,at,reason) VALUES(?,?,?,?)')
+          .run(id, item.steerId, new Date().toISOString(), retractionReason);
       for (const item of unique)
         ctx.db.query('DELETE FROM next_turn_input WHERE conversation=? AND id=?').run(id, item.steerId);
       if (unique.length) invalidateSession(ctx, id);

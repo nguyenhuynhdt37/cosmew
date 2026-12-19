@@ -111,6 +111,7 @@ import {NotificationHub} from './domains/notifications';
 import {
   PermissionGateController,
   type EnqueuePermissionInput,
+  type PermissionDenialReason,
   type RequestPermissionInput,
 } from './domains/permissions/main';
 import {SessionTurnsController} from './domains/sessions/main';
@@ -441,11 +442,17 @@ export class LocalCosmewClient {
     input: RequestPermissionInput,
     signal?: AbortSignal,
     onPromptUnavailable?: () => void,
+    onDenialReason?: (reason: PermissionDenialReason) => void,
   ): Promise<PermissionResolutionScope> {
-    return this.permissionGate.requestPermission(input, signal, onPromptUnavailable);
+    return this.permissionGate.requestPermission(input, signal, onPromptUnavailable, onDenialReason);
   }
-  authorizeNetwork(host: string, port: number, signal?: AbortSignal): Promise<boolean> {
-    return this.permissionGate.authorizeNetwork(host, port, signal);
+  authorizeNetwork(
+    host: string,
+    port: number,
+    signal?: AbortSignal,
+    onDenialReason?: (reason: PermissionDenialReason) => void,
+  ): Promise<boolean> {
+    return this.permissionGate.authorizeNetwork(host, port, signal, onDenialReason);
   }
   approvePendingSettings(path: string, persist: boolean): void {
     this.permissionGate.approvePendingSettings(path, persist);
@@ -1158,6 +1165,9 @@ export class LocalCosmewClient {
   }
   usage() {
     return this.sessions.usage();
+  }
+  sessionInterventions() {
+    return this.sessions.sessionInterventions();
   }
   limits(): AccountLimits[] {
     return this.workspaceResources.limits();

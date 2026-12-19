@@ -1,6 +1,12 @@
 import {PERMISSION_MODE_LABELS} from '@cosmew/contracts';
 import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
-import {isHistoricalLimit, limitKindLabel, limitValueLabel, limitWindowLabel} from '../usage/logic';
+import {
+  formatInterventions,
+  isHistoricalLimit,
+  limitKindLabel,
+  limitValueLabel,
+  limitWindowLabel,
+} from '../usage/logic';
 import {
   AGENT_MODES,
   BUDGET_CHOICES,
@@ -116,6 +122,7 @@ export function statsFields(client: SettingsClient): SettingsFieldGroup[] {
     diff = null;
   }
   const n = (value: number | null | undefined) => (value == null ? '—' : value.toLocaleString('en-US'));
+  const interventions = client.sessionInterventions?.();
   const last = usage.last?.usage;
   return [
     {
@@ -136,6 +143,7 @@ export function statsFields(client: SettingsClient): SettingsFieldGroup[] {
             ? `+${n(diff.totalAdditions)} added / −${n(diff.totalDeletions)} removed`
             : NOT_REPORTED,
         ],
+        ...(interventions ? ([['Interventions', formatInterventions(interventions)]] as const) : []),
       ],
     },
     {

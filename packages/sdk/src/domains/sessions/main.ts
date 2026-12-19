@@ -13,6 +13,7 @@ import type {
   RewindOutcome,
   RewindScope,
   Selection,
+  SessionInterventionStats,
   SessionRecord,
   SessionSummary,
   SteerOutcome,
@@ -319,6 +320,16 @@ export class SessionTurnsController {
 
   usage() {
     return usage(this.host, this.state);
+  }
+
+  sessionInterventions(): SessionInterventionStats {
+    const id = this.state.currentSessionState?.id;
+    if (!id || !this.host.ports.getSessionInterventions) return {rejected: 0, cancelled: 0, reverted: 0};
+    try {
+      return this.host.ports.getSessionInterventions(id);
+    } catch {
+      return {rejected: 0, cancelled: 0, reverted: 0};
+    }
   }
 
   context(draft = '') {

@@ -1,6 +1,6 @@
 import type {SubagentManager} from '@cosmew/agents';
 import {CosmewError, type HookPort} from '@cosmew/contracts';
-import type {ToolDispatcher} from '@cosmew/tools';
+import type {ApprovalDenialReason, ToolDispatcher} from '@cosmew/tools';
 import {
   createRootAgentStatePort,
   createRootScopedToolDispatcher,
@@ -93,10 +93,17 @@ function buildRootDispatcherOptions(params: RootToolsWiringDeps) {
       request: Parameters<typeof toolPermissionRequest>[0],
       signal?: AbortSignal,
       onPromptUnavailable?: () => void,
+      onDenialReason?: (reason: ApprovalDenialReason) => void,
     ) => {
       const activeClient = session.getClient();
       if (activeClient)
-        return activeClient.requestPermission(toolPermissionRequest(request), signal, onPromptUnavailable);
+        return activeClient.requestPermission(
+          toolPermissionRequest(request),
+          signal,
+          onPromptUnavailable,
+          onDenialReason,
+        );
+      onDenialReason?.('prompt-unavailable');
       onPromptUnavailable?.();
       return Promise.resolve('deny' as const);
     },

@@ -12,9 +12,19 @@ import {
 import {
   MAX_PERMISSION_ENTRIES,
   type EnqueuePermissionInput,
+  type PermissionDenialReason,
   type PermissionGateHost,
   type PermissionGateState,
+  type PermissionWaiterDenialReason,
 } from './types';
+
+function scheduleAfterMicrotasks(hops: number, callback: () => void): void {
+  if (hops <= 0) {
+    callback();
+    return;
+  }
+  queueMicrotask(() => scheduleAfterMicrotasks(hops - 1, callback));
+}
 
 function denyRequest(state: PermissionGateState, request: PermissionPromptRequest): void {
   if (request.status !== 'pending') return;
@@ -22,12 +32,15 @@ function denyRequest(state: PermissionGateState, request: PermissionPromptReques
   // Đánh thức mọi tool call đang chờ prompt này; session đã xoá không bao giờ cấp quyền.
   const waiter = state.permissionWaiters.get(request.approvalId);
   state.permissionWaiters.delete(request.approvalId);
-  waiter?.({
-    approvalId: request.approvalId,
-    scopeHash: request.scopeHash,
-    decision: 'deny',
-    resolvedAt: new Date().toISOString(),
-  });
+  waiter?.(
+    {
+      approvalId: request.approvalId,
+      scopeHash: request.scopeHash,
+      decision: 'deny',
+      resolvedAt: new Date().toISOString(),
+    },
+    'approval-revoked',
+  );
 }
 
 /** Thay đổi policy làm mọi prompt cấp quyền đang chờ trở nên lỗi thời, không bao giờ duyệt. */
@@ -64,12 +77,15 @@ export function expireRequest(state: PermissionGateState, request: PermissionPro
   const waiter = state.permissionWaiters.get(request.approvalId);
   if (waiter) {
     state.permissionWaiters.delete(request.approvalId);
-    waiter({
-      approvalId: request.approvalId,
-      scopeHash: request.scopeHash,
-      decision: 'deny',
-      resolvedAt: new Date().toISOString(),
-    });
+    waiter(
+      {
+        approvalId: request.approvalId,
+        scopeHash: request.scopeHash,
+        decision: 'deny',
+        resolvedAt: new Date().toISOString(),
+      },
+      'expired',
+    );
   }
 }
 
@@ -288,6 +304,11 @@ export function resolvePermission(
   }
   prunePermissions(state);
   host.emitReactiveEvent(decision === 'deny' ? 'error' : 'done', `Permission ${req.status}`);
+  if (decision === 'deny' && waiter) {
+    // Chờ chuỗi microtask của ToolDispatcher.audit() (2 hops) và SandboxProxy.onEvent() (4 hops)
+    // hoàn tất ghi tool_audit trước khi đẩy snapshot mới qua Remote IPC.
+    scheduleAfterMicrotasks(5, () => host.notifyStateChange());
+  }
   return resolution;
 }
 
@@ -319,14 +340,16 @@ export function askPermission(
   state: PermissionGateState,
   input: EnqueuePermissionInput,
   signal?: AbortSignal,
+  onDenialReason?: (reason: PermissionDenialReason) => void,
 ): Promise<PermissionResolutionScope> {
   if (signal?.aborted) return Promise.resolve('deny');
   const request = enqueuePermissionRequest(host, state, input);
   if (request.status === 'approved_session') return Promise.resolve('session');
   return new Promise(resolve => {
-    const settle = (decision: PermissionResolutionScope) => {
+    const settle = (decision: PermissionResolutionScope, denialReason?: PermissionWaiterDenialReason) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
+      if (decision === 'deny' && denialReason) onDenialReason?.(denialReason);
       resolve(decision);
     };
     const expire = () => {
@@ -334,7 +357,7 @@ export function askPermission(
       expireRequest(state, request);
       prunePermissions(state);
       host.notifyStateChange();
-      if (!hadWaiter) settle('deny');
+      if (!hadWaiter) settle('deny', 'expired');
     };
     const onAbort = () => {
       if (request.status === 'pending') dismissPermissionDialog(host, state, request.approvalId);
@@ -342,6 +365,8 @@ export function askPermission(
     };
     const timer = setTimeout(expire, Math.max(0, Date.parse(request.expiresAt) - Date.now()));
     signal?.addEventListener('abort', onAbort, {once: true});
-    state.permissionWaiters.set(request.approvalId, resolution => settle(resolution.decision));
+    state.permissionWaiters.set(request.approvalId, (resolution, denialReason) =>
+      settle(resolution.decision, denialReason),
+    );
   });
 }

@@ -386,6 +386,7 @@ export {
   type ContextMeasurement,
   type RequestContext,
   type ResponseContext,
+  type SessionInterventionStats,
   type SessionUsage,
   type TokenOptimizationAudit,
   type TokenOptimizationVerdict,

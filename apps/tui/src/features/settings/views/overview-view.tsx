@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import {For, Show} from 'solid-js';
+import type {SessionInterventionStats} from '@cosmew/contracts';
 import type {CosmewClient} from '@cosmew/sdk';
 import type {QuotaAccount, SettingsFieldGroup} from '../logic';
 import {useTheme} from '../../../contexts/theme';
@@ -82,7 +83,12 @@ export function SettingsFields(props: {groups: SettingsFieldGroup[]; width: numb
   );
 }
 
-function SessionTotals(props: {usage: ReturnType<CosmewClient['usage']>; width: number; wide?: boolean}) {
+function SessionTotals(props: {
+  usage: ReturnType<CosmewClient['usage']>;
+  interventions?: SessionInterventionStats;
+  width: number;
+  wide?: boolean;
+}) {
   const model = useSessionTotalsModel(props);
 
   return (
@@ -91,7 +97,7 @@ function SessionTotals(props: {usage: ReturnType<CosmewClient['usage']>; width: 
         {model.copy('Session usage')}
       </TextLine>
       <Show
-        when={props.usage.turns + props.usage.historicalTurns > 0}
+        when={model.hasTurns()}
         fallback={
           <TextLine color={model.theme.color('foregroundMuted')}>
             {model.copy('No usage yet in this session.')}
@@ -112,6 +118,14 @@ function SessionTotals(props: {usage: ReturnType<CosmewClient['usage']>; width: 
             )}
           </For>
         </Box>
+      </Show>
+      <Show when={model.interventionsText()}>
+        {text => (
+          <Text preserveWhitespace wrap="wrap">
+            <Text color={model.theme.color('foregroundMuted')}>{`${model.copy('Interventions')}: `}</Text>
+            {safeText(text())}
+          </Text>
+        )}
       </Show>
     </Box>
   );
@@ -193,6 +207,7 @@ function QuotaAccountCard(props: {account: QuotaAccount; width: number; framed: 
 export function UsageOverview(props: {
   accounts: QuotaAccount[];
   summary: ReturnType<CosmewClient['usage']>;
+  interventions?: SessionInterventionStats;
   width: number;
   fullScreen?: boolean;
 }) {
@@ -200,7 +215,12 @@ export function UsageOverview(props: {
 
   return (
     <Box flexDirection="column" gap={1}>
-      <SessionTotals usage={props.summary} width={props.width} wide={layout.wide()} />
+      <SessionTotals
+        usage={props.summary}
+        interventions={props.interventions}
+        width={props.width}
+        wide={layout.wide()}
+      />
       <Box flexDirection="column" gap={layout.wide() ? 1 : 0}>
         <TextLine bold color={layout.theme.color('accent')}>
           {layout.copy('Provider quota')}

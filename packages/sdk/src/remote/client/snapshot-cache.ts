@@ -8,6 +8,7 @@ import {
   type GoalView,
   type ModelInfo,
   type ScheduledJobView,
+  type SessionInterventionStats,
   type SubagentSummaryView,
 } from '@cosmew/contracts';
 import type {CosmewClient} from '../../client';
@@ -16,6 +17,8 @@ import type {EditorMode, ReactiveAgentEvent} from '../../domains/types/client-ty
 import type {RemoteBackendMessage, RemoteEventChannel, RemoteStateSnapshot} from '../protocol';
 import {decodeWireValue} from '../wire-codec';
 import type {SubscriptionChannel} from './types';
+
+const emptySessionInterventions = (): SessionInterventionStats => ({rejected: 0, cancelled: 0, reverted: 0});
 
 /** Quản lý cache snapshot trạng thái từ xa, theo dõi phiên bản, listener snapshot và các kênh sự kiện. */
 export class RemoteSnapshotCache {
@@ -35,6 +38,7 @@ export class RemoteSnapshotCache {
       imageModelStatus: snapshot.imageModelStatus ?? emptyImageModelStatus(),
       webSearchStatus: snapshot.webSearchStatus ?? emptyWebSearchStatus(),
       voiceStatus: snapshot.voiceStatus ?? emptyVoiceStatus(),
+      sessionInterventions: snapshot.sessionInterventions ?? emptySessionInterventions(),
     };
     this.publishedReactiveEvent = snapshot.currentReactiveEvent;
   }
@@ -105,7 +109,11 @@ export class RemoteSnapshotCache {
     const next = decodeWireValue(message.state) as Partial<RemoteStateSnapshot>;
     const changed = new Set<keyof RemoteStateSnapshot>();
     const update = <K extends keyof RemoteStateSnapshot>(key: K) => {
-      const value = next[key] as RemoteStateSnapshot[K];
+      const rawValue = next[key] as RemoteStateSnapshot[K];
+      const value =
+        key === 'sessionInterventions' && rawValue === undefined
+          ? (emptySessionInterventions() as RemoteStateSnapshot[K])
+          : rawValue;
       if (Bun.deepEquals(this.snapshot[key], value, true)) return;
       this.snapshot[key] = value;
       changed.add(key);

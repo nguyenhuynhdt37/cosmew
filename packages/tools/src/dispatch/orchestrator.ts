@@ -115,6 +115,7 @@ export class ToolOrchestrator {
         at: new Date().toISOString(),
         callId: call.id,
         tool: call.name,
+        conversation: this.options.sessionId?.() ?? null,
         ...record,
         target: record.target === null ? null : this.options.redact(record.target),
       });

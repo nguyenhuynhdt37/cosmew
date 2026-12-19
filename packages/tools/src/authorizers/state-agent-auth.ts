@@ -69,7 +69,7 @@ export const stateWritePolicyHandler: PolicyHandler<PreparedStateWrite> = {
     // Luôn kiểm tra policy hiện hành kể cả sau khi đã duyệt theo phiên: rule deny của dự án phải thắng.
     // Adapter giải quyết policy sửa thường không cần hỏi; trường hợp không tin cậy sẽ hỏi.
     state.audit({target: prepared.target, phase: 'decided', decision: 'ask', reason: 'agent-state-edit'});
-    const {answer, blockedReason} = await runtime.gateway.requestUserApproval(
+    const {answer, blockedReason, denialReason} = await runtime.gateway.requestUserApproval(
       {tool: state.call.name, capability: 'agent.state.write', target: prepared.target, reason: 'agent-state-edit'},
       state.signal,
     );
@@ -100,7 +100,12 @@ export const stateWritePolicyHandler: PolicyHandler<PreparedStateWrite> = {
         prepared.target,
       );
     }
-    state.audit({target: prepared.target, phase: 'decided', decision: answer, reason: 'user'});
+    state.audit({
+      target: prepared.target,
+      phase: 'decided',
+      decision: answer,
+      reason: answer === 'deny' ? (denialReason ?? 'user') : 'user',
+    });
     return {
       gate: ['once', 'session', 'always'].includes(answer)
         ? null
@@ -230,7 +235,7 @@ export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
       .digest('hex');
     agentAuthSnapshots.set(state, {generation, sessionId, agentPolicy, toolPolicy, grantKey: scopeKey});
     state.audit({target: prepared.target, phase: 'decided', decision: 'ask', reason: 'subagent-message'});
-    const {answer, blockedReason} = await runtime.gateway.requestUserApproval(
+    const {answer, blockedReason, denialReason} = await runtime.gateway.requestUserApproval(
       {tool: state.call.name, capability: 'agent.spawn', target: prepared.target, reason: 'subagent-message', scopeKey},
       state.signal,
     );
@@ -256,17 +261,35 @@ export const agentPolicyHandler: PolicyHandler<PreparedAgent> = {
       (currentAgentPolicy === 'ask' && agentPolicy !== 'ask') ||
       (currentMessagePolicy === 'ask' && toolPolicy !== 'ask');
     const denied = agentMessageRestriction(runtime.options);
-    state.audit({target: prepared.target, phase: 'decided', decision: answer, reason: 'user'});
+    if (denied) {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'mode-restricted'});
+      return {gate: denied, viaSession: false};
+    }
+    if (changed) {
+      state.audit({target: prepared.target, phase: 'decided', decision: 'deny', reason: 'revalidation'});
+      return {
+        gate: {
+          status: 'denied',
+          code: 'DENIED',
+          content: 'Subagent message denied or its parent session changed. Nothing was sent.',
+        },
+        viaSession: false,
+      };
+    }
+    state.audit({
+      target: prepared.target,
+      phase: 'decided',
+      decision: answer,
+      reason: answer === 'deny' ? (denialReason ?? 'user') : 'user',
+    });
     return {
-      gate:
-        denied ??
-        (changed || !['once', 'session', 'always'].includes(answer)
-          ? {
-              status: 'denied',
-              code: 'DENIED',
-              content: 'Subagent message denied or its parent session changed. Nothing was sent.',
-            }
-          : null),
+      gate: !['once', 'session', 'always'].includes(answer)
+        ? {
+            status: 'denied',
+            code: 'DENIED',
+            content: 'Subagent message denied or its parent session changed. Nothing was sent.',
+          }
+        : null,
       viaSession: false,
     };
   },

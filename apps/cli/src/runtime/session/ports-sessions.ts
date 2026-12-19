@@ -24,6 +24,7 @@ type SessionPorts = Pick<
   | 'undoLast'
   | 'redo'
   | 'rewindCheckpoint'
+  | 'getSessionInterventions'
   | 'compactSession'
   | 'supersedeRequirement'
   | 'steerTurn'
@@ -162,6 +163,8 @@ function buildSessionQueueAndHistoryPorts(deps: SessionPortsDeps) {
     redo: (sessionId: string, signal?: AbortSignal) =>
       deps.history.historyTransition(() => deps.history.oneStep.redo(sessionId, signal)),
     rewindCheckpoint: deps.history.rewindCheckpoint,
+    getSessionInterventions: (sessionId: string) =>
+      deps.withSession(sessionId, () => deps.conversations.interventionStats(sessionId)),
     compactSession: (sessionId: string, instructions?: string, signal?: AbortSignal) =>
       (deps.activeConversations.get(sessionId) ?? deps.sessionHelpers.openStoredConversation(sessionId).conv).compact(
         instructions,

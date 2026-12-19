@@ -29,7 +29,14 @@ import type {ModelRouter} from '@cosmew/models';
 import type {SqliteConversations, SqliteGoalStore, SqliteToolOutputArchive, ToolAuditStore} from '@cosmew/persistence';
 import type {AccountVerificationFailure, GoalTurnExecutionResult} from '@cosmew/sdk';
 import type {Redactor, SessionGrants} from '@cosmew/security';
-import type {ApprovalRequest, CommandRuntime, SandboxConfig, SandboxProxy, ToolDispatcherOptions} from '@cosmew/tools';
+import type {
+  ApprovalDenialReason,
+  ApprovalRequest,
+  CommandRuntime,
+  SandboxConfig,
+  SandboxProxy,
+  ToolDispatcherOptions,
+} from '@cosmew/tools';
 import type {AgentDefinitionCatalog, SkillCatalog, WorkspaceRoot} from '@cosmew/workspace';
 import type {HostConfigStore} from '../../config/host-config-store';
 import type {FilePermissionSettings} from '../../permissions/main';
@@ -135,6 +142,7 @@ export interface HooksAndAutomationDeps {
     signal?: AbortSignal,
     onPromptUnavailable?: () => void,
     attribution?: SubagentPromptAttribution,
+    onDenialReason?: (reason: ApprovalDenialReason) => void,
   ) => Promise<PermissionResolutionScope>;
   resolveRootConversation: () => Conversation | undefined;
   resolveSubagentModel: (

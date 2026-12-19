@@ -14,6 +14,7 @@ import type {
   RecoveredConversation,
   RetractQueuedOptions,
   Selection,
+  SessionInterventionStats,
   SessionRecord,
   SessionSummary,
   SubagentSessionRecord,
@@ -59,7 +60,14 @@ import {
   saveTask,
 } from './mutations';
 import {deletePlan, loadPlan, loadPlanProposal, savePlan, savePlanProposal} from './plans';
-import {getSession, getSessionWorkspace, listQuotaSources, projectedSessions, queryPromptHistory} from './queries';
+import {
+  getSession,
+  getSessionInterventionStats,
+  getSessionWorkspace,
+  listQuotaSources,
+  projectedSessions,
+  queryPromptHistory,
+} from './queries';
 import {getSubagentSession, listSubagentSessions, saveSubagentSession, updateSubagentSession} from './subagents';
 import {MAX_SESSION_ATTACHMENT_BYTES, MAX_SESSION_INSTRUCTION_DIRECTORIES, type SessionStoreContext} from './types';
 
@@ -291,5 +299,9 @@ export class SqliteConversations implements ConversationStore {
 
   delete(id: string): boolean {
     return deleteSession(this.ctx, id);
+  }
+
+  interventionStats(id: string): SessionInterventionStats {
+    return getSessionInterventionStats(this.ctx.db, id);
   }
 }

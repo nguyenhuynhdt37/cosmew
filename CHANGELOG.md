@@ -6,6 +6,10 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thêm
+
+- **Thống kê can thiệp người dùng theo phiên (`SessionInterventionStats`) trên `/stats` và `/usage`:** theo dõi số lượt người dùng từ chối công cụ (`rejected`), hủy lượt đang chạy (`cancelled`) và quay lui/rút lời nhắc (`reverted`) trực tiếp từ SQLite (`tool_audit.conversation`, `input_retractions.reason`, covering index `idx_tool_audit_conv`, giữ tương thích ngược `user_version = 17`) và đồng bộ qua `RemoteStateSnapshot` (`REMOTE_IPC_PROTOCOL_VERSION = 6` giữ nguyên); hiển thị trong tab `/stats` (`/cost`), màn hình tóm tắt `/usage` (kèm bản địa hóa nhãn tiếng Việt `Can thiệp`) và báo cáo chi tiết `/usage` (`d`).
+
 ## [0.5.13] - 2026-12-19
 
 ### Thêm

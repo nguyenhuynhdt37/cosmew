@@ -23,6 +23,7 @@ import type {
   ImageModelStatus,
   Integration,
   Lesson,
+  SessionInterventionStats,
   LessonAction,
   LessonLearnedEvent,
   McpManagementAction,
@@ -110,6 +111,7 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
     signal?: AbortSignal,
     instructions?: string,
   ): Promise<RewindOutcome>;
+  getSessionInterventions?(sessionId: string): SessionInterventionStats;
   prepareImage?(input: ImageAttachmentInput): Promise<Attachment>;
   skills?(): SkillsReport;
   reloadSkills?(): SkillsReport;
@@ -185,7 +187,7 @@ export interface CosmewBackendPorts extends CosmewSessionAndWorkspacePorts {
   searchMcpStatus?(): McpServersSnapshot['servers'];
   /** Cấu hình và kiểm tra kết nối tìm kiếm web tích hợp (ADR 0201). */
   webSearch?: WebSearchPort;
-  /** Cấu hình, kiểm tra kết nối và phiên âm giọng nói đa ngôn ngữ (ADR 0204). */
+  /** Cấu hình, kiểm tra kết nối và phiên âm giọng nói đa ngôn ngữ (ADR 0203). */
   voice?: VoiceTranscriptionPort;
   /** Các prompt đã khám phá từ những máy chủ MCP người dùng đang kết nối (ADR 0121). */
   mcpPrompts?(): McpPromptView[];

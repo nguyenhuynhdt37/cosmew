@@ -168,6 +168,9 @@ exports[`settings Stats matches Ink at 40 columns 1`] = `
  API duration:          Not reported
  Wall-clock duration:   Not reported
  Code changes:          Not reported
+ Interventions:         0 rejected · 0
+                        cancelled · 0
+                        reverted
 
  Last turn cache
  Cache read:        —
@@ -343,6 +346,7 @@ exports[`settings Stats matches Ink at 80 columns 1`] = `
  API duration:          Not reported
  Wall-clock duration:   Not reported
  Code changes:          Not reported
+ Interventions:         0 rejected · 0 cancelled · 0 reverted
 
  Last turn cache
  Cache read:        —
@@ -573,6 +577,7 @@ exports[`settings Stats matches Ink at 120 columns 1`] = `
  API duration:          Not reported
  Wall-clock duration:   Not reported
  Code changes:          Not reported
+ Interventions:         0 rejected · 0 cancelled · 0 reverted
 
  Last turn cache
  Cache read:        —

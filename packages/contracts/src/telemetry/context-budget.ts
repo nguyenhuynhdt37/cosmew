@@ -174,3 +174,9 @@ export interface SessionUsage {
   turns: TurnReceipt[];
   historicalTurns: number;
 }
+
+export interface SessionInterventionStats {
+  rejected: number;
+  cancelled: number;
+  reverted: number;
+}

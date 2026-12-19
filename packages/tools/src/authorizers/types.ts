@@ -3,6 +3,7 @@ import type {HookRanEvent, PermissionDecision, SubagentEvent, ToolCall, ToolResu
 import type {ResolvedPath} from '@cosmew/workspace';
 import type {
   ApprovalDecision,
+  ApprovalDenialReason,
   ApprovalRequest,
   Audit,
   SandboxConfig,
@@ -49,7 +50,7 @@ export interface PermissionGateway {
     request: ApprovalRequest,
     signal?: AbortSignal,
     onPromptUnavailable?: () => void,
-  ): Promise<{answer: ApprovalDecision; blockedReason?: string}>;
+  ): Promise<{answer: ApprovalDecision; blockedReason?: string; denialReason?: ApprovalDenialReason}>;
   permission(params: PermissionCheckParams): Promise<Authorization>;
 }
 

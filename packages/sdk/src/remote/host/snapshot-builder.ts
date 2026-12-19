@@ -160,6 +160,7 @@ export function buildRemoteSnapshot(
     cachedModelsByAccount,
     defaultCachedModels: safeCall(() => client.cachedModels(), []),
     usage: statusDefault.usage,
+    sessionInterventions: safeCall(() => client.sessionInterventions(), {rejected: 0, cancelled: 0, reverted: 0}),
     context: resolveContext(activeSession?.id),
   };
 }

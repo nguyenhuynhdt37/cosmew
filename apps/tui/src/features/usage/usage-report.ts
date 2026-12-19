@@ -1,3 +1,4 @@
+import type {SessionInterventionStats} from '@cosmew/contracts';
 import type {AccountLimits, CosmewClient, LimitItem} from '@cosmew/sdk';
 
 export const count = (value: number | null | undefined) =>
@@ -178,14 +179,31 @@ export const field = (label: string, value: string) => label.padEnd(16) + value;
 export const tokens = (input: number | null | undefined, output: number | null | undefined) =>
   input == null && output == null ? 'Not reported' : `${short(input)} in · ${short(output)} out`;
 
+export function hasInterventions(stats: SessionInterventionStats | null | undefined): boolean {
+  return Boolean(stats && (stats.rejected > 0 || stats.cancelled > 0 || stats.reverted > 0));
+}
+
+export function formatInterventions(stats: SessionInterventionStats): string {
+  const n = (value: number) => (Number.isFinite(value) ? value.toLocaleString('en-US') : '0');
+  return `${n(stats.rejected)} rejected · ${n(stats.cancelled)} cancelled · ${n(stats.reverted)} reverted`;
+}
+
 export function usageReportRows(
   usage: ReturnType<CosmewClient['usage']>,
   limits: string[],
   details: boolean,
+  interventions?: SessionInterventionStats,
 ): string[] {
+  const interventionLine = interventions ? formatInterventions(interventions) : undefined;
   if (!details) {
     if (!usage.turns && !usage.historicalTurns)
-      return ['No usage yet.', 'Send a message or resume a conversation.', '', ...limits];
+      return [
+        'No usage yet.',
+        'Send a message or resume a conversation.',
+        ...(hasInterventions(interventions) && interventionLine ? ['', field('Interventions', interventionLine)] : []),
+        '',
+        ...limits,
+      ];
     return [
       field('Input total', short(usage.inputTokens)),
       field('Output total', short(usage.outputTokens)),
@@ -203,6 +221,7 @@ export function usageReportRows(
           : []),
       'All requests; input may repeat. Context: /context.',
       field('Reported', `${usage.reportedTurns} / ${usage.turns + usage.historicalTurns} turns`),
+      ...(interventionLine ? [field('Interventions', interventionLine)] : []),
       ...(usage.unknownTurns ? ['', 'Some turns have no usage data.'] : []),
       '',
       ...usageBreakdownRows(usage),
@@ -236,6 +255,7 @@ export function usageReportRows(
     `USD subtotal${usage.last?.usage?.costEstimated ? ' (includes API estimates)' : ' (provider-reported)'}: ${money(usage.last?.usage?.costUSD)}`,
     `Price source: ${usage.last?.usage?.pricingSource ?? 'Unavailable'}`,
     `Price observed: ${usage.last?.usage?.pricingAt ?? 'Unknown'}`,
+    ...(interventionLine ? ['', 'USER INTERVENTIONS', `Rejected / cancelled / reverted: ${interventionLine}`] : []),
     '',
     ...usageBreakdownRows(usage),
     '',

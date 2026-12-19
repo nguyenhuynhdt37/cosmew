@@ -157,7 +157,8 @@ function buildChildDispatcher(input: ChildDispatcherBuildInput): ToolDispatcher 
       untrackedEffect: deps.untrackedEffect,
     },
     auditStore: deps.toolAudit,
-    approve: (request, signal) => deps.requestClientPermission(request, signal, undefined, runContext.attribution),
+    approve: (request, signal, onPromptUnavailable, onDenialReason) =>
+      deps.requestClientPermission(request, signal, onPromptUnavailable, runContext.attribution, onDenialReason),
   });
 }
 

@@ -1,13 +1,21 @@
 import {createMemo} from 'solid-js';
+import type {SessionInterventionStats} from '@cosmew/contracts';
 import type {CosmewClient} from '@cosmew/sdk';
-import {compactTokens} from '../../usage/logic';
+import {compactTokens, formatInterventions, hasInterventions} from '../../usage/logic';
 import type {QuotaAccount, SettingsFieldGroup} from '../logic';
 import {useTheme} from '../../../contexts/theme';
 import {safeText, truncatePath} from '../../../ui/primitives/text-line';
 import {useUiTheme} from '../../../ui/tokens/ui-theme';
 import {useSettingsCopy} from '../copy';
 
-const VERBATIM_FIELD_LABELS = new Set(['Provider', 'Account', 'Model', 'Session ID', 'Settings diagnostics']);
+const VERBATIM_FIELD_LABELS = new Set([
+  'Provider',
+  'Account',
+  'Model',
+  'Session ID',
+  'Settings diagnostics',
+  'Interventions',
+]);
 
 export function distributeFieldGroups(groups: readonly SettingsFieldGroup[]): {
   left: SettingsFieldGroup[];
@@ -57,6 +65,7 @@ export function useSettingsFieldsLayout(props: {groups: SettingsFieldGroup[]; wi
 
 export function useSessionTotalsModel(props: {
   usage: ReturnType<CosmewClient['usage']>;
+  interventions?: SessionInterventionStats;
   width: number;
   wide?: boolean;
 }) {
@@ -75,8 +84,13 @@ export function useSessionTotalsModel(props: {
   ];
   const columns = () => (props.width < 62 ? 2 : metrics().length);
   const spanWidth = () => (props.wide ? Math.min(props.width, 132) : Math.min(props.width, 92));
+  const hasTurns = () => props.usage.turns + props.usage.historicalTurns > 0;
+  const interventionsText = () =>
+    props.interventions && (hasTurns() || hasInterventions(props.interventions))
+      ? formatInterventions(props.interventions)
+      : undefined;
 
-  return {theme, copy, metrics, columns, spanWidth};
+  return {theme, copy, metrics, columns, spanWidth, hasTurns, interventionsText};
 }
 
 export function useQuotaWindowModel(props: {window: QuotaAccount['windows'][number]; width: number}) {

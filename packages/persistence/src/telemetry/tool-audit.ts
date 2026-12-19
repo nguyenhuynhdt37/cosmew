@@ -13,6 +13,7 @@ export interface ToolAuditEntry {
   outcome?: string;
   code?: string;
   scopeHash?: string;
+  conversation?: string | null;
 }
 
 export const MAX_TOOL_AUDIT_ROWS = 20_000;
@@ -33,7 +34,7 @@ export class ToolAuditStore {
       this.db.transaction(() => {
         this.db
           .query(
-            'INSERT INTO tool_audit (at, call_id, tool, target, phase, decision, reason, outcome, code, scope_hash) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO tool_audit (at, call_id, tool, target, phase, decision, reason, outcome, code, scope_hash, conversation) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
           )
           .run(
             entry.at,
@@ -46,6 +47,7 @@ export class ToolAuditStore {
             entry.outcome ?? null,
             entry.code?.slice(0, 64) ?? null,
             entry.scopeHash ?? null,
+            entry.conversation ?? null,
           );
         // COUNT(*) dùng đường nhanh đếm bảng của SQLite; chỉ xoá các dòng cũ nhất theo rowid khi vượt ngưỡng lưu.
         const {count} = this.db.query('SELECT COUNT(*) AS count FROM tool_audit').get() as {count: number};
@@ -64,7 +66,7 @@ export class ToolAuditStore {
   recent(limit = 100): ToolAuditEntry[] {
     const rows = this.db
       .query(
-        'SELECT at, call_id, tool, target, phase, decision, reason, outcome, code, scope_hash FROM tool_audit ORDER BY rowid DESC LIMIT ?',
+        'SELECT at, call_id, tool, target, phase, decision, reason, outcome, code, scope_hash, conversation FROM tool_audit ORDER BY rowid DESC LIMIT ?',
       )
       .all(limit) as Record<string, string | null>[];
     return rows.map(row => ({
@@ -78,6 +80,7 @@ export class ToolAuditStore {
       outcome: row.outcome ?? undefined,
       code: row.code ?? undefined,
       ...(row.scope_hash ? {scopeHash: row.scope_hash} : {}),
+      ...(row.conversation ? {conversation: row.conversation} : {}),
     }));
   }
 }

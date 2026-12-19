@@ -324,6 +324,7 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   supersedeRequirement: rpc('Records explicit requirement supersession on backend', true),
   compact: rpc('Runs model/extractive compaction on backend', true),
   usage: snap('Reads session/account usage summary from snapshot'),
+  sessionInterventions: snap('Reads session intervention counts (rejected, cancelled, reverted) from snapshot'),
   limits: snap('Reads cached account limits from snapshot'),
   refreshLimits: rpc('Fetches live account limits/quota asynchronously on backend', true),
   context: snap('Reads context token estimate from snapshot (adjusts locally when draft text is provided)'),

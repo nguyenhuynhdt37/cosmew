@@ -17,7 +17,11 @@ export function SettingsTabsView(props: {state: SettingsState}) {
         const usage = createMemo(() => {
           props.state.revision();
           return view === 'Usage'
-            ? {accounts: quotaAccounts(props.state.client), summary: props.state.client.usage()}
+            ? {
+                accounts: quotaAccounts(props.state.client),
+                summary: props.state.client.usage(),
+                interventions: props.state.client.sessionInterventions?.(),
+              }
             : undefined;
         });
         const report = createMemo(() => {
@@ -39,6 +43,7 @@ export function SettingsTabsView(props: {state: SettingsState}) {
               <UsageOverview
                 accounts={usage()!.accounts}
                 summary={usage()!.summary}
+                interventions={usage()!.interventions}
                 width={props.state.size.width - 2}
                 fullScreen={props.state.fullScreen()}
               />

@@ -21,6 +21,8 @@ import {
   compactUsage,
   count,
   field,
+  formatInterventions,
+  hasInterventions,
   isHistoricalLimit,
   limitItemSnapshotText,
   limitItemText,
@@ -139,7 +141,8 @@ export function reportRows(
   language: UiLanguage = 'en',
 ): string[] {
   const usage = client.usage();
-  if (kind === 'usage') return usageReportRows(usage, limitRows(client.limits()), details);
+  if (kind === 'usage')
+    return usageReportRows(usage, limitRows(client.limits()), details, client.sessionInterventions?.());
   const status = client.status();
   const context = client.context(draft);
   const project = client.projectContext();
@@ -163,7 +166,9 @@ export {
   contextText,
   contextTokens,
   count,
+  formatInterventions,
   formatTokenOptimizationSummary,
+  hasInterventions,
   isHistoricalLimit,
   limitItemSnapshotText,
   limitItemText,

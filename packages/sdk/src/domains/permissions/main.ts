@@ -51,9 +51,15 @@ import {
   setPermissionMode,
   updateSandbox,
 } from './settings-and-rules';
-import type {EnqueuePermissionInput, PermissionGateHost, PermissionGateState, RequestPermissionInput} from './types';
+import type {
+  EnqueuePermissionInput,
+  PermissionDenialReason,
+  PermissionGateHost,
+  PermissionGateState,
+  RequestPermissionInput,
+} from './types';
 
-export type {EnqueuePermissionInput, PermissionGateHost, RequestPermissionInput};
+export type {EnqueuePermissionInput, PermissionDenialReason, PermissionGateHost, RequestPermissionInput};
 
 /**
  * Quản lý chế độ quyền của session, lưu trữ rule, cấu hình sandbox hệ điều hành,
@@ -234,12 +240,18 @@ export class PermissionGateController {
     input: RequestPermissionInput,
     signal?: AbortSignal,
     onPromptUnavailable?: () => void,
+    onDenialReason?: (reason: PermissionDenialReason) => void,
   ): Promise<PermissionResolutionScope> {
-    return requestPermission(this.host, this.state, input, signal, onPromptUnavailable);
+    return requestPermission(this.host, this.state, input, signal, onPromptUnavailable, onDenialReason);
   }
 
-  authorizeNetwork(host: string, port: number, signal?: AbortSignal): Promise<boolean> {
-    return authorizeNetwork(this.host, this.state, host, port, signal);
+  authorizeNetwork(
+    host: string,
+    port: number,
+    signal?: AbortSignal,
+    onDenialReason?: (reason: PermissionDenialReason) => void,
+  ): Promise<boolean> {
+    return authorizeNetwork(this.host, this.state, host, port, signal, onDenialReason);
   }
 
   approvePendingSettings(path: string, persist: boolean): void {
