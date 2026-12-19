@@ -6,6 +6,8 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-19
+
 ### Thêm
 
 - **Hỗ trợ ảnh tham chiếu (`reference_images`) cho công cụ `generate_image` (image-to-image / giữ khuôn mặt & chỉnh sửa ảnh trực tiếp qua API):**
