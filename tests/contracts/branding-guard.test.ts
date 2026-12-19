@@ -138,8 +138,7 @@ const exceptions: Exception[] = [
     reason: 'Multiline native acceptance test titles retain historical evidence labels.',
   },
   {
-    files:
-      /^(?:P01_TOKEN_RUNTIME_AUDIT|reports\/Xử lý ngữ cảnh agent|research_notes\/(?:Codex OpenCode Futryn audit\/repo|Xử lý ngữ cảnh agent\/(?:claude|codex|opencode)))\.md$/,
+    files: /^(?:docs\/audits\/P01_TOKEN_RUNTIME_AUDIT|reports\/Xử lý ngữ cảnh agent)\.md$/,
     tokens: /(?:futryn|hannes)/gi,
     reason: 'Dated read-only research/audit evidence retains its original subject and local paths.',
   },
