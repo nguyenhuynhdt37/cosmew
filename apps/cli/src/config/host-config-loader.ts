@@ -12,10 +12,12 @@ import {
   loadHostConfig,
   loadHostModelRouting,
   loadHostPermissions,
+  loadHostVoiceConfig,
   type HostConfigDiagnostic,
   type HostModelRoutingConfig,
   type HostPermissionConfig,
   type HostProviderEntry,
+  type HostVoiceTomlConfig,
 } from '@cosmew/models';
 import type {FormatterOverride} from '@cosmew/tools';
 
@@ -35,6 +37,8 @@ export interface LoadedHostConfig {
   agents: HostAgentsConfig;
   /** Định tuyến model cấp người dùng (`[model_routing]`; ADR 0188). Không bao giờ đọc từ repository. */
   modelRouting: Omit<HostModelRoutingConfig, 'diagnostics'>;
+  /** Cấu hình phiên âm giọng nói cấp người dùng (`[voice]`; ADR 0203). Không bao giờ đọc từ repository. */
+  voice: Omit<HostVoiceTomlConfig, 'diagnostics'>;
   diagnostics: HostConfigDiagnostic[];
   /** Giá trị false khi tệp có tồn tại nhưng không thể dùng trọn vẹn (không an toàn, không đọc được, không phải TOML). */
   usable: boolean;
@@ -85,6 +89,7 @@ export function loadHostConfigFromFile(path: string, reserved: ReadonlySet<strin
       roles: {},
     } as HostAgentsConfig,
     modelRouting: {} as Omit<HostModelRoutingConfig, 'diagnostics'>,
+    voice: {} as Omit<HostVoiceTomlConfig, 'diagnostics'>,
     diagnostics: [] as HostConfigDiagnostic[],
   };
   const read = readHostConfigText(path);
@@ -108,10 +113,12 @@ export function loadHostConfigFromFile(path: string, reserved: ReadonlySet<strin
   const permissions = loadHostPermissions(parsed);
   const agents = loadHostAgents(parsed);
   const modelRoutingLoaded = loadHostModelRouting(parsed);
+  const voiceLoaded = loadHostVoiceConfig(parsed);
   const lsp = loadHostLspServers(parsed);
   const formatter = loadHostFormatters(parsed);
   const {diagnostics: agentDiagnostics, ...agentsConfig} = agents;
   const {diagnostics: modelRoutingDiagnostics, ...modelRouting} = modelRoutingLoaded;
+  const {diagnostics: voiceDiagnostics, ...voice} = voiceLoaded;
   return {
     path,
     providers: config.providers,
@@ -124,11 +131,13 @@ export function loadHostConfigFromFile(path: string, reserved: ReadonlySet<strin
     permissions,
     agents: agentsConfig,
     modelRouting,
+    voice,
     diagnostics: [
       ...config.diagnostics,
       ...permissions.diagnostics,
       ...agentDiagnostics,
       ...modelRoutingDiagnostics,
+      ...voiceDiagnostics,
       ...lsp.diagnostics,
       ...formatter.diagnostics,
       ...(configuredDays !== undefined && !validDays

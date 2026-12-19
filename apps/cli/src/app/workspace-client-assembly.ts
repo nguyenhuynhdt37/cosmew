@@ -142,7 +142,7 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
   });
 
   let resolvingActiveAccount = false;
-  const imageGeneration = providers.imageGeneration.forSession(() => {
+  const resolveSessionAccountId = () => {
     if (resolvingActiveAccount) return null;
     resolvingActiveAccount = true;
     try {
@@ -151,7 +151,12 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     } finally {
       resolvingActiveAccount = false;
     }
-  });
+  };
+  const imageGeneration = providers.imageGeneration.forSession(resolveSessionAccountId);
+  const voiceTranscription = providers.voiceTranscription.forSession(
+    resolveSessionAccountId,
+    () => session.canonicalWorkspace,
+  );
 
   const rootTools = createRootToolsWiring({
     deps,
@@ -240,7 +245,7 @@ export function assembleWorkspaceRuntime(params: WorkspaceAssemblyParams) {
     setCheckpointRestore: session.setCheckpointRestore,
   });
 
-  return {automation, rootTools, wiring, sessionHelpers, history, imageGeneration};
+  return {automation, rootTools, wiring, sessionHelpers, history, imageGeneration, voiceTranscription};
 }
 
 export type AssembledWorkspaceRuntime = ReturnType<typeof assembleWorkspaceRuntime>;

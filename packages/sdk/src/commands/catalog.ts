@@ -87,7 +87,6 @@ const CLAUDE_UNAVAILABLE_COMMANDS: readonly SlashCommandDef[] = [
   unavailableClaudeCommand('/ultrareview', [], 'optional'),
   unavailableClaudeCommand('/update-config', [], 'optional'),
   unavailableClaudeCommand('/usage-credits'),
-  unavailableClaudeCommand('/voice', [], 'optional'),
   unavailableClaudeCommand('/web-setup'),
   unavailableClaudeCommand('/workflow-authoring'),
   unavailableClaudeCommand('/workflows'),
@@ -204,6 +203,19 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     aliases: ['/web-search'],
     title: 'Web Search',
     description: 'Configure built-in Web Search provider, encrypted SecureVault API keys, and test connectivity',
+    category: 'Providers & Models',
+  },
+  {
+    command: '/voice',
+    handler: 'overlay',
+    overlay: 'voice',
+    arguments: 'optional',
+    duringRequest: true,
+    argumentsDuringRequest: true,
+    aliases: ['/stt'],
+    title: 'Voice Dictation',
+    description:
+      'Configure multilingual voice dictation, dedicated Voice API keys, microphone device, and push-to-talk (F5)',
     category: 'Providers & Models',
   },
   {

@@ -194,6 +194,7 @@ export class AccountManager {
       if (s.activeAccountId === a.id) s.activeAccountId = null;
       if (s.selection?.accountId === a.id) s.selection = null;
       if (s.imageSelection?.accountId === a.id) s.imageSelection = null;
+      if (s.voiceSelection?.accountId === a.id) s.voiceSelection = null;
       s.catalogs = s.catalogs.filter(c => c.accountId !== a.id);
       for (const [path, selected] of Object.entries(s.projects))
         if (selected.accountId === a.id) delete s.projects[path];

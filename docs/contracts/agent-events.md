@@ -1,5 +1,9 @@
 # Agent events và commands
 
+## Hợp đồng `1.119`
+
+Nâng `CONTRACT_VERSION` lên `'1.119'` (`packages/contracts/src/models/provider.ts`), bổ sung hợp đồng phiên âm giọng nói đa ngôn ngữ (`VoiceStatus`, `VoiceConfigPatch`, `VoiceTestResult`, `VoiceTranscriptionRequest`, `VoiceTranscriptionResult`, `VoiceTranscriptionPort` tại `packages/contracts/src/tools/voice-transcription.ts`), trường `settings.voiceSelection?: Selection | null` (tự dọn về `null` khi đăng xuất tài khoản), danh mục slash command `/voice` (alias `/stt`, overlay `voice`), đồng bộ `voiceStatus` trên `RemoteStateSnapshot` (kèm fallback `emptyVoiceStatus()` giữ nguyên `REMOTE_IPC_PROTOCOL_VERSION = 6`) và các RPC `updateVoice`, `testVoice`, `transcribeVoice` trên `COSMEW_CLIENT_SURFACE`. SQLite `user_version = 17` và envelope JSONL giữ nguyên tương thích ngược. [ADR 0204](../adr/0204-multilingual-voice-dictation-and-routing.md)
+
 ## Hợp đồng `1.118`
 
 Nâng `CONTRACT_VERSION` lên `'1.118'` (`packages/contracts/src/models/provider.ts`), bổ sung trường tùy chọn `Provider.limits` (`providerLimitsSchema`, `modelLimitsDeclarationSchema` tại `packages/contracts/src/models/provider-limits.ts`) cho phép khai báo tường minh `contextLimit` và `outputLimit` ở cấp provider và theo từng model trong `~/.cosmew/config.toml` (`[model_providers.<id>.limits]` / `.limits.models.<modelId>` hoặc `context_limit`/`output_limit` cấp gốc), với độ ưu tiên `model > provider > catalog`. Đồng thời gia cố bảo vệ KV-cache 3 trạng thái chống cắt mù `legacy`, vá tiền tố compaction khi bật `readElision` kèm fallback `useCachedPrefix`, chuẩn hóa SSE cho custom Responses gateways và nâng cấp ngân sách/`reasoningEffort` cho evaluator/hook/session-title trên model reasoning. `REMOTE_IPC_PROTOCOL_VERSION = 6`, SQLite `user_version = 17` và envelope JSONL giữ nguyên tương thích ngược. [ADR 0202](../adr/0202-provider-model-limits-and-kv-cache-hardening.md)

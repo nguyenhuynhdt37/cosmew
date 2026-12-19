@@ -70,6 +70,7 @@ export {validateBaseURL} from './config/cloud-parser';
 export {loadHostConfig} from './config/provider-parser';
 export {appendProvider, removeProvider, renderProviderToml, replaceProvider} from './config/provider-writer';
 export {loadHostAgents, loadHostModelRouting, loadHostPermissions} from './config/sections-parser';
+export {loadHostVoiceConfig} from './config/voice-parser';
 export type {
   HostAgentsLoadedConfig,
   HostConfig,
@@ -77,6 +78,7 @@ export type {
   HostModelRoutingConfig,
   HostPermissionConfig,
   HostProviderEntry,
+  HostVoiceTomlConfig,
   TokenCommand,
 } from './config/types';
 
@@ -116,3 +118,32 @@ export {
   mapOpenAIImageQuality,
   sniffImageBytes,
 } from './image/wire';
+
+export {
+  discoverVoiceCandidates,
+  inferVoiceWire,
+  isVoiceSupportedProvider,
+  resolveVoiceCandidate,
+} from './voice/catalog';
+export {VoiceTranscriptionRouter} from './voice/main';
+export {
+  candidateVoiceId,
+  inferDefaultVoiceModelForWire,
+  type DedicatedVoiceEndpointInput,
+  type LocalVoiceBackendInfo,
+  type LocalVoiceWireCallInput,
+  type ResolvedVoiceCandidate,
+  type VoiceAccountWireCallInput,
+  type VoiceCatalogAccountEntry,
+  type VoiceCatalogSnapshot,
+  type VoiceDedicatedWireCallInput,
+  type VoiceModelSpec,
+  type VoiceTranscriptionRouterOptions,
+  type VoiceWireOutput,
+} from './voice/types';
+export {
+  createSilentProbeWavBytes,
+  encodeMultipartFormData,
+  invokeDedicatedVoiceWire,
+  invokeVoiceAccountWire,
+} from './voice/wire';

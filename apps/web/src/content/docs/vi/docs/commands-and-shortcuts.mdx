@@ -43,11 +43,16 @@ Dùng `/model` để đổi mô hình và tài khoản hội thoại đang hoạ
 
 Gõ `/image-model` không kèm tham số để mở hộp thoại tương tác `ImageModelDialog` hiển thị các ứng viên theo từng tầng ưu tiên và trạng thái fallback. Xem thêm [Mô hình và mức suy luận](../models-and-effort/) để biết đầy đủ 4 tầng xếp hạng, cấu hình `[model_routing]` và lệnh CLI `cosmew models image`.
 
+### Nhập liệu giọng nói đa ngôn ngữ (`/voice`, `F5` / `Alt+M`)
+
+Nhấn `F5` (hoặc `Alt+M`) bất kỳ lúc nào để bật/tắt thu âm đa ngôn ngữ và chèn văn bản ngay tại vị trí con trỏ, hoặc gõ `/voice` (lệnh tắt `/stt`) để cấu hình khóa API Voice riêng lưu mã hóa trong `SecureVault` (Groq Whisper Turbo, OpenAI Audio, Google Gemini Audio, máy chủ HTTP Whisper nội bộ hoặc `whisper-cli` / `mlx_whisper` offline), ngôn ngữ nhận diện (`auto`, `vi`, `en`, `ja`…), microphone và chế độ nhấn-giữ/chạm phím `Space` (ADR 0204).
+
 ## Phím tắt thiết yếu
 
 | Phím tắt        | Tác dụng                                                                                                            |
 | --------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `Tab`           | Tự hoàn thành lệnh `/`, đường dẫn `@` hoặc skill `$` đang chọn.                                                     |
+| `F5` / `Alt+M`  | Bật hoặc dừng nhập liệu giọng nói đa ngôn ngữ ngay tại vị trí con trỏ (`/voice`).                                   |
 | `Shift+Tab`     | Xoay vòng chế độ quyền: `default` &rarr; `acceptEdits` &rarr; `plan`.                                               |
 | `Alt+V`         | Chuyển nhanh giữa Fullscreen và chế độ Inline cuộn terminal gốc (`/view`).                                          |
 | `Alt+K`         | Mở Command Palette tìm kiếm nhanh mọi lệnh.                                                                         |

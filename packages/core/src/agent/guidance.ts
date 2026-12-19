@@ -76,7 +76,7 @@ export function explorationGuidance(
       : []),
     ...(has('generate_image')
       ? [
-          'generate_image: create art-directed raster visuals (hero art, illustrations, product visuals, textures—subject, lighting, composition, palette) to workspace paths instead of crude SVGs/placeholders; follows write permissions.',
+          'generate_image: create or edit art-directed raster visuals (hero art, portraits, illustrations, product shots—lighting, palette) to workspace paths; pass reference_images (1–4 local paths) to preserve a real face/person/object or edit an existing image instead of automating a browser; follows write permissions (and read for references).',
         ]
       : []),
     ...(has('agent')

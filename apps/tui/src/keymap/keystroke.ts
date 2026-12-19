@@ -42,6 +42,18 @@ const KEY_ALIASES: Record<string, string> = {
   backspace: 'backspace',
   delete: 'delete',
   del: 'delete',
+  f1: 'f1',
+  f2: 'f2',
+  f3: 'f3',
+  f4: 'f4',
+  f5: 'f5',
+  f6: 'f6',
+  f7: 'f7',
+  f8: 'f8',
+  f9: 'f9',
+  f10: 'f10',
+  f11: 'f11',
+  f12: 'f12',
 };
 const DISPLAY: Record<string, string> = {
   escape: 'esc',
@@ -51,6 +63,18 @@ const DISPLAY: Record<string, string> = {
   down: '↓',
   left: '←',
   right: '→',
+  f1: 'F1',
+  f2: 'F2',
+  f3: 'F3',
+  f4: 'F4',
+  f5: 'F5',
+  f6: 'F6',
+  f7: 'F7',
+  f8: 'F8',
+  f9: 'F9',
+  f10: 'F10',
+  f11: 'F11',
+  f12: 'F12',
 };
 
 /** `ctrl+k`, `Option+P`, `shift+tab`. Một chữ in hoa đứng riêng chỉ là chữ cái đó (không phân biệt hoa/thường). */

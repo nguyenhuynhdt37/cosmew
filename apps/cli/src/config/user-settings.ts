@@ -20,6 +20,11 @@ import {
   type UserPreferencesStore,
 } from '@cosmew/sdk';
 import {parseSettings} from '@cosmew/security';
+import {
+  parseStoredUserVoiceSettings,
+  serializeStoredUserVoiceSettings,
+  type StoredUserVoiceSettings,
+} from '../providers/voice-transcription-helpers';
 import {recoverTopLevelJsonMembers as recover} from './settings-json-recovery';
 
 const KEYS = [
@@ -141,6 +146,16 @@ export class FileAppearanceStore implements AppearanceStore, UserPreferencesStor
     this.load();
     const current = record(this.raw.webSearch) ? this.raw.webSearch : {};
     this.save({...this.raw, webSearch: {...current, provider: preference}});
+  }
+
+  readVoiceSettings(): StoredUserVoiceSettings {
+    this.load();
+    return parseStoredUserVoiceSettings(!this.blocked && this.corrupt === undefined ? this.raw.voice : undefined);
+  }
+
+  writeVoiceSettings(next: StoredUserVoiceSettings): void {
+    this.load();
+    this.save({...this.raw, voice: serializeStoredUserVoiceSettings(next)});
   }
 
   onboardingState(): {completed: readonly string[]; hasStoredTheme: boolean} {

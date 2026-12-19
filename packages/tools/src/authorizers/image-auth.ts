@@ -6,6 +6,7 @@ import {lessonPaths} from '../dispatch/lesson-evidence';
 import {isReadOnlyWriteMode, writeRuleForTarget} from '../runtimes/apply-patch';
 import {outsideWorkingDirectories} from '../working-roots';
 import {sanitizePreviewText} from './fs-patch-auth';
+import {authorizeRead, revalidateRead} from './fs-read-auth';
 import type {ActivePreparedTool, ImageWriteAuthSnapshot, InvokePolicyState, PolicyHandler} from './types';
 
 type PreparedImageWrite = Extract<ActivePreparedTool, {kind: 'image-write'}>;
@@ -93,6 +94,7 @@ function imageWriteScopeKey(
   const modelScope = resolvedPreview
     ? [resolvedPreview.candidate.accountId, resolvedPreview.candidate.providerId, resolvedPreview.candidate.modelId]
     : [prepared.request.account ?? null, prepared.request.model ?? null];
+  const refScope = prepared.referenceFiles?.length ? prepared.referenceFiles.map(f => f.absolute) : null;
   return (
     'image:' +
     contentHash(
@@ -104,6 +106,7 @@ function imageWriteScopeKey(
         prepared.overwrite,
         fallbackEnabled,
         modelScope,
+        ...(refScope ? [refScope] : []),
         'image-write-v1',
       ]),
     )
@@ -112,6 +115,9 @@ function imageWriteScopeKey(
 
 function buildDiffPreview(options: ToolDispatcherOptions, prepared: PreparedImageWrite): string {
   const lines = [`Output: ${prepared.target} (${prepared.overwrite ? 'overwrite allowed' : 'create new'})`];
+  if (prepared.referenceFiles?.length) {
+    lines.push(`References: ${prepared.referenceFiles.map(f => f.relative).join(', ')}`);
+  }
   if (prepared.preview) {
     const {candidate, source} = prepared.preview;
     const {fallbackEnabled, candidateCount} = readFallbackContext(options, prepared);
@@ -239,6 +245,20 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
       };
     }
 
+    const referenceReads: Array<NonNullable<ImageWriteAuthSnapshot['referenceReads']>[number]> = [];
+    for (const refFile of prepared.referenceFiles ?? []) {
+      const readAuth = await authorizeRead({
+        options,
+        gateway,
+        tool: state.call.name,
+        file: refFile,
+        audit: state.audit,
+        signal: state.signal,
+      });
+      if (readAuth.gate) return {gate: readAuth.gate, viaSession: false};
+      referenceReads.push({file: refFile, viaSession: readAuth.viaSession, decision: readAuth.readDecision});
+    }
+
     const evaluated = evaluateImageWrite(options, state.call.name, prepared.destination);
     const scopeKey = imageWriteScopeKey(options, prepared);
     const generation = options.grants.generationFor('fs.write');
@@ -250,6 +270,7 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
       outsideWorkspace: evaluated.outsideWorkspace,
       editRule: evaluated.editRule,
       toolRule: evaluated.toolRule,
+      ...(referenceReads.length > 0 ? {referenceReads} : {}),
     };
 
     return gateway.permission({
@@ -274,6 +295,16 @@ export const imageWritePolicyHandler: PolicyHandler<PreparedImageWrite> = {
 
   revalidate(runtime, state, prepared, authorization) {
     const {options} = runtime;
+    for (const ref of state.imageAuth?.referenceReads ?? []) {
+      const readFailure = revalidateRead({
+        options,
+        file: ref.file,
+        viaSession: ref.viaSession,
+        audit: state.audit,
+        authorizedDecision: ref.decision,
+      });
+      if (readFailure) return state.finish(readFailure);
+    }
     const failure = checkImageWriteStillAllowed(
       options,
       state.call.name,

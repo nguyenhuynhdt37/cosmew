@@ -46,6 +46,7 @@ export type PreparedTool = {
       kind: 'image-write';
       target: string;
       destination: WriteTarget;
+      referenceFiles?: readonly ResolvedPath[];
       request: ImageGenerationRequest;
       overwrite: boolean;
       preview?: {candidate: ImageModelCandidate; source: ImageSelectionSource} | null;

@@ -1,5 +1,6 @@
 import {
   emptyImageModelStatus,
+  emptyVoiceStatus,
   emptyWebSearchStatus,
   isSessionInScope,
   type AppearanceConfig,
@@ -151,6 +152,7 @@ export function buildRemoteSnapshot(
     mcpServers: client.mcpServers(),
     mcpPrompts: client.mcpPrompts(),
     webSearchStatus: safeCall(() => client.webSearchStatus(), emptyWebSearchStatus()),
+    voiceStatus: safeCall(() => client.voiceStatus(), emptyVoiceStatus()),
     providers: client.listProviders(),
     accounts,
     recentModels: safeCall(() => client.recentModels(), []),

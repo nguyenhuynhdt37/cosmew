@@ -7,6 +7,7 @@ export type CommandOverlay =
   | 'models'
   | 'image-models'
   | 'web-search'
+  | 'voice'
   | 'sessions'
   | 'sandbox'
   | 'permissions'

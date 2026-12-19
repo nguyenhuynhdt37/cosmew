@@ -3,18 +3,14 @@ import {
   MAX_IMAGE_GENERATION_BYTES,
   ProviderBillingError,
   sniffImageMimeType,
-  type ImageAspectRatio,
-  type ImageGenerationRequest,
   type ImageMimeType,
-  type ImageModelCandidate,
-  type ImageQuality,
   type ImageWireKind,
-  type Provider,
 } from '@cosmew/contracts';
 import {billingMarker} from '../transport/errors';
 import type {ImageWireOutput} from './types';
+import {buildWireRequest, mapAspectRatioToOpenAISize, mapOpenAIImageQuality} from './wire-requests';
 
-export {MAX_IMAGE_GENERATION_BYTES};
+export {MAX_IMAGE_GENERATION_BYTES, buildWireRequest, mapAspectRatioToOpenAISize, mapOpenAIImageQuality};
 
 /** Kiểm tra magic byte ảnh (PNG, JPEG, WebP, GIF); alias của `sniffImageMimeType` (`@cosmew/contracts`). */
 export const sniffImageBytes = sniffImageMimeType;
@@ -73,119 +69,6 @@ function decodeDataUrlImage(raw: string, maxBytes: number): DecodedImage | null 
   // Không tải URL http(s) ngoài (bất biến SSRF): chỉ nhận data URL base64 nội tuyến.
   const match = DATA_URL_IMAGE_RE.exec(raw.trim());
   return match?.[1] ? decodeBase64Image(match[1], maxBytes) : null;
-}
-
-/** Ánh xạ tỷ lệ khung hình chuẩn tắc sang chuỗi kích thước ảnh tương thích OpenAI cho model đích. */
-export function mapAspectRatioToOpenAISize(aspectRatio: ImageAspectRatio, modelId: string): string {
-  const isGptImage = /(?:^|\/)gpt-image/i.test(modelId);
-  const isDallE3 = /(?:^|\/)dall-e-3/i.test(modelId);
-  if (aspectRatio === '1:1' || /(?:^|\/)dall-e-2/i.test(modelId)) return '1024x1024';
-  if (isGptImage) {
-    return aspectRatio === '16:9' || aspectRatio === '3:2' || aspectRatio === '4:3' || aspectRatio === '21:9'
-      ? '1536x1024'
-      : '1024x1536';
-  }
-  if (aspectRatio === '16:9' || aspectRatio === '21:9') return '1792x1024';
-  if (aspectRatio === '9:16') return '1024x1792';
-  if (aspectRatio === '3:2' || aspectRatio === '4:3') return isDallE3 ? '1792x1024' : '1536x1024';
-  return isDallE3 ? '1024x1792' : '1024x1536';
-}
-
-/** Ánh xạ chất lượng ảnh chuẩn (`standard` | `high`) sang `quality` OpenAI Images theo provider/model. */
-export function mapOpenAIImageQuality(
-  quality: ImageQuality | undefined,
-  _provider: Provider,
-  modelId: string,
-): 'medium' | 'high' | 'standard' | 'hd' | undefined {
-  if (!quality) return undefined;
-  if (/(?:^|\/)gpt-image/i.test(modelId)) return quality === 'high' ? 'high' : 'medium';
-  if (/(?:^|\/)dall-e-3/i.test(modelId)) return quality === 'high' ? 'hd' : 'standard';
-  return undefined;
-}
-
-function assertSafeModelPath(modelId: string): string {
-  const trimmed = modelId.trim();
-  const unsafe =
-    !trimmed ||
-    /[\x00-\x1f\x7f\\?#%]/.test(trimmed) ||
-    trimmed.split('/').some(seg => !seg || seg === '.' || seg === '..');
-  if (unsafe) {
-    const err = new CosmewError('INVALID_INPUT');
-    err.message = 'Image model ID contains unsafe URL characters or path segments.';
-    throw err;
-  }
-  return trimmed;
-}
-
-function openAIImagesUrl(provider: Provider, modelId: string): string {
-  const safeModel = assertSafeModelPath(modelId);
-  const baseURL = provider.baseURL.replace(/\/$/, '');
-  if (provider.protocol === 'azure' && provider.azure?.useDeploymentBasedUrls) {
-    const path = new URL(baseURL).pathname.replace(/\/$/, '').toLowerCase();
-    const dep = encodeURIComponent(safeModel);
-    if (path.endsWith('/openai')) return `${baseURL}/deployments/${dep}/images/generations`;
-    if (!path.endsWith('/openai/v1')) return `${baseURL}/openai/deployments/${dep}/images/generations`;
-  }
-  return `${baseURL}/images/generations`;
-}
-
-/** Tạo URL yêu cầu HTTP thuần và body JSON cho một lượt gọi wire adapter tạo ảnh. */
-export function buildWireRequest(
-  provider: Provider,
-  candidate: ImageModelCandidate,
-  request: ImageGenerationRequest,
-): {url: string; body: Record<string, unknown>} {
-  const baseURL = provider.baseURL.replace(/\/$/, '');
-  const safeModelId = assertSafeModelPath(candidate.modelId);
-  const bareModel = assertSafeModelPath(safeModelId.replace(/^models\//, ''));
-  if (candidate.wire === 'gemini-native') {
-    return {
-      url: `${baseURL}/models/${encodeURIComponent(bareModel)}:generateContent`,
-      body: {
-        contents: [{role: 'user', parts: [{text: request.prompt}]}],
-        generationConfig: {
-          responseModalities: ['IMAGE', 'TEXT'],
-          ...(request.aspectRatio ? {imageConfig: {aspectRatio: request.aspectRatio}} : {}),
-        },
-      },
-    };
-  }
-  if (candidate.wire === 'gemini-imagen') {
-    return {
-      url: `${baseURL}/models/${encodeURIComponent(bareModel)}:predict`,
-      body: {
-        instances: [{prompt: request.prompt}],
-        parameters: {sampleCount: 1, ...(request.aspectRatio ? {aspectRatio: request.aspectRatio} : {})},
-      },
-    };
-  }
-  if (candidate.wire === 'openai-images') {
-    const size =
-      request.size?.trim() ||
-      (request.aspectRatio ? mapAspectRatioToOpenAISize(request.aspectRatio, safeModelId) : undefined);
-    const quality = mapOpenAIImageQuality(request.quality, provider, safeModelId);
-    const isGptImage = /(?:^|\/)gpt-image/i.test(safeModelId);
-    return {
-      url: openAIImagesUrl(provider, safeModelId),
-      body: {
-        model: safeModelId,
-        prompt: request.prompt,
-        n: 1,
-        ...(size ? {size} : {}),
-        ...(quality ? {quality} : {}),
-        ...(!isGptImage ? {response_format: 'b64_json'} : {}),
-      },
-    };
-  }
-  return {
-    url: `${baseURL}/chat/completions`,
-    body: {
-      model: safeModelId,
-      messages: [{role: 'user', content: request.prompt}],
-      modalities: ['image', 'text'],
-      ...(request.aspectRatio ? {image_config: {aspect_ratio: request.aspectRatio}} : {}),
-    },
-  };
 }
 
 function throwIfPayloadError(payload: unknown, sanitize?: (text: string) => string): void {

@@ -24,7 +24,20 @@ export function useComposerViewModel(props: ComposerViewProps) {
   const outerWidth = () => Math.max(1, props.width ?? terminal().columns ?? 80);
   const gutterCells = () => (heroStage() ? 4 : 2);
   const innerWidth = () => Math.max(1, outerWidth() - gutterCells());
+  const voicePhase = () => props.controller.voiceIndicator?.phase ?? null;
   const hint = () => {
+    if (voicePhase() === 'listening') {
+      return tr(
+        'Listening — speak naturally, text streams here…',
+        'Đang nghe — hãy nói tự nhiên, chữ sẽ tự chạy vào đây…',
+      );
+    }
+    if (voicePhase() === 'transcribing') {
+      return tr('Transcribing speech…', 'Đang phiên âm giọng nói…');
+    }
+    if (voicePhase() === 'warmup') {
+      return tr('Keep holding Space to speak…', 'Giữ tiếp phím Space để nói…');
+    }
     if (props.controller.draft.value === '!') return props.placeholder ?? tr('Type a shell command', 'Nhập lệnh shell');
     if (props.controller.busy)
       return props.controller.queued.length
@@ -42,14 +55,31 @@ export function useComposerViewModel(props: ComposerViewProps) {
   };
   // `#` giờ chỉ là tiền tố điều phối: vẫn giữ nguyên prompt và các rule thông thường (spec 2).
   const mode = () => (isBashDraft(props.controller.draft) ? ('bash' as const) : ('prompt' as const));
-  const promptColor = () =>
-    mode() === 'bash' ? ui.color('bashMode') : theme.color(props.controller.busy ? 'foregroundMuted' : 'foreground');
-  const ruleColor = () => (mode() === 'bash' ? ui.color('bashMode') : undefined);
-  const accentBarColor = () => (mode() === 'bash' ? ui.color('bashMode') : ui.color('accent'));
+  const promptColor = () => {
+    if (voicePhase() === 'listening') return ui.color('error');
+    if (voicePhase() === 'transcribing' || voicePhase() === 'warmup') return theme.color('warning');
+    return mode() === 'bash'
+      ? ui.color('bashMode')
+      : theme.color(props.controller.busy ? 'foregroundMuted' : 'foreground');
+  };
+  const ruleColor = () => {
+    if (voicePhase() === 'listening') return ui.color('error');
+    if (voicePhase() === 'transcribing' || voicePhase() === 'warmup') return theme.color('warning');
+    return mode() === 'bash' ? ui.color('bashMode') : undefined;
+  };
+  const accentBarColor = () => {
+    if (voicePhase() === 'listening') return ui.color('error');
+    if (voicePhase() === 'transcribing' || voicePhase() === 'warmup') return theme.color('warning');
+    return mode() === 'bash' ? ui.color('bashMode') : ui.color('accent');
+  };
   const displayValue = () =>
     mode() === 'prompt' ? props.controller.draft.value : props.controller.draft.value.slice(1);
   const displayCursor = () => Math.max(0, props.controller.draft.cursor - (mode() === 'prompt' ? 0 : 1));
-  const marker = () => (mode() === 'bash' ? '! ' : '❯ ');
+  const marker = () => {
+    if (voicePhase() === 'listening') return '● ';
+    if (voicePhase() === 'transcribing' || voicePhase() === 'warmup') return '◌ ';
+    return mode() === 'bash' ? '! ' : '❯ ';
+  };
   const effort = () =>
     props.controller.status.activeModel?.reasoningEfforts?.length
       ? safeText(props.controller.status.reasoningEffort ?? 'default')

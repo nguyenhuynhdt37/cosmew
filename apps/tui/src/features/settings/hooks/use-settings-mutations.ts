@@ -289,6 +289,10 @@ export function useSettingsMutations(params: SettingsMutationsParams) {
       params.subdialogs.openWebSearch(params.width());
       return;
     }
+    if (action === 'voice') {
+      params.subdialogs.openVoice(params.width());
+      return;
+    }
     if (isInlineValueAction(action, activeAppearance())) {
       applyInline(row, 1);
       return;

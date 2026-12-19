@@ -84,8 +84,8 @@ afterEach(() => {
 });
 
 describe('Contract 1.117 — Web Search configuration, SecureVault storage & Remote IPC', () => {
-  test('CONTRACT_VERSION is 1.118 and selectSearchProvider respects explicit preference over env priority', () => {
-    expect(CONTRACT_VERSION).toBe('1.118');
+  test('CONTRACT_VERSION is 1.119 and selectSearchProvider respects explicit preference over env priority', () => {
+    expect(CONTRACT_VERSION).toBe('1.119');
     const keys = {EXA_API_KEY: 'exa-secret', TAVILY_API_KEY: 'tvly-secret'};
     expect(selectSearchProvider(keys, 'auto')).toBe('exa');
     expect(selectSearchProvider(keys, 'tavily')).toBe('tavily');

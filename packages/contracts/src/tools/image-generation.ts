@@ -5,6 +5,9 @@ import {MAX_ATTACHMENT_BYTES, idSchema, modelIdSchema, type Selection} from '../
 /** Giới hạn trần cứng (20 MiB) cho dữ liệu ảnh giải mã nhận từ provider và ghi xuống đĩa. */
 export const MAX_IMAGE_GENERATION_BYTES = MAX_ATTACHMENT_BYTES;
 
+/** Số lượng ảnh tham chiếu đầu vào tối đa cho một lượt `generate_image` (image-to-image / face reference). */
+export const MAX_IMAGE_REFERENCE_COUNT = 4;
+
 export const IMAGE_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] as const;
 export type ImageAspectRatio = (typeof IMAGE_ASPECT_RATIOS)[number];
 export const imageAspectRatioSchema = z.enum(IMAGE_ASPECT_RATIOS);
@@ -70,12 +73,21 @@ export function emptyImageModelStatus(): ImageModelStatus {
   };
 }
 
+/** Một ảnh tham chiếu đã kiểm tra quyền đọc và magic byte để truyền vào provider tạo/chỉnh sửa ảnh. */
+export interface ImageReferenceInput {
+  readonly bytes: Uint8Array;
+  readonly mimeType: ImageMimeType;
+  readonly name?: string;
+}
+
 /** Payload đầu vào để tạo một ảnh thông qua bộ định tuyến đa tài khoản. */
 export interface ImageGenerationRequest {
   prompt: string;
   aspectRatio?: ImageAspectRatio;
   size?: string;
   quality?: ImageQuality;
+  /** Ảnh tham chiếu tùy chọn (tối đa `MAX_IMAGE_REFERENCE_COUNT`) cho giữ khuôn mặt, nhân vật hoặc chỉnh sửa ảnh. */
+  referenceImages?: readonly ImageReferenceInput[];
   /** Ghi đè tường minh tùy chọn (`modelId` hoặc `providerOrAlias:modelId`). */
   model?: string;
   /** Ghi đè tường minh tùy chọn cho ID tài khoản hoặc bí danh. */

@@ -29,6 +29,7 @@ export interface BuildComposerControllerInput {
   controls: ReturnType<typeof useComposerControls>;
   completions: ReturnType<typeof useComposerCompletions>;
   actions: ReturnType<typeof createComposerActions>;
+  voiceIndicator?: () => ComposerController['voiceIndicator'];
 }
 
 export function buildComposerController(deps: BuildComposerControllerInput): ComposerController {
@@ -175,6 +176,9 @@ export function buildComposerController(deps: BuildComposerControllerInput): Com
     },
     get workspaceAccess() {
       return !!options.workspaceAccess;
+    },
+    get voiceIndicator() {
+      return deps.voiceIndicator?.() ?? null;
     },
     submit: submitController.submit,
     paste: images.pasteDroppedImages,

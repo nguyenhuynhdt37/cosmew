@@ -5,6 +5,7 @@ import type {Completion} from '../autocomplete/main';
 import type {TaskBreakdown, VisibleTask} from '../background-tasks/tasks';
 import type {PasteState} from '../paste/logic';
 import type {SessionUsageDisplay} from '../usage/logic';
+import type {ComposerVoiceIndicatorState} from '../voice/types';
 import type {ComposerFooterAction, UpdateBannerState} from './status/types';
 import type {VimState} from './vim';
 
@@ -115,6 +116,7 @@ export interface ComposerController {
   readonly completionError: string;
   readonly startupSuggestion: string | undefined;
   readonly workspaceAccess: boolean;
+  readonly voiceIndicator?: ComposerVoiceIndicatorState | null;
   submit: (override?: string) => Promise<void>;
   paste: (text: string) => void;
   interrupt: () => boolean;

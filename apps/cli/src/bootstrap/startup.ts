@@ -31,6 +31,9 @@ export function startup(directory = defaultStateDirectory(), services: StartupSe
   });
   const {extensions, attachMcpInteractions} = createStartupExtensions({directory, security, services});
   const providers = createStartupProviders({directory, storage, security, services});
+  providers.voiceTranscription.setStatusChangeListener(() => {
+    for (const client of extensions.mcpClients) client.notifyVoiceStatusChanged();
+  });
   const {providerRuntime, hostSync} = providers;
 
   attachMcpInteractions({storage, providers});
@@ -70,6 +73,7 @@ export function startup(directory = defaultStateDirectory(), services: StartupSe
     accounts: providers.accounts,
     router: providers.router,
     imageGeneration: providers.imageGeneration,
+    voiceTranscription: providers.voiceTranscription,
     transport: providerRuntime.transport,
     catalog: providerRuntime.catalog,
     resolveAccount: providerRuntime.resolveAccount,

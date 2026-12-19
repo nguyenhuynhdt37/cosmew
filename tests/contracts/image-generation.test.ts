@@ -1340,6 +1340,84 @@ describe('Group 2 — Wire adapters over ProviderTransport, SSRF guard & magic b
       'xai/grok-2-image:openai-images',
     ]);
   });
+
+  test('referenceImages routes Gemini inlineData, gateway Gemini chat-modalities, OpenAI multipart /images/edits, and rejects unsupported wires', async () => {
+    const refImage = {bytes: VALID_PNG_BYTES, mimeType: 'image/png' as const, name: 'face.png'};
+
+    // 1) gemini-native includes inlineData alongside prompt text
+    const gemini = preset('gemini');
+    const geminiHarness = await createTransportWithMockFetch(gemini, 'gemini-ref', 'sk-gem', () =>
+      Response.json({
+        candidates: [{content: {parts: [{inlineData: {mimeType: 'image/png', data: VALID_PNG_B64}}]}}],
+      }),
+    );
+    await invokeImageWire({
+      transport: geminiHarness.transport,
+      candidate: candidateFor(gemini, geminiHarness.account, 'gemini-2.5-flash-image', 'gemini-native', 1),
+      request: {prompt: 'Portrait in charcoal suit', referenceImages: [refImage]},
+    });
+    const gemParts = ((geminiHarness.calls[0]!.body.contents as Array<{parts: unknown[]}>)[0]?.parts ?? []) as Array<
+      Record<string, unknown>
+    >;
+    expect(gemParts).toHaveLength(2);
+    expect(gemParts[1]).toEqual({inlineData: {mimeType: 'image/png', data: VALID_PNG_B64}});
+
+    // 2) OpenAI-compatible gateway wrapping Gemini (e.g. agy-ultra) upgrades openai-images -> chat-modalities with image_url data URI
+    const routerProvider = makeGatewayProvider('agy-ultra', 'agy ultra', 'https://router.example.test/v1');
+    const gwHarness = await createTransportWithMockFetch(routerProvider, 'agy-ultra', 'sk-gw', () =>
+      Response.json({
+        choices: [{message: {role: 'assistant', content: `![image](data:image/png;base64,${VALID_PNG_B64})`}}],
+      }),
+    );
+    const gwOut = await invokeImageWire({
+      transport: gwHarness.transport,
+      candidate: candidateFor(routerProvider, gwHarness.account, 'ag/gemini-3.1-flash-image', 'openai-images', 3),
+      request: {prompt: 'Keep face and dress in suit', aspectRatio: '3:4', referenceImages: [refImage]},
+    });
+    expect(gwHarness.calls[0]!.url).toBe('https://router.example.test/v1/chat/completions');
+    expect(gwHarness.calls[0]!.body.modalities).toEqual(['image', 'text']);
+    const gwContent =
+      (gwHarness.calls[0]!.body.messages as Array<{content: Array<Record<string, unknown>>}>)[0]?.content ?? [];
+    expect(gwContent[1]).toEqual({type: 'image_url', image_url: {url: `data:image/png;base64,${VALID_PNG_B64}`}});
+    expect(gwOut.bytes).toEqual(VALID_PNG_BYTES);
+
+    // 3) OpenAI gpt-image-1 sends multipart/form-data to /images/edits
+    const openai = preset('openai');
+    let capturedMultipartCt = '';
+    let capturedMultipartBody = '';
+    let capturedEditUrl = '';
+    const oaHarness = await createTransportWithMockFetch(openai, 'oa-ref', 'sk-oa', (url, init) => {
+      capturedEditUrl = url;
+      capturedMultipartCt = new Headers(init.headers).get('content-type') ?? '';
+      capturedMultipartBody = new TextDecoder().decode(init.body as Uint8Array);
+      return Response.json({data: [{b64_json: VALID_PNG_B64}]});
+    });
+    await invokeImageWire({
+      transport: oaHarness.transport,
+      candidate: candidateFor(openai, oaHarness.account, 'gpt-image-1', 'openai-images', 2),
+      request: {prompt: 'Edit background', referenceImages: [refImage, refImage]},
+    });
+    expect(capturedEditUrl).toBe('https://api.openai.com/v1/images/edits');
+    expect(capturedMultipartCt).toContain('multipart/form-data; boundary=');
+    expect(capturedMultipartBody).toContain('name="image[]"; filename="face.png"');
+
+    // 4) gemini-imagen and dall-e-3 fail explicitly with UNSUPPORTED when referenceImages are provided
+    await expect(
+      invokeImageWire({
+        transport: geminiHarness.transport,
+        candidate: candidateFor(gemini, geminiHarness.account, 'imagen-3.0-generate-002', 'gemini-imagen', 1),
+        request: {prompt: 'Unsupported', referenceImages: [refImage]},
+      }),
+    ).rejects.toMatchObject({code: 'UNSUPPORTED'});
+
+    await expect(
+      invokeImageWire({
+        transport: oaHarness.transport,
+        candidate: candidateFor(openai, oaHarness.account, 'dall-e-3', 'openai-images', 2),
+        request: {prompt: 'Unsupported', referenceImages: [refImage]},
+      }),
+    ).rejects.toMatchObject({code: 'UNSUPPORTED'});
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1661,6 +1739,7 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
       sandbox: () => ({...DEFAULT_SANDBOX_CONFIG, readOnly: false, permissionMode: readMode()}),
       permissionRules: () => readRules(),
       toolPolicy: tool => permissionRuleDecision(readRules(), {tool: 'Tool', target: tool}),
+      readPolicy: relative => permissionRuleDecision(readRules(), {tool: 'Read', target: relative}),
       writePolicy: relative => permissionRuleDecision(readRules(), {tool: 'Edit', target: relative}),
       web: config.port ? {imageGeneration: config.port} : undefined,
       redact: config.redact ?? (s => s),
@@ -1670,6 +1749,7 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
         const forcedAsk =
           request.reason === 'secret-file-write' ||
           request.reason === 'outside-writable-roots' ||
+          request.reason === 'outside-working-directories' ||
           request.reason === 'project-write-rule';
         const kind = APPROVAL_KIND_FOR_REASON[request.reason] ?? 'edit';
         if (!forcedAsk && permissionModeDecision(readMode(), kind) === 'allow') {
@@ -2481,6 +2561,112 @@ describe('Group 4 — ToolDispatcher & writeBinaryFileSecure security invariants
 
     const readerOnlyProfile = profileFromDefinition({...illustratorDef, name: 'reader', tools: ['read']});
     expect(readerOnlyProfile.readOnly).toBe(true);
+  });
+
+  test('generate_image reference_images enforces Read policy, outside-workspace approval, magic bytes, secret scan, and scopeKey isolation', async () => {
+    const root = makeTempDir('cosmew-img-refs-');
+    const outsideDir = makeTempDir('cosmew-img-outside-');
+    writeFileSync(join(root, 'face.png'), VALID_PNG_BYTES);
+    writeFileSync(join(root, 'secret-face.png'), VALID_PNG_BYTES);
+    writeFileSync(join(root, 'fake.png'), 'not-a-real-png-file-just-text');
+    writeFileSync(join(outsideDir, 'ext-face.png'), VALID_PNG_BYTES);
+
+    const stub = createStubImagePort();
+    const denyRules = {deny: ['Read(./secret-face.png)'], ask: [], allow: []};
+    const env = createModeAwareDispatcher({
+      workspaceRoot: root,
+      mode: 'acceptEdits',
+      port: stub.port,
+      rules: denyRules,
+      onPrompt: async req => {
+        if (req.reason === 'outside-working-directories') return 'deny';
+        return 'once';
+      },
+    });
+
+    // 1) Valid workspace reference_images succeeds, passes verified bytes, and includes References in diffPreview
+    const okRes = await env.dispatcher.invoke({
+      id: 'ref-ok',
+      name: 'generate_image',
+      input: {
+        prompt: 'Portrait wearing a black suit',
+        path: 'out/suit.png',
+        reference_images: ['face.png'],
+      },
+    });
+    expect(okRes.status).toBe('ok');
+    expect(stub.calls).toHaveLength(1);
+    expect(stub.calls[0]!.referenceImages).toHaveLength(1);
+    expect(stub.calls[0]!.referenceImages![0]!.mimeType).toBe('image/png');
+    expect(stub.calls[0]!.referenceImages![0]!.bytes).toEqual(VALID_PNG_BYTES);
+    expect(env.allApprovals.at(-1)?.diffPreview).toContain('References: face.png');
+
+    // 2) Denied Read(...) rule blocks reference_images before calling port.generate()
+    const callsBeforeDeny = stub.calls.length;
+    const deniedRes = await env.dispatcher.invoke({
+      id: 'ref-deny',
+      name: 'generate_image',
+      input: {
+        prompt: 'Use denied image',
+        path: 'out/denied.png',
+        reference_images: ['secret-face.png'],
+      },
+    });
+    expect(deniedRes.status).toBe('denied');
+    expect(stub.calls).toHaveLength(callsBeforeDeny);
+
+    // 3) Outside-workspace reference image prompts with fs.read outside-working-directories and blocks on deny
+    const outsideRes = await env.dispatcher.invoke({
+      id: 'ref-outside',
+      name: 'generate_image',
+      input: {
+        prompt: 'Use outside photo',
+        path: 'out/outside.png',
+        reference_images: [join(outsideDir, 'ext-face.png')],
+      },
+    });
+    expect(outsideRes.status).toBe('denied');
+    expect(env.userPrompts.some(p => p.capability === 'fs.read' && p.reason === 'outside-working-directories')).toBe(
+      true,
+    );
+    expect(stub.calls).toHaveLength(callsBeforeDeny);
+
+    // 4) Non-image file disguised as .png is rejected with INVALID_INPUT before calling provider
+    const fakeRes = await env.dispatcher.invoke({
+      id: 'ref-fake',
+      name: 'generate_image',
+      input: {
+        prompt: 'Use fake png',
+        path: 'out/fake.png',
+        reference_images: ['fake.png'],
+      },
+    });
+    expect(fakeRes).toMatchObject({status: 'error', code: 'INVALID_INPUT'});
+    expect(stub.calls).toHaveLength(callsBeforeDeny);
+
+    // 5) Image containing a registered secret is blocked before upload
+    const secretMarker = 'sk-cosmew-ref-secret-9999';
+    const taintedPng = new Uint8Array(VALID_PNG_BYTES.length + secretMarker.length);
+    taintedPng.set(VALID_PNG_BYTES, 0);
+    taintedPng.set(new TextEncoder().encode(secretMarker), VALID_PNG_BYTES.length);
+    writeFileSync(join(root, 'tainted.png'), taintedPng);
+    const redactEnv = createModeAwareDispatcher({
+      workspaceRoot: root,
+      mode: 'acceptEdits',
+      port: stub.port,
+      redact: s => s.replaceAll(secretMarker, '[REDACTED]'),
+    });
+    const taintedRes = await redactEnv.dispatcher.invoke({
+      id: 'ref-secret',
+      name: 'generate_image',
+      input: {
+        prompt: 'Use tainted png',
+        path: 'out/tainted.png',
+        reference_images: ['tainted.png'],
+      },
+    });
+    expect(taintedRes).toMatchObject({status: 'denied', code: 'DENIED'});
+    expect(stub.calls).toHaveLength(callsBeforeDeny);
   });
 });
 

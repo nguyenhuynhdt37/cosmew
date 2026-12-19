@@ -43,11 +43,16 @@ Use `/model` to switch the active conversation model and account, and `/image-mo
 
 Passing no arguments opens the interactive `ImageModelDialog` showing discovered candidates by tier and fallback status. See [Models & effort](../models-and-effort/) for the 4-tier priority order, `[model_routing]` configuration, and `cosmew models image` CLI commands.
 
+### Multilingual voice dictation (`/voice`, `F5` / `Alt+M`)
+
+Press `F5` (or `Alt+M`) anytime to start or stop multilingual voice dictation and insert transcribed speech directly at your cursor, or run `/voice` (alias `/stt`) to configure a dedicated Voice API key in `SecureVault` (Groq Whisper Turbo, OpenAI Audio, Google Gemini Audio, custom local HTTP Whisper, or offline `whisper-cli` / `mlx_whisper`), language hints (`auto`, `vi`, `en`, `ja`, etc.), microphone device, and optional Spacebar hold/tap activation (ADR 0204).
+
 ## Essential keyboard shortcuts
 
 | Key             | Action                                                                                             |
 | --------------- | -------------------------------------------------------------------------------------------------- |
 | `Tab`           | Complete the highlighted slash command, `@` file path, or `$` skill.                               |
+| `F5` / `Alt+M`  | Start or stop multilingual voice dictation at the current cursor position (`/voice`).              |
 | `Shift+Tab`     | Cycle permission mode: `default` &rarr; `acceptEdits` &rarr; `plan`.                               |
 | `Alt+V`         | Toggle between Fullscreen and native scrollback Inline view (`/view`).                             |
 | `Alt+K`         | Open the searchable Command Palette.                                                               |

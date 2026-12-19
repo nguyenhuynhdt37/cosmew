@@ -234,6 +234,12 @@ export const WEB_COMPANION_CONTROL_STYLES = `  aside.inspector {
   .diff-line.context { color: var(--fg-muted); }
   .diff-binary { padding: 8px 10px; font-style: italic; }
   .muted-note { color: var(--fg-subtle); font-size: 12px; }
+  .voice-recording {
+    border-color: rgba(255, 96, 112, 0.75);
+    background: var(--danger-dim);
+    color: var(--danger);
+    font-weight: 600;
+  }
   @media (max-width: 1100px) {
     main { grid-template-columns: 220px minmax(0, 1fr) 320px; }
   }

@@ -219,6 +219,8 @@ const MODEL_ROUTING_FIELDS = new Set([
   'goal_evaluator',
   'image_model',
   'image_fallback',
+  'voice_model',
+  'voice_fallback',
 ]);
 const IMAGE_MODEL_SCOPE_RE = /^[^\x00-\x1f\x7f]{1,100}$/;
 
@@ -256,12 +258,20 @@ export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
       else result.diagnostics.push({message: 'model_routing.image_fallback must be true or false; using false.'});
       continue;
     }
+    if (key === 'voice_fallback') {
+      if (typeof value === 'boolean') result.voiceFallback = value;
+      else result.diagnostics.push({message: 'model_routing.voice_fallback must be true or false; using false.'});
+      continue;
+    }
     if (typeof value !== 'string') {
       result.diagnostics.push({message: `model_routing.${key} must be a valid model id.`});
       continue;
     }
     const modelId = value.trim();
-    const valid = key === 'image_model' ? isValidImageModelConfig(modelId) : modelIdSchema.safeParse(modelId).success;
+    const valid =
+      key === 'image_model' || key === 'voice_model'
+        ? isValidImageModelConfig(modelId)
+        : modelIdSchema.safeParse(modelId).success;
     if (!valid) {
       result.diagnostics.push({message: `model_routing.${key} must be a valid model id.`});
       continue;
@@ -271,6 +281,7 @@ export function loadHostModelRouting(parsed: unknown): HostModelRoutingConfig {
     else if (key === 'title') result.title = modelId;
     else if (key === 'goal_evaluator') result.goalEvaluator = modelId;
     else if (key === 'image_model') result.imageModel = modelId;
+    else if (key === 'voice_model') result.voiceModel = modelId;
   }
 
   return result;

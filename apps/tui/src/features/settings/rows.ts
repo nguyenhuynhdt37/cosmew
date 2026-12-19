@@ -1,4 +1,5 @@
-import type {AppearanceConfig} from '@cosmew/contracts';
+import {emptyVoiceStatus, type AppearanceConfig} from '@cosmew/contracts';
+import {formatVoiceConfigValue} from '../voice/main';
 import {formatWebSearchConfigValue} from '../web-search/main';
 import {
   APPEARANCE_DESCRIPTIONS,
@@ -202,6 +203,10 @@ export function modelsConfigRows(client: SettingsClient, language: 'en' | 'vi' =
   const status = client.status();
   const tr = (en: string, vi: string) => (language === 'vi' ? vi : en);
   const webSearchValue = formatWebSearchConfigValue(client.webSearchStatus(), tr);
+  const voiceValue = formatVoiceConfigValue(
+    typeof client.voiceStatus === 'function' ? client.voiceStatus() : emptyVoiceStatus(),
+    tr,
+  );
   return [
     {
       label: 'Provider',
@@ -252,6 +257,15 @@ export function modelsConfigRows(client: SettingsClient, language: 'en' | 'vi' =
       source: 'user / vault',
       scope: 'global',
       description: 'Configure built-in Web Search provider, encrypted API keys, and test connectivity (/search)',
+    },
+    {
+      label: 'Voice dictation',
+      value: voiceValue,
+      action: 'voice',
+      source: 'user / vault',
+      scope: 'global',
+      description:
+        'Configure multilingual Voice STT models, dedicated Voice API keys, microphone, and F5 shortcut (/voice)',
     },
     {
       label: 'Tools capability',

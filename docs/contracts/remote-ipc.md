@@ -49,6 +49,8 @@ SDK contract 1.116 bổ sung trường `imageModelStatus` (`ImageModelStatus`) v
 
 SDK contract 1.117 bổ sung trường `webSearchStatus` (`WebSearchStatus`, chỉ chứa metadata nguồn khóa `vault|env|none`, không chứa khóa thô) vào `RemoteStateSnapshot`, đồng thời đăng ký `updateWebSearch` và `testWebSearch` dạng `rpc` (`mutatesState: true`) trên `COSMEW_CLIENT_SURFACE`. `REMOTE_IPC_PROTOCOL_VERSION = 6` được giữ nguyên và `RemoteSnapshotCache.init()` áp dụng fallback `emptyWebSearchStatus()` cho snapshot cũ. [ADR 0201](../adr/0201-web-search-tui-config-and-history-search-ux.md)
 
+SDK contract 1.119 bổ sung trường `voiceStatus` (`VoiceStatus`, chỉ chứa metadata nguồn khóa `vault|env|account|none`, không chứa khóa thô) vào `RemoteStateSnapshot`, đồng thời đăng ký `updateVoice`, `testVoice` (`mutatesState: true`) và `transcribeVoice` (truyền payload `Uint8Array` WAV 16kHz + `AbortSignal` qua `wire-codec`) trên `COSMEW_CLIENT_SURFACE`. `REMOTE_IPC_PROTOCOL_VERSION = 6` giữ nguyên với fallback `emptyVoiceStatus()`. [ADR 0204](../adr/0204-multilingual-voice-dictation-and-routing.md)
+
 ## Phiên bản
 
 - Hằng số: `REMOTE_IPC_PROTOCOL_VERSION = 6` (`packages/sdk/src/remote/protocol.ts`).

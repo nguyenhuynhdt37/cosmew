@@ -66,6 +66,12 @@
     "description": "Configure built-in Web Search provider, encrypted SecureVault API keys, and test connectivity"
   },
   {
+    "command": "/voice",
+    "aliases": ["/stt"],
+    "category": "Providers & Models",
+    "description": "Configure multilingual real-time voice dictation (F5/Alt+M/Space), dedicated Voice API keys, language, and microphone"
+  },
+  {
     "command": "/login",
     "aliases": ["/connect"],
     "category": "Providers & Models",

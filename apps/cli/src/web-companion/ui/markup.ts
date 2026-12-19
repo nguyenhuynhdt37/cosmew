@@ -69,6 +69,7 @@ export const WEB_COMPANION_BODY_MARKUP = `<div class="app">
           <span id="usage-label">Loopback-only · Authenticated</span>
           <div class="composer-right">
             <input type="file" id="image-file-input" class="hidden" accept="image/png,image/jpeg,image/gif,image/webp">
+            <button id="voice-btn" type="button" title="Voice dictation (Alt+M)" disabled>Mic</button>
             <button id="attach-btn" disabled>Attach image</button>
             <button id="send-btn" class="primary" disabled>Send</button>
           </div>

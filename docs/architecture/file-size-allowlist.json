@@ -12,7 +12,7 @@
     {
       "path": "packages/sdk/src/client.ts",
       "category": "facade-contract",
-      "maxLines": 1170,
+      "maxLines": 1190,
       "reason": "Public CosmewClient facade surface and SDK method dispatch contract."
     },
     {
@@ -24,7 +24,7 @@
     {
       "path": "packages/contracts/src/index.ts",
       "category": "facade-contract",
-      "maxLines": 650,
+      "maxLines": 720,
       "reason": "Explicit public re-export facade for @cosmew/contracts without wildcard exports."
     },
     {

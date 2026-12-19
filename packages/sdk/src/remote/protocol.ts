@@ -32,6 +32,7 @@ import type {
   SubagentSummaryView,
   ThemeManifest,
   TurnBudget,
+  VoiceStatus,
   WebSearchStatus,
 } from '@cosmew/contracts';
 import type {CosmewClient} from '../client';
@@ -134,6 +135,7 @@ export interface RemoteStateSnapshot {
   mcpServers: McpServersSnapshot;
   mcpPrompts: McpPromptView[];
   webSearchStatus: WebSearchStatus;
+  voiceStatus: VoiceStatus;
   integrations: Integration[];
   providers: Provider[];
   providerPresets: Provider[];

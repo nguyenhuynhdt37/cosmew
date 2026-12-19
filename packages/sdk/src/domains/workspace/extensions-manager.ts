@@ -1,5 +1,6 @@
 import {
   CosmewError,
+  emptyVoiceStatus,
   emptyWebSearchStatus,
   type HookManagementAction,
   type HookManagementResult,
@@ -12,6 +13,11 @@ import {
   type PluginManagementAction,
   type PluginManagementResult,
   type PluginSnapshot,
+  type VoiceConfigPatch,
+  type VoiceStatus,
+  type VoiceTestResult,
+  type VoiceTranscriptionRequest,
+  type VoiceTranscriptionResult,
   type WebSearchConfigPatch,
   type WebSearchProviderId,
   type WebSearchStatus,
@@ -97,6 +103,35 @@ export class ExtensionsManager {
     } finally {
       this.host.notifyStateChange();
     }
+  }
+
+  voiceStatus(): VoiceStatus {
+    return structuredClone(this.host.ports.voice?.status() ?? emptyVoiceStatus());
+  }
+
+  async updateVoice(patch: VoiceConfigPatch): Promise<VoiceStatus> {
+    if (!this.host.ports.voice) throw new CosmewError('UNSUPPORTED');
+    try {
+      return structuredClone(await this.host.ports.voice.update(patch));
+    } finally {
+      this.host.notifyStateChange();
+    }
+  }
+
+  async testVoice(target?: string, signal?: AbortSignal): Promise<VoiceTestResult> {
+    if (!this.host.ports.voice) throw new CosmewError('UNSUPPORTED');
+    if (signal?.aborted) throw new CosmewError('CANCELLED');
+    try {
+      return structuredClone(await this.host.ports.voice.test(target, signal));
+    } finally {
+      this.host.notifyStateChange();
+    }
+  }
+
+  async transcribeVoice(request: VoiceTranscriptionRequest, signal?: AbortSignal): Promise<VoiceTranscriptionResult> {
+    if (!this.host.ports.voice) throw new CosmewError('UNSUPPORTED');
+    if (signal?.aborted) throw new CosmewError('CANCELLED');
+    return structuredClone(await this.host.ports.voice.transcribe(request, signal));
   }
 
   async hooksManager(): Promise<HooksManagerSnapshot> {

@@ -1,4 +1,4 @@
-import type {HostAgentsConfig, Provider} from '@cosmew/contracts';
+import type {HostAgentsConfig, Provider, VoiceWireKind} from '@cosmew/contracts';
 
 /**
  * Cấu hình provider phía host (ADR 0046): các bảng `[model_providers.<id>]` trong tệp cấp người dùng
@@ -51,6 +51,25 @@ export interface HostModelRoutingConfig {
   goalEvaluator?: string;
   imageModel?: string;
   imageFallback?: boolean;
+  voiceModel?: string;
+  voiceFallback?: boolean;
+  diagnostics: HostConfigDiagnostic[];
+}
+
+export interface HostVoiceTomlConfig {
+  enabled?: boolean;
+  wire?: VoiceWireKind;
+  baseURL?: string;
+  envKey?: string;
+  requiresAuth?: boolean;
+  httpHeaders?: Record<string, string>;
+  envHttpHeaders?: Record<string, string>;
+  queryParams?: Record<string, string>;
+  modelId?: string;
+  language?: string;
+  fallback?: boolean;
+  command?: string;
+  modelPath?: string;
   diagnostics: HostConfigDiagnostic[];
 }
 

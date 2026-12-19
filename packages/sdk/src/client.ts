@@ -88,6 +88,11 @@ import {
   type UserAnswers,
   type UserInputOutcome,
   type UserQuestion,
+  type VoiceConfigPatch,
+  type VoiceStatus,
+  type VoiceTestResult,
+  type VoiceTranscriptionRequest,
+  type VoiceTranscriptionResult,
   type WebSearchConfigPatch,
   type WebSearchProviderId,
   type WebSearchStatus,
@@ -750,6 +755,21 @@ export class LocalCosmewClient {
     return this.workspaceResources.testWebSearch(provider, signal);
   }
   notifyWebSearchStatusChanged(): void {
+    this.notifyStateChange();
+  }
+  voiceStatus(): VoiceStatus {
+    return this.workspaceResources.voiceStatus();
+  }
+  async updateVoice(patch: VoiceConfigPatch): Promise<VoiceStatus> {
+    return this.workspaceResources.updateVoice(patch);
+  }
+  async testVoice(target?: string, signal?: AbortSignal): Promise<VoiceTestResult> {
+    return this.workspaceResources.testVoice(target, signal);
+  }
+  async transcribeVoice(request: VoiceTranscriptionRequest, signal?: AbortSignal): Promise<VoiceTranscriptionResult> {
+    return this.workspaceResources.transcribeVoice(request, signal);
+  }
+  notifyVoiceStatusChanged(): void {
     this.notifyStateChange();
   }
 

@@ -28,6 +28,7 @@ import type {PluginStudioTab} from '../../features/plugins/types';
 import {RewindDialog} from '../../features/rewind/main';
 import {UndoDialog} from '../../features/undo/main';
 import {Usage, useUsage} from '../../features/usage/main';
+import {VoiceDialog} from '../../features/voice/main';
 import {WebSearchDialog} from '../../features/web-search/main';
 import type {SettingsSection} from '../../features/settings/logic';
 
@@ -167,6 +168,12 @@ export function createFeatureDialogOpener(deps: {
       case 'search':
         return show('web-search', () => (
           <WebSearchDialog width={options.width()} initialQuery={args} onChanged={options.changed} />
+        ));
+      case 'voice':
+      case 'voice-model':
+      case 'dictate':
+        return show('voice', () => (
+          <VoiceDialog width={options.width()} initialQuery={args} onChanged={options.changed} />
         ));
       case 'effort':
         return show(route, () => <EffortDialog width={options.width()} />);

@@ -9,6 +9,7 @@ import {WEB_COMPANION_SCRIPT_RENDERERS} from './scripts/renderers';
 import {WEB_COMPANION_SCRIPT_SSE} from './scripts/sse';
 import {WEB_COMPANION_SCRIPT_STATE} from './scripts/state';
 import {WEB_COMPANION_SCRIPT_STATUS} from './scripts/status';
+import {WEB_COMPANION_SCRIPT_VOICE} from './scripts/voice';
 import {WEB_COMPANION_CONTROL_STYLES} from './styles/controls';
 import {WEB_COMPANION_LAYOUT_STYLES} from './styles/layout';
 import {WEB_COMPANION_MESSAGE_STYLES} from './styles/messages';
@@ -54,6 +55,7 @@ const WEB_COMPANION_SCRIPT = [
   WEB_COMPANION_SCRIPT_PANELS,
   WEB_COMPANION_SCRIPT_ACTIONS,
   WEB_COMPANION_SCRIPT_ATTACHMENTS_DIFF,
+  WEB_COMPANION_SCRIPT_VOICE,
   WEB_COMPANION_SCRIPT_SSE,
   WEB_COMPANION_SCRIPT_BOOTSTRAP,
 ].join('\n\n');

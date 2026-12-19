@@ -5,6 +5,7 @@ import {useClientEvents, useClientState, type CosmewClient} from '../../../conte
 import {useUiLanguage, useTranslateText} from '../../../contexts/ui-language';
 import {expandPastes} from '../../paste/main';
 import {footerShortcutColumns} from '../../help/logic';
+import {useVoiceDictation} from '../../voice/main';
 import {createComposerActions} from '../composer-actions';
 import {buildComposerController} from '../composer-controller';
 import type {ComposerController, ComposerOptions, SubmitAcceptance} from '../types';
@@ -227,6 +228,20 @@ export function useComposer(options: ComposerOptions) {
     },
   });
 
+  const voice = useVoiceDictation({
+    client,
+    reactiveRevision,
+    isActive: () => options.isActive !== false,
+    isBlocked: () => historySearch.isOpen() || controls.footer() !== null || notices.hasShortcutsRef(),
+    getDraft: () => draftBuffer.current,
+    changeDraft: (next, showMenu) => draftBuffer.change(next, showMenu),
+    submitDraft: () => {
+      void submitController.submit();
+    },
+    report: notices.report,
+    flash: notices.flash,
+  });
+
   const actions = createComposerActions({
     options,
     tr,
@@ -245,6 +260,8 @@ export function useComposer(options: ComposerOptions) {
     setEscapeAt: value => {
       escapeAt = value;
     },
+    cancelVoice: () => voice.cancel(),
+    finishVoiceOnEnter: () => voice.finishOnEnter(),
   });
 
   useComposerKeys({
@@ -257,6 +274,7 @@ export function useComposer(options: ComposerOptions) {
     completions,
     controls,
     enter: actions.enter,
+    voice,
     dismissShortcuts: notices.dismissShortcuts,
     hasShortcutsRef: notices.hasShortcutsRef,
     openShortcuts: notices.openShortcuts,
@@ -292,5 +310,6 @@ export function useComposer(options: ComposerOptions) {
     controls,
     completions,
     actions,
+    voiceIndicator: voice.indicator,
   });
 }

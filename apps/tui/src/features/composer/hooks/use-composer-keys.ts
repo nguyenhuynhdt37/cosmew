@@ -33,6 +33,10 @@ export interface ComposerKeysOptions {
   completions: ReturnType<typeof useComposerCompletions>;
   controls: ReturnType<typeof useComposerControls>;
   enter: () => void;
+  voice?: {
+    toggle: () => void;
+    handleSpaceKey: (key: Key) => boolean;
+  };
   dismissShortcuts: () => boolean;
   hasShortcutsRef: () => boolean;
   openShortcuts: () => void;
@@ -111,6 +115,7 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
       openShortcuts();
       return true;
     }
+    if (text === ' ' && deps.voice?.handleSpaceKey(key)) return true;
     if (key.escape || key.return || key.tab) return true;
     return draftBuffer.handleEditKey(text, key, {
       cycleEffort: controls.cycleEffort,
@@ -174,6 +179,9 @@ export function useComposerKeys(deps: ComposerKeysOptions) {
       }),
       'chat:stash': guarded(draftBuffer.stashPrompt),
       'chat:imagePaste': guarded(images.pasteClipboardImage),
+      'voice:pushToTalk': guarded(() => {
+        deps.voice?.toggle();
+      }),
       'chat:suspend': guarded(() => {
         controls.bridge(options.onSuspend, 'terminal suspend bridge');
       }),

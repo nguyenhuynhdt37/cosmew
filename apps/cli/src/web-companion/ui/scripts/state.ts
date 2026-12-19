@@ -41,6 +41,7 @@ export const WEB_COMPANION_SCRIPT_STATE = `(() => {
     messages: document.getElementById('messages'),
     attachmentBar: document.getElementById('attachment-bar'),
     imageFileInput: document.getElementById('image-file-input'),
+    voiceBtn: document.getElementById('voice-btn'),
     attachBtn: document.getElementById('attach-btn'),
     promptInput: document.getElementById('prompt-input'),
     sendBtn: document.getElementById('send-btn'),
@@ -110,6 +111,7 @@ export const WEB_COMPANION_SCRIPT_STATE = `(() => {
     lastEventId: null,
     countdownTimer: null,
     activeTab: 'actions',
+    voiceTranscribing: false,
   };
 
   function el(tag, className, text) {
@@ -147,6 +149,7 @@ export const WEB_COMPANION_SCRIPT_STATE = `(() => {
     els.sendBtn.disabled = disabled;
     els.newSessionBtn.disabled = disabled;
     els.attachBtn.disabled = disabled;
+    if (els.voiceBtn && !state.voiceTranscribing) els.voiceBtn.disabled = !state.authenticated;
     els.modeSelect.disabled = !state.authenticated;
     els.folderTrustBanner.classList.toggle('visible', state.authenticated && state.needsFolderTrust);
     els.trustFolderSession.disabled = disabled || state.trustPending;

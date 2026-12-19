@@ -204,10 +204,12 @@ export const COSMEW_CLIENT_SURFACE: Record<CosmewClientMethodName, RemoteSurface
   webSearchStatus: snap('Reads built-in Web Search provider preference and credential sources from snapshot'),
   updateWebSearch: rpc('Updates Web Search provider preference or vault API key on backend', true),
   testWebSearch: rpc('Tests Web Search connectivity for the active or requested provider on backend', true),
-  notifyWebSearchStatusChanged: unsupported(
-    'notifyWebSearchStatusChanged',
-    'Triggers Web Search status refresh notification on backend',
-  ),
+  notifyWebSearchStatusChanged: unsupported('notifyWebSearchStatusChanged', 'Refreshes Web Search status on backend'),
+  voiceStatus: snap('Reads Voice preferences, dedicated API status, and ranked STT models'),
+  updateVoice: rpc('Updates Voice preferences, pinned model, or dedicated vault API key on backend', true),
+  testVoice: rpc('Tests Voice STT connectivity with a 200ms silent WAV probe on backend', true),
+  transcribeVoice: rpc('Transcribes recorded 16kHz mono WAV audio on backend'),
+  notifyVoiceStatusChanged: unsupported('notifyVoiceStatusChanged', 'Refreshes Voice status on backend'),
 
   // --- Năng lực, sự kiện phản ứng & tương tác ---
   availableTools: snap('Reads currently offered Cosmew tool names from snapshot'),

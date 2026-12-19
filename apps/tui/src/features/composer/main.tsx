@@ -5,6 +5,7 @@ import {Box} from '../../ui/primitives/primitives';
 import {Rule} from '../../ui/primitives/rule';
 import {TextLine} from '../../ui/primitives/text-line';
 import {Autocomplete} from '../autocomplete/main';
+import {VoiceIndicator} from '../voice/main';
 import {useComposer} from './hooks/use-composer';
 import {useComposerViewModel} from './hooks/use-composer-view-model';
 import {UpdateBanner} from './status/banners';
@@ -64,6 +65,7 @@ export function ComposerView(props: ComposerViewProps) {
             outerWidth={vm.outerWidth()}
             compactExit={vm.compactExit()}
           />
+          <VoiceIndicator state={vm.compactExit() ? null : props.controller.voiceIndicator} width={vm.outerWidth()} />
           <Rule width={vm.outerWidth()} color={vm.ruleColor()} />
           <ComposerInput
             controller={props.controller}

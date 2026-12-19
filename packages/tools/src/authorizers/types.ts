@@ -75,6 +75,7 @@ export interface ImageWriteAuthSnapshot {
   outsideWorkspace: boolean;
   editRule?: 'allow' | 'ask' | 'deny';
   toolRule?: 'allow' | 'ask' | 'deny';
+  referenceReads?: readonly {file: ResolvedPath; viaSession: boolean; decision?: PermissionDecision}[];
 }
 
 export interface InvokePolicyState {

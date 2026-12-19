@@ -49,6 +49,8 @@ export const settingsSchema = z
     recentModels: z.array(selectionSchema).max(20).optional(),
     /** Cặp tài khoản+model do người dùng ghim tùy chọn cho tính năng tạo ảnh tích hợp (ADR 0200, contract 1.116). */
     imageSelection: selectionSchema.nullable().optional(),
+    /** Cặp tài khoản+model do người dùng ghim tùy chọn cho tính năng phiên âm giọng nói (ADR 0203, contract 1.119). */
+    voiceSelection: selectionSchema.nullable().optional(),
   })
   .superRefine((settings, ctx) => {
     const unique = (values: string[]) => new Set(values).size === values.length;
@@ -71,6 +73,7 @@ export const settingsSchema = z
       (settings.activeAccountId && !validAccount(settings.activeAccountId)) ||
       (settings.selection && !validAccount(settings.selection.accountId)) ||
       (settings.imageSelection && !validAccount(settings.imageSelection.accountId)) ||
+      (settings.voiceSelection && !validAccount(settings.voiceSelection.accountId)) ||
       Object.values(settings.projects).some(p => !validAccount(p.accountId))
     )
       ctx.addIssue({code: 'custom', message: 'Invalid selection'});

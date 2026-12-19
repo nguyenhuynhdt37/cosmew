@@ -27,6 +27,7 @@ import {
   handlePostModel,
   handlePostTrust,
 } from './routes/workspace';
+import {handleGetVoiceStatus, handlePostVoiceTranscribe} from './routes/voice';
 import {isAllowedFetchSite, isAllowedHost, isAllowedOrigin, verifyBearerToken, verifySessionCookie} from './security';
 import type {SseHub} from './sse-hub';
 import {HttpStatusError, type WebCompanionContext} from './types';
@@ -101,6 +102,8 @@ function dispatchStaticApiRoute(
   if (pathname === '/api/model' && method === 'POST') return handlePostModel(ctx, req);
   if (pathname === '/api/compact' && method === 'POST') return handlePostCompact(ctx, req);
   if (pathname === '/api/attachments' && method === 'POST') return handlePostAttachment(ctx, req);
+  if (pathname === '/api/voice/status' && method === 'GET') return handleGetVoiceStatus(ctx);
+  if (pathname === '/api/voice/transcribe' && method === 'POST') return handlePostVoiceTranscribe(ctx, req);
   return null;
 }
 

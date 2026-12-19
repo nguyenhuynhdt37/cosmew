@@ -29,6 +29,11 @@ import type {
   SubagentSummaryView,
   ThemeManifest,
   ToolResult,
+  VoiceConfigPatch,
+  VoiceStatus,
+  VoiceTestResult,
+  VoiceTranscriptionRequest,
+  VoiceTranscriptionResult,
   WebSearchConfigPatch,
   WebSearchProviderId,
   WebSearchStatus,
@@ -167,6 +172,18 @@ export class WorkspaceResourcesController {
   }
   testWebSearch(provider?: WebSearchProviderId, signal?: AbortSignal): Promise<WebSearchTestResult> {
     return this.extensions.testWebSearch(provider, signal);
+  }
+  voiceStatus(): VoiceStatus {
+    return this.extensions.voiceStatus();
+  }
+  updateVoice(patch: VoiceConfigPatch): Promise<VoiceStatus> {
+    return this.extensions.updateVoice(patch);
+  }
+  testVoice(target?: string, signal?: AbortSignal): Promise<VoiceTestResult> {
+    return this.extensions.testVoice(target, signal);
+  }
+  transcribeVoice(request: VoiceTranscriptionRequest, signal?: AbortSignal): Promise<VoiceTranscriptionResult> {
+    return this.extensions.transcribeVoice(request, signal);
   }
   hooksManager(): Promise<HooksManagerSnapshot> {
     return this.extensions.hooksManager();

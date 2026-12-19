@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {idSchema, modelIdSchema} from '../core/primitives';
 import {providerLimitsSchema} from './provider-limits';
 
-export const CONTRACT_VERSION = '1.118' as const;
+export const CONTRACT_VERSION = '1.119' as const;
 
 export const protocolSchema = z.enum([
   'chat',

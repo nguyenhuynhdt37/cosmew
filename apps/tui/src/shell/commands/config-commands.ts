@@ -5,6 +5,7 @@ import {callClient} from '../../platform/client-call';
 import {themeSelection} from '../../theme/resolve';
 import {commandTranslator} from './helpers';
 import type {CommandAction, CommandHost} from './types';
+import {handleVoiceOverlay} from './voice-command';
 
 async function handleWebSearchOverlay(
   host: CommandHost,
@@ -160,6 +161,10 @@ export const configHandlers = {
     }
     if (def.overlay === 'web-search') {
       await handleWebSearchOverlay(host, args, tr);
+      return;
+    }
+    if (def.overlay === 'voice') {
+      await handleVoiceOverlay(host, args, tr);
       return;
     }
     if (def.overlay === 'mcp' && args) {

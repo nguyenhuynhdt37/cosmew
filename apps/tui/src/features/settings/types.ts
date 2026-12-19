@@ -25,4 +25,5 @@ export interface SettingsSubdialogs {
   openSandbox: (width: number) => void;
   openThemes: (scope: SettingsScope) => void;
   openWebSearch: (width: number) => void;
+  openVoice: (width: number) => void;
 }

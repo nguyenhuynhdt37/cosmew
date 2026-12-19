@@ -47,6 +47,7 @@ import type {ChatGPTOAuthOptions} from '../providers/chatgpt-oauth/types';
 import type {createHostProviderSync} from '../providers/host-provider-sync';
 import type {ImageGenerationService} from '../providers/image-generation';
 import type {createProviderRuntime} from '../providers/main';
+import type {VoiceTranscriptionService} from '../providers/voice-transcription';
 import type {WebSearchService} from '../providers/web-search-service';
 import type {BackgroundTasks} from '../runtime/background-tasks';
 import type {createProjectInstructionsRuntime} from '../runtime/instructions/main';
@@ -121,6 +122,7 @@ export interface AppProvidersContext {
   hostSync: HostProviderSync;
   providerRuntime: ProviderRuntime;
   imageGeneration: ImageGenerationService;
+  voiceTranscription: VoiceTranscriptionService;
 }
 
 export interface AppExtensionsContext {

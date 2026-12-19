@@ -4,6 +4,7 @@ import {fetchModelsDev} from '@cosmew/security';
 import type {Application} from '../bootstrap/startup';
 import {ask} from '../shared/input';
 import {handleImageModelsCommand} from './image-models';
+import {handleVoiceModelsCommand} from './voice-models';
 import {check, fail, output, progress, str, type CliOptions} from './main-options';
 
 const VALID_CAPABILITIES = new Set(['text', 'tools', 'streaming', 'vision', 'reasoning']);
@@ -19,6 +20,10 @@ export async function handleModelsCommand(
 ): Promise<void> {
   if (action === 'image') {
     handleImageModelsCommand(app, argument, extraArgs, options);
+    return;
+  }
+  if (action === 'voice') {
+    await handleVoiceModelsCommand(app, argument, extraArgs, options, signal);
     return;
   }
   const a = account();

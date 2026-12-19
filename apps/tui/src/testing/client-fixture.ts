@@ -1,9 +1,15 @@
 import {
   emptySettings,
+  emptyVoiceStatus,
   emptyWebSearchStatus,
   FutrynError,
   type ImageModelStatus,
   type Selection,
+  type VoiceConfigPatch,
+  type VoiceStatus,
+  type VoiceTestResult,
+  type VoiceTranscriptionRequest,
+  type VoiceTranscriptionResult,
   type WebSearchConfigPatch,
   type WebSearchProviderId,
   type WebSearchStatus,
@@ -17,6 +23,10 @@ export type ClientFixtureOverrides = Partial<FutrynBackendPorts> & {
   webSearchStatus?: () => WebSearchStatus;
   updateWebSearch?: (patch: WebSearchConfigPatch) => Promise<WebSearchStatus> | WebSearchStatus;
   testWebSearch?: (provider?: WebSearchProviderId, signal?: AbortSignal) => Promise<WebSearchTestResult>;
+  voiceStatus?: () => VoiceStatus;
+  updateVoice?: (patch: VoiceConfigPatch) => Promise<VoiceStatus> | VoiceStatus;
+  testVoice?: (target?: string, signal?: AbortSignal) => Promise<VoiceTestResult>;
+  transcribeVoice?: (request: VoiceTranscriptionRequest, signal?: AbortSignal) => Promise<VoiceTranscriptionResult>;
 };
 
 const EMPTY_IMAGE_MODEL_STATUS: ImageModelStatus = {
@@ -29,8 +39,18 @@ const EMPTY_IMAGE_MODEL_STATUS: ImageModelStatus = {
 
 /** Real SDK over hermetic ports. Unsupported operations throw; no provider/OS compatibility claims. */
 export function createClientFixture(overrides: ClientFixtureOverrides = {}) {
-  const {imageModelStatus, selectImageModel, webSearchStatus, updateWebSearch, testWebSearch, ...portOverrides} =
-    overrides;
+  const {
+    imageModelStatus,
+    selectImageModel,
+    webSearchStatus,
+    updateWebSearch,
+    testWebSearch,
+    voiceStatus,
+    updateVoice,
+    testVoice,
+    transcribeVoice,
+    ...portOverrides
+  } = overrides;
   const state = emptySettings();
   const unavailable = (): never => {
     throw new FutrynError('UNSUPPORTED');
@@ -62,6 +82,29 @@ export function createClientFixture(overrides: ClientFixtureOverrides = {}) {
           status: () => imageModelStatus?.() ?? EMPTY_IMAGE_MODEL_STATUS,
           select: (selection: Selection | null) =>
             selectImageModel ? selectImageModel(selection) : (imageModelStatus?.() ?? EMPTY_IMAGE_MODEL_STATUS),
+        }
+      : undefined);
+  const voice =
+    portOverrides.voice ??
+    (voiceStatus || updateVoice || testVoice || transcribeVoice
+      ? {
+          status: () => voiceStatus?.() ?? emptyVoiceStatus(),
+          update: async (patch: VoiceConfigPatch) =>
+            updateVoice ? await updateVoice(patch) : (voiceStatus?.() ?? emptyVoiceStatus()),
+          test: async (target?: string, signal?: AbortSignal) =>
+            testVoice
+              ? await testVoice(target, signal)
+              : {
+                  ok: true,
+                  candidateLabel: target ?? 'Groq Whisper Turbo',
+                  wire: 'openai-audio' as const,
+                  endpoint: 'https://api.groq.com/openai/v1',
+                  keySource: 'vault' as const,
+                  latencyMs: 1,
+                  message: 'Connected (1ms).',
+                },
+          transcribe: async (request: VoiceTranscriptionRequest, signal?: AbortSignal) =>
+            transcribeVoice ? await transcribeVoice(request, signal) : unavailable(),
         }
       : undefined);
   const ports: FutrynBackendPorts = {
@@ -101,6 +144,7 @@ export function createClientFixture(overrides: ClientFixtureOverrides = {}) {
     ...portOverrides,
     ...(imageModels ? {imageModels} : {}),
     ...(webSearch ? {webSearch} : {}),
+    ...(voice ? {voice} : {}),
   };
   return {client: new LocalCosmewClient(ports), ports, settings: state};
 }

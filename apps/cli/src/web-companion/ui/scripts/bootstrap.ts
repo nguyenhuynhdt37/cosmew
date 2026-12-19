@@ -129,6 +129,7 @@ export const WEB_COMPANION_SCRIPT_BOOTSTRAP = `  async function sendPrompt() {
     if (state.fastModeSupported) void updateModelConfig({ fastMode: !state.fastMode });
   });
   els.compactBtn.addEventListener('click', () => void runCompact());
+  if (els.voiceBtn) els.voiceBtn.addEventListener('click', () => void toggleWebVoice());
   els.attachBtn.addEventListener('click', () => els.imageFileInput.click());
   els.imageFileInput.addEventListener('change', () => {
     const file = els.imageFileInput.files && els.imageFileInput.files[0];
@@ -145,11 +146,24 @@ export const WEB_COMPANION_SCRIPT_BOOTSTRAP = `  async function sendPrompt() {
     void bootstrap();
   });
 
+  window.addEventListener('keydown', e => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M' || e.code === 'KeyM')) {
+      e.preventDefault();
+      void toggleWebVoice();
+      return;
+    }
+    if (e.key === 'Escape' && webVoiceSession) {
+      e.preventDefault();
+      void cancelWebVoice();
+    }
+  });
+
   els.promptInput.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      void sendPrompt();
+      if (webVoiceSession) void toggleWebVoice();
+      else void sendPrompt();
     }
   });
 

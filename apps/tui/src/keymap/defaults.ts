@@ -168,6 +168,7 @@ export const DEFAULT_BINDINGS: readonly DefaultBinding[] = [
   b('Chat', 'chat:externalEditor', ['ctrl+g', 'ctrl+x ctrl+e'], 'Edit the input in $VISUAL / $EDITOR'),
   b('Chat', 'chat:stash', ['ctrl+s'], 'Stash the prompt / restore it from an empty input'),
   b('Chat', 'chat:imagePaste', ['ctrl+v'], 'Paste an image'),
+  b('Chat', 'voice:pushToTalk', ['f5', 'alt+m'], 'Start or stop multilingual voice dictation'),
   b('Chat', 'chat:suspend', ['ctrl+z'], 'Suspend (fg to return)'),
   b('Chat', 'chat:killAgents', ['ctrl+x ctrl+k'], 'Stop all background subagents (press twice)'),
   b('Chat', 'task:background', ['ctrl+b', 'ctrl+x ctrl+b'], 'Move the running command or agent to the background'),

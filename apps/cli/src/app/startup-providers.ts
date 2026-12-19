@@ -10,6 +10,7 @@ import {HostConfigStore, TokenCommandRunner} from '../config/host-config-store';
 import {createHostProviderSync} from '../providers/host-provider-sync';
 import {createImageGenerationService} from '../providers/image-generation';
 import {createProviderRuntime} from '../providers/main';
+import {createVoiceTranscriptionService} from '../providers/voice-transcription';
 import type {AppProvidersContext, AppSecurityContext, AppStorageContext, StartupServices} from './types';
 
 export function createStartupProviders(deps: {
@@ -61,6 +62,17 @@ export function createStartupProviders(deps: {
     getFallbackRouting: () => hostSync.getHostLoaded().modelRouting,
     transport: providerRuntime.transport,
   });
+  const voiceTranscription = createVoiceTranscriptionService({
+    settings: storage.settings,
+    preferences: storage.appearanceStore,
+    hostConfig,
+    getFallbackRouting: () => hostSync.getHostLoaded().modelRouting,
+    getFallbackVoiceToml: () => hostSync.getHostLoaded().voice,
+    vault: security.vault,
+    redactor: security.redactor,
+    transport: providerRuntime.transport,
+    fetch: services.fetch,
+  });
 
   return {
     registry,
@@ -71,5 +83,6 @@ export function createStartupProviders(deps: {
     hostSync,
     providerRuntime,
     imageGeneration,
+    voiceTranscription,
   };
 }

@@ -24,6 +24,8 @@ export interface ComposerActionsDeps {
   setExitKey: (key: 'Ctrl+C' | 'Ctrl+D' | undefined) => void;
   getEscapeAt: () => number | null;
   setEscapeAt: (value: number | null) => void;
+  cancelVoice?: () => boolean;
+  finishVoiceOnEnter?: () => boolean;
 }
 
 export function createComposerActions(deps: ComposerActionsDeps) {
@@ -48,6 +50,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
   let exitDAt: number | null = null;
 
   const enter = () => {
+    if (deps.finishVoiceOnEnter?.()) return;
     if (dismissShortcuts()) return;
     if (historySearch.isOpen()) {
       historySearch.acceptSearch();
@@ -77,6 +80,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
 
   /** Gắn vào Shell.onInterrupt; Shell là chủ sở hữu duy nhất của phím Esc. */
   const interrupt = () => {
+    if (deps.cancelVoice?.()) return true;
     if (dismissShortcuts()) return true;
     if (images.selectedImage() !== null) {
       images.setSelectedImage(null);
@@ -121,6 +125,7 @@ export function createComposerActions(deps: ComposerActionsDeps) {
 
   /** Shell phải gọi hàm này trước khi thoát; vòng đời khởi động/dọn dẹp của nó vẫn là nguồn chuẩn. */
   const confirmExit = () => {
+    if (deps.cancelVoice?.()) return false;
     dismissShortcuts();
     if (historySearch.isOpen()) {
       historySearch.closeSearch(true);

@@ -3,6 +3,7 @@ import {
   CosmewError,
   IMAGE_ASPECT_RATIOS,
   IMAGE_QUALITIES,
+  MAX_IMAGE_REFERENCE_COUNT,
   imageAspectRatioSchema,
   imageQualitySchema,
   sniffImageMimeType,
@@ -22,10 +23,11 @@ import type {ToolDispatcherOptions, ToolOutput} from '../../context/types';
 import {isReadOnlyWriteMode} from '../../runtimes/apply-patch';
 import {locateWorkspaceWriteTarget} from '../../working-roots';
 import type {PreparedTool, ToolHandler} from '../types';
+import {loadVerifiedReferenceImages, resolveReferenceImageFiles} from './image-references';
 
 const IMAGE_SIZE_PATTERN = /^[1-9]\d{1,4}x[1-9]\d{1,4}$/;
 const BASE_DESCRIPTION =
-  'Generate a raster image (PNG/JPEG/WebP) from a signed-in image-capable account and save it to a workspace path. External paths ask.';
+  'Generate or edit a raster image (PNG/JPEG/WebP) from a signed-in image-capable account and save it to a workspace path. Supports optional reference_images (1..4 local image paths for face/character/style preservation or editing). External paths ask.';
 const UNAVAILABLE_OUTPUT: ToolOutput = {
   status: 'error',
   code: 'TOOL_UNAVAILABLE',
@@ -35,6 +37,7 @@ const UNAVAILABLE_OUTPUT: ToolOutput = {
 const inputSchema = z.strictObject({
   prompt: z.string().trim().min(1).max(4000),
   path: z.string().trim().min(1).max(500),
+  reference_images: z.array(z.string().trim().min(1).max(500)).min(1).max(MAX_IMAGE_REFERENCE_COUNT).optional(),
   aspect_ratio: imageAspectRatioSchema.optional(),
   size: z.string().trim().regex(IMAGE_SIZE_PATTERN).optional(),
   quality: imageQualitySchema.optional(),
@@ -50,13 +53,21 @@ const JSON_INPUT_SCHEMA: ToolDescriptor['inputSchema'] = {
       type: 'string',
       minLength: 1,
       maxLength: 4000,
-      description: 'Detailed image description (subject, lighting, composition, style, materials, colors).',
+      description: 'Detailed image description or edit instructions (subject, lighting, composition, style, colors).',
     },
     path: {
       type: 'string',
       minLength: 1,
       maxLength: 500,
       description: 'Destination file path in the workspace (e.g. public/hero.png, assets/cover.webp).',
+    },
+    reference_images: {
+      type: 'array',
+      minItems: 1,
+      maxItems: MAX_IMAGE_REFERENCE_COUNT,
+      items: {type: 'string', minLength: 1, maxLength: 500},
+      description:
+        'Optional 1..4 local image file paths used as visual/face/character/style references or edit inputs (checked by Read permissions).',
     },
     aspect_ratio: {type: 'string', enum: [...IMAGE_ASPECT_RATIOS]},
     size: {
@@ -188,10 +199,15 @@ async function executeImageGeneration(
     const activePort = options.web?.imageGeneration;
     if (!activePort || activePort.listCandidates().length === 0) return UNAVAILABLE_OUTPUT;
 
-    // Đã được cấp quyền: báo lỗi sớm qua kiểm tra ranh giới workspace trước khi tiêu tốn hạn mức provider.
+    // Đã được cấp quyền: báo lỗi sớm qua kiểm tra ranh giới workspace và nạp ảnh tham chiếu trước khi gọi provider.
     assertBinaryWriteTargetAvailable({baseRoot: located.base, targetPath: located.absolute, overwrite});
 
-    const generated = await activePort.generate(request, signal);
+    const loadedRefs = loadVerifiedReferenceImages(options, prepared.referenceFiles);
+    if (!loadedRefs.ok) return loadedRefs.output;
+    const effectiveRequest: ImageGenerationRequest =
+      loadedRefs.images.length > 0 ? {...request, referenceImages: loadedRefs.images} : request;
+
+    const generated = await activePort.generate(effectiveRequest, signal);
     signal?.throwIfAborted();
 
     const actualMime = generated?.bytes instanceof Uint8Array ? sniffImageMimeType(generated.bytes) : null;
@@ -260,12 +276,16 @@ export function imageGenerationHandler(options: ToolDispatcherOptions): ToolHand
           status: 'error',
           code: 'INVALID_INPUT',
           content:
-            'Expected {prompt: 1..4000 chars, path: 1..500 chars, aspect_ratio?, size?: WxH, quality?: standard|high, model?, account?, overwrite?: boolean}.',
+            'Expected {prompt: 1..4000 chars, path: 1..500 chars, reference_images?: string[1..4], aspect_ratio?, size?: WxH, quality?: standard|high, model?, account?, overwrite?: boolean}.',
         };
       }
 
       const located = locateDestination(options, parsed.data.path);
       if (!('key' in located)) return located;
+
+      const refResolved = resolveReferenceImageFiles(options, parsed.data.reference_images);
+      if (!refResolved.ok) return refResolved.output;
+      const referenceFiles = refResolved.files;
 
       const request: ImageGenerationRequest = {
         prompt: parsed.data.prompt,
@@ -282,6 +302,7 @@ export function imageGenerationHandler(options: ToolDispatcherOptions): ToolHand
         kind: 'image-write',
         target: located.key,
         destination: located,
+        ...(referenceFiles.length > 0 ? {referenceFiles} : {}),
         request,
         overwrite,
         preview,

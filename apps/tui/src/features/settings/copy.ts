@@ -267,9 +267,12 @@ const vietnamese: Readonly<Record<string, string>> = {
   details: 'chi tiết',
   'refresh quota': 'làm mới hạn mức',
   'Web search': 'Tìm kiếm Web',
+  'Voice dictation': 'Nhập liệu giọng nói',
   'user / vault': 'người dùng / vault',
   'Configure built-in Web Search provider, encrypted API keys, and test connectivity (/search)':
     'Cấu hình nhà cung cấp Tìm kiếm Web, khóa API mã hóa trong SecureVault và kiểm tra kết nối (/search)',
+  'Configure multilingual Voice STT models, dedicated Voice API keys, microphone, and F5 shortcut (/voice)':
+    'Cấu hình mô hình nhận diện giọng nói đa ngôn ngữ, khóa API Voice riêng, microphone và phím F5 (/voice)',
 };
 
 export function useSettingsCopy() {

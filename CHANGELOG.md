@@ -6,6 +6,17 @@ Các bản v0.5.0 trở về trước: xem [GitHub Releases](https://github.com/
 
 ## [Unreleased]
 
+### Thêm
+
+- **Hỗ trợ ảnh tham chiếu (`reference_images`) cho công cụ `generate_image` (image-to-image / giữ khuôn mặt & chỉnh sửa ảnh trực tiếp qua API):**
+  - Mở rộng `ImageGenerationRequest.referenceImages` (`MAX_IMAGE_REFERENCE_COUNT = 4`) trong `@cosmew/contracts`, hỗ trợ đầy đủ 4 wire trong `packages/models/src/image/wire-requests.ts` (`gemini-native` `inlineData`, `chat-modalities` và gateway OpenAI-compatible bọc model Gemini qua `/chat/completions` `image_url`, OpenAI/Azure `gpt-image-*` qua multipart `/images/edits`, và báo `UNSUPPORTED` tường minh cho `gemini-imagen` / `dall-e-3`).
+  - Bảo mật tuyệt đối qua `ToolDispatcher` (`packages/tools/src/handlers/workflow/image-references.ts`, `packages/tools/src/authorizers/image-auth.ts`): mọi ảnh tham chiếu đi qua `authorizeRead` + `revalidateRead` (tôn trọng rule `Read(...)`, đường dẫn ngoài thư mục làm việc và tệp bí mật trước khi chạm đĩa), kiểm tra magic bytes `PNG/JPEG/WebP/GIF`, giới hạn tổng `<= 20 MiB`, quét `containsRegisteredSecret`, và băm danh sách ảnh vào `scopeKey` kèm hiển thị `References:` trong `diffPreview`.
+
+- **Nhập liệu giọng nói đa ngôn ngữ (`/voice`, phím tắt `F5` / `Alt+M` / `Space`), cấu hình Dedicated Voice API riêng và định tuyến STT 5 tầng (`CONTRACT_VERSION = 1.119`, ADR 0204):**
+  - Bổ sung hợp đồng `VoiceTranscriptionPort` / `VoiceStatus` (`packages/contracts/src/tools/voice-transcription.ts`), mở rộng `settings.voiceSelection` tự dọn khi đăng xuất tài khoản, hỗ trợ đồng thời bảng `[voice]` chuyên dụng (`wire_api`, `base_url`, `env_key`, `model`, `language`, `fallback` — từ chối mọi plaintext token) và `[model_routing].voice_model` / `voice_fallback` trong `~/.cosmew/config.toml`.
+  - Hỗ trợ cấu hình **Dedicated Voice API riêng biệt** (Groq `whisper-large-v3-turbo`, OpenAI `gpt-4o-mini-transcribe` / `gpt-4o-transcribe`, Google Gemini `gemini-2.5-flash`, máy chủ HTTP tương thích OpenAI nội bộ `http://127.0.0.1:8080/v1`, hoặc `whisper-cli` / `mlx_whisper` offline) lưu khóa mã hóa trong `SecureVault` và kiểm tra kết nối bằng gói WAV im lặng 200ms trực tiếp vào endpoint STT mà không ảnh hưởng danh sách `/model` chat.
+  - Khai thác engine thu âm native `@opentui/core` ngay trong RAM (0 external dependency mới, 0 ghi tệp âm thanh ra đĩa cho Cloud STT) kết hợp **Real-time VAD Live Streaming** (tự hiệu chỉnh nền ồn phòng, pre-roll 240ms, cắt đoạn tự động ở nhịp nghỉ ~520ms hoặc cửa sổ 3.2s, hàng đợi phiên âm song song tối đa 2 đoạn xả đúng thứ tự kèm gọt từ lặp ở biên và nối ngữ cảnh câu trước), bổ sung wire `chat-audio` (`/chat/completions` + `input_audio` WAV) tự khám phá mô hình đa phương thức trên OpenAI-compatible gateway và ưu tiên Flash Lite độ trễ thấp, giao diện `/voice` tái sử dụng toàn bộ Studio primitives dùng chung (`OpenDialogSelect`, `OpenDialogTabs`, `OpenDialogDetailStrip`, `OpenDialogPrompt`, `OpenDialogConfirm`) và tích hợp nhúng trong `/config`, phím tắt **`F5` / `Alt+M`** (`voice:pushToTalk`) bật/tắt 1 chạm mọi lúc, chế độ `Space` (`hold` / `tap`), gợi ý từ vựng dự án đọc thụ động `.git/HEAD` qua `Redactor`, lệnh CLI `cosmew models voice`, và nút **Mic** Live Streaming (`Alt+M`, Web Audio 16kHz mono WAV) trên `cosmew web`. *(Thu âm live trên Linux/Windows và binary offline `whisper-cli`/`mlx_whisper` trên host được ghi nhận "Needs verification").*
+
 ## [0.5.12] - 2026-12-19
 
 ### Sửa lỗi
